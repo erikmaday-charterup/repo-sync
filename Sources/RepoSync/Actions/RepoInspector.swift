@@ -20,39 +20,67 @@ struct RepoCheckout: Equatable {
     let untrackedCollisions: [String]
     let submoduleChanged: Bool
     let changedFiles: [ChangedFile]
+    let inspectionError: String?
 }
 
 enum RepoInspector {
     static func inspect(_ repo: URL) async -> RepoCheckout {
+        var failures: [String] = []
+        func read(_ result: CommandResult) -> String? {
+            guard result.ok else {
+                failures.append(failureMessage(result))
+                return nil
+            }
+            return result.stdout
+        }
+
         let defaultBranch = await SyncEngine.defaultBranch(of: repo)
+        let gitDir = read(await Git.run(["rev-parse", "--absolute-git-dir"], in: repo, timeout: 10))
+        let operation = gitDir.flatMap { operation(gitDir: URL(fileURLWithPath: $0.trimmingCharacters(in: .whitespacesAndNewlines))) }
+
         let branchResult = await Git.run(["symbolic-ref", "--short", "-q", "HEAD"], in: repo, timeout: 10)
-        let branch = branchResult.ok && !branchResult.trimmed.isEmpty ? branchResult.trimmed : nil
-        let head = await Git.run(["rev-parse", "HEAD"], in: repo, timeout: 10)
-        let kept = await Git.run(["for-each-ref", "--contains", "HEAD", "--count=1", "--format=%(refname)", "refs/heads", "refs/tags", "refs/remotes"], in: repo, timeout: 10)
-        let gitDir = await Git.run(["rev-parse", "--absolute-git-dir"], in: repo, timeout: 10)
-        let operation = gitDir.ok ? operation(gitDir: URL(fileURLWithPath: gitDir.trimmed)) : nil
+        let isDetached = branchResult.status == 1 && !branchResult.timedOut
+        let branch = isDetached ? nil : read(branchResult)?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let head = read(await Git.run(["rev-parse", "HEAD"], in: repo, timeout: 10))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let kept = read(await Git.run(["for-each-ref", "--contains", "HEAD", "--count=1", "--format=%(refname)", "refs/heads", "refs/tags", "refs/remotes"], in: repo, timeout: 10))
         let others = await SyncEngine.worktrees(in: repo).dropFirst()
-        let status = await Git.run(["status", "--porcelain=v2"], in: repo, timeout: 30)
+        let status = read(await Git.run(["status", "--porcelain=v2"], in: repo, timeout: 30))
+
+        let collisions = await untrackedCollisions(in: repo, defaultBranch: defaultBranch)
+        if let failure = collisions.failure { failures.append(failure) }
+        let changes = await changedFilesResult(in: repo, includeUntracked: false)
+        if let failure = changes.failure { failures.append(failure) }
 
         return RepoCheckout(
             path: repo.path,
             branch: branch,
-            head: head.ok ? head.trimmed : "",
+            head: head ?? "",
             defaultBranch: defaultBranch,
             operation: operation,
             defaultBranchWorktree: others.first { $0.branch == defaultBranch }?.path,
-            headIsKept: kept.ok && !kept.trimmed.isEmpty,
-            untrackedCollisions: await untrackedCollisions(in: repo, defaultBranch: defaultBranch),
-            submoduleChanged: status.ok && hasChangedSubmodule(porcelainV2: status.stdout),
-            changedFiles: await changedFiles(in: repo, includeUntracked: false)
+            headIsKept: !(kept ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            untrackedCollisions: collisions.paths,
+            submoduleChanged: status.map { hasChangedSubmodule(porcelainV2: $0) } ?? false,
+            changedFiles: changes.files,
+            inspectionError: failures.first
         )
     }
 
     static func changedFiles(in folder: URL, includeUntracked: Bool) async -> [ChangedFile] {
+        await changedFilesResult(in: folder, includeUntracked: includeUntracked).files
+    }
+
+    private static func changedFilesResult(in folder: URL, includeUntracked: Bool) async -> (files: [ChangedFile], failure: String?) {
         let untracked = includeUntracked ? "--untracked-files=all" : "--untracked-files=no"
         let result = await Git.run(["status", "--porcelain", "-z", untracked, "--ignore-submodules=dirty"], in: folder, timeout: 30)
-        guard result.ok else { return [] }
-        return parseStatus(result.stdout)
+        guard result.ok else { return ([], failureMessage(result)) }
+        return (parseStatus(result.stdout), nil)
+    }
+
+    private static func failureMessage(_ result: CommandResult) -> String {
+        let message = SyncEngine.firstLine(result.stderr)
+        return result.timedOut || message.isEmpty ? "Timed out" : message
     }
 
     static func operation(gitDir: URL) -> InProgressOperation? {
@@ -94,15 +122,26 @@ enum RepoInspector {
         }
     }
 
-    private static func untrackedCollisions(in repo: URL, defaultBranch: String) async -> [String] {
-        let others = await Git.run(["ls-files", "--others", "--exclude-standard", "-z"], in: repo, timeout: 30)
-        let untracked = others.ok ? Set(others.stdout.components(separatedBy: "\0").filter { !$0.isEmpty }) : []
-        guard !untracked.isEmpty else { return [] }
+    private static func untrackedCollisions(in repo: URL, defaultBranch: String) async -> (paths: [String], failure: String?) {
+        var untracked = Set<String>()
+        for flags in [["--exclude-standard"], ["--ignored", "--exclude-standard"]] {
+            let result = await Git.run(["ls-files", "--others"] + flags + ["-z"], in: repo, timeout: 30)
+            guard result.ok else { return ([], failureMessage(result)) }
+            untracked.formUnion(result.stdout.components(separatedBy: "\0").filter { !$0.isEmpty })
+        }
+        guard !untracked.isEmpty else { return ([], nil) }
         var inDefault = Set<String>()
+        var lastFailure: String?
+        var anyRead = false
         for ref in ["origin/\(defaultBranch)", defaultBranch] {
             let tree = await Git.run(["ls-tree", "-r", "--name-only", "-z", ref], in: repo, timeout: 30)
-            if tree.ok { inDefault.formUnion(tree.stdout.components(separatedBy: "\0").filter { !$0.isEmpty }) }
+            if tree.ok {
+                anyRead = true
+                inDefault.formUnion(tree.stdout.components(separatedBy: "\0").filter { !$0.isEmpty })
+            } else {
+                lastFailure = failureMessage(tree)
+            }
         }
-        return untracked.intersection(inDefault).sorted()
+        return (untracked.intersection(inDefault).sorted(), anyRead ? nil : lastFailure)
     }
 }

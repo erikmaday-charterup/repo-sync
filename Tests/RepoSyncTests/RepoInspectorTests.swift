@@ -37,6 +37,42 @@ final class RepoInspectorTests: XCTestCase {
         XCTAssertEqual(checkout.changedFiles, [])
         XCTAssertFalse(checkout.submoduleChanged)
         XCTAssertNil(checkout.defaultBranchWorktree)
+        XCTAssertNil(checkout.inspectionError)
+    }
+
+    func testNonRepoFolderReportsInspectionError() async throws {
+        let plain = sandbox.folder.appendingPathComponent("not-a-repo")
+        try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+
+        let checkout = await RepoInspector.inspect(plain)
+
+        XCTAssertNotNil(checkout.inspectionError)
+    }
+
+    func testDetachedHeadIsNotAnInspectionError() async throws {
+        let repo = try cloneWithFile("detached-ok")
+        try sandbox.git(["switch", "-q", "--detach"], in: repo)
+
+        let checkout = await RepoInspector.inspect(repo)
+
+        XCTAssertNil(checkout.branch)
+        XCTAssertNil(checkout.inspectionError)
+    }
+
+    func testIgnoredFileCollision() async throws {
+        let repo = try cloneWithFile("ignored")
+        try sandbox.git(["switch", "-q", "-c", "feature"], in: repo)
+        try sandbox.git(["switch", "-q", "main"], in: repo)
+        try "shared\n".write(to: repo.appendingPathComponent("shared.txt"), atomically: true, encoding: .utf8)
+        try sandbox.git(["add", "shared.txt"], in: repo)
+        try sandbox.git(["commit", "-q", "-m", "shared"], in: repo)
+        try sandbox.git(["switch", "-q", "feature"], in: repo)
+        try "shared.txt\n".write(to: repo.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+        try "mine\n".write(to: repo.appendingPathComponent("shared.txt"), atomically: true, encoding: .utf8)
+
+        let checkout = await RepoInspector.inspect(repo)
+
+        XCTAssertEqual(checkout.untrackedCollisions, ["shared.txt"])
     }
 
     func testTrackedChangesListed() async throws {
