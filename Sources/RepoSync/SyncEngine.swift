@@ -177,16 +177,27 @@ enum SyncEngine {
     static func worktrees(in repo: URL) async -> [Worktree] {
         let result = await Git.run(["worktree", "list", "--porcelain"], in: repo, timeout: 10)
         guard result.ok else { return [] }
+        return parseWorktrees(result.stdout)
+    }
+
+    static func parseWorktrees(_ porcelain: String) -> [Worktree] {
         var trees: [Worktree] = []
-        for block in result.stdout.components(separatedBy: "\n\n") {
+        for block in porcelain.components(separatedBy: "\n\n") {
             var path: String?
             var branch = "detached"
+            var head = ""
+            var locked: String?
+            var prunable = false
             for line in block.split(whereSeparator: \.isNewline) {
                 if line.hasPrefix("worktree ") { path = String(line.dropFirst("worktree ".count)) }
+                if line.hasPrefix("HEAD ") { head = String(line.dropFirst("HEAD ".count)) }
                 if line.hasPrefix("branch refs/heads/") { branch = String(line.dropFirst("branch refs/heads/".count)) }
+                if line == "locked" { locked = "" }
+                if line.hasPrefix("locked ") { locked = line.dropFirst("locked ".count).trimmingCharacters(in: .whitespaces) }
+                if line == "prunable" || line.hasPrefix("prunable ") { prunable = true }
                 if line == "bare" { path = nil }
             }
-            if let path { trees.append(Worktree(path: path, branch: branch)) }
+            if let path { trees.append(Worktree(path: path, branch: branch, head: head, locked: locked, prunable: prunable)) }
         }
         return trees
     }

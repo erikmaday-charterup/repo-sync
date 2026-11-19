@@ -43,6 +43,9 @@ enum AccessState: Codable, Equatable {
 struct Worktree: Identifiable, Hashable {
     let path: String
     let branch: String
+    var head: String = ""
+    var locked: String? = nil
+    var prunable: Bool = false
 
     var id: String { path }
     var folderName: String { URL(fileURLWithPath: path).lastPathComponent }
