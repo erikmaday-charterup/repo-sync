@@ -92,7 +92,7 @@ enum Headless {
         let sample = ActionSample()
         model.showPreviewIdle()
         model.showPreviewActions(
-            live: sample.live, repoCount: 86, stashes: sample.paneStashes.map(\.stash),
+            live: sample.live, repoCount: 86, lastSync: sample.lastSync, stashes: sample.paneStashes.map(\.stash),
             restoreModes: Dictionary(uniqueKeysWithValues: sample.paneStashes.map { ($0.stash.hash, $0.mode) }),
             worktrees: sample.worktrees.map(\.details), plan: sample.plan, result: nil
         )
@@ -119,11 +119,15 @@ enum Headless {
     private static func showMenuSample(_ model: AppModel) {
         let sample = ActionSample()
         let stashes = sample.menuStashes
+        model.showPreviewAccess(.working)
         model.showPreviewActions(
-            live: sample.live, repoCount: 86, stashes: stashes.map(\.stash),
+            live: sample.liveAfterRun, repoCount: 86, lastSync: sample.lastSync, stashes: stashes.map(\.stash),
             restoreModes: Dictionary(uniqueKeysWithValues: stashes.map { ($0.stash.hash, $0.mode) }),
-            worktrees: sample.worktrees.map(\.details), plan: sample.plan,
-            result: "Moved 2 repos back to main. Stashed mobile-app, skipped web-app."
+            worktrees: sample.worktrees.map(\.details), plan: sample.planAfterRun,
+            result: ActionSummary.backToMain(
+                moved: ["api", "docs-site", "mobile-app"], stashed: ["mobile-app"], skipped: ["web-app"],
+                notPulled: [], failed: [], defaultBranch: "main"
+            )
         )
     }
 
@@ -142,6 +146,9 @@ enum Headless {
 
         private let code = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Code")
         private let now = Date()
+        private let longBranch = "feature/ABC-1234-add-saved-payment-methods-to-checkout"
+
+        var lastSync: Date { now.addingTimeInterval(-240) }
 
         func path(_ name: String) -> String {
             code.appendingPathComponent(name).path
@@ -162,8 +169,27 @@ enum Headless {
                 RepoLive(name: "docs-site", path: path("docs-site"), branch: "chore/typos", defaultBranch: "main", worktrees: []),
                 RepoLive(name: "infra", path: path("infra"), branch: "fix/vpc-routes", defaultBranch: "main", worktrees: []),
                 RepoLive(name: "mobile-app", path: path("mobile-app"), branch: "wip/offline-mode", defaultBranch: "main", worktrees: []),
-                RepoLive(name: "web-app", path: path("web-app"), branch: "fix/date-parsing", defaultBranch: "main", worktrees: [])
+                RepoLive(name: "web-app", path: path("web-app"), branch: longBranch, defaultBranch: "main", worktrees: [])
             ]
+        }
+
+        // The menu as it looks after the run its result line describes: web-app was skipped, so it stays off main.
+        var liveAfterRun: [RepoLive] {
+            let movedBack: Set<String> = ["api", "docs-site", "mobile-app"]
+            let onMain = ["admin-portal", "storefront"].map {
+                RepoLive(name: $0, path: path($0), branch: "main", defaultBranch: "main", worktrees: [])
+            }
+            let updated = live.map { repo in
+                movedBack.contains(repo.name)
+                    ? RepoLive(name: repo.name, path: repo.path, branch: "main", defaultBranch: "main", worktrees: repo.worktrees)
+                    : repo
+            }
+            return (updated + onMain).sorted { $0.name < $1.name }
+        }
+
+        var planAfterRun: BackToMainPlan {
+            let before = plan
+            return BackToMainPlan(ready: [], needsChoice: before.needsChoice.filter { $0.name == "web-app" }, blocked: before.blocked)
         }
 
         var plan: BackToMainPlan {
@@ -179,7 +205,7 @@ enum Headless {
                 ready: [item("api", "feature/login-form", .ready), item("docs-site", "chore/typos", .ready)],
                 needsChoice: [
                     item("mobile-app", "wip/offline-mode", .needsChoice(files: [ChangedFile(status: "M", path: "app/sync/OfflineQueue.kt")])),
-                    item("web-app", "fix/date-parsing", .needsChoice(files: webFiles))
+                    item("web-app", longBranch, .needsChoice(files: webFiles))
                 ],
                 blocked: [item("infra", "fix/vpc-routes", .blocked(reason: "Rebase in progress"))]
             )
@@ -198,8 +224,8 @@ enum Headless {
             return [
                 StashEntry(name: "usual", stash: stash("storefront", "feature/promo-codes", hash: "a1", hoursAgo: 50, files: promo),
                            mode: .usual(branch: "feature/promo-codes")),
-                StashEntry(name: "moved", stash: stash("web-app", "feature/search-filters", hash: "a2", hoursAgo: 3, files: ["src/search/Filters.tsx", "src/search/query.ts"]),
-                           mode: .newBranch(suggested: "feature/search-filters-restored", reason: .moved(commits: 2))),
+                StashEntry(name: "moved", stash: stash("checkout-service", longBranch, hash: "a2", hoursAgo: 3, files: ["src/payments/SavedMethods.tsx", "src/payments/api.ts"]),
+                           mode: .newBranch(suggested: "\(longBranch)-restored", reason: .moved(commits: 2))),
                 StashEntry(name: "moved-zero", stash: stash("mobile-app", "feature/push-settings", hash: "a3", hoursAgo: 26, files: ["app/settings/Push.kt"]),
                            mode: .newBranch(suggested: "feature/push-settings-restored", reason: .moved(commits: 0))),
                 StashEntry(name: "deleted", stash: stash("api", "fix/rate-limits", hash: "a4", hoursAgo: 72, files: ["internal/limits/limits.go", "internal/limits/limits_test.go"]),
@@ -216,8 +242,12 @@ enum Headless {
         }
 
         var menuStashes: [StashEntry] {
+            let justStashed = StashEntry(
+                name: "just-stashed", stash: stash("mobile-app", "wip/offline-mode", hash: "a9", hoursAgo: 0, files: ["app/sync/OfflineQueue.kt"]),
+                mode: .usual(branch: "wip/offline-mode")
+            )
             let all = paneStashes
-            return [all[0], all[1], all[7]]
+            return [justStashed, all[0], all[7]]
         }
 
         private func details(_ repo: String, _ tree: Worktree, changes: [ChangedFile] = [], ignored: Int = 0, firstIgnored: String? = nil,

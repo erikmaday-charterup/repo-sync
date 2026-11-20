@@ -62,6 +62,21 @@ final class ActionPaneCopyTests: XCTestCase {
         )
     }
 
+    func testRestoreLeadWhenTheWorktreeFolderIsGone() {
+        XCTAssertEqual(
+            ActionPaneCopy.restoreLeadFolderGone(branch: "feature/search").plain,
+            "This was stashed from feature/search, which is checked out in a worktree folder that no longer exists."
+        )
+    }
+
+    func testLineBreaksKeepShortNamesWholeAndLetLongOnesBreak() {
+        let joiner = "\u{2060}"
+        XCTAssertEqual(LineBreaks.keepingNamesWhole("Stashed mobile-app."), "Stashed mobile-\(joiner)app.")
+        XCTAssertEqual(LineBreaks.keepingNamesWhole("fix/date-parsing"), "fix/\(joiner)date-\(joiner)parsing")
+        let long = "feature/ABC-1234-add-saved-payment-methods-to-checkout"
+        XCTAssertEqual(LineBreaks.keepingNamesWhole(long), long)
+    }
+
     func testRestoreButtons() {
         XCTAssertEqual(ActionPaneCopy.restoreButton(.usual(branch: "b")), "Restore")
         XCTAssertEqual(ActionPaneCopy.restoreButton(.waiting(reason: "r")), "Restore")

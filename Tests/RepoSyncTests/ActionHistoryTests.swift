@@ -90,6 +90,11 @@ final class ActionHistoryTests: XCTestCase {
         XCTAssertEqual(ActionSummary.deletedStash(branch: "fix/a", repo: "api"), "Deleted the stash from fix/a in api.")
     }
 
+    func testRefusalSummaries() {
+        XCTAssertEqual(ActionSummary.couldNotMoveBack(repo: "infra", reason: "Rebase in progress"), "Couldn't move infra back: Rebase in progress.")
+        XCTAssertEqual(ActionSummary.nothingToMoveBack(repo: "api"), "Nothing to move back in api.")
+    }
+
     func testStoreRoundTripAndMissingFile() throws {
         let store = ActionHistoryStore(url: try tempDir().appendingPathComponent("actions.json"))
         XCTAssertEqual(store.load(), [])

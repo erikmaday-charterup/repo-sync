@@ -728,7 +728,8 @@ final class AppModel: ObservableObject {
     }
 
     func backToMain(path: String, stash: Bool = false) {
-        guard !isActing, !isSyncing else { return }
+        guard !isActing else { return }
+        guard !isSyncing else { return endWithoutAction(ActionSummary.waitingForSync) }
         Task {
             let plan = await inspectedPlan(only: path)
             if let item = plan.ready.first {
@@ -740,12 +741,18 @@ final class AppModel: ObservableObject {
                     backToMainPlan = (backToMainPlan ?? BackToMainPlan(ready: [], needsChoice: [], blocked: [])).replacing(item)
                     pane = .backToMainOne(path: path)
                 }
+            } else if let item = plan.blocked.first, case .blocked(let reason) = item.status {
+                endWithoutAction(ActionSummary.couldNotMoveBack(repo: item.name, reason: reason))
+            } else {
+                let name = repos.first { $0.url.path == path }?.name ?? URL(fileURLWithPath: path).lastPathComponent
+                endWithoutAction(ActionSummary.nothingToMoveBack(repo: name))
             }
         }
     }
 
     func runBackToMain(stashing: Set<String>) {
-        guard !isActing, !isSyncing else { return }
+        guard !isActing else { return }
+        guard !isSyncing else { return endWithoutAction(ActionSummary.waitingForSync) }
         Task {
             let plan = await inspectedPlan()
             let entries = plan.ready.map { ($0, false) } + plan.needsChoice.filter { stashing.contains($0.path) }.map { ($0, true) }
@@ -852,8 +859,17 @@ final class AppModel: ObservableObject {
         actionProgress = (done, total)
     }
 
+    // Shows why a confirmed action didn't run, so a click never ends with nothing visible.
+    private func endWithoutAction(_ reason: String) {
+        actionResult = reason
+        menuOpensSinceResult = 0
+        pane = .main
+        if !isSyncing { refreshLive() }
+    }
+
     private func runAction(total: Int = 0, _ work: @escaping () async -> String) {
-        guard !isActing, actionGate.requestAction(isSyncing: isSyncing) else { return }
+        guard !isActing else { return }
+        guard actionGate.requestAction(isSyncing: isSyncing) else { return endWithoutAction(ActionSummary.waitingForSync) }
         isActing = true
         actionProgress = (0, total)
         actionResult = nil
@@ -920,11 +936,12 @@ final class AppModel: ObservableObject {
     }
 
     func showPreviewActions(
-        live: [RepoLive], repoCount: Int, stashes: [RepoSyncStash], restoreModes: [String: RestoreMode],
+        live: [RepoLive], repoCount: Int, lastSync: Date?, stashes: [RepoSyncStash], restoreModes: [String: RestoreMode],
         worktrees: [WorktreeDetails], plan: BackToMainPlan?, result: String?
     ) {
         self.live = live
         self.repoCount = repoCount
+        self.lastSync = lastSync
         self.stashes = stashes
         self.restoreModes = restoreModes
         worktreeDetails = worktrees

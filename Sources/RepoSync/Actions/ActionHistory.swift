@@ -71,6 +71,16 @@ enum ActionSummary {
     static func deletedStash(branch: String, repo: String) -> String {
         "Deleted the stash from \(branch) in \(repo)."
     }
+
+    static func couldNotMoveBack(repo: String, reason: String) -> String {
+        "Couldn't move \(repo) back: \(reason)."
+    }
+
+    static func nothingToMoveBack(repo: String) -> String {
+        "Nothing to move back in \(repo)."
+    }
+
+    static let waitingForSync = "A sync is running, so nothing changed. Try again when it finishes."
 }
 
 struct ActionHistoryStore {

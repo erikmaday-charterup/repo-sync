@@ -80,6 +80,10 @@ enum ActionPaneCopy {
         }
     }
 
+    static func restoreLeadFolderGone(branch: String) -> Phrase {
+        Phrase(.text("This was stashed from "), .code(branch), .text(", which is checked out in a worktree folder that no longer exists."))
+    }
+
     static func restoreButton(_ mode: RestoreMode) -> String {
         switch mode {
         case .usual, .waiting: return "Restore"
@@ -310,10 +314,14 @@ struct BackToMainPane: View {
                 FileList(files: files)
                 PaneHint(ActionPaneCopy.backToMainHint(branch: item.branch))
                 PaneButtons {
-                    Button(ActionPaneCopy.keepButton(branch: item.branch)) { model.pane = .main }
+                    Button { model.pane = .main } label: {
+                        Text(ActionPaneCopy.keepButton(branch: item.branch)).lineLimit(1).truncationMode(.middle)
+                    }
+                    .help(ActionPaneCopy.keepButton(branch: item.branch))
                     Button(ActionPaneCopy.stashAndMoveBack) { model.backToMain(path: path, stash: true) }
                         .keyboardShortcut(.defaultAction)
                         .disabled(model.isSyncing || model.isActing)
+                        .fixedSize()
                 }
             } else {
                 PaneLead(Phrase(.text("This repo has nothing to stash now.")))
@@ -334,7 +342,7 @@ struct RestorePane: View {
         VStack(alignment: .leading, spacing: 0) {
             if let stash = model.stashes.first(where: { $0.hash == hash }), let mode = model.restoreModes[hash] {
                 PaneHeader(title: "Restore \(stash.repoName)", backTitle: "Back", back: .main)
-                PaneLead(ActionPaneCopy.restoreLead(mode, stash: stash))
+                PaneLead(lead(mode: mode, stash: stash))
                 details(mode: mode, stash: stash)
                 PaneButtons {
                     Button("Delete stash…") { model.pane = .deleteStash(hash: hash) }
@@ -365,7 +373,6 @@ struct RestorePane: View {
             FileList(files: stash.files)
         case .inWorktree(_, let path):
             PathBox(path: path)
-            if folderIsGone(path) { PaneHint(Phrase(.text(WorktreeRemoval.folderGone))) }
             FileList(files: stash.files)
         case .newBranch(let suggested, _):
             Text("New branch")
@@ -383,6 +390,13 @@ struct RestorePane: View {
     }
 
     private var busy: Bool { model.isSyncing || model.isActing }
+
+    private func lead(mode: RestoreMode, stash: RepoSyncStash) -> Phrase {
+        if case .inWorktree(let branch, let path) = mode, folderIsGone(path) {
+            return ActionPaneCopy.restoreLeadFolderGone(branch: branch)
+        }
+        return ActionPaneCopy.restoreLead(mode, stash: stash)
+    }
 
     private func folderIsGone(_ path: String) -> Bool {
         model.worktreeDetails.first { $0.worktree.path == path }?.worktree.prunable ?? false
@@ -437,8 +451,6 @@ struct RemoveWorktreePane: View {
         VStack(alignment: .leading, spacing: 0) {
             PaneHeader(title: "Remove worktree", backTitle: "Back", back: .main)
             if let details = model.worktreeDetails.first(where: { $0.worktree.path == path }) {
-                PaneLead(ActionPaneCopy.removeLead(branch: details.worktree.branch, repo: details.repoName))
-                PathBox(path: path)
                 content(details)
             } else {
                 PaneLead(Phrase(.text("This worktree is no longer here.")))
@@ -449,8 +461,11 @@ struct RemoveWorktreePane: View {
 
     @ViewBuilder private func content(_ details: WorktreeDetails) -> some View {
         let busy = model.isSyncing || model.isActing
+        let lead = ActionPaneCopy.removeLead(branch: details.worktree.branch, repo: details.repoName)
         switch WorktreeActions.removal(for: details) {
         case .clean:
+            PaneLead(lead)
+            PathBox(path: path)
             ignoredLine(details)
             PaneButtons {
                 Button("Cancel") { model.pane = .main }
@@ -459,6 +474,8 @@ struct RemoveWorktreePane: View {
                     .disabled(busy)
             }
         case .withChanges:
+            PaneLead(lead)
+            PathBox(path: path)
             Warning(text: warning(details))
             if !details.changes.isEmpty { FileList(files: details.changes) }
             ignoredLine(details)
@@ -469,6 +486,7 @@ struct RemoveWorktreePane: View {
                     .disabled(busy)
             }
         case .blocked(let reason):
+            PathBox(path: path)
             PaneHint(Phrase(.text(reason)))
             PaneButtons {
                 Button("Cancel") { model.pane = .main }
@@ -546,14 +564,21 @@ private struct PhraseText: View {
         phrase.parts.reduce(Text("")) { text, part in
             switch part {
             case .text(let value): return text + Text(value)
-            case .code(let value): return text + Text(unbroken(value)).font(.system(size: 12, design: .monospaced))
+            case .code(let value): return text + Text(LineBreaks.keepingNamesWhole(value)).font(.system(size: 12, design: .monospaced))
             }
         }
     }
+}
 
-    // A word joiner after each slash and hyphen keeps a branch name on one line.
-    private func unbroken(_ code: String) -> String {
-        code.replacingOccurrences(of: "/", with: "/\u{2060}").replacingOccurrences(of: "-", with: "-\u{2060}")
+enum LineBreaks {
+    private static let longestWholeName = 36
+
+    // A word joiner after each slash and hyphen keeps a name on one line; a name longer than a line keeps its break points.
+    static func keepingNamesWhole(_ text: String) -> String {
+        text.split(separator: " ", omittingEmptySubsequences: false).map { word in
+            guard word.count <= longestWholeName else { return String(word) }
+            return word.replacingOccurrences(of: "/", with: "/\u{2060}").replacingOccurrences(of: "-", with: "-\u{2060}")
+        }.joined(separator: " ")
     }
 }
 
