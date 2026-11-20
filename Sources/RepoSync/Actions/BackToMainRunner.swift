@@ -61,7 +61,7 @@ enum BackToMainRunner {
         let total = items.count
         let results = await concurrentMap(items, limit: limit) { entry -> (String, BackToMainOutcome) in
             let outcome = await run(entry.item, owner: owner(entry.item), stash: entry.stash)
-            progress(counter.increment(), total)
+            counter.finishOne(total: total, report: progress)
             return (entry.item.path, outcome)
         }
         return Dictionary(results, uniquingKeysWith: { first, _ in first })
@@ -77,10 +77,10 @@ private final class FinishedCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
 
-    func increment() -> Int {
+    func finishOne(total: Int, report: @Sendable (Int, Int) -> Void) {
         lock.lock()
         defer { lock.unlock() }
         count += 1
-        return count
+        report(count, total)
     }
 }

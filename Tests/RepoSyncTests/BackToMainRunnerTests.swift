@@ -115,6 +115,7 @@ final class BackToMainRunnerTests: XCTestCase {
         guard case .failed = outcomes[items[1].item.path] else { return XCTFail("got \(String(describing: outcomes[items[1].item.path]))") }
         XCTAssertEqual(try sandbox.git(["rev-parse", "--abbrev-ref", "HEAD"], in: middle), "feature")
         XCTAssertEqual(progress.values.count, 3)
+        XCTAssertEqual(progress.values.map(\.0), [1, 2, 3])
         XCTAssertEqual(progress.values.last?.0, 3)
         XCTAssertEqual(progress.values.last?.1, 3)
     }
