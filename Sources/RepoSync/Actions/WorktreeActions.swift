@@ -1,0 +1,122 @@
+import Foundation
+
+struct WorktreeDetails: Equatable, Identifiable {
+    let repoName: String
+    let repoPath: String
+    let worktree: Worktree
+    let changes: [ChangedFile]
+    let ignoredCount: Int
+    let firstIgnored: String?
+    let hasSubmodules: Bool
+    let headIsKept: Bool
+    let lastCommit: Date?
+    let driveConnected: Bool
+    let readError: String?
+
+    var id: String { worktree.path }
+}
+
+enum WorktreeRemoval: Equatable {
+    case clean
+    case withChanges
+    case blocked(reason: String)
+}
+
+enum WorktreeActions {
+    static func details(repoName: String, repo: URL, worktree: Worktree) async -> WorktreeDetails {
+        let folder = URL(fileURLWithPath: worktree.path)
+        let connected = isDriveConnected(path: worktree.path, mountedVolumes: mountedVolumeNames())
+        let isDetached = worktree.branch == "detached"
+
+        var headIsKept = true
+        if isDetached {
+            let kept = await Git.run(["for-each-ref", "--contains", worktree.head, "--count=1", "--format=%(refname)", "refs/heads", "refs/tags", "refs/remotes"], in: repo, timeout: 10)
+            headIsKept = kept.ok && !kept.trimmed.isEmpty
+        }
+
+        var lastCommit: Date?
+        if !worktree.head.isEmpty {
+            let log = await Git.run(["log", "-1", "--format=%ct", worktree.head], in: repo, timeout: 10)
+            if log.ok, let seconds = TimeInterval(log.trimmed) { lastCommit = Date(timeIntervalSince1970: seconds) }
+        }
+
+        guard !worktree.prunable else {
+            return WorktreeDetails(repoName: repoName, repoPath: repo.path, worktree: worktree, changes: [], ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: headIsKept, lastCommit: lastCommit, driveConnected: connected, readError: nil)
+        }
+
+        var readError: String?
+        let changed = await RepoInspector.changedFilesResult(in: folder, includeUntracked: true)
+        readError = changed.failure
+
+        var ignored: [String] = []
+        let ignoredResult = await Git.run(["status", "--porcelain", "--ignored=matching", "--untracked-files=all"], in: folder, timeout: 30)
+        if ignoredResult.ok {
+            ignored = ignoredResult.stdout.split(whereSeparator: \.isNewline).filter { $0.hasPrefix("!! ") }.map { String($0.dropFirst(3)) }
+        } else if readError == nil {
+            readError = failureText(ignoredResult)
+        }
+
+        var hasSubmodules = false
+        if FileManager.default.fileExists(atPath: folder.appendingPathComponent(".gitmodules").path) {
+            let submodules = await Git.run(["submodule", "status"], in: folder, timeout: 30)
+            if submodules.ok {
+                hasSubmodules = !submodules.trimmed.isEmpty
+            } else if readError == nil {
+                readError = failureText(submodules)
+            }
+        }
+
+        return WorktreeDetails(repoName: repoName, repoPath: repo.path, worktree: worktree, changes: changed.files, ignoredCount: ignored.count, firstIgnored: ignored.first, hasSubmodules: hasSubmodules, headIsKept: headIsKept, lastCommit: lastCommit, driveConnected: connected, readError: readError)
+    }
+
+    static func removal(for details: WorktreeDetails) -> WorktreeRemoval {
+        if let reason = details.worktree.locked {
+            return .blocked(reason: reason.isEmpty ? "Locked" : "Locked: \(reason)")
+        }
+        if details.worktree.prunable { return .blocked(reason: "Folder is gone") }
+        if details.worktree.branch == "detached" && !details.headIsKept {
+            return .blocked(reason: "Detached on commits no branch keeps")
+        }
+        if details.readError != nil || !details.changes.isEmpty || details.hasSubmodules { return .withChanges }
+        return .clean
+    }
+
+    static func isDriveConnected(path: String, mountedVolumes: Set<String>) -> Bool {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+        guard parts.count >= 2, parts[0] == "Volumes" else { return true }
+        return mountedVolumes.contains(String(parts[1]))
+    }
+
+    static func remove(_ details: WorktreeDetails) async -> Bool {
+        let force: [String]
+        switch removal(for: details) {
+        case .blocked: return false
+        case .withChanges: force = ["--force"]
+        case .clean: force = []
+        }
+        let result = await Git.run(["worktree", "remove"] + force + [details.worktree.path], in: URL(fileURLWithPath: details.repoPath), timeout: 60)
+        return result.ok
+    }
+
+    // `git worktree prune` takes every prunable entry in a repo, so a repo with an unmounted-drive entry is left alone.
+    static func cleanUpStale(_ all: [WorktreeDetails]) async -> Int {
+        let stale = all.filter { $0.worktree.prunable }
+        var cleared = 0
+        for (repoPath, entries) in Dictionary(grouping: stale, by: \.repoPath) {
+            guard entries.allSatisfy(\.driveConnected) else { continue }
+            let result = await Git.run(["worktree", "prune"], in: URL(fileURLWithPath: repoPath), timeout: 30)
+            if result.ok { cleared += entries.count }
+        }
+        return cleared
+    }
+
+    private static func mountedVolumeNames() -> Set<String> {
+        let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: []) ?? []
+        return Set(urls.map(\.lastPathComponent))
+    }
+
+    private static func failureText(_ result: CommandResult) -> String {
+        let message = SyncEngine.firstLine(result.stderr)
+        return result.timedOut || message.isEmpty ? "Timed out" : message
+    }
+}
