@@ -83,7 +83,7 @@ struct WorktreesTab: View {
                 .width(min: 80, ideal: 90)
             }
             .contextMenu(forSelectionType: String.self) { paths in
-                if let path = paths.first {
+                if let path = WorktreeListing.singlePath(paths) {
                     Button("Open in Terminal") { model.openInTerminal(path) }
                     Button("Show in Finder") { model.showInFinder(path) }
                     Button("Copy path") {
@@ -94,7 +94,7 @@ struct WorktreesTab: View {
                     Button("Remove worktree…") { removing = RemovalTarget(id: path) }
                 }
             } primaryAction: { paths in
-                if let path = paths.first { model.openInTerminal(path) }
+                if let path = WorktreeListing.singlePath(paths) { model.openInTerminal(path) }
             }
 
             HStack(spacing: 12) {

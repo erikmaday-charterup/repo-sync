@@ -55,9 +55,23 @@ final class WorktreeListingTests: XCTestCase {
     }
 
     func testStaleCountSkipsUnmountedDrives() {
-        let all = [details(path: "/x/a", prunable: true), details(path: "/Volumes/Off/b", prunable: true, connected: false)]
+        let all = [details(path: "/x/a", prunable: true), details(repo: "web", path: "/Volumes/Off/b", prunable: true, connected: false)]
         XCTAssertEqual(WorktreeListing.staleCount(all), 1)
-        XCTAssertEqual(WorktreeListing.footer(shown: 2, all: all), "2 worktrees in 1 repo · 1 folder is gone")
+        XCTAssertEqual(WorktreeListing.footer(shown: 2, all: all), "2 worktrees in 2 repos · 1 folder is gone")
+    }
+
+    func testStaleCountSkipsReposWithAnUnmountedStaleEntry() {
+        let all = [
+            details(path: "/x/a", prunable: true),
+            details(repo: "web", path: "/x/b", prunable: true), details(repo: "web", path: "/Volumes/Off/c", prunable: true, connected: false)
+        ]
+        XCTAssertEqual(WorktreeListing.staleCount(all), 1)
+    }
+
+    func testSinglePathNeedsExactlyOne() {
+        XCTAssertNil(WorktreeListing.singlePath([]))
+        XCTAssertEqual(WorktreeListing.singlePath(["/a"]), "/a")
+        XCTAssertNil(WorktreeListing.singlePath(["/a", "/b"]))
     }
 
     func testCleanUpTitleSingular() {

@@ -51,9 +51,16 @@ enum WorktreeListing {
             || details.worktree.path.abbreviatingHome.localizedCaseInsensitiveContains(needle)
     }
 
-    // Matches what `cleanUpStale` can clear: entries on an unmounted drive are left alone.
+    // Mirrors `cleanUpStale`, which skips a whole repo that has any stale entry on an unmounted drive.
     static func staleCount(_ all: [WorktreeDetails]) -> Int {
-        all.filter { $0.worktree.prunable && $0.driveConnected }.count
+        let stale = all.filter { $0.worktree.prunable }
+        return Dictionary(grouping: stale, by: \.repoPath).values
+            .filter { $0.allSatisfy(\.driveConnected) }
+            .reduce(0) { $0 + $1.count }
+    }
+
+    static func singlePath(_ paths: Set<String>) -> String? {
+        paths.count == 1 ? paths.first : nil
     }
 
     static func footer(shown: Int, all: [WorktreeDetails]) -> String {
