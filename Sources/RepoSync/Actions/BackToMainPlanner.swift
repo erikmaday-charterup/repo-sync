@@ -32,13 +32,13 @@ struct BackToMainPlan: Equatable {
 enum BackToMainPlanner {
     static func status(of checkout: RepoCheckout) -> BackToMainStatus {
         let defaultBranch = checkout.defaultBranch
+        if checkout.branch == defaultBranch { return .onDefault }
         if let error = checkout.inspectionError { return .blocked(reason: "Couldn't read this repo: \(error)") }
         if let operation = checkout.operation { return .blocked(reason: reason(for: operation)) }
         if checkout.defaultBranchWorktree != nil { return .blocked(reason: "\(defaultBranch) is open in a worktree") }
         if checkout.branch == nil && !checkout.headIsKept { return .blocked(reason: "Detached on commits no branch keeps") }
         if !checkout.untrackedCollisions.isEmpty { return .blocked(reason: "Untracked files would be overwritten by \(defaultBranch)") }
         if checkout.submoduleChanged { return .blocked(reason: "A submodule has changes") }
-        if checkout.branch == defaultBranch { return .onDefault }
         if !checkout.changedFiles.isEmpty { return .needsChoice(files: checkout.changedFiles) }
         return .ready
     }

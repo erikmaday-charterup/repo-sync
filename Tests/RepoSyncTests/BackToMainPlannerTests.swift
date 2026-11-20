@@ -126,6 +126,13 @@ final class BackToMainPlannerTests: XCTestCase {
         XCTAssertTrue(plan.ready.isEmpty && plan.needsChoice.isEmpty && plan.blocked.isEmpty)
     }
 
+    func testOnDefaultWinsOverBlockedReasons() {
+        let state = checkout(branch: "main", operation: .rebase, inspectionError: "fatal: oops")
+        XCTAssertEqual(BackToMainPlanner.status(of: state), .onDefault)
+        let plan = BackToMainPlanner.plan([(name: "app", checkout: state)], excluded: [])
+        XCTAssertTrue(plan.ready.isEmpty && plan.needsChoice.isEmpty && plan.blocked.isEmpty)
+    }
+
     func testDetachedIsNeverOnDefault() {
         XCTAssertNotEqual(BackToMainPlanner.status(of: checkout(branch: nil)), .onDefault)
     }
