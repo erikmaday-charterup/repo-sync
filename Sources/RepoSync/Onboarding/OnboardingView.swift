@@ -608,8 +608,9 @@ private struct ActionBar: View {
         }
     }
 
+    // A sandbox build lives outside Applications on purpose and must never replace the installed app.
     private var needsMove: Bool {
-        AppLocation.needsMove(bundleURL: Bundle.main.bundleURL, home: FileManager.default.homeDirectoryForCurrentUser)
+        model.mode.isLive && AppLocation.needsMove(bundleURL: Bundle.main.bundleURL, home: FileManager.default.homeDirectoryForCurrentUser)
     }
 
     private func moveToApplications() {
