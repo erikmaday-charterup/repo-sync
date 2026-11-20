@@ -1,0 +1,167 @@
+import XCTest
+@testable import RepoSync
+
+final class BackToMainPlannerTests: XCTestCase {
+    private func checkout(
+        path: String = "/repos/app",
+        branch: String? = "feature",
+        defaultBranch: String = "main",
+        operation: InProgressOperation? = nil,
+        defaultBranchWorktree: String? = nil,
+        headIsKept: Bool = true,
+        untrackedCollisions: [String] = [],
+        submoduleChanged: Bool = false,
+        changedFiles: [ChangedFile] = [],
+        inspectionError: String? = nil
+    ) -> RepoCheckout {
+        RepoCheckout(
+            path: path,
+            branch: branch,
+            head: "abc1234",
+            defaultBranch: defaultBranch,
+            operation: operation,
+            defaultBranchWorktree: defaultBranchWorktree,
+            headIsKept: headIsKept,
+            untrackedCollisions: untrackedCollisions,
+            submoduleChanged: submoduleChanged,
+            changedFiles: changedFiles,
+            inspectionError: inspectionError
+        )
+    }
+
+    private let edited = [ChangedFile(status: "M", path: "a.txt")]
+
+    func testInProgressOperationsBlock() {
+        let expected: [(InProgressOperation, String)] = [
+            (.rebase, "Rebase in progress"),
+            (.am, "git am in progress"),
+            (.merge, "Merge in progress"),
+            (.cherryPick, "Cherry-pick in progress"),
+            (.revert, "Revert in progress"),
+            (.bisect, "Bisect in progress"),
+        ]
+        for (operation, reason) in expected {
+            XCTAssertEqual(BackToMainPlanner.status(of: checkout(operation: operation)), .blocked(reason: reason))
+        }
+    }
+
+    func testInspectionErrorBlocks() {
+        XCTAssertEqual(
+            BackToMainPlanner.status(of: checkout(inspectionError: "fatal: bad object")),
+            .blocked(reason: "Couldn't read this repo: fatal: bad object")
+        )
+    }
+
+    func testInspectionErrorWinsOverInProgressOperation() {
+        XCTAssertEqual(
+            BackToMainPlanner.status(of: checkout(operation: .rebase, inspectionError: "fatal: oops")),
+            .blocked(reason: "Couldn't read this repo: fatal: oops")
+        )
+    }
+
+    func testOperationWinsOverEverythingElse() {
+        let state = checkout(operation: .merge, defaultBranchWorktree: "/w", headIsKept: false, untrackedCollisions: ["x"], submoduleChanged: true)
+        XCTAssertEqual(BackToMainPlanner.status(of: state), .blocked(reason: "Merge in progress"))
+    }
+
+    func testDefaultBranchOpenInWorktreeBlocks() {
+        XCTAssertEqual(
+            BackToMainPlanner.status(of: checkout(defaultBranchWorktree: "/other")),
+            .blocked(reason: "main is open in a worktree")
+        )
+    }
+
+    func testDetachedOnUnkeptCommitsBlocks() {
+        XCTAssertEqual(
+            BackToMainPlanner.status(of: checkout(branch: nil, headIsKept: false)),
+            .blocked(reason: "Detached on commits no branch keeps")
+        )
+    }
+
+    func testDetachedOnKeptCommitsIsReady() {
+        XCTAssertEqual(BackToMainPlanner.status(of: checkout(branch: nil, headIsKept: true)), .ready)
+    }
+
+    func testCollisionsBlock() {
+        XCTAssertEqual(
+            BackToMainPlanner.status(of: checkout(untrackedCollisions: ["x.txt"])),
+            .blocked(reason: "Untracked files would be overwritten by main")
+        )
+    }
+
+    func testSubmoduleChangesBlock() {
+        XCTAssertEqual(
+            BackToMainPlanner.status(of: checkout(submoduleChanged: true)),
+            .blocked(reason: "A submodule has changes")
+        )
+    }
+
+    func testSubmoduleBlocksEvenWhenItsPathIsAlsoChanged() {
+        let state = checkout(submoduleChanged: true, changedFiles: [ChangedFile(status: "M", path: "vendor/lib")])
+        XCTAssertEqual(BackToMainPlanner.status(of: state), .blocked(reason: "A submodule has changes"))
+    }
+
+    func testMasterDefaultUsesItsName() {
+        XCTAssertEqual(
+            BackToMainPlanner.status(of: checkout(defaultBranch: "master", untrackedCollisions: ["x"])),
+            .blocked(reason: "Untracked files would be overwritten by master")
+        )
+        XCTAssertEqual(
+            BackToMainPlanner.status(of: checkout(defaultBranch: "master", defaultBranchWorktree: "/w")),
+            .blocked(reason: "master is open in a worktree")
+        )
+    }
+
+    func testChangedFilesNeedChoice() {
+        XCTAssertEqual(BackToMainPlanner.status(of: checkout(changedFiles: edited)), .needsChoice(files: edited))
+    }
+
+    func testCleanIsReady() {
+        XCTAssertEqual(BackToMainPlanner.status(of: checkout()), .ready)
+    }
+
+    func testOnDefaultIsLeftOut() {
+        XCTAssertEqual(BackToMainPlanner.status(of: checkout(branch: "main")), .onDefault)
+        let plan = BackToMainPlanner.plan([(name: "app", checkout: checkout(branch: "main"))], excluded: [])
+        XCTAssertTrue(plan.ready.isEmpty && plan.needsChoice.isEmpty && plan.blocked.isEmpty)
+    }
+
+    func testDetachedIsNeverOnDefault() {
+        XCTAssertNotEqual(BackToMainPlanner.status(of: checkout(branch: nil)), .onDefault)
+    }
+
+    func testExcludedReposLeftOut() {
+        let plan = BackToMainPlanner.plan(
+            [(name: "a", checkout: checkout(path: "/a")), (name: "b", checkout: checkout(path: "/b"))],
+            excluded: ["a"]
+        )
+        XCTAssertEqual(plan.ready.map(\.name), ["b"])
+        XCTAssertEqual(plan.eligibleCount, 1)
+    }
+
+    func testListsAreSortedByNameCaseInsensitively() {
+        let plan = BackToMainPlanner.plan(
+            [(name: "beta", checkout: checkout(path: "/b")), (name: "Alpha", checkout: checkout(path: "/a")), (name: "gamma", checkout: checkout(path: "/g"))],
+            excluded: []
+        )
+        XCTAssertEqual(plan.ready.map(\.name), ["Alpha", "beta", "gamma"])
+    }
+
+    func testDetachedItemBranchIsDetached() {
+        let plan = BackToMainPlanner.plan([(name: "a", checkout: checkout(path: "/a", branch: nil))], excluded: [])
+        XCTAssertEqual(plan.ready.first?.branch, "detached")
+    }
+
+    func testCounts() {
+        let plan = BackToMainPlanner.plan([
+            (name: "r1", checkout: checkout(path: "/r1")),
+            (name: "r2", checkout: checkout(path: "/r2")),
+            (name: "c1", checkout: checkout(path: "/c1", changedFiles: edited)),
+            (name: "c2", checkout: checkout(path: "/c2", changedFiles: edited)),
+            (name: "b1", checkout: checkout(path: "/b1", operation: .rebase)),
+        ], excluded: [])
+        XCTAssertEqual(plan.eligibleCount, 4)
+        XCTAssertEqual(plan.moveCount(stashing: ["/c1"]), 3)
+        XCTAssertEqual(plan.moveCount(stashing: ["/b1", "/nope"]), 2)
+    }
+}
