@@ -27,11 +27,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var iconUpdates: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        model = AppModel()
+        guard let mode = RunMode.from(arguments: CommandLine.arguments) else {
+            FileHandle.standardError.write(Data("\(RunMode.sandboxFlag) needs a folder, like \(RunMode.sandboxFlag) ~/RepoSyncSandbox\n".utf8))
+            exit(2)
+        }
+        model = AppModel(mode: mode)
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.target = self
         statusItem.button?.action = #selector(togglePanel)
+        if case .sandbox(let root) = mode { statusItem.button?.toolTip = "Repo Sync sandbox: \(root.path)" }
 
         let hosting = NSHostingController(rootView: MenuPanel().environmentObject(model))
         hosting.sizingOptions = .preferredContentSize
@@ -46,7 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.updateIcon() }
 
-        showOnboardingIfNeeded()
+        if mode.isLive { showOnboardingIfNeeded() }
     }
 
     // Someone with no folder sees onboarding until they finish it; existing users are shown a failing checklist once.

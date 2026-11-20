@@ -1,0 +1,58 @@
+import Foundation
+
+// `RepoSync --sandbox <folder>` runs the menu against throwaway repos in <folder>/Code with its own settings, and never syncs or goes online.
+enum RunMode: Equatable {
+    case live
+    case preview
+    case sandbox(root: URL)
+
+    static let sandboxFlag = "--sandbox"
+    static let sandboxSettingsSuite = "com.erikmaday.RepoSync.sandbox"
+    static let reposFolderName = "Code"
+
+    private static let supportFolderName = "RepoSync"
+    private static let previewFolderName = "RepoSyncPreview"
+    private static let sandboxSupportFolderName = "support"
+    private static let logName = "RepoSync.log"
+
+    // nil when the flag is there without a folder, so a typo never falls back to the real settings and repos.
+    static func from(arguments: [String]) -> RunMode? {
+        guard let flag = arguments.firstIndex(of: sandboxFlag) else { return .live }
+        guard arguments.indices.contains(flag + 1), !arguments[flag + 1].hasPrefix("-") else { return nil }
+        return .sandbox(root: URL(fileURLWithPath: arguments[flag + 1], isDirectory: true).standardizedFileURL)
+    }
+
+    var isLive: Bool { self == .live }
+
+    func folders(applicationSupport: URL, home: URL, temporary: URL) -> RunFolders {
+        switch self {
+        case .live:
+            return RunFolders(
+                support: applicationSupport.appendingPathComponent(Self.supportFolderName, isDirectory: true),
+                log: home.appendingPathComponent("Library/Logs").appendingPathComponent(Self.logName),
+                repos: nil
+            )
+        case .preview:
+            let support = temporary.appendingPathComponent(Self.previewFolderName, isDirectory: true)
+            return RunFolders(
+                support: support,
+                log: support.appendingPathComponent(Self.logName),
+                repos: support.appendingPathComponent(Self.reposFolderName, isDirectory: true)
+            )
+        case .sandbox(let root):
+            let support = root.appendingPathComponent(Self.sandboxSupportFolderName, isDirectory: true)
+            return RunFolders(
+                support: support,
+                log: support.appendingPathComponent(Self.logName),
+                repos: root.appendingPathComponent(Self.reposFolderName, isDirectory: true)
+            )
+        }
+    }
+}
+
+struct RunFolders: Equatable {
+    let support: URL
+    let log: URL
+    // nil means the repos folder comes from the person's settings.
+    let repos: URL?
+}

@@ -9,7 +9,7 @@ enum Headless {
         let args = CommandLine.arguments
         guard let flag = args.firstIndex(of: "--render-preview"), args.indices.contains(flag + 1) else { return }
         let outDir = URL(fileURLWithPath: args[flag + 1])
-        let model = AppModel(preview: true)
+        let model = AppModel(mode: .preview)
         model.showPreviewSetup(readySetup, login: "erikmaday")
         if args.indices.contains(flag + 2) {
             model.loadPreviewState(from: URL(fileURLWithPath: args[flag + 2]))

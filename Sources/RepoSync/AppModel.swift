@@ -92,7 +92,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var actionHistory: [ActionRun] = []
     @Published var pane: Pane = .main
 
-    private let defaults = UserDefaults.standard
+    private let defaults: UserDefaults
     private var timer: Timer?
     private var discoveryTask: Task<Void, Never>?
     private var repos: [RepoRef] = []
@@ -102,8 +102,6 @@ final class AppModel: ObservableObject {
     private var isCheckingForUpdate = false
     private let ghStatus: GhStatus
 
-    private static let supportFolderName = "RepoSync"
-    private static let previewFolderName = "RepoSyncPreview"
     private static let historyLimit = 500
     private static let actionConcurrency = 4
     private static let inspectionConcurrency = 8
@@ -118,32 +116,43 @@ final class AppModel: ObservableObject {
     private let historyURL: URL
     private let actionHistoryStore: ActionHistoryStore
     let logURL: URL
-    private let isPreview: Bool
+    let mode: RunMode
+    private var isPreview: Bool { mode == .preview }
 
-    // A preview keeps its state, history, log and an empty repos folder in a scratch folder and never syncs, checks for updates or registers at login.
-    init(preview: Bool = false) {
+    // Preview and sandbox keep their state, history, log and repos folder apart from the real ones and never sync, go online or register at login.
+    init(mode: RunMode = .live) {
         let fileManager = FileManager.default
-        let support: URL
-        isPreview = preview
-        ghStatus = preview ? Self.previewGhStatus : .live
-        if preview {
-            support = fileManager.temporaryDirectory.appendingPathComponent(Self.previewFolderName, isDirectory: true)
-            try? fileManager.removeItem(at: support)
-            logURL = support.appendingPathComponent("RepoSync.log")
-        } else {
-            support = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent(Self.supportFolderName, isDirectory: true)
-            logURL = fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/RepoSync.log")
+        self.mode = mode
+        let folders = mode.folders(
+            applicationSupport: fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0],
+            home: fileManager.homeDirectoryForCurrentUser,
+            temporary: fileManager.temporaryDirectory
+        )
+        let support = folders.support
+        logURL = folders.log
+        ghStatus = mode.isLive ? .live : Self.previewGhStatus
+        switch mode {
+        case .live, .preview:
+            defaults = .standard
+        case .sandbox:
+            UserDefaults.standard.removePersistentDomain(forName: RunMode.sandboxSettingsSuite)
+            defaults = UserDefaults(suiteName: RunMode.sandboxSettingsSuite)!
         }
+        if mode == .preview { try? fileManager.removeItem(at: support) }
         try? fileManager.createDirectory(at: support, withIntermediateDirectories: true)
-        if !preview, let bundleIdentifier = Bundle.main.bundleIdentifier {
+        if mode.isLive, let bundleIdentifier = Bundle.main.bundleIdentifier {
             SettingsMigration.run(defaults: defaults, domain: bundleIdentifier)
         }
         stateURL = support.appendingPathComponent("state.json")
         historyURL = support.appendingPathComponent("history.json")
         actionHistoryStore = ActionHistoryStore(url: support.appendingPathComponent("actions.json"))
 
-        folderPath = preview ? Self.previewReposFolder(in: support) : defaults.string(forKey: Key.folderPath)
+        if let repos = folders.repos {
+            try? fileManager.createDirectory(at: repos, withIntermediateDirectories: true)
+            folderPath = repos.path
+        } else {
+            folderPath = defaults.string(forKey: Key.folderPath)
+        }
         filter = RepoFilter(rawValue: defaults.string(forKey: Key.filter) ?? "") ?? .allGitHub
         organizations = defaults.string(forKey: Key.organizations) ?? ""
         let storedInterval = defaults.integer(forKey: Key.intervalMinutes)
@@ -156,7 +165,8 @@ final class AppModel: ObservableObject {
         actionHistory = actionHistoryStore.load()
 
         openAtLogin = SMAppService.mainApp.status == .enabled
-        if preview {
+        guard mode.isLive else {
+            if case .sandbox = mode { setup = .ready }
             Task { await refreshRepos() }
             return
         }
@@ -169,12 +179,6 @@ final class AppModel: ObservableObject {
             setOpenAtLogin(true)
         }
         start()
-    }
-
-    private static func previewReposFolder(in support: URL) -> String {
-        let folder = support.appendingPathComponent("Code", isDirectory: true)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return folder.path
     }
 
     private func start() {
@@ -251,6 +255,7 @@ final class AppModel: ObservableObject {
     }
 
     func setOpenAtLogin(_ enabled: Bool) {
+        guard mode.isLive else { return }
         do {
             if enabled {
                 try SMAppService.mainApp.register()
@@ -287,7 +292,7 @@ final class AppModel: ObservableObject {
     }
 
     func checkAccessNow() {
-        guard !isCheckingAccess else { return }
+        guard mode.isLive, !isCheckingAccess else { return }
         isCheckingAccess = true
         Task {
             switch await makeCloneStep().preflight() {
@@ -332,6 +337,7 @@ final class AppModel: ObservableObject {
 
     @discardableResult
     func checkSetup(probingGitLogin: Bool = false) async -> SetupReport {
+        if case .sandbox = mode { return .ready }
         isCheckingSetup = true
         defer { isCheckingSetup = false }
         let report = await ghStatus.check(probingGitLogin: probingGitLogin)
@@ -378,7 +384,7 @@ final class AppModel: ObservableObject {
     }
 
     private func checkForUpdate() async {
-        guard !isCheckingForUpdate, !isInstallingUpdate, setup?.isReady == true else { return }
+        guard mode.isLive, !isCheckingForUpdate, !isInstallingUpdate, setup?.isReady == true else { return }
         isCheckingForUpdate = true
         defer { isCheckingForUpdate = false }
         guard let updater = await makeUpdater() else { return }
@@ -451,7 +457,7 @@ final class AppModel: ObservableObject {
     }
 
     func syncNow(trigger: SyncTrigger = .manual) {
-        guard !isSyncing, folderURL != nil, actionGate.requestSync(isActing: isActing) else { return }
+        guard mode.isLive, !isSyncing, folderURL != nil, actionGate.requestSync(isActing: isActing) else { return }
         isSyncing = true
         progress = (0, 0)
         Task {

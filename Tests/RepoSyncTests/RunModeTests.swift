@@ -1,0 +1,50 @@
+import XCTest
+@testable import RepoSync
+
+final class RunModeTests: XCTestCase {
+    private let support = URL(fileURLWithPath: "/Users/me/Library/Application Support", isDirectory: true)
+    private let home = URL(fileURLWithPath: "/Users/me", isDirectory: true)
+    private let temporary = URL(fileURLWithPath: "/private/tmp/scratch", isDirectory: true)
+
+    func testNoFlagRunsLive() {
+        XCTAssertEqual(RunMode.from(arguments: ["/Applications/Repo Sync.app/Contents/MacOS/RepoSync"]), .live)
+    }
+
+    func testSandboxFlagTakesTheFolder() {
+        let mode = RunMode.from(arguments: ["RepoSync", "--sandbox", "/tmp/sandbox/../box"])
+        XCTAssertEqual(mode, .sandbox(root: URL(fileURLWithPath: "/tmp/box", isDirectory: true)))
+    }
+
+    func testSandboxFlagWithoutAFolderIsRefusedRatherThanRunningLive() {
+        XCTAssertNil(RunMode.from(arguments: ["RepoSync", "--sandbox"]))
+        XCTAssertNil(RunMode.from(arguments: ["RepoSync", "--sandbox", "-NSDocumentRevisionsDebugMode"]))
+    }
+
+    func testLiveUsesTheRealSupportFolderLogAndSettingsFolder() {
+        let folders = RunMode.live.folders(applicationSupport: support, home: home, temporary: temporary)
+        XCTAssertEqual(folders.support.path, "/Users/me/Library/Application Support/RepoSync")
+        XCTAssertEqual(folders.log.path, "/Users/me/Library/Logs/RepoSync.log")
+        XCTAssertNil(folders.repos)
+    }
+
+    func testSandboxKeepsEverythingInsideItsFolder() {
+        let root = URL(fileURLWithPath: "/tmp/box", isDirectory: true)
+        let folders = RunMode.sandbox(root: root).folders(applicationSupport: support, home: home, temporary: temporary)
+        XCTAssertEqual(folders.support.path, "/tmp/box/support")
+        XCTAssertEqual(folders.log.path, "/tmp/box/support/RepoSync.log")
+        XCTAssertEqual(folders.repos?.path, "/tmp/box/Code")
+    }
+
+    func testPreviewUsesAScratchFolder() {
+        let folders = RunMode.preview.folders(applicationSupport: support, home: home, temporary: temporary)
+        XCTAssertEqual(folders.support.path, "/private/tmp/scratch/RepoSyncPreview")
+        XCTAssertEqual(folders.log.path, "/private/tmp/scratch/RepoSyncPreview/RepoSync.log")
+        XCTAssertEqual(folders.repos?.path, "/private/tmp/scratch/RepoSyncPreview/Code")
+    }
+
+    func testOnlyLiveIsLive() {
+        XCTAssertTrue(RunMode.live.isLive)
+        XCTAssertFalse(RunMode.preview.isLive)
+        XCTAssertFalse(RunMode.sandbox(root: temporary).isLive)
+    }
+}
