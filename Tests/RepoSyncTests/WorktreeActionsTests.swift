@@ -114,6 +114,26 @@ final class WorktreeActionsTests: XCTestCase {
         XCTAssertEqual(WorktreeActions.removal(for: found), .withChanges)
     }
 
+    func testUninspectedWorktreeIsNotReadAndWaitsForACheckBeforeRemoval() async throws {
+        let (repo, folder) = try makeWorktree()
+        try "edit\n".write(to: folder.appendingPathComponent("new.txt"), atomically: true, encoding: .utf8)
+        let tree = Worktree(path: folder.path, branch: "wip")
+
+        let skipped = await WorktreeActions.details(repoName: "app", repo: repo, worktree: tree, inspect: false)
+        XCTAssertFalse(skipped.inspected)
+        XCTAssertEqual(skipped.changes, [])
+        XCTAssertEqual(WorktreeActions.removal(for: skipped), .blocked(reason: "Checking this folder for changes…"))
+        XCTAssertEqual(WorktreeChanges(skipped), .notChecked)
+        let refused = await WorktreeActions.remove(skipped)
+        XCTAssertFalse(refused)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
+
+        let checked = await WorktreeActions.details(repoName: "app", repo: repo, worktree: tree)
+        XCTAssertTrue(checked.inspected)
+        XCTAssertEqual(checked.changes.count, 1)
+        XCTAssertEqual(WorktreeActions.removal(for: checked), .withChanges)
+    }
+
     func testDetachedHeadKeptCheck() async throws {
         let (repo, folder) = try makeWorktree()
         try sandbox.git(["checkout", "-q", "--detach"], in: folder)

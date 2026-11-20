@@ -3,6 +3,7 @@ import Foundation
 enum WorktreeChanges: Equatable {
     case driveNotConnected
     case folderGone
+    case notChecked
     case unreadable(String)
     case clean
     case files(Int)
@@ -12,6 +13,8 @@ enum WorktreeChanges: Equatable {
             self = .driveNotConnected
         } else if details.worktree.prunable {
             self = .folderGone
+        } else if !details.inspected {
+            self = .notChecked
         } else if let error = details.readError {
             self = .unreadable(error)
         } else if details.changes.isEmpty {
@@ -25,6 +28,7 @@ enum WorktreeChanges: Equatable {
         switch self {
         case .driveNotConnected: return "Drive not connected"
         case .folderGone: return WorktreeRemoval.folderGone
+        case .notChecked: return "Not checked"
         case .unreadable: return "Couldn't read"
         case .clean: return "Clean"
         case .files(let count): return count == 1 ? "1 file" : "\(count) files"
@@ -35,6 +39,7 @@ enum WorktreeChanges: Equatable {
         switch self {
         case .clean: return 0
         case .files(let count): return count
+        case .notChecked: return Int.max - 3
         case .unreadable: return Int.max - 2
         case .driveNotConnected: return Int.max - 1
         case .folderGone: return Int.max

@@ -182,6 +182,23 @@ final class RestorePlannerTests: XCTestCase {
         XCTAssertEqual(try sandbox.git(["stash", "list"], in: url), "")
     }
 
+    func testBackgroundFactsSkipAWorktreeOutsideTheScopeAndRestoreStillChecksIt() async throws {
+        let (url, stash) = try await stashedRepo()
+        let tree = sandbox.folder.appendingPathComponent("app-x")
+        try sandbox.git(["worktree", "add", "-q", tree.path, "feature/x"], in: url)
+        try "mine\n".write(to: tree.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+
+        let scoped = await RestorePlanner.facts(for: stash, mayRead: { _ in false })
+        XCTAssertFalse(scoped.0.worktreeDirty)
+        let unscoped = await RestorePlanner.facts(for: stash)
+        XCTAssertTrue(unscoped.0.worktreeDirty)
+
+        let mode = RestorePlanner.mode(for: stash, facts: scoped.0, commitsSinceStash: scoped.commitsSinceStash)
+        let outcome = await RestorePlanner.restore(stash, mode: mode, newBranch: nil)
+        guard case .failed = outcome else { return XCTFail("restored into a dirty worktree: \(outcome)") }
+        XCTAssertEqual(try read(tree), "mine\n")
+    }
+
     func testRestoreRefusesWhenCheckoutBecameDirty() async throws {
         let (url, stash) = try await stashedRepo()
         try "mine\n".write(to: url.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)

@@ -122,6 +122,8 @@ struct WorktreesTab: View {
             Text(changes.text).foregroundStyle(Color.orange)
         case .unreadable(let error):
             Text(changes.text).foregroundStyle(.secondary).help(error)
+        case .notChecked:
+            Text(changes.text).foregroundStyle(.tertiary).help("Outside your repos folder, so Repo Sync only looks inside when you remove it")
         case .driveNotConnected, .clean:
             Text(changes.text).foregroundStyle(.secondary)
         case .files:

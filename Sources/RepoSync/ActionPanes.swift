@@ -484,15 +484,18 @@ struct RemoveWorktreeContent: View {
     let confirm: () -> Void
 
     var body: some View {
-        if let details = model.worktreeDetails.first(where: { $0.worktree.path == path }) {
-            content(details)
-        } else {
-            VStack(alignment: .leading, spacing: 0) {
-                PaneLead(Phrase(.text("This worktree is no longer here.")))
-                    .padding(.bottom, 8)
-                PaneButtons { Button("Cancel", action: cancel).keyboardShortcut(.defaultAction) }
+        Group {
+            if let details = model.worktreeDetails.first(where: { $0.worktree.path == path }) {
+                content(details)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    PaneLead(Phrase(.text("This worktree is no longer here.")))
+                        .padding(.bottom, 8)
+                    PaneButtons { Button("Cancel", action: cancel).keyboardShortcut(.defaultAction) }
+                }
             }
         }
+        .task(id: path) { await model.inspectWorktree(path: path) }
     }
 
     @ViewBuilder private func content(_ details: WorktreeDetails) -> some View {

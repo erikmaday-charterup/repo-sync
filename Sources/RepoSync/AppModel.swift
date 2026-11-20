@@ -721,6 +721,8 @@ final class AppModel: ObservableObject {
 
     private func loadLive() async {
         let snapshot = repos
+        let reposFolder = folderPath
+        let scope: @Sendable (String) -> Bool = { path in reposFolder.map { FolderScope.contains($0, path) } ?? false }
         let results = await concurrentMap(snapshot, limit: 12) { await SyncEngine.live($0) }
         live = results
 
@@ -728,7 +730,7 @@ final class AppModel: ObservableObject {
             await Stashes.load(repoName: $0.name, repo: $0.url)
         }.flatMap { $0 }
         let modes = await concurrentMap(loadedStashes, limit: Self.inspectionConcurrency) { stash -> (String, RestoreMode) in
-            let read = await RestorePlanner.facts(for: stash)
+            let read = await RestorePlanner.facts(for: stash, mayRead: scope)
             return (stash.hash, RestorePlanner.mode(for: stash, facts: read.0, commitsSinceStash: read.commitsSinceStash))
         }
         stashes = loadedStashes
@@ -737,7 +739,9 @@ final class AppModel: ObservableObject {
         let names = Dictionary(snapshot.map { ($0.url.path, $0.name) }, uniquingKeysWith: { first, _ in first })
         let pairs = results.flatMap { entry in entry.worktrees.map { (entry, $0) } }
         worktreeDetails = await concurrentMap(pairs, limit: Self.inspectionConcurrency) { pair in
-            await WorktreeActions.details(repoName: names[pair.0.path] ?? pair.0.name, repo: URL(fileURLWithPath: pair.0.path), worktree: pair.1)
+            await WorktreeActions.details(
+                repoName: names[pair.0.path] ?? pair.0.name, repo: URL(fileURLWithPath: pair.0.path), worktree: pair.1, inspect: scope(pair.1.path)
+            )
         }
 
         backToMainPlan = await inspectedPlan()
@@ -832,6 +836,15 @@ final class AppModel: ObservableObject {
     func cleanUpStaleWorktrees() {
         let all = worktreeDetails
         runAction { (ActionSummary.clearedStale(count: await WorktreeActions.cleanUpStale(all)), false) }
+    }
+
+    // Opening a worktree outside the repos folder is the person asking, so its folder is read now, never in the background.
+    func inspectWorktree(path: String) async {
+        guard let current = worktreeDetails.first(where: { $0.worktree.path == path }), !current.inspected else { return }
+        let fresh = await WorktreeActions.details(
+            repoName: current.repoName, repo: URL(fileURLWithPath: current.repoPath), worktree: current.worktree
+        )
+        worktreeDetails = worktreeDetails.map { $0.worktree.path == path ? fresh : $0 }
     }
 
     func dismissActionResult() {

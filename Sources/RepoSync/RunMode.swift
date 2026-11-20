@@ -28,9 +28,7 @@ enum RunMode: Equatable {
     // The sandbox only ever works inside its own folder, so choosing a real repos folder there is refused.
     func allowsFolder(_ path: String) -> Bool {
         guard case .sandbox(let root) = self else { return true }
-        let folder = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.resolvingSymlinksInPath().path
-        let base = root.resolvingSymlinksInPath().path
-        return folder == base || folder.hasPrefix(base + "/")
+        return FolderScope.contains(root.path, path)
     }
 
     func folders(applicationSupport: URL, home: URL, temporary: URL) -> RunFolders {

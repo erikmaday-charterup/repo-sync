@@ -57,13 +57,16 @@ enum RestorePlanner {
         deduped("\(branch)-\(restoredSuffix)", existing: existing)
     }
 
-    static func facts(for stash: RepoSyncStash) async -> (RestoreFacts, commitsSinceStash: Int) {
-        let read = await readFacts(for: stash)
+    // Background reads pass a scope so a worktree outside the repos folder is only read when the person restores into it.
+    static func facts(for stash: RepoSyncStash, mayRead: (String) -> Bool = { _ in true }) async -> (RestoreFacts, commitsSinceStash: Int) {
+        let read = await readFacts(for: stash, mayRead: mayRead)
         return (read.facts, read.commitsSinceStash)
     }
 
     // A status read that fails counts as dirty, so restore never runs on a checkout it couldn't inspect.
-    private static func readFacts(for stash: RepoSyncStash) async -> (facts: RestoreFacts, commitsSinceStash: Int, statusFailure: String?) {
+    private static func readFacts(
+        for stash: RepoSyncStash, mayRead: (String) -> Bool = { _ in true }
+    ) async -> (facts: RestoreFacts, commitsSinceStash: Int, statusFailure: String?) {
         let repo = URL(fileURLWithPath: stash.repoPath)
         var tip: String?
         if let branch = stash.branch {
@@ -81,7 +84,7 @@ enum RestorePlanner {
         var statusFailure = mainStatus.failure.map { statusFailureReason(folder: stash.repoName, message: $0) }
         let mainDirty = mainStatus.failure != nil || !mainStatus.files.isEmpty
         var worktreeDirty = false
-        if let worktree {
+        if let worktree, mayRead(worktree) {
             let status = await RepoInspector.changedFilesResult(in: URL(fileURLWithPath: worktree), includeUntracked: false)
             worktreeDirty = status.failure != nil || !status.files.isEmpty
             if statusFailure == nil, let failure = status.failure {

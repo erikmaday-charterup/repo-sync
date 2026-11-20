@@ -12,6 +12,8 @@ struct WorktreeDetails: Equatable, Identifiable {
     let lastCommit: Date?
     let driveConnected: Bool
     let readError: String?
+    // false for a folder outside the repos folder, which is only read when the person acts on it.
+    var inspected = true
 
     var id: String { worktree.path }
 }
@@ -22,10 +24,11 @@ enum WorktreeRemoval: Equatable {
     case blocked(reason: String)
 
     static let folderGone = "Folder is gone"
+    static let checking = "Checking this folder for changes…"
 }
 
 enum WorktreeActions {
-    static func details(repoName: String, repo: URL, worktree: Worktree) async -> WorktreeDetails {
+    static func details(repoName: String, repo: URL, worktree: Worktree, inspect: Bool = true) async -> WorktreeDetails {
         let folder = URL(fileURLWithPath: worktree.path)
         let connected = isDriveConnected(path: worktree.path, mountedVolumes: mountedVolumeNames())
         let isDetached = worktree.branch == "detached"
@@ -42,8 +45,8 @@ enum WorktreeActions {
             if log.ok, let seconds = TimeInterval(log.trimmed) { lastCommit = Date(timeIntervalSince1970: seconds) }
         }
 
-        guard !worktree.prunable else {
-            return WorktreeDetails(repoName: repoName, repoPath: repo.path, worktree: worktree, changes: [], ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: headIsKept, lastCommit: lastCommit, driveConnected: connected, readError: nil)
+        guard !worktree.prunable, inspect else {
+            return WorktreeDetails(repoName: repoName, repoPath: repo.path, worktree: worktree, changes: [], ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: headIsKept, lastCommit: lastCommit, driveConnected: connected, readError: nil, inspected: worktree.prunable)
         }
 
         var readError: String?
@@ -79,6 +82,7 @@ enum WorktreeActions {
         if details.worktree.branch == "detached" && !details.headIsKept {
             return .blocked(reason: "Detached on commits no branch keeps")
         }
+        if !details.inspected { return .blocked(reason: WorktreeRemoval.checking) }
         if details.readError != nil || !details.changes.isEmpty || details.hasSubmodules { return .withChanges }
         return .clean
     }
