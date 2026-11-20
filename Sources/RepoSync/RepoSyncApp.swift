@@ -72,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         model.pane = .main
+        model.menuOpened()
         model.refreshLive()
         NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)

@@ -163,6 +163,7 @@ extension SyncRun {
 
 enum Pane: Equatable {
     case main, history, run(UUID), settings
+    case backToMainAll, backToMainOne(path: String), restore(hash: String), deleteStash(hash: String), removeWorktree(path: String)
 }
 
 struct PersistedState: Codable {

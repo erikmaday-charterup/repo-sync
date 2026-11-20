@@ -10,6 +10,7 @@ struct MenuPanel: View {
             case .history: HistoryPane()
             case .run(let id): RunDetailPane(id: id)
             case .settings: SettingsPane()
+            case .backToMainAll, .backToMainOne, .restore, .deleteStash, .removeWorktree: MainPane()
             }
         }
         .padding(.top, 14)

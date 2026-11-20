@@ -81,6 +81,14 @@ final class AppModel: ObservableObject {
     @Published private(set) var availableUpdate: AvailableUpdate?
     @Published private(set) var isInstallingUpdate = false
     @Published private(set) var updateFailed = false
+    @Published private(set) var stashes: [RepoSyncStash] = []
+    @Published private(set) var restoreModes: [String: RestoreMode] = [:]
+    @Published private(set) var worktreeDetails: [WorktreeDetails] = []
+    @Published private(set) var backToMainPlan: BackToMainPlan?
+    @Published private(set) var isActing = false
+    @Published private(set) var actionProgress = (done: 0, total: 0)
+    @Published private(set) var actionResult: String?
+    @Published private(set) var actionHistory: [ActionRun] = []
     @Published var pane: Pane = .main
 
     private let defaults = UserDefaults.standard
@@ -88,12 +96,17 @@ final class AppModel: ObservableObject {
     private var discoveryTask: Task<Void, Never>?
     private var repos: [RepoRef] = []
     private var followUpSync = FollowUpSync()
+    private var actionGate = ActionGate()
+    private var menuOpensSinceResult = 0
     private var isCheckingForUpdate = false
     private let ghStatus: GhStatus
 
     private static let supportFolderName = "RepoSync"
     private static let previewFolderName = "RepoSyncPreview"
     private static let historyLimit = 500
+    private static let actionConcurrency = 4
+    private static let inspectionConcurrency = 8
+    private static let resultMenuOpens = 2
     private static let previewGhStatus = GhStatus(
         runGh: { _ in CommandResult(status: -1, stdout: "", stderr: "", timedOut: false) },
         gitInstallation: { nil },
@@ -102,6 +115,7 @@ final class AppModel: ObservableObject {
 
     private let stateURL: URL
     private let historyURL: URL
+    private let actionHistoryStore: ActionHistoryStore
     let logURL: URL
 
     // A preview keeps its state, history and log in a scratch folder and never syncs, checks for updates or registers at login.
@@ -124,6 +138,7 @@ final class AppModel: ObservableObject {
         }
         stateURL = support.appendingPathComponent("state.json")
         historyURL = support.appendingPathComponent("history.json")
+        actionHistoryStore = ActionHistoryStore(url: support.appendingPathComponent("actions.json"))
 
         folderPath = defaults.string(forKey: Key.folderPath)
         filter = RepoFilter(rawValue: defaults.string(forKey: Key.filter) ?? "") ?? .allGitHub
@@ -135,6 +150,7 @@ final class AppModel: ObservableObject {
 
         loadState()
         loadHistory()
+        actionHistory = actionHistoryStore.load()
 
         openAtLogin = SMAppService.mainApp.status == .enabled
         if preview {
@@ -425,7 +441,7 @@ final class AppModel: ObservableObject {
     }
 
     func syncNow(trigger: SyncTrigger = .manual) {
-        guard !isSyncing, folderURL != nil else { return }
+        guard !isSyncing, folderURL != nil, actionGate.requestSync(isActing: isActing) else { return }
         isSyncing = true
         progress = (0, 0)
         Task {
@@ -648,6 +664,7 @@ final class AppModel: ObservableObject {
             repos = []
             repoCount = 0
             live = []
+            clearActionState()
             folderMissing = false
             return
         }
@@ -663,6 +680,188 @@ final class AppModel: ObservableObject {
         let snapshot = repos
         let results = await concurrentMap(snapshot, limit: 12) { await SyncEngine.live($0) }
         live = results
+
+        let loadedStashes = await concurrentMap(snapshot, limit: Self.inspectionConcurrency) {
+            await Stashes.load(repoName: $0.name, repo: $0.url)
+        }.flatMap { $0 }
+        let modes = await concurrentMap(loadedStashes, limit: Self.inspectionConcurrency) { stash -> (String, RestoreMode) in
+            let read = await RestorePlanner.facts(for: stash)
+            return (stash.hash, RestorePlanner.mode(for: stash, facts: read.0, commitsSinceStash: read.commitsSinceStash))
+        }
+        stashes = loadedStashes
+        restoreModes = Dictionary(modes, uniquingKeysWith: { first, _ in first })
+
+        let names = Dictionary(snapshot.map { ($0.url.path, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let pairs = results.flatMap { entry in entry.worktrees.map { (entry, $0) } }
+        worktreeDetails = await concurrentMap(pairs, limit: Self.inspectionConcurrency) { pair in
+            await WorktreeActions.details(repoName: names[pair.0.path] ?? pair.0.name, repo: URL(fileURLWithPath: pair.0.path), worktree: pair.1)
+        }
+
+        backToMainPlan = await inspectedPlan()
+    }
+
+    private func clearActionState() {
+        stashes = []
+        restoreModes = [:]
+        worktreeDetails = []
+        backToMainPlan = nil
+    }
+
+    private func inspectedPlan(only path: String? = nil) async -> BackToMainPlan {
+        let targets = repos.filter { !$0.excluded && (path == nil || $0.url.path == path) }
+        let checkouts = await concurrentMap(targets, limit: Self.inspectionConcurrency) { repo -> (name: String, checkout: RepoCheckout) in
+            (repo.name, await RepoInspector.inspect(repo.url))
+        }
+        return BackToMainPlanner.plan(checkouts, excluded: exclusions)
+    }
+
+    // MARK: Back to main, stashes and worktrees
+
+    func openBackToMainAll() {
+        pane = .backToMainAll
+    }
+
+    func backToMain(path: String, stash: Bool = false) {
+        guard !isActing, !isSyncing else { return }
+        Task {
+            let plan = await inspectedPlan(only: path)
+            if let item = plan.ready.first {
+                startBackToMain([(item, false)], skipped: [])
+            } else if let item = plan.needsChoice.first {
+                if stash {
+                    startBackToMain([(item, true)], skipped: [])
+                } else {
+                    pane = .backToMainOne(path: path)
+                }
+            }
+        }
+    }
+
+    func runBackToMain(stashing: Set<String>) {
+        guard !isActing, !isSyncing else { return }
+        Task {
+            let plan = await inspectedPlan()
+            let entries = plan.ready.map { ($0, false) } + plan.needsChoice.filter { stashing.contains($0.path) }.map { ($0, true) }
+            let skipped = plan.needsChoice.filter { !stashing.contains($0.path) }.map(\.name)
+            startBackToMain(entries, skipped: skipped)
+        }
+    }
+
+    func restore(hash: String, newBranch: String? = nil) {
+        guard let stash = stashes.first(where: { $0.hash == hash }), let mode = restoreModes[hash] else { return }
+        runAction {
+            switch await RestorePlanner.restore(stash, mode: mode, newBranch: newBranch) {
+            case .restored(let files, let branch, let repo):
+                return ActionSummary.restored(files: files, branch: branch, repo: repo)
+            case .failed(let reason):
+                return "Couldn't restore the stash in \(stash.repoName): \(reason)"
+            }
+        }
+    }
+
+    func deleteStash(hash: String) {
+        guard let stash = stashes.first(where: { $0.hash == hash }) else { return }
+        let branch = stash.branch ?? "detached"
+        runAction {
+            await RestorePlanner.delete(stash)
+                ? ActionSummary.deletedStash(branch: branch, repo: stash.repoName)
+                : "Couldn't delete the stash from \(branch) in \(stash.repoName)"
+        }
+    }
+
+    func removeWorktree(path: String) {
+        guard let details = worktreeDetails.first(where: { $0.worktree.path == path }) else { return }
+        runAction {
+            await WorktreeActions.remove(details)
+                ? ActionSummary.removedWorktree(branch: details.worktree.branch, repo: details.repoName)
+                : "Couldn't remove the \(details.worktree.branch) worktree from \(details.repoName)"
+        }
+    }
+
+    func cleanUpStaleWorktrees() {
+        let all = worktreeDetails
+        runAction { ActionSummary.clearedStale(count: await WorktreeActions.cleanUpStale(all)) }
+    }
+
+    func dismissActionResult() {
+        actionResult = nil
+    }
+
+    // The result stays through the first menu open after it was set and clears on the second.
+    func menuOpened() {
+        guard actionResult != nil else { return }
+        menuOpensSinceResult += 1
+        if menuOpensSinceResult >= Self.resultMenuOpens { actionResult = nil }
+    }
+
+    private func startBackToMain(_ entries: [(item: BackToMainItem, stash: Bool)], skipped: [String]) {
+        let ownerByPath = Dictionary(repos.map { ($0.url.path, $0.owner) }, uniquingKeysWith: { first, _ in first })
+        runAction(total: entries.count) { [self] in
+            let outcomes = await BackToMainRunner.runAll(
+                entries,
+                owner: { ownerByPath[$0.path] ?? "" },
+                limit: Self.actionConcurrency,
+                progress: { done, total in
+                    Task { @MainActor [weak self] in self?.advanceActionProgress(done: done, total: total) }
+                }
+            )
+            return backToMainSummary(entries: entries, outcomes: outcomes, skipped: skipped)
+        }
+    }
+
+    private func backToMainSummary(
+        entries: [(item: BackToMainItem, stash: Bool)], outcomes: [String: BackToMainOutcome], skipped: [String]
+    ) -> String {
+        var moved: [String] = []
+        var stashed: [String] = []
+        var notPulled: [String] = []
+        var failed: [String] = []
+        for entry in entries {
+            let name = entry.item.name
+            switch outcomes[entry.item.path] {
+            case .moved(let pulled):
+                moved.append(name)
+                if !pulled { notPulled.append(name) }
+            case .movedAndStashed(_, let pulled):
+                moved.append(name)
+                stashed.append(name)
+                if !pulled { notPulled.append(name) }
+            case .failed(let reason):
+                failed.append(name)
+                log("Back to main failed for \(name): \(reason)")
+            case nil:
+                failed.append(name)
+            }
+        }
+        let defaultBranch = entries.first?.item.defaultBranch ?? "main"
+        return ActionSummary.backToMain(
+            moved: moved, stashed: stashed, skipped: skipped, notPulled: notPulled, failed: failed, defaultBranch: defaultBranch
+        )
+    }
+
+    // Progress callbacks hop to the main actor out of order, so only a higher count is taken.
+    private func advanceActionProgress(done: Int, total: Int) {
+        guard isActing, done > actionProgress.done else { return }
+        actionProgress = (done, total)
+    }
+
+    private func runAction(total: Int = 0, _ work: @escaping () async -> String) {
+        guard !isActing, actionGate.requestAction(isSyncing: isSyncing) else { return }
+        isActing = true
+        actionProgress = (0, total)
+        actionResult = nil
+        pane = .main
+        let started = Date()
+        Task {
+            let summary = await work()
+            actionHistory = actionHistoryStore.appending(ActionRun(started: started, summary: summary), to: actionHistory, limit: Self.historyLimit)
+            actionHistoryStore.save(actionHistory)
+            actionResult = summary
+            menuOpensSinceResult = 0
+            await loadLive()
+            isActing = false
+            if actionGate.actionFinished() { syncNow() }
+        }
     }
 
     // MARK: Persistence and logging
