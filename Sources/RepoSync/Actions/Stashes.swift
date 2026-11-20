@@ -1,0 +1,64 @@
+import Foundation
+
+struct RepoSyncStash: Equatable, Identifiable {
+    let repoName: String
+    let repoPath: String
+    let hash: String
+    let base: String
+    let branch: String?
+    let created: Date
+    let files: [ChangedFile]
+    var id: String { hash }
+}
+
+enum Stashes {
+    private static let detachedPrefix = "detached "
+
+    static func parseList(_ output: String) -> [(hash: String, subject: String, created: Date)] {
+        output.split(separator: "\n").compactMap { line -> (hash: String, subject: String, created: Date)? in
+            let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
+            guard fields.count == 3, let seconds = TimeInterval(fields[2]) else { return nil }
+            return (String(fields[0]), String(fields[1]), Date(timeIntervalSince1970: seconds))
+        }
+    }
+
+    static func branch(fromSubject subject: String) -> String?? {
+        guard let marker = subject.range(of: BackToMainRunner.stashMarker) else { return nil }
+        let rest = String(subject[marker.upperBound...])
+        if rest.hasPrefix(detachedPrefix) { return .some(nil) }
+        return .some(rest)
+    }
+
+    static func load(repoName: String, repo: URL) async -> [RepoSyncStash] {
+        let list = await Git.run(["stash", "list", "--format=%H%x09%gs%x09%ct"], in: repo, timeout: 30)
+        guard list.ok else { return [] }
+        var stashes: [RepoSyncStash] = []
+        for entry in parseList(list.stdout) {
+            guard let branch = branch(fromSubject: entry.subject) else { continue }
+            let base = await Git.run(["rev-parse", "\(entry.hash)^1"], in: repo, timeout: 10)
+            let shown = await Git.run(["stash", "show", "--name-status", entry.hash], in: repo, timeout: 30)
+            guard base.ok, shown.ok else { continue }
+            stashes.append(RepoSyncStash(
+                repoName: repoName, repoPath: repo.path, hash: entry.hash, base: base.trimmed,
+                branch: branch, created: entry.created, files: parseFiles(shown.stdout)
+            ))
+        }
+        return stashes
+    }
+
+    static func position(of hash: String, in repo: URL) async -> String? {
+        let list = await Git.run(["stash", "list", "--format=%H"], in: repo, timeout: 30)
+        guard list.ok else { return nil }
+        let hashes = list.stdout.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let index = hashes.firstIndex(of: hash) else { return nil }
+        return "stash@{\(index)}"
+    }
+
+    private static func parseFiles(_ output: String) -> [ChangedFile] {
+        output.split(separator: "\n").compactMap { line -> ChangedFile? in
+            let fields = line.split(separator: "\t")
+            guard fields.count >= 2, let letter = fields[0].first, let path = fields.last else { return nil }
+            return ChangedFile(status: String(letter), path: String(path))
+        }
+    }
+}
