@@ -110,4 +110,5 @@ rm -rf "$ROOT/worktrees/docs-site-gone"
 
 rm -rf "$ROOT/scratch"
 echo "Sandbox ready at $ROOT"
-echo "Run it with: .build/debug/RepoSync --sandbox \"$ROOT\""
+echo "Run it from the app bundle, which keeps it out of the Dock (the real app keeps running):"
+echo "  scripts/build-app.sh --no-install && open -n \".build/Repo Sync.app\" --args --sandbox \"$ROOT\""
