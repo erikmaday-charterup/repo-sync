@@ -118,7 +118,7 @@ final class AppModel: ObservableObject {
     private let actionHistoryStore: ActionHistoryStore
     let logURL: URL
 
-    // A preview keeps its state, history and log in a scratch folder and never syncs, checks for updates or registers at login.
+    // A preview keeps its state, history, log and an empty repos folder in a scratch folder and never syncs, checks for updates or registers at login.
     init(preview: Bool = false) {
         let fileManager = FileManager.default
         let support: URL
@@ -140,7 +140,7 @@ final class AppModel: ObservableObject {
         historyURL = support.appendingPathComponent("history.json")
         actionHistoryStore = ActionHistoryStore(url: support.appendingPathComponent("actions.json"))
 
-        folderPath = defaults.string(forKey: Key.folderPath)
+        folderPath = preview ? Self.previewReposFolder(in: support) : defaults.string(forKey: Key.folderPath)
         filter = RepoFilter(rawValue: defaults.string(forKey: Key.filter) ?? "") ?? .allGitHub
         organizations = defaults.string(forKey: Key.organizations) ?? ""
         let storedInterval = defaults.integer(forKey: Key.intervalMinutes)
@@ -166,6 +166,12 @@ final class AppModel: ObservableObject {
             setOpenAtLogin(true)
         }
         start()
+    }
+
+    private static func previewReposFolder(in support: URL) -> String {
+        let folder = support.appendingPathComponent("Code", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.path
     }
 
     private func start() {
@@ -731,6 +737,7 @@ final class AppModel: ObservableObject {
                 if stash {
                     startBackToMain([(item, true)], skipped: [])
                 } else {
+                    backToMainPlan = (backToMainPlan ?? BackToMainPlan(ready: [], needsChoice: [], blocked: [])).replacing(item)
                     pane = .backToMainOne(path: path)
                 }
             }
@@ -850,7 +857,8 @@ final class AppModel: ObservableObject {
         isActing = true
         actionProgress = (0, total)
         actionResult = nil
-        pane = .main
+        // The bulk pane shows the run's progress, so it returns to the menu only when the run ends.
+        if pane != .backToMainAll { pane = .main }
         let started = Date()
         Task {
             let summary = await work()
@@ -858,6 +866,7 @@ final class AppModel: ObservableObject {
             actionHistoryStore.save(actionHistory)
             actionResult = summary
             menuOpensSinceResult = 0
+            if pane == .backToMainAll { pane = .main }
             await loadLive()
             isActing = false
             if actionGate.actionFinished() { syncNow() }
@@ -902,6 +911,25 @@ final class AppModel: ObservableObject {
     func showPreviewIdle() {
         isSyncing = false
         isCloning = false
+        isActing = false
+    }
+
+    func showPreviewActing(done: Int, total: Int) {
+        isActing = true
+        actionProgress = (done, total)
+    }
+
+    func showPreviewActions(
+        live: [RepoLive], repoCount: Int, stashes: [RepoSyncStash], restoreModes: [String: RestoreMode],
+        worktrees: [WorktreeDetails], plan: BackToMainPlan?, result: String?
+    ) {
+        self.live = live
+        self.repoCount = repoCount
+        self.stashes = stashes
+        self.restoreModes = restoreModes
+        worktreeDetails = worktrees
+        backToMainPlan = plan
+        actionResult = result
     }
 
     func showPreviewAccess(_ state: AccessState, folderMissing: Bool = false) {

@@ -20,6 +20,8 @@ enum WorktreeRemoval: Equatable {
     case clean
     case withChanges
     case blocked(reason: String)
+
+    static let folderGone = "Folder is gone"
 }
 
 enum WorktreeActions {
@@ -73,7 +75,7 @@ enum WorktreeActions {
         if let reason = details.worktree.locked {
             return .blocked(reason: reason.isEmpty ? "Locked" : "Locked: \(reason)")
         }
-        if details.worktree.prunable { return .blocked(reason: "Folder is gone") }
+        if details.worktree.prunable { return .blocked(reason: WorktreeRemoval.folderGone) }
         if details.worktree.branch == "detached" && !details.headIsKept {
             return .blocked(reason: "Detached on commits no branch keeps")
         }

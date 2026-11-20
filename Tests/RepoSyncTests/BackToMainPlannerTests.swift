@@ -171,4 +171,25 @@ final class BackToMainPlannerTests: XCTestCase {
         XCTAssertEqual(plan.moveCount(stashing: ["/c1"]), 3)
         XCTAssertEqual(plan.moveCount(stashing: ["/b1", "/nope"]), 2)
     }
+
+    func testReplacingMovesAnItemToItsNewListInNameOrder() {
+        let plan = BackToMainPlanner.plan([
+            (name: "a", checkout: checkout(path: "/a")),
+            (name: "b", checkout: checkout(path: "/b")),
+            (name: "c", checkout: checkout(path: "/c", changedFiles: edited)),
+        ], excluded: [])
+        let fresh = BackToMainItem(name: "b", path: "/b", branch: "feature", defaultBranch: "main", status: .needsChoice(files: edited))
+
+        let replaced = plan.replacing(fresh)
+
+        XCTAssertEqual(replaced.ready.map(\.path), ["/a"])
+        XCTAssertEqual(replaced.needsChoice, [fresh, plan.needsChoice[0]])
+        XCTAssertEqual(plan.ready.map(\.path), ["/a", "/b"])
+    }
+
+    func testReplacingWithOnDefaultDropsTheItem() {
+        let plan = BackToMainPlanner.plan([(name: "a", checkout: checkout(path: "/a"))], excluded: [])
+        let back = BackToMainItem(name: "a", path: "/a", branch: "main", defaultBranch: "main", status: .onDefault)
+        XCTAssertEqual(plan.replacing(back).eligibleCount, 0)
+    }
 }

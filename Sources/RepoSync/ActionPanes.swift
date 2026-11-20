@@ -1,0 +1,623 @@
+import SwiftUI
+
+struct Phrase: Equatable {
+    enum Part: Equatable {
+        case text(String)
+        case code(String)
+    }
+
+    let parts: [Part]
+
+    init(_ parts: Part...) {
+        self.parts = parts
+    }
+
+    var plain: String {
+        parts.map { part in
+            switch part {
+            case .text(let value), .code(let value): return value
+            }
+        }.joined()
+    }
+}
+
+enum ActionPaneCopy {
+    static let stashAndMoveBack = "Stash and move back"
+    private static let cleanRestore = " since you stashed. Restoring on a new branch from the commit you stashed on puts the changes back cleanly."
+
+    static func fileCount(_ count: Int) -> String {
+        count == 1 ? "1 file" : "\(count) files"
+    }
+
+    static func moveButton(count: Int) -> String {
+        count == 1 ? "Move 1 repo back" : "Move \(count) repos back"
+    }
+
+    static func moving(done: Int, total: Int) -> String {
+        "Moving \(done) of \(total)"
+    }
+
+    static func moreFiles(_ count: Int) -> String {
+        "and \(count) more"
+    }
+
+    static func keepButton(branch: String) -> String {
+        "Keep on \(branch)"
+    }
+
+    static func backToMainLead(repo: String, branch: String) -> Phrase {
+        Phrase(.text("\(repo) has uncommitted changes on "), .code(branch), .text("."))
+    }
+
+    static func backToMainHint(branch: String) -> Phrase {
+        Phrase(.text("Stashing keeps them in the Stashed list. Restore puts them back on "), .code(branch), .text("."))
+    }
+
+    static func restoreLead(_ mode: RestoreMode, stash: RepoSyncStash) -> Phrase {
+        let count = stash.files.count
+        let stashedBranch = stash.branch ?? "detached"
+        switch mode {
+        case .usual(let branch):
+            let changed = count == 1 ? "1 changed file" : "\(count) changed files"
+            return Phrase(.text("Switch \(stash.repoName) to "), .code(branch), .text(" and put back \(changed)."))
+        case .inWorktree(let branch, _):
+            let changed = count == 1 ? "the 1 changed file goes" : "the \(count) changed files go"
+            return Phrase(.code(branch), .text(" is open in a worktree, so \(changed) back in that folder."))
+        case .newBranch(_, .moved(let commits)):
+            let moved: String
+            switch commits {
+            case 0: moved = " has moved"
+            case 1: moved = " has 1 new commit"
+            default: moved = " has \(commits) new commits"
+            }
+            return Phrase(.code(stashedBranch), .text(moved + cleanRestore))
+        case .newBranch(_, .deleted):
+            return Phrase(.code(stashedBranch), .text(" no longer exists."))
+        case .newBranch(_, .detached):
+            return Phrase(.text("This was stashed from a detached commit, so it goes back on a new branch."))
+        case .waiting(let reason):
+            return Phrase(.text(reason))
+        }
+    }
+
+    static func restoreButton(_ mode: RestoreMode) -> String {
+        switch mode {
+        case .usual, .waiting: return "Restore"
+        case .newBranch: return "Restore on new branch"
+        case .inWorktree: return "Restore in its worktree folder"
+        }
+    }
+
+    static func deleteStashQuestion(_ stash: RepoSyncStash) -> Phrase {
+        let files = fileCount(stash.files.count)
+        let gone = " in \(stash.repoName)? The changes are gone for good."
+        guard let branch = stash.branch else {
+            return Phrase(.text("Delete the stash of \(files) from a detached commit" + gone))
+        }
+        return Phrase(.text("Delete the stash of \(files) from "), .code(branch), .text(gone))
+    }
+
+    static func removeLead(branch: String, repo: String) -> Phrase {
+        if branch == "detached" { return Phrase(.text("Deletes the folder below. Its commits stay in \(repo).")) }
+        return Phrase(.text("Deletes the folder below. The branch "), .code(branch), .text(" stays in \(repo)."))
+    }
+
+    static func uncommittedWarning(_ count: Int) -> String {
+        count == 1
+            ? "This folder has 1 uncommitted file. Removing it deletes it for good."
+            : "This folder has \(count) uncommitted files. Removing it deletes them for good."
+    }
+
+    static let unreadableWarning = "Couldn't check this folder for changes. Removing it deletes anything uncommitted for good."
+    static let submodulesWarning = "This folder has submodules. Removing it deletes them and any changes in them for good."
+
+    static func ignoredLine(count: Int, first: String?) -> String {
+        let items = count == 1 ? "1 ignored item" : "\(count) ignored items"
+        guard let first else { return "Also deletes \(items)." }
+        return "Also deletes \(items), like \(first)."
+    }
+}
+
+// MARK: Back to main
+
+struct AllBackToMainPane: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var stashing: Set<String>
+    @State private var expanded: Set<String>
+    @State private var starting = false
+
+    init(stashing: Set<String> = [], expanded: Set<String> = []) {
+        _stashing = State(initialValue: stashing)
+        _expanded = State(initialValue: expanded)
+    }
+
+    var body: some View {
+        let plan = model.backToMainPlan ?? BackToMainPlan(ready: [], needsChoice: [], blocked: [])
+        let branches = (plan.ready + plan.needsChoice).map(\.defaultBranch)
+        let count = plan.moveCount(stashing: stashing)
+        let busy = model.isSyncing || model.isActing
+
+        VStack(alignment: .leading, spacing: 0) {
+            PaneHeader(title: BackToMainLabel.paneTitle(defaultBranches: branches), backTitle: "Back", back: .main)
+            PaneLead(Phrase(.text(BackToMainLabel.lead(defaultBranches: branches))))
+            FittedScroll {
+                VStack(alignment: .leading, spacing: 0) {
+                    if !plan.ready.isEmpty {
+                        SectionLabel("Ready")
+                        ForEach(plan.ready) { ReadyRow(item: $0) }
+                    }
+                    if !plan.needsChoice.isEmpty {
+                        SectionLabel("Uncommitted changes") {
+                            TextButton(title: "Stash all") { stashing = Set(plan.needsChoice.map(\.path)) }
+                                .disabled(busy || starting)
+                                .padding(.trailing, -6)
+                        }
+                        ForEach(plan.needsChoice) { item in
+                            ChoiceRow(item: item, stash: binding(stashing, item.path) { stashing = $0 },
+                                      expanded: binding(expanded, item.path) { expanded = $0 })
+                                .disabled(busy || starting)
+                        }
+                    }
+                    if !plan.blocked.isEmpty {
+                        SectionLabel("Can't move back")
+                        ForEach(plan.blocked) { BlockedRow(item: $0) }
+                    }
+                }
+            }
+            if model.isActing || starting {
+                MoveProgress(done: model.isActing ? model.actionProgress.done : 0,
+                             total: model.isActing ? model.actionProgress.total : count)
+            } else {
+                PaneButtons {
+                    Button("Cancel") { model.pane = .main }
+                    Button(ActionPaneCopy.moveButton(count: count)) {
+                        starting = true
+                        model.runBackToMain(stashing: stashing)
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(count == 0 || busy)
+                }
+            }
+        }
+        .onChange(of: model.isSyncing) { syncing in
+            if syncing && !model.isActing { starting = false }
+        }
+    }
+
+    private func binding(_ set: Set<String>, _ path: String, write: @escaping (Set<String>) -> Void) -> Binding<Bool> {
+        Binding(
+            get: { set.contains(path) },
+            set: { isOn in write(isOn ? set.union([path]) : set.subtracting([path])) }
+        )
+    }
+}
+
+private struct ReadyRow: View {
+    let item: BackToMainItem
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(item.name).font(.system(size: 13)).lineLimit(1).truncationMode(.middle).layoutPriority(1)
+            Spacer(minLength: 8)
+            (Text(item.branch) + Text(" → ").foregroundColor(Color(nsColor: .tertiaryLabelColor)) + Text(item.defaultBranch))
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.head)
+        }
+        .frame(minHeight: 18)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 3)
+    }
+}
+
+private struct ChoiceRow: View {
+    let item: BackToMainItem
+    @Binding var stash: Bool
+    @Binding var expanded: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HoverRow(verticalPadding: 2) { _ in
+                HStack(spacing: 8) {
+                    Button { expanded.toggle() } label: {
+                        HStack(spacing: 8) {
+                            Text(item.name).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
+                            Spacer(minLength: 8)
+                            Text(ActionPaneCopy.fileCount(files.count)).font(.system(size: 12)).foregroundStyle(.secondary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(expanded ? "Hide files" : "Show files")
+                    Picker(item.name, selection: $stash) {
+                        Text("Skip").tag(false)
+                        Text(ActionPaneCopy.stashAndMoveBack).tag(true)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                    .fixedSize()
+                }
+            }
+            if expanded {
+                FileList(files: files).padding(.bottom, 4)
+            }
+        }
+    }
+
+    private var files: [ChangedFile] {
+        if case .needsChoice(let files) = item.status { return files }
+        return []
+    }
+}
+
+private struct BlockedRow: View {
+    let item: BackToMainItem
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(item.name).font(.system(size: 13)).lineLimit(1).truncationMode(.middle).layoutPriority(1)
+            Spacer(minLength: 8)
+            Text(reason)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .help(reason)
+        }
+        .frame(minHeight: 18)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 3)
+    }
+
+    private var reason: String {
+        if case .blocked(let reason) = item.status { return reason }
+        return ""
+    }
+}
+
+private struct MoveProgress: View {
+    let done: Int
+    let total: Int
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ProgressView(value: Double(done), total: Double(max(total, 1))).progressViewStyle(.linear)
+            Text(ActionPaneCopy.moving(done: done, total: total))
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
+        .monospacedDigit()
+        .controlSize(.small)
+        .frame(minHeight: 22)
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 4)
+    }
+}
+
+struct BackToMainPane: View {
+    @EnvironmentObject private var model: AppModel
+    let path: String
+
+    var body: some View {
+        let item = model.backToMainPlan?.needsChoice.first { $0.path == path }
+        VStack(alignment: .leading, spacing: 0) {
+            PaneHeader(title: BackToMainLabel.row(defaultBranch: item?.defaultBranch ?? "main"), backTitle: "Back", back: .main)
+            if let item, case .needsChoice(let files) = item.status {
+                PaneLead(ActionPaneCopy.backToMainLead(repo: item.name, branch: item.branch))
+                FileList(files: files)
+                PaneHint(ActionPaneCopy.backToMainHint(branch: item.branch))
+                PaneButtons {
+                    Button(ActionPaneCopy.keepButton(branch: item.branch)) { model.pane = .main }
+                    Button(ActionPaneCopy.stashAndMoveBack) { model.backToMain(path: path, stash: true) }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(model.isSyncing || model.isActing)
+                }
+            } else {
+                PaneLead(Phrase(.text("This repo has nothing to stash now.")))
+                    .padding(.bottom, 8)
+            }
+        }
+    }
+}
+
+// MARK: Stashes
+
+struct RestorePane: View {
+    @EnvironmentObject private var model: AppModel
+    let hash: String
+    @State private var editedBranch: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let stash = model.stashes.first(where: { $0.hash == hash }), let mode = model.restoreModes[hash] {
+                PaneHeader(title: "Restore \(stash.repoName)", backTitle: "Back", back: .main)
+                PaneLead(ActionPaneCopy.restoreLead(mode, stash: stash))
+                details(mode: mode, stash: stash)
+                PaneButtons {
+                    Button("Delete stash…") { model.pane = .deleteStash(hash: hash) }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                        .disabled(busy)
+                    Spacer(minLength: 8)
+                    Button("Cancel") { model.pane = .main }
+                        .fixedSize()
+                    Button(ActionPaneCopy.restoreButton(mode)) { model.restore(hash: hash, newBranch: newBranchArgument(mode)) }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(!canRestore(mode))
+                        .fixedSize()
+                }
+            } else {
+                PaneHeader(title: "Restore", backTitle: "Back", back: .main)
+                PaneLead(Phrase(.text("This stash is no longer here.")))
+                    .padding(.bottom, 8)
+            }
+        }
+    }
+
+    @ViewBuilder private func details(mode: RestoreMode, stash: RepoSyncStash) -> some View {
+        switch mode {
+        case .usual, .waiting:
+            FileList(files: stash.files)
+        case .inWorktree(_, let path):
+            PathBox(path: path)
+            if folderIsGone(path) { PaneHint(Phrase(.text(WorktreeRemoval.folderGone))) }
+            FileList(files: stash.files)
+        case .newBranch(let suggested, _):
+            Text("New branch")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+            TextField("New branch", text: Binding(get: { editedBranch ?? suggested }, set: { editedBranch = $0 }))
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12, design: .monospaced))
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+        }
+    }
+
+    private var busy: Bool { model.isSyncing || model.isActing }
+
+    private func folderIsGone(_ path: String) -> Bool {
+        model.worktreeDetails.first { $0.worktree.path == path }?.worktree.prunable ?? false
+    }
+
+    private func newBranchArgument(_ mode: RestoreMode) -> String? {
+        guard case .newBranch(let suggested, _) = mode else { return nil }
+        return (editedBranch ?? suggested).trimmingCharacters(in: .whitespaces)
+    }
+
+    private func canRestore(_ mode: RestoreMode) -> Bool {
+        guard !busy else { return false }
+        switch mode {
+        case .usual: return true
+        case .waiting: return false
+        case .inWorktree(_, let path): return !folderIsGone(path)
+        case .newBranch: return !(newBranchArgument(mode) ?? "").isEmpty
+        }
+    }
+}
+
+struct DeleteStashPane: View {
+    @EnvironmentObject private var model: AppModel
+    let hash: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PaneHeader(title: "Delete stash", backTitle: "Back", back: .restore(hash: hash))
+            if let stash = model.stashes.first(where: { $0.hash == hash }) {
+                PaneLead(ActionPaneCopy.deleteStashQuestion(stash))
+                PaneButtons {
+                    Button("Cancel") { model.pane = .restore(hash: hash) }
+                        .keyboardShortcut(.defaultAction)
+                    DestructiveButton(title: "Delete stash") { model.deleteStash(hash: hash) }
+                        .disabled(model.isSyncing || model.isActing)
+                }
+            } else {
+                PaneLead(Phrase(.text("This stash is no longer here.")))
+                    .padding(.bottom, 8)
+            }
+        }
+    }
+}
+
+// MARK: Worktrees
+
+struct RemoveWorktreePane: View {
+    @EnvironmentObject private var model: AppModel
+    let path: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PaneHeader(title: "Remove worktree", backTitle: "Back", back: .main)
+            if let details = model.worktreeDetails.first(where: { $0.worktree.path == path }) {
+                PaneLead(ActionPaneCopy.removeLead(branch: details.worktree.branch, repo: details.repoName))
+                PathBox(path: path)
+                content(details)
+            } else {
+                PaneLead(Phrase(.text("This worktree is no longer here.")))
+                    .padding(.bottom, 8)
+            }
+        }
+    }
+
+    @ViewBuilder private func content(_ details: WorktreeDetails) -> some View {
+        let busy = model.isSyncing || model.isActing
+        switch WorktreeActions.removal(for: details) {
+        case .clean:
+            ignoredLine(details)
+            PaneButtons {
+                Button("Cancel") { model.pane = .main }
+                Button("Remove") { model.removeWorktree(path: path) }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(busy)
+            }
+        case .withChanges:
+            Warning(text: warning(details))
+            if !details.changes.isEmpty { FileList(files: details.changes) }
+            ignoredLine(details)
+            PaneButtons {
+                Button("Cancel") { model.pane = .main }
+                    .keyboardShortcut(.defaultAction)
+                DestructiveButton(title: "Remove anyway") { model.removeWorktree(path: path) }
+                    .disabled(busy)
+            }
+        case .blocked(let reason):
+            PaneHint(Phrase(.text(reason)))
+            PaneButtons {
+                Button("Cancel") { model.pane = .main }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+    }
+
+    @ViewBuilder private func ignoredLine(_ details: WorktreeDetails) -> some View {
+        if details.ignoredCount > 0 {
+            PaneHint(Phrase(.text(ActionPaneCopy.ignoredLine(count: details.ignoredCount, first: details.firstIgnored))))
+        }
+    }
+
+    private func warning(_ details: WorktreeDetails) -> String {
+        if !details.changes.isEmpty { return ActionPaneCopy.uncommittedWarning(details.changes.count) }
+        if details.readError != nil { return ActionPaneCopy.unreadableWarning }
+        return ActionPaneCopy.submodulesWarning
+    }
+}
+
+// MARK: Shared pieces
+
+struct FileList: View {
+    private static let limit = 8
+    let files: [ChangedFile]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(Array(files.prefix(Self.limit).enumerated()), id: \.offset) { _, file in
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    Text(file.status).foregroundStyle(.tertiary).frame(width: 16, alignment: .leading)
+                    Text(file.path).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                }
+                .font(.system(size: 11, design: .monospaced))
+            }
+            if files.count > Self.limit {
+                Text(ActionPaneCopy.moreFiles(files.count - Self.limit))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+                    .padding(.leading, 16)
+            }
+        }
+        .modifier(PaneBox())
+    }
+}
+
+private struct PaneLead: View {
+    let phrase: Phrase
+    init(_ phrase: Phrase) { self.phrase = phrase }
+
+    var body: some View {
+        PhraseText(phrase: phrase)
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+    }
+}
+
+private struct PaneHint: View {
+    let phrase: Phrase
+    init(_ phrase: Phrase) { self.phrase = phrase }
+
+    var body: some View {
+        PaneLead(phrase).padding(.top, 8)
+    }
+}
+
+private struct PhraseText: View {
+    let phrase: Phrase
+
+    var body: some View {
+        phrase.parts.reduce(Text("")) { text, part in
+            switch part {
+            case .text(let value): return text + Text(value)
+            case .code(let value): return text + Text(unbroken(value)).font(.system(size: 12, design: .monospaced))
+            }
+        }
+    }
+
+    // A word joiner after each slash and hyphen keeps a branch name on one line.
+    private func unbroken(_ code: String) -> String {
+        code.replacingOccurrences(of: "/", with: "/\u{2060}").replacingOccurrences(of: "-", with: "-\u{2060}")
+    }
+}
+
+private struct PathBox: View {
+    let path: String
+
+    var body: some View {
+        Text(path.abbreviatingHome)
+            .font(.system(size: 12, design: .monospaced))
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+            .modifier(PaneBox())
+    }
+}
+
+private struct PaneBox: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+    }
+}
+
+private struct Warning: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 12))
+            .foregroundStyle(Color.red)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.red.opacity(0.08)))
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+    }
+}
+
+private struct PaneButtons<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(spacing: 8) { content }
+            .controlSize(.small)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 4)
+    }
+}
+
+private struct DestructiveButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(title, action: action)
+            .buttonStyle(.borderedProminent)
+            .tint(.red)
+    }
+}

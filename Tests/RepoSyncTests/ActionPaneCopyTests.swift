@@ -1,0 +1,113 @@
+import XCTest
+@testable import RepoSync
+
+final class ActionPaneCopyTests: XCTestCase {
+    private let stash = RepoSyncStash(
+        repoName: "web-app", repoPath: "/tmp/web-app", hash: "abc", base: "def",
+        branch: "feature/login-form", created: Date(), files: [ChangedFile(status: "M", path: "a.swift"), ChangedFile(status: "A", path: "b.swift")]
+    )
+
+    func testCountsAreSingularAware() {
+        XCTAssertEqual(ActionPaneCopy.fileCount(1), "1 file")
+        XCTAssertEqual(ActionPaneCopy.fileCount(3), "3 files")
+        XCTAssertEqual(ActionPaneCopy.moveButton(count: 1), "Move 1 repo back")
+        XCTAssertEqual(ActionPaneCopy.moveButton(count: 3), "Move 3 repos back")
+        XCTAssertEqual(ActionPaneCopy.moving(done: 2, total: 3), "Moving 2 of 3")
+        XCTAssertEqual(ActionPaneCopy.moreFiles(4), "and 4 more")
+    }
+
+    func testBackToMainLeadMarksTheBranchAsCode() {
+        let lead = ActionPaneCopy.backToMainLead(repo: "web-app", branch: "fix/date-parsing")
+        XCTAssertEqual(lead.plain, "web-app has uncommitted changes on fix/date-parsing.")
+        XCTAssertTrue(lead.parts.contains(.code("fix/date-parsing")))
+        XCTAssertEqual(
+            ActionPaneCopy.backToMainHint(branch: "fix/date-parsing").plain,
+            "Stashing keeps them in the Stashed list. Restore puts them back on fix/date-parsing."
+        )
+        XCTAssertEqual(ActionPaneCopy.keepButton(branch: "fix/date-parsing"), "Keep on fix/date-parsing")
+    }
+
+    func testRestoreLeads() {
+        XCTAssertEqual(
+            ActionPaneCopy.restoreLead(.usual(branch: "feature/login-form"), stash: stash).plain,
+            "Switch web-app to feature/login-form and put back 2 changed files."
+        )
+        XCTAssertEqual(
+            ActionPaneCopy.restoreLead(.newBranch(suggested: "x", reason: .moved(commits: 2)), stash: stash).plain,
+            "feature/login-form has 2 new commits since you stashed. Restoring on a new branch from the commit you stashed on puts the changes back cleanly."
+        )
+        XCTAssertEqual(
+            ActionPaneCopy.restoreLead(.newBranch(suggested: "x", reason: .moved(commits: 1)), stash: stash).plain,
+            "feature/login-form has 1 new commit since you stashed. Restoring on a new branch from the commit you stashed on puts the changes back cleanly."
+        )
+        XCTAssertEqual(
+            ActionPaneCopy.restoreLead(.newBranch(suggested: "x", reason: .moved(commits: 0)), stash: stash).plain,
+            "feature/login-form has moved since you stashed. Restoring on a new branch from the commit you stashed on puts the changes back cleanly."
+        )
+        XCTAssertEqual(
+            ActionPaneCopy.restoreLead(.newBranch(suggested: "x", reason: .deleted), stash: stash).plain,
+            "feature/login-form no longer exists."
+        )
+        XCTAssertEqual(
+            ActionPaneCopy.restoreLead(.newBranch(suggested: "x", reason: .detached), stash: stash).plain,
+            "This was stashed from a detached commit, so it goes back on a new branch."
+        )
+        XCTAssertEqual(
+            ActionPaneCopy.restoreLead(.inWorktree(branch: "feature/login-form", path: "/tmp/wt"), stash: stash).plain,
+            "feature/login-form is open in a worktree, so the 2 changed files go back in that folder."
+        )
+        XCTAssertEqual(
+            ActionPaneCopy.restoreLead(.waiting(reason: "Waiting: web-app has uncommitted changes"), stash: stash).plain,
+            "Waiting: web-app has uncommitted changes"
+        )
+    }
+
+    func testRestoreButtons() {
+        XCTAssertEqual(ActionPaneCopy.restoreButton(.usual(branch: "b")), "Restore")
+        XCTAssertEqual(ActionPaneCopy.restoreButton(.waiting(reason: "r")), "Restore")
+        XCTAssertEqual(ActionPaneCopy.restoreButton(.newBranch(suggested: "x", reason: .deleted)), "Restore on new branch")
+        XCTAssertEqual(ActionPaneCopy.restoreButton(.inWorktree(branch: "b", path: "/p")), "Restore in its worktree folder")
+    }
+
+    func testDeleteStashQuestion() {
+        XCTAssertEqual(
+            ActionPaneCopy.deleteStashQuestion(stash).plain,
+            "Delete the stash of 2 files from feature/login-form in web-app? The changes are gone for good."
+        )
+        let detached = RepoSyncStash(
+            repoName: "api", repoPath: "/tmp/api", hash: "h", base: "b", branch: nil, created: Date(),
+            files: [ChangedFile(status: "M", path: "a")]
+        )
+        XCTAssertEqual(
+            ActionPaneCopy.deleteStashQuestion(detached).plain,
+            "Delete the stash of 1 file from a detached commit in api? The changes are gone for good."
+        )
+    }
+
+    func testRemoveWorktreeCopy() {
+        XCTAssertEqual(
+            ActionPaneCopy.removeLead(branch: "fix/totals", repo: "billing-service").plain,
+            "Deletes the folder below. The branch fix/totals stays in billing-service."
+        )
+        XCTAssertEqual(
+            ActionPaneCopy.removeLead(branch: "detached", repo: "billing-service").plain,
+            "Deletes the folder below. Its commits stay in billing-service."
+        )
+        XCTAssertEqual(ActionPaneCopy.uncommittedWarning(2), "This folder has 2 uncommitted files. Removing it deletes them for good.")
+        XCTAssertEqual(ActionPaneCopy.uncommittedWarning(1), "This folder has 1 uncommitted file. Removing it deletes it for good.")
+        XCTAssertEqual(ActionPaneCopy.ignoredLine(count: 1, first: ".env"), "Also deletes 1 ignored item, like .env.")
+        XCTAssertEqual(ActionPaneCopy.ignoredLine(count: 3, first: ".env"), "Also deletes 3 ignored items, like .env.")
+        XCTAssertEqual(ActionPaneCopy.ignoredLine(count: 3, first: nil), "Also deletes 3 ignored items.")
+    }
+
+    func testBulkLeadNamesTheSharedBranch() {
+        XCTAssertEqual(
+            BackToMainLabel.lead(defaultBranches: ["main"]),
+            "Each repo's folder goes back to main and gets pulled. Worktrees stay as they are."
+        )
+        XCTAssertEqual(
+            BackToMainLabel.lead(defaultBranches: ["main", "master"]),
+            "Each repo's folder goes back to the default branch and gets pulled. Worktrees stay as they are."
+        )
+    }
+}

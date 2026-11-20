@@ -27,6 +27,16 @@ struct BackToMainPlan: Equatable {
     func moveCount(stashing: Set<String>) -> Int {
         ready.count + needsChoice.filter { stashing.contains($0.path) }.count
     }
+
+    func replacing(_ item: BackToMainItem) -> BackToMainPlan {
+        let items = ((ready + needsChoice + blocked).filter { $0.path != item.path } + [item])
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        return BackToMainPlan(
+            ready: items.filter { $0.status == .ready },
+            needsChoice: items.filter { if case .needsChoice = $0.status { return true } else { return false } },
+            blocked: items.filter { if case .blocked = $0.status { return true } else { return false } }
+        )
+    }
 }
 
 enum BackToMainPlanner {

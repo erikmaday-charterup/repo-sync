@@ -16,6 +16,7 @@ enum Headless {
             model.loadPreviewHistory(sampleHistory())
         }
         RunLoop.main.run(until: Date().addingTimeInterval(4))
+        showMenuSample(model)
 
         var panes: [(String, Pane)] = [("main", .main), ("history", .history), ("settings", .settings)]
         if let notable = model.history.first(where: { !$0.pulled.isEmpty }) { panes.append(("run", .run(notable.id))) }
@@ -37,6 +38,7 @@ enum Headless {
             snapshot(ReposView().environmentObject(model).frame(width: 820, height: 560), appearance: appearance,
                      to: outDir.appendingPathComponent("repos-\(suffix).png"))
             renderProblems(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            renderActions(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderOnboarding(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
         }
         exit(0)
@@ -74,6 +76,173 @@ enum Headless {
         render("main-update-failed")
         model.showPreviewUpdate(nil, failed: false)
         model.pane = .main
+    }
+
+    @MainActor
+    private static func renderActions(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        func render<V: View>(_ name: String, _ view: V) {
+            snapshot(view.modifier(MenuPanelFrame()).environmentObject(model), appearance: appearance,
+                     to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        func render(_ name: String, _ pane: Pane) {
+            model.pane = pane
+            snapshot(MenuPanel().environmentObject(model), appearance: appearance,
+                     to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        let sample = ActionSample()
+        model.showPreviewIdle()
+        model.showPreviewActions(
+            live: sample.live, repoCount: 86, stashes: sample.paneStashes.map(\.stash),
+            restoreModes: Dictionary(uniqueKeysWithValues: sample.paneStashes.map { ($0.stash.hash, $0.mode) }),
+            worktrees: sample.worktrees.map(\.details), plan: sample.plan, result: nil
+        )
+
+        render("back-to-main-all", .backToMainAll)
+        render("back-to-main-all-choices", AllBackToMainPane(stashing: [sample.path("mobile-app")], expanded: [sample.path("web-app")]))
+        model.showPreviewActing(done: 2, total: 3)
+        render("back-to-main-all-running", AllBackToMainPane(stashing: [sample.path("mobile-app")]))
+        model.showPreviewIdle()
+        render("back-to-main-one", .backToMainOne(path: sample.path("web-app")))
+        for entry in sample.paneStashes {
+            render("restore-\(entry.name)", .restore(hash: entry.stash.hash))
+        }
+        render("delete-stash", .deleteStash(hash: sample.paneStashes[0].stash.hash))
+        for entry in sample.worktrees {
+            render("remove-worktree-\(entry.name)", .removeWorktree(path: entry.details.worktree.path))
+        }
+
+        showMenuSample(model)
+        model.pane = .main
+    }
+
+    @MainActor
+    private static func showMenuSample(_ model: AppModel) {
+        let sample = ActionSample()
+        let stashes = sample.menuStashes
+        model.showPreviewActions(
+            live: sample.live, repoCount: 86, stashes: stashes.map(\.stash),
+            restoreModes: Dictionary(uniqueKeysWithValues: stashes.map { ($0.stash.hash, $0.mode) }),
+            worktrees: sample.worktrees.map(\.details), plan: sample.plan,
+            result: "Moved 2 repos back to main. Stashed mobile-app, skipped web-app."
+        )
+    }
+
+    // Generic names only: the app is public, so previews never show real repos.
+    private struct ActionSample {
+        struct StashEntry {
+            let name: String
+            let stash: RepoSyncStash
+            let mode: RestoreMode
+        }
+
+        struct WorktreeEntry {
+            let name: String
+            let details: WorktreeDetails
+        }
+
+        private let code = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Code")
+        private let now = Date()
+
+        func path(_ name: String) -> String {
+            code.appendingPathComponent(name).path
+        }
+
+        var refunds: Worktree {
+            Worktree(path: path("billing-service/.claude/worktrees/refunds"), branch: "feature/refunds", head: "4e1a9c2")
+        }
+
+        var totals: Worktree {
+            Worktree(path: path("billing-totals"), branch: "fix/totals", head: "b77d013")
+        }
+
+        var live: [RepoLive] {
+            [
+                RepoLive(name: "api", path: path("api"), branch: "feature/login-form", defaultBranch: "main", worktrees: []),
+                RepoLive(name: "billing-service", path: path("billing-service"), branch: "main", defaultBranch: "main", worktrees: [refunds, totals]),
+                RepoLive(name: "docs-site", path: path("docs-site"), branch: "chore/typos", defaultBranch: "main", worktrees: []),
+                RepoLive(name: "infra", path: path("infra"), branch: "fix/vpc-routes", defaultBranch: "main", worktrees: []),
+                RepoLive(name: "mobile-app", path: path("mobile-app"), branch: "wip/offline-mode", defaultBranch: "main", worktrees: []),
+                RepoLive(name: "web-app", path: path("web-app"), branch: "fix/date-parsing", defaultBranch: "main", worktrees: [])
+            ]
+        }
+
+        var plan: BackToMainPlan {
+            func item(_ name: String, _ branch: String, _ status: BackToMainStatus) -> BackToMainItem {
+                BackToMainItem(name: name, path: path(name), branch: branch, defaultBranch: "main", status: status)
+            }
+            let webFiles = [
+                "src/dates/parse.ts", "src/dates/parse.test.ts", "src/dates/format.ts", "src/components/DatePicker.tsx",
+                "src/components/DateRange.tsx", "src/hooks/useTimezone.ts", "src/i18n/en.json", "src/i18n/de.json",
+                "src/i18n/fr.json", "docs/dates.md", "package.json"
+            ].enumerated().map { ChangedFile(status: $0.offset == 1 ? "A" : "M", path: $0.element) }
+            return BackToMainPlan(
+                ready: [item("api", "feature/login-form", .ready), item("docs-site", "chore/typos", .ready)],
+                needsChoice: [
+                    item("mobile-app", "wip/offline-mode", .needsChoice(files: [ChangedFile(status: "M", path: "app/sync/OfflineQueue.kt")])),
+                    item("web-app", "fix/date-parsing", .needsChoice(files: webFiles))
+                ],
+                blocked: [item("infra", "fix/vpc-routes", .blocked(reason: "Rebase in progress"))]
+            )
+        }
+
+        private func stash(_ repo: String, _ branch: String?, hash: String, hoursAgo: Double, files: [String]) -> RepoSyncStash {
+            RepoSyncStash(
+                repoName: repo, repoPath: path(repo), hash: hash, base: "0\(hash)", branch: branch,
+                created: now.addingTimeInterval(-hoursAgo * 3600),
+                files: files.enumerated().map { ChangedFile(status: $0.offset == files.count - 1 && files.count > 1 ? "A" : "M", path: $0.element) }
+            )
+        }
+
+        var paneStashes: [StashEntry] {
+            let promo = ["src/cart/PromoField.tsx", "src/cart/useCart.ts", "src/cart/promo.test.ts"]
+            return [
+                StashEntry(name: "usual", stash: stash("storefront", "feature/promo-codes", hash: "a1", hoursAgo: 50, files: promo),
+                           mode: .usual(branch: "feature/promo-codes")),
+                StashEntry(name: "moved", stash: stash("web-app", "feature/search-filters", hash: "a2", hoursAgo: 3, files: ["src/search/Filters.tsx", "src/search/query.ts"]),
+                           mode: .newBranch(suggested: "feature/search-filters-restored", reason: .moved(commits: 2))),
+                StashEntry(name: "moved-zero", stash: stash("mobile-app", "feature/push-settings", hash: "a3", hoursAgo: 26, files: ["app/settings/Push.kt"]),
+                           mode: .newBranch(suggested: "feature/push-settings-restored", reason: .moved(commits: 0))),
+                StashEntry(name: "deleted", stash: stash("api", "fix/rate-limits", hash: "a4", hoursAgo: 72, files: ["internal/limits/limits.go", "internal/limits/limits_test.go"]),
+                           mode: .newBranch(suggested: "fix/rate-limits-restored", reason: .deleted)),
+                StashEntry(name: "detached", stash: stash("infra", nil, hash: "a5", hoursAgo: 5, files: ["modules/vpc/main.tf"]),
+                           mode: .newBranch(suggested: "restored", reason: .detached)),
+                StashEntry(name: "worktree", stash: stash("billing-service", "feature/refunds", hash: "a6", hoursAgo: 1, files: ["src/refunds/RefundForm.tsx", "src/refunds/api.ts"]),
+                           mode: .inWorktree(branch: "feature/refunds", path: refunds.path)),
+                StashEntry(name: "worktree-gone", stash: stash("docs-site", "feature/search", hash: "a7", hoursAgo: 30, files: ["content/search.md"]),
+                           mode: .inWorktree(branch: "feature/search", path: path("docs-site-search"))),
+                StashEntry(name: "waiting", stash: stash("admin-portal", "feature/audit-log", hash: "a8", hoursAgo: 0.1, files: ["src/audit/AuditLog.tsx"]),
+                           mode: .waiting(reason: "Waiting: admin-portal has uncommitted changes"))
+            ]
+        }
+
+        var menuStashes: [StashEntry] {
+            let all = paneStashes
+            return [all[0], all[1], all[7]]
+        }
+
+        private func details(_ repo: String, _ tree: Worktree, changes: [ChangedFile] = [], ignored: Int = 0, firstIgnored: String? = nil,
+                             readError: String? = nil) -> WorktreeDetails {
+            WorktreeDetails(
+                repoName: repo, repoPath: path(repo), worktree: tree, changes: changes, ignoredCount: ignored, firstIgnored: firstIgnored,
+                hasSubmodules: false, headIsKept: true, lastCommit: now.addingTimeInterval(-7200), driveConnected: true, readError: readError
+            )
+        }
+
+        var worktrees: [WorktreeEntry] {
+            let changes = [ChangedFile(status: "M", path: "src/refunds/RefundForm.tsx"), ChangedFile(status: "?", path: "notes.md")]
+            return [
+                WorktreeEntry(name: "clean", details: details("billing-service", totals)),
+                WorktreeEntry(name: "clean-ignored", details: details("api", Worktree(path: path("api-hotfix"), branch: "hotfix/token-refresh", head: "09fc5e1"),
+                                                                     ignored: 1, firstIgnored: ".env")),
+                WorktreeEntry(name: "changes", details: details("billing-service", refunds, changes: changes, ignored: 3, firstIgnored: ".env")),
+                WorktreeEntry(name: "unreadable", details: details("web-app", Worktree(path: path("web-app-spike"), branch: "spike/charts", head: "e90b1d7"),
+                                                                  readError: "Timed out")),
+                WorktreeEntry(name: "locked", details: details("mobile-app", Worktree(path: path("mobile-app-release"), branch: "release/2.4", head: "5a2c8f1",
+                                                                                      locked: "kept for the release build"))),
+                WorktreeEntry(name: "gone", details: details("docs-site", Worktree(path: path("docs-site-search"), branch: "feature/search", head: "c3d9e04",
+                                                                                  prunable: true)))
+            ]
+        }
     }
 
     @MainActor

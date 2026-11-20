@@ -10,12 +10,23 @@ struct MenuPanel: View {
             case .history: HistoryPane()
             case .run(let id): RunDetailPane(id: id)
             case .settings: SettingsPane()
-            case .backToMainAll, .backToMainOne, .restore, .deleteStash, .removeWorktree: MainPane()
+            case .backToMainAll: AllBackToMainPane()
+            case .backToMainOne(let path): BackToMainPane(path: path)
+            case .restore(let hash): RestorePane(hash: hash)
+            case .deleteStash(let hash): DeleteStashPane(hash: hash)
+            case .removeWorktree(let path): RemoveWorktreePane(path: path)
             }
         }
-        .padding(.top, 14)
-        .padding(.bottom, 8)
-        .frame(width: 360)
+        .modifier(MenuPanelFrame())
+    }
+}
+
+struct MenuPanelFrame: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(.top, 14)
+            .padding(.bottom, 8)
+            .frame(width: 360)
     }
 }
 
@@ -33,6 +44,7 @@ private struct MainPane: View {
                 VStack(alignment: .leading, spacing: 0) {
                     RepoLists()
                 }
+                .animation(.easeOut(duration: 0.2), value: model.offDefault.map(\.id))
                 .opacity(model.access.isWorking || model.access == .unknown ? 1 : 0.55)
             }
             Hairline()
@@ -218,6 +230,10 @@ enum BackToMainLabel {
         "All back to \(sharedName(defaultBranches))"
     }
 
+    static func lead(defaultBranches: [String]) -> String {
+        "Each repo's folder goes back to \(sharedName(defaultBranches)) and gets pulled. Worktrees stay as they are."
+    }
+
     private static func sharedName(_ defaultBranches: [String]) -> String {
         let distinct = Set(defaultBranches)
         return distinct.count == 1 ? distinct.first ?? "main" : "the default branch"
@@ -251,16 +267,16 @@ private struct RepoLists: View {
         }
 
         if !offDefault.isEmpty {
-            SectionLabel(offDefault.allSatisfy { $0.defaultBranch == "main" } ? "Off main" : "Off the default branch") {
-                if let plan, plan.eligibleCount > 0 {
-                    TextButton(title: BackToMainLabel.all(count: plan.eligibleCount, defaultBranches: (plan.ready + plan.needsChoice).map(\.defaultBranch))) {
-                        model.openBackToMainAll()
-                    }
-                    .disabled(model.isSyncing || model.isActing)
-                    .padding(.trailing, -6)
-                }
-            }
             VStack(alignment: .leading, spacing: 0) {
+                SectionLabel(offDefault.allSatisfy { $0.defaultBranch == "main" } ? "Off main" : "Off the default branch") {
+                    if let plan, plan.eligibleCount > 0 {
+                        TextButton(title: BackToMainLabel.all(count: plan.eligibleCount, defaultBranches: (plan.ready + plan.needsChoice).map(\.defaultBranch))) {
+                            model.openBackToMainAll()
+                        }
+                        .disabled(model.isSyncing || model.isActing)
+                        .padding(.trailing, -6)
+                    }
+                }
                 ForEach(offDefault) { repo in
                     VStack(alignment: .leading, spacing: 0) {
                         RepoRow(name: repo.name, path: repo.path, branch: repo.branch, item: items[repo.path])
@@ -271,7 +287,7 @@ private struct RepoLists: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
-            .animation(.easeOut(duration: 0.2), value: offDefault.map(\.id))
+            .transition(.opacity.combined(with: .move(edge: .top)))
         }
 
         if attention.isEmpty && offDefault.isEmpty && deleted.isEmpty && model.repoCount > 0 {
@@ -294,7 +310,7 @@ private struct RepoLists: View {
     }
 }
 
-private struct SectionLabel<Trailing: View>: View {
+struct SectionLabel<Trailing: View>: View {
     let text: String
     @ViewBuilder let trailing: Trailing
 
@@ -458,7 +474,7 @@ private struct RepoRow: View {
     var body: some View {
         HoverRow(verticalPadding: 3) { hovering in
             HStack(spacing: 8) {
-                Text(name).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
+                Text(name).font(.system(size: 13)).lineLimit(1).truncationMode(.middle).layoutPriority(1)
                 Spacer(minLength: 8)
                 if hovering {
                     hoverActions
@@ -485,6 +501,7 @@ private struct RepoRow: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .help(reason)
             case .onDefault:
                 EmptyView()
             }
@@ -584,7 +601,7 @@ private struct IconButton: View {
     }
 }
 
-private struct TextButton: View {
+struct TextButton: View {
     let title: String
     let action: () -> Void
     @State private var hovering = false
@@ -599,7 +616,7 @@ private struct TextButton: View {
                 .fixedSize()
                 .padding(.horizontal, 6)
                 .padding(.vertical, 1)
-                .background(RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity(hovering ? 0.10 : 0)))
+                .background(RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity(hovering && isEnabled ? 0.10 : 0)))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
