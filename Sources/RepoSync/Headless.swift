@@ -111,9 +111,37 @@ enum Headless {
             render("remove-worktree-\(entry.name)", .removeWorktree(path: entry.details.worktree.path))
         }
 
+        renderWorktreesTab(model: model, appearance: appearance, suffix: suffix, outDir: outDir, sample: sample)
+
         showMenuSample(model, result: ActionSummary.couldNotMoveBack(repo: "infra", reason: "Rebase in progress"), failed: true)
         render("main-failed", .main)
         showMenuSample(model)
+        model.pane = .main
+    }
+
+    @MainActor
+    private static func renderWorktreesTab(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL, sample: ActionSample) {
+        func render<V: View>(_ name: String, _ view: V) {
+            snapshot(view.environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        render("worktrees-tab", ReposView(scope: .worktrees).frame(width: 820, height: 560))
+        for name in ["clean", "changes"] {
+            guard let entry = sample.worktrees.first(where: { $0.name == name }) else { continue }
+            render("worktrees-remove-\(name)", RemoveWorktreeSheet(path: entry.details.worktree.path).background(Color(nsColor: .windowBackgroundColor)))
+        }
+
+        let previousHistory = model.history
+        let now = Date()
+        let actions = [
+            ActionRun(started: now.addingTimeInterval(-600), summary: ActionSummary.removedWorktree(branch: "feature/refunds", repo: "billing-service")),
+            ActionRun(started: now.addingTimeInterval(-3 * 3600), summary: ActionSummary.backToMain(
+                moved: ["api", "docs-site", "mobile-app"], stashed: ["mobile-app"], skipped: ["web-app"], notPulled: [], failed: [], defaultBranch: "main")),
+            ActionRun(started: now.addingTimeInterval(-26 * 3600), summary: ActionSummary.clearedStale(count: 2))
+        ]
+        model.loadPreviewHistory(sampleHistory(), actions: actions)
+        model.pane = .history
+        snapshot(MenuPanel().environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("history-actions-\(suffix).png"))
+        model.loadPreviewHistory(previousHistory)
         model.pane = .main
     }
 
@@ -254,10 +282,10 @@ enum Headless {
         }
 
         private func details(_ repo: String, _ tree: Worktree, changes: [ChangedFile] = [], ignored: Int = 0, firstIgnored: String? = nil,
-                             readError: String? = nil) -> WorktreeDetails {
+                             readError: String? = nil, driveConnected: Bool = true) -> WorktreeDetails {
             WorktreeDetails(
                 repoName: repo, repoPath: path(repo), worktree: tree, changes: changes, ignoredCount: ignored, firstIgnored: firstIgnored,
-                hasSubmodules: false, headIsKept: true, lastCommit: now.addingTimeInterval(-7200), driveConnected: true, readError: readError
+                hasSubmodules: false, headIsKept: true, lastCommit: now.addingTimeInterval(-7200), driveConnected: driveConnected, readError: readError
             )
         }
 
@@ -273,7 +301,9 @@ enum Headless {
                 WorktreeEntry(name: "locked", details: details("mobile-app", Worktree(path: path("mobile-app-release"), branch: "release/2.4", head: "5a2c8f1",
                                                                                       locked: "kept for the release build"))),
                 WorktreeEntry(name: "gone", details: details("docs-site", Worktree(path: path("docs-site-search"), branch: "feature/search", head: "c3d9e04",
-                                                                                  prunable: true)))
+                                                                                  prunable: true))),
+                WorktreeEntry(name: "drive", details: details("api", Worktree(path: "/Volumes/Backup/api-archive", branch: "old/experiment", head: "71ce0aa",
+                                                                             prunable: true), driveConnected: false))
             ]
         }
     }

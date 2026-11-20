@@ -107,3 +107,31 @@ struct ActionHistoryStore {
         return entries.sorted { $0.started > $1.started }
     }
 }
+
+struct HistoryDay: Equatable {
+    let title: String
+    var notable: [HistoryEntry]
+    var quiet: Int
+
+    static func == (lhs: HistoryDay, rhs: HistoryDay) -> Bool {
+        lhs.title == rhs.title && lhs.quiet == rhs.quiet && lhs.notable.map(\.id) == rhs.notable.map(\.id)
+    }
+
+    // Only sync runs can be quiet; an action always has something to say.
+    static func group(sync: [SyncRun], actions: [ActionRun], title: (Date) -> String) -> [HistoryDay] {
+        let quietIDs = Set(sync.enumerated().compactMap { index, run in
+            run.isNotable(after: sync.indices.contains(index + 1) ? sync[index + 1] : nil) ? nil : run.id
+        })
+        var days: [HistoryDay] = []
+        for entry in ActionHistoryStore.merged(sync: sync, actions: actions) {
+            let dayTitle = title(entry.started)
+            if days.last?.title != dayTitle { days.append(HistoryDay(title: dayTitle, notable: [], quiet: 0)) }
+            if quietIDs.contains(entry.id) {
+                days[days.count - 1].quiet += 1
+            } else {
+                days[days.count - 1].notable.append(entry)
+            }
+        }
+        return days
+    }
+}

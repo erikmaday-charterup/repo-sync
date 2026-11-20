@@ -450,11 +450,47 @@ struct RemoveWorktreePane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PaneHeader(title: "Remove worktree", backTitle: "Back", back: .main)
-            if let details = model.worktreeDetails.first(where: { $0.worktree.path == path }) {
-                content(details)
-            } else {
+            RemoveWorktreeContent(path: path, cancel: { model.pane = .main }, confirm: { model.removeWorktree(path: path) })
+        }
+    }
+}
+
+struct RemoveWorktreeSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var model: AppModel
+    let path: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Remove worktree")
+                .font(.system(size: 15, weight: .semibold))
+                .padding(.horizontal, 16)
+                .padding(.top, 16)
+                .padding(.bottom, 8)
+            RemoveWorktreeContent(path: path, cancel: { dismiss() }, confirm: {
+                model.removeWorktree(path: path)
+                dismiss()
+            })
+            .padding(.bottom, 12)
+        }
+        .frame(width: 400)
+    }
+}
+
+struct RemoveWorktreeContent: View {
+    @EnvironmentObject private var model: AppModel
+    let path: String
+    let cancel: () -> Void
+    let confirm: () -> Void
+
+    var body: some View {
+        if let details = model.worktreeDetails.first(where: { $0.worktree.path == path }) {
+            content(details)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
                 PaneLead(Phrase(.text("This worktree is no longer here.")))
                     .padding(.bottom, 8)
+                PaneButtons { Button("Cancel", action: cancel).keyboardShortcut(.defaultAction) }
             }
         }
     }
@@ -468,8 +504,8 @@ struct RemoveWorktreePane: View {
             PathBox(path: path)
             ignoredLine(details)
             PaneButtons {
-                Button("Cancel") { model.pane = .main }
-                Button("Remove") { model.removeWorktree(path: path) }
+                Button("Cancel", action: cancel)
+                Button("Remove", action: confirm)
                     .keyboardShortcut(.defaultAction)
                     .disabled(busy)
             }
@@ -480,16 +516,16 @@ struct RemoveWorktreePane: View {
             if !details.changes.isEmpty { FileList(files: details.changes) }
             ignoredLine(details)
             PaneButtons {
-                Button("Cancel") { model.pane = .main }
+                Button("Cancel", action: cancel)
                     .keyboardShortcut(.defaultAction)
-                DestructiveButton(title: "Remove anyway") { model.removeWorktree(path: path) }
+                DestructiveButton(title: "Remove anyway", action: confirm)
                     .disabled(busy)
             }
         case .blocked(let reason):
             PathBox(path: path)
             PaneHint(Phrase(.text(reason)))
             PaneButtons {
-                Button("Cancel") { model.pane = .main }
+                Button("Cancel", action: cancel)
                     .keyboardShortcut(.defaultAction)
             }
         }

@@ -138,6 +138,19 @@ final class ActionHistoryTests: XCTestCase {
         XCTAssertEqual(merged.map(\.id), [actions[1].id, sync[1].id, actions[0].id, sync[0].id])
     }
 
+    func testGroupingKeepsActionsAndCountsOnlyQuietSyncRuns() {
+        let pulled = [PulledRepo(name: "api", count: 1, commits: [])]
+        let busy = SyncRun(started: Date(timeIntervalSince1970: 50), duration: 1, trigger: .schedule, repoCount: 1, pulled: pulled)
+        let sync = [busy, syncRun(40), syncRun(30)]
+        let actions = [action(45, "Removed a worktree."), action(5, "Older day.")]
+        let days = HistoryDay.group(sync: sync, actions: actions) { $0.timeIntervalSince1970 >= 10 ? "Today" : "Earlier" }
+        XCTAssertEqual(days.map(\.title), ["Today", "Earlier"])
+        XCTAssertEqual(days[0].notable.map(\.id), [busy.id, actions[0].id])
+        XCTAssertEqual(days[0].quiet, 2)
+        XCTAssertEqual(days[1].notable.map(\.id), [actions[1].id])
+        XCTAssertEqual(days[1].quiet, 0)
+    }
+
     private func syncRun(_ seconds: TimeInterval) -> SyncRun {
         SyncRun(started: Date(timeIntervalSince1970: seconds), duration: 1, trigger: .schedule, repoCount: 1)
     }

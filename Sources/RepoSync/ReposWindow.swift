@@ -16,17 +16,21 @@ private struct RepoTableRow: Identifiable {
     var lastPulledSort: Date { lastPulled ?? .distantPast }
 }
 
-private enum RepoScope: String, CaseIterable, Identifiable {
-    case all, notPulled, offMain
+enum RepoScope: String, CaseIterable, Identifiable {
+    case all, notPulled, offMain, worktrees
     var id: String { rawValue }
 }
 
 struct ReposView: View {
     @EnvironmentObject private var model: AppModel
-    @State private var scope: RepoScope = .all
+    @State private var scope: RepoScope
     @State private var query = ""
     @State private var selection = Set<String>()
     @State private var sortOrder = [KeyPathComparator(\RepoTableRow.name, comparator: .localizedStandard)]
+
+    init(scope: RepoScope = .all) {
+        _scope = State(initialValue: scope)
+    }
 
     var body: some View {
         let all = rows
@@ -38,6 +42,7 @@ struct ReposView: View {
                     Text("All \(all.count)").tag(RepoScope.all)
                     Text("Not pulled \(all.filter { $0.statusRank > 0 }.count)").tag(RepoScope.notPulled)
                     Text("Off main \(all.filter(\.isOffDefault).count)").tag(RepoScope.offMain)
+                    Text("Worktrees \(model.worktreeDetails.count)").tag(RepoScope.worktrees)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -47,7 +52,7 @@ struct ReposView: View {
 
                 HStack(spacing: 5) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Filter repos or branches", text: $query)
+                    TextField(scope == .worktrees ? "Filter repos, branches or folders" : "Filter repos or branches", text: $query)
                         .textFieldStyle(.plain)
                     if !query.isEmpty {
                         Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
@@ -63,6 +68,18 @@ struct ReposView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
 
+            if scope == .worktrees {
+                WorktreesTab(query: query)
+            } else {
+                reposTable(all: all, shown: shown)
+            }
+        }
+        .frame(minWidth: 620, minHeight: 320)
+        .onAppear { model.refreshLive() }
+    }
+
+    @ViewBuilder private func reposTable(all: [RepoTableRow], shown: [RepoTableRow]) -> some View {
+        VStack(spacing: 0) {
             Table(shown, selection: $selection, sortOrder: $sortOrder) {
                 TableColumn("Repo", value: \.name, comparator: .localizedStandard) { row in
                     HStack(spacing: 7) {
@@ -125,8 +142,6 @@ struct ReposView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
         }
-        .frame(minWidth: 620, minHeight: 320)
-        .onAppear { model.refreshLive() }
     }
 
     private var rows: [RepoTableRow] {
@@ -150,7 +165,7 @@ struct ReposView: View {
     private func filtered(_ rows: [RepoTableRow]) -> [RepoTableRow] {
         let scoped: [RepoTableRow]
         switch scope {
-        case .all: scoped = rows
+        case .all, .worktrees: scoped = rows
         case .notPulled: scoped = rows.filter { $0.statusRank > 0 }
         case .offMain: scoped = rows.filter(\.isOffDefault)
         }

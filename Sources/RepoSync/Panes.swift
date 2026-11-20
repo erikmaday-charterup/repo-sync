@@ -95,7 +95,7 @@ struct HistoryPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PaneHeader(title: "Sync history", backTitle: "Back", back: .main)
-            if model.history.isEmpty {
+            if model.history.isEmpty && model.actionHistory.isEmpty {
                 Text("No syncs yet. The first one runs as soon as a folder is chosen.")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
@@ -106,7 +106,12 @@ struct HistoryPane: View {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(days, id: \.title) { day in
                             PaneSectionLabel(day.title)
-                            ForEach(day.notable) { run in RunRow(run: run) }
+                            ForEach(day.notable) { entry in
+                                switch entry {
+                                case .sync(let run): RunRow(run: run)
+                                case .action(let run): ActionRow(run: run)
+                                }
+                            }
                             if day.quiet > 0 {
                                 Text(day.quiet == 1 ? "1 run with no changes" : "\(day.quiet) runs with no changes")
                                     .font(.system(size: 11))
@@ -124,26 +129,28 @@ struct HistoryPane: View {
         }
     }
 
-    private struct Day {
-        let title: String
-        var notable: [SyncRun]
-        var quiet: Int
+    private var days: [HistoryDay] {
+        HistoryDay.group(sync: model.history, actions: model.actionHistory, title: { DayLabel.title(for: $0) })
     }
+}
 
-    private var days: [Day] {
-        var result: [Day] = []
-        let runs = model.history
-        for (index, run) in runs.enumerated() {
-            let title = DayLabel.title(for: run.started)
-            let previous = runs.indices.contains(index + 1) ? runs[index + 1] : nil
-            if result.last?.title != title { result.append(Day(title: title, notable: [], quiet: 0)) }
-            if run.isNotable(after: previous) {
-                result[result.count - 1].notable.append(run)
-            } else {
-                result[result.count - 1].quiet += 1
-            }
+private struct ActionRow: View {
+    let run: ActionRun
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(DayLabel.time(run.started))
+                .font(.system(size: 13))
+                .monospacedDigit()
+                .frame(width: 66, alignment: .leading)
+            Text(run.summary)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer()
         }
-        return result
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
     }
 }
 

@@ -118,11 +118,13 @@ final class AppModel: ObservableObject {
     private let historyURL: URL
     private let actionHistoryStore: ActionHistoryStore
     let logURL: URL
+    private let isPreview: Bool
 
     // A preview keeps its state, history, log and an empty repos folder in a scratch folder and never syncs, checks for updates or registers at login.
     init(preview: Bool = false) {
         let fileManager = FileManager.default
         let support: URL
+        isPreview = preview
         ghStatus = preview ? Self.previewGhStatus : .live
         if preview {
             support = fileManager.temporaryDirectory.appendingPathComponent(Self.previewFolderName, isDirectory: true)
@@ -280,6 +282,7 @@ final class AppModel: ObservableObject {
     }
 
     func refreshLive() {
+        guard !isPreview else { return }
         Task { await loadLive() }
     }
 
@@ -979,8 +982,9 @@ final class AppModel: ObservableObject {
         cloneActivity = activity
     }
 
-    func loadPreviewHistory(_ runs: [SyncRun]) {
+    func loadPreviewHistory(_ runs: [SyncRun], actions: [ActionRun] = []) {
         history = runs
+        actionHistory = actions
     }
 
     func loadPreviewState(from url: URL) {
