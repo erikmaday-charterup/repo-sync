@@ -29,6 +29,7 @@ private struct MainPane: View {
             } else {
                 AccessBanner()
                 SyncHeader()
+                ResultLine()
                 VStack(alignment: .leading, spacing: 0) {
                     RepoLists()
                 }
@@ -204,6 +205,25 @@ private struct AccessBanner: View {
 
 // MARK: Lists
 
+enum BackToMainLabel {
+    static func row(defaultBranch: String) -> String {
+        "Back to \(defaultBranch)"
+    }
+
+    static func all(count: Int, defaultBranches: [String]) -> String {
+        "All \(count) back to \(sharedName(defaultBranches))"
+    }
+
+    static func paneTitle(defaultBranches: [String]) -> String {
+        "All back to \(sharedName(defaultBranches))"
+    }
+
+    private static func sharedName(_ defaultBranches: [String]) -> String {
+        let distinct = Set(defaultBranches)
+        return distinct.count == 1 ? distinct.first ?? "main" : "the default branch"
+    }
+}
+
 private struct RepoLists: View {
     @EnvironmentObject private var model: AppModel
 
@@ -211,6 +231,14 @@ private struct RepoLists: View {
         let attention = model.needsAttention
         let offDefault = model.offDefault
         let deleted = model.pendingDeletions
+        let stashes = model.stashes
+        let plan = model.backToMainPlan
+        let items = Dictionary((plan.map { $0.ready + $0.needsChoice + $0.blocked } ?? []).map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+
+        if !stashes.isEmpty {
+            SectionLabel("Stashed")
+            ForEach(stashes) { StashRow(stash: $0) }
+        }
 
         if !deleted.isEmpty {
             SectionLabel("Deleted")
@@ -223,13 +251,27 @@ private struct RepoLists: View {
         }
 
         if !offDefault.isEmpty {
-            SectionLabel(offDefault.allSatisfy { $0.defaultBranch == "main" } ? "Off main" : "Off the default branch")
-            ForEach(offDefault) { repo in
-                RepoRow(name: repo.name, path: repo.path, branch: repo.branch)
-                ForEach(Array(repo.worktrees.enumerated()), id: \.element.id) { index, tree in
-                    WorktreeRow(tree: tree, isLast: index == repo.worktrees.count - 1)
+            SectionLabel(offDefault.allSatisfy { $0.defaultBranch == "main" } ? "Off main" : "Off the default branch") {
+                if let plan, plan.eligibleCount > 0 {
+                    TextButton(title: BackToMainLabel.all(count: plan.eligibleCount, defaultBranches: (plan.ready + plan.needsChoice).map(\.defaultBranch))) {
+                        model.openBackToMainAll()
+                    }
+                    .disabled(model.isSyncing || model.isActing)
+                    .padding(.trailing, -6)
                 }
             }
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(offDefault) { repo in
+                    VStack(alignment: .leading, spacing: 0) {
+                        RepoRow(name: repo.name, path: repo.path, branch: repo.branch, item: items[repo.path])
+                        ForEach(Array(repo.worktrees.enumerated()), id: \.element.id) { index, tree in
+                            WorktreeRow(tree: tree, isLast: index == repo.worktrees.count - 1)
+                        }
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: offDefault.map(\.id))
         }
 
         if attention.isEmpty && offDefault.isEmpty && deleted.isEmpty && model.repoCount > 0 {
@@ -252,17 +294,87 @@ private struct RepoLists: View {
     }
 }
 
-private struct SectionLabel: View {
+private struct SectionLabel<Trailing: View>: View {
     let text: String
-    init(_ text: String) { self.text = text }
+    @ViewBuilder let trailing: Trailing
+
+    init(_ text: String, @ViewBuilder trailing: () -> Trailing) {
+        self.text = text
+        self.trailing = trailing()
+    }
 
     var body: some View {
-        Text(text)
-            .font(.system(size: 12))
-            .foregroundStyle(.tertiary)
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 3)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(text).font(.system(size: 12)).foregroundStyle(.tertiary)
+            Spacer(minLength: 8)
+            trailing
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 3)
+    }
+}
+
+extension SectionLabel where Trailing == EmptyView {
+    init(_ text: String) {
+        self.init(text) { EmptyView() }
+    }
+}
+
+private struct StashRow: View {
+    @EnvironmentObject private var model: AppModel
+    let stash: RepoSyncStash
+
+    var body: some View {
+        HoverRow(verticalPadding: 4) { _ in
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 8) {
+                    Text(stash.repoName).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 8)
+                    TextButton(title: "Restore") { model.pane = .restore(hash: stash.hash) }
+                        .disabled(model.isSyncing || model.isActing)
+                }
+                detail
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+        }
+    }
+
+    private var detail: Text {
+        if case .waiting(let reason) = model.restoreModes[stash.hash] { return Text(reason) }
+        let count = stash.files.count
+        let rest = " · \(count) \(count == 1 ? "file" : "files") · \(RelativeTime.ago(stash.created, now: Date()).lowercased())"
+        return Text(stash.branch ?? "detached").font(.system(size: 12, design: .monospaced)) + Text(rest)
+    }
+}
+
+private struct ResultLine: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        if let result = model.actionResult {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(.green)
+                Text(result)
+                    .font(.system(size: 12))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Button { model.dismissActionResult() } label: {
+                    Image(systemName: "xmark").font(.system(size: 10)).foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .help("Dismiss")
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.045)))
+            .padding(.horizontal, 10)
+            .padding(.top, 2)
+            .padding(.bottom, 6)
+        }
     }
 }
 
@@ -337,9 +449,11 @@ private struct DeletedRow: View {
 }
 
 private struct RepoRow: View {
+    @EnvironmentObject private var model: AppModel
     let name: String
     let path: String
     let branch: String
+    let item: BackToMainItem?
 
     var body: some View {
         HoverRow(verticalPadding: 3) { hovering in
@@ -347,7 +461,7 @@ private struct RepoRow: View {
                 Text(name).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 8)
                 if hovering {
-                    RowActions(path: path)
+                    hoverActions
                 } else {
                     Text(branch)
                         .font(.system(size: 12, design: .monospaced))
@@ -358,30 +472,66 @@ private struct RepoRow: View {
             }
         }
     }
+
+    @ViewBuilder private var hoverActions: some View {
+        if let item {
+            switch item.status {
+            case .ready, .needsChoice:
+                TextButton(title: BackToMainLabel.row(defaultBranch: item.defaultBranch)) { model.backToMain(path: path) }
+                    .disabled(model.isSyncing || model.isActing)
+            case .blocked(let reason):
+                Text(reason)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            case .onDefault:
+                EmptyView()
+            }
+        }
+        RowActions(path: path)
+    }
 }
 
 private struct WorktreeRow: View {
+    @EnvironmentObject private var model: AppModel
     let tree: Worktree
     let isLast: Bool
+    @State private var hovering = false
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(tree.branch).font(.system(size: 12, design: .monospaced))
-            if tree.showsFolder {
-                Text(tree.folderName).font(.system(size: 12)).foregroundStyle(.tertiary)
+        HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(tree.branch).font(.system(size: 12, design: .monospaced))
+                if tree.showsFolder {
+                    Text(tree.folderName).font(.system(size: 12)).foregroundStyle(.tertiary)
+                }
+            }
+            .lineLimit(1)
+            .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            if hovering {
+                HStack(spacing: 4) {
+                    RowActions(path: tree.path)
+                    Color.clear.frame(width: 8, height: 1)
+                    IconButton(symbol: "trash", help: "Remove worktree") { model.pane = .removeWorktree(path: tree.path) }
+                        .disabled(model.isSyncing || model.isActing)
+                }
             }
         }
-        .lineLimit(1)
-        .foregroundStyle(.secondary)
         .padding(.leading, 36)
         .padding(.trailing, 16)
         .padding(.vertical, 1)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 6).fill(hovering ? Color.primary.opacity(0.05) : .clear).padding(.horizontal, 6))
         .background(alignment: .leading) {
             Rail(isLast: isLast)
                 .stroke(Color.primary.opacity(0.22), lineWidth: 1)
                 .frame(width: 34)
         }
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .help(tree.path)
     }
 }
 
@@ -416,6 +566,7 @@ private struct IconButton: View {
     let help: String
     let action: () -> Void
     @State private var hovering = false
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         Button(action: action) {
@@ -427,7 +578,32 @@ private struct IconButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .opacity(isEnabled ? 1 : 0.4)
         .help(help)
+        .onHover { hovering = $0 }
+    }
+}
+
+private struct TextButton: View {
+    let title: String
+    let action: () -> Void
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12))
+                .foregroundStyle(Color.accentColor)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+                .background(RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity(hovering ? 0.10 : 0)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(isEnabled ? 1 : 0.4)
         .onHover { hovering = $0 }
     }
 }
