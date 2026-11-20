@@ -153,7 +153,8 @@ final class OnboardingModel: ObservableObject {
             checkSetup: { await settings.checkSetup(probingGitLogin: true) },
             requestGitInstall: GitInstall.requestInstall,
             makeClient: { await settings.githubClient() },
-            sleep: { try? await Task.sleep(nanoseconds: UInt64($0) * 1_000_000_000) }
+            sleep: { try? await Task.sleep(nanoseconds: UInt64($0) * 1_000_000_000) },
+            homeDirectory: settings.onboardingHome
         )
     }
 

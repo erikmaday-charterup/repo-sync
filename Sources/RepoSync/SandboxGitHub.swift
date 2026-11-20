@@ -1,0 +1,96 @@
+import Foundation
+
+// The sandbox's stand-in for GitHub: orgs and repos are the bare repos in <root>/origins/<org>/<name>.git, and git fetches from there.
+enum SandboxGitHub {
+    static let login = "sandbox-user"
+    static let token = "sandbox-token"
+    static let originsFolderName = "origins"
+    static let archivedMarker = "repo-sync-archived"
+
+    private static let githubPrefix = "https://github.com/"
+    private static let apiHost = "api.github.com"
+    private static let bareSuffix = ".git"
+    private static let repoSizeKB = 128
+
+    static func origins(in root: URL) -> URL {
+        root.appendingPathComponent(originsFolderName, isDirectory: true)
+    }
+
+    // Every github.com URL resolves inside the sandbox, so nothing it runs can reach the real GitHub.
+    static func gitEnvironment(_ base: [String: String], root: URL) -> [String: String] {
+        var environment = base
+        environment["GIT_CONFIG_COUNT"] = "1"
+        environment["GIT_CONFIG_KEY_0"] = "url.\(origins(in: root).path)/.insteadOf"
+        environment["GIT_CONFIG_VALUE_0"] = githubPrefix
+        return environment
+    }
+
+    static let ghStatus = GhStatus(
+        runGh: { arguments in
+            switch arguments.first {
+            case "--version": return CommandResult(status: 0, stdout: "gh version sandbox\n", stderr: "", timedOut: false)
+            case "auth": return CommandResult(status: 0, stdout: token + "\n", stderr: "", timedOut: false)
+            default: return CommandResult(status: 1, stdout: "", stderr: "Not available in the sandbox", timedOut: false)
+            }
+        },
+        gitInstallation: GitInstall.installation,
+        gitHasLogin: { true }
+    )
+
+    static func transport(root: URL) -> HTTPTransport {
+        { request in
+            guard let url = request.url else { throw GitHubError.malformed }
+            let (status, body) = response(for: url, root: root)
+            guard let http = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil) else {
+                throw GitHubError.malformed
+            }
+            return (body, http)
+        }
+    }
+
+    static func response(for url: URL, root: URL) -> (status: Int, body: Data) {
+        guard url.host == apiHost else { return notFound }
+        let parts = url.path.split(separator: "/").map(String.init)
+        switch parts.count {
+        case 1 where parts[0] == "user":
+            return json(["login": login])
+        case 3 where parts == ["user", "memberships", "orgs"]:
+            return json(orgs(in: root).map { ["organization": ["login": $0]] })
+        case 3 where parts[0] == "orgs" && parts[2] == "repos":
+            guard orgs(in: root).contains(parts[1]) else { return notFound }
+            return json(repos(org: parts[1], root: root))
+        default:
+            return notFound
+        }
+    }
+
+    private static var notFound: (status: Int, body: Data) { (404, Data("{}".utf8)) }
+
+    private static func json(_ object: Any) -> (status: Int, body: Data) {
+        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return (500, Data()) }
+        return (200, data)
+    }
+
+    private static func orgs(in root: URL) -> [String] {
+        entries(in: origins(in: root)).filter { !$0.hasPrefix(".") && !$0.hasSuffix(bareSuffix) }
+    }
+
+    private static func repos(org: String, root: URL) -> [[String: Any]] {
+        let folder = origins(in: root).appendingPathComponent(org, isDirectory: true)
+        return entries(in: folder).filter { $0.hasSuffix(bareSuffix) }.map { entry in
+            let name = String(entry.dropLast(bareSuffix.count))
+            let archived = FileManager.default.fileExists(atPath: folder.appendingPathComponent(entry).appendingPathComponent(archivedMarker).path)
+            return [
+                "name": name,
+                "clone_url": "\(githubPrefix)\(org)/\(name)\(bareSuffix)",
+                "size": repoSizeKB,
+                "archived": archived,
+                "owner": ["login": org]
+            ]
+        }
+    }
+
+    private static func entries(in folder: URL) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
+    }
+}

@@ -14,6 +14,7 @@ final class AppModel: ObservableObject {
         static let cloneOrgs = "cloneOrgs"
         static let exclusions = "exclusions"
         static let lastUpdateCheck = "lastUpdateCheck"
+        static let onboardingDismissed = "onboardingDismissed"
     }
 
     enum StopReason {
@@ -34,6 +35,11 @@ final class AppModel: ObservableObject {
 
     @Published var folderPath: String? {
         didSet {
+            if let folderPath, !mode.allowsFolder(folderPath) {
+                log("Sandbox: refused \(folderPath), which is outside the sandbox folder")
+                self.folderPath = oldValue
+                return
+            }
             defaults.set(folderPath, forKey: Key.folderPath)
             if folderPath != oldValue { forgetKnownRepos() }
             settingsChanged()
@@ -117,9 +123,11 @@ final class AppModel: ObservableObject {
     private let actionHistoryStore: ActionHistoryStore
     let logURL: URL
     let mode: RunMode
+    let onboardingHome: URL
+    private let githubTransport: HTTPTransport
     private var isPreview: Bool { mode == .preview }
 
-    // Preview and sandbox keep their state, history, log and repos folder apart from the real ones and never sync, go online or register at login.
+    // Preview and sandbox keep their state, history, log and repos apart from the real ones and never reach GitHub, check for updates or register at login.
     init(mode: RunMode = .live) {
         let fileManager = FileManager.default
         self.mode = mode
@@ -130,13 +138,25 @@ final class AppModel: ObservableObject {
         )
         let support = folders.support
         logURL = folders.log
-        ghStatus = mode.isLive ? .live : Self.previewGhStatus
+        onboardingHome = folders.home
         switch mode {
-        case .live, .preview:
+        case .live:
             defaults = .standard
-        case .sandbox:
-            UserDefaults.standard.removePersistentDomain(forName: RunMode.sandboxSettingsSuite)
+            ghStatus = .live
+            githubTransport = HTTPTransports.urlSession
+        case .preview:
+            defaults = .standard
+            ghStatus = Self.previewGhStatus
+            githubTransport = { _ in throw GitHubError.notFound }
+        case .sandbox(let root):
+            // A rebuilt sandbox has no support folder yet, so its first launch starts from empty settings and onboarding.
+            if !fileManager.fileExists(atPath: support.path) {
+                UserDefaults.standard.removePersistentDomain(forName: RunMode.sandboxSettingsSuite)
+            }
             defaults = UserDefaults(suiteName: RunMode.sandboxSettingsSuite)!
+            ghStatus = SandboxGitHub.ghStatus
+            githubTransport = SandboxGitHub.transport(root: root)
+            Git.environment = SandboxGitHub.gitEnvironment(Git.environment, root: root)
         }
         if mode == .preview { try? fileManager.removeItem(at: support) }
         try? fileManager.createDirectory(at: support, withIntermediateDirectories: true)
@@ -165,9 +185,12 @@ final class AppModel: ObservableObject {
         actionHistory = actionHistoryStore.load()
 
         openAtLogin = SMAppService.mainApp.status == .enabled
-        guard mode.isLive else {
-            if case .sandbox = mode { setup = .ready }
+        guard mode.syncs else {
             Task { await refreshRepos() }
+            return
+        }
+        guard mode.isLive else {
+            start()
             return
         }
 
@@ -254,6 +277,11 @@ final class AppModel: ObservableObject {
         }
     }
 
+    var onboardingDismissed: Bool {
+        get { defaults.bool(forKey: Key.onboardingDismissed) }
+        set { defaults.set(newValue, forKey: Key.onboardingDismissed) }
+    }
+
     func setOpenAtLogin(_ enabled: Bool) {
         guard mode.isLive else { return }
         do {
@@ -292,7 +320,7 @@ final class AppModel: ObservableObject {
     }
 
     func checkAccessNow() {
-        guard mode.isLive, !isCheckingAccess else { return }
+        guard mode.syncs, !isCheckingAccess else { return }
         isCheckingAccess = true
         Task {
             switch await makeCloneStep().preflight() {
@@ -337,7 +365,6 @@ final class AppModel: ObservableObject {
 
     @discardableResult
     func checkSetup(probingGitLogin: Bool = false) async -> SetupReport {
-        if case .sandbox = mode { return .ready }
         isCheckingSetup = true
         defer { isCheckingSetup = false }
         let report = await ghStatus.check(probingGitLogin: probingGitLogin)
@@ -358,7 +385,7 @@ final class AppModel: ObservableObject {
     }
 
     func githubClient() async -> GitHubClient? {
-        await ghStatus.token().map { GitHubClient(token: $0) }
+        await ghStatus.token().map { GitHubClient(token: $0, transport: githubTransport) }
     }
 
     func githubRejectedLogin() {
@@ -457,7 +484,7 @@ final class AppModel: ObservableObject {
     }
 
     func syncNow(trigger: SyncTrigger = .manual) {
-        guard mode.isLive, !isSyncing, folderURL != nil, actionGate.requestSync(isActing: isActing) else { return }
+        guard mode.syncs, !isSyncing, folderURL != nil, actionGate.requestSync(isActing: isActing) else { return }
         isSyncing = true
         progress = (0, 0)
         Task {
@@ -636,7 +663,7 @@ final class AppModel: ObservableObject {
             readToken: { [unowned self] in await ghStatus.token() },
             loginRejected: { [unowned self] in githubRejectedLogin() },
             makeCoordinator: { [unowned self] token, folder in
-                let client = GitHubClient(token: token)
+                let client = GitHubClient(token: token, transport: githubTransport)
                 return CloneCoordinator(
                     listRepos: { try await client.repos(org: $0) },
                     clone: { [weak self] repo in

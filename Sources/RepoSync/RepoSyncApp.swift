@@ -19,8 +19,6 @@ struct RepoSyncApp: App {
 // A popover rather than MenuBarExtra: MenuBarExtra's window doesn't resize when the panel switches panes.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private static let onboardingDismissedKey = "onboardingDismissed"
-
     private var model: AppModel!
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
@@ -51,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.updateIcon() }
 
-        if mode.isLive { showOnboardingIfNeeded() }
+        showOnboardingIfNeeded()
     }
 
     // Someone with no folder sees onboarding until they finish it; existing users are shown a failing checklist once.
@@ -60,12 +58,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             OnboardingWindow.show(model: model, start: .welcome)
             return
         }
-        let defaults = UserDefaults.standard
-        guard !defaults.bool(forKey: Self.onboardingDismissedKey) else { return }
+        guard !model.onboardingDismissed else { return }
         Task {
             let report = await model.checkSetup()
             guard let step = OnboardingModel.initialStep(folderConfigured: true, setupReady: report.isReady) else { return }
-            defaults.set(true, forKey: Self.onboardingDismissedKey)
+            model.onboardingDismissed = true
             OnboardingWindow.show(model: model, start: step)
         }
     }
