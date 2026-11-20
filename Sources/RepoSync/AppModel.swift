@@ -88,6 +88,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var isActing = false
     @Published private(set) var actionProgress = (done: 0, total: 0)
     @Published private(set) var actionResult: String?
+    @Published private(set) var actionResultFailed = false
     @Published private(set) var actionHistory: [ActionRun] = []
     @Published var pane: Pane = .main
 
@@ -766,9 +767,9 @@ final class AppModel: ObservableObject {
         runAction {
             switch await RestorePlanner.restore(stash, mode: mode, newBranch: newBranch) {
             case .restored(let files, let branch, let repo):
-                return ActionSummary.restored(files: files, branch: branch, repo: repo)
+                return (ActionSummary.restored(files: files, branch: branch, repo: repo), false)
             case .failed(let reason):
-                return "Couldn't restore the stash in \(stash.repoName): \(reason)"
+                return ("Couldn't restore the stash in \(stash.repoName): \(reason)", true)
             }
         }
     }
@@ -778,8 +779,8 @@ final class AppModel: ObservableObject {
         let branch = stash.branch ?? "detached"
         runAction {
             await RestorePlanner.delete(stash)
-                ? ActionSummary.deletedStash(branch: branch, repo: stash.repoName)
-                : "Couldn't delete the stash from \(branch) in \(stash.repoName)"
+                ? (ActionSummary.deletedStash(branch: branch, repo: stash.repoName), false)
+                : ("Couldn't delete the stash from \(branch) in \(stash.repoName)", true)
         }
     }
 
@@ -787,14 +788,14 @@ final class AppModel: ObservableObject {
         guard let details = worktreeDetails.first(where: { $0.worktree.path == path }) else { return }
         runAction {
             await WorktreeActions.remove(details)
-                ? ActionSummary.removedWorktree(branch: details.worktree.branch, repo: details.repoName)
-                : "Couldn't remove the \(details.worktree.branch) worktree from \(details.repoName)"
+                ? (ActionSummary.removedWorktree(branch: details.worktree.branch, repo: details.repoName), false)
+                : ("Couldn't remove the \(details.worktree.branch) worktree from \(details.repoName)", true)
         }
     }
 
     func cleanUpStaleWorktrees() {
         let all = worktreeDetails
-        runAction { ActionSummary.clearedStale(count: await WorktreeActions.cleanUpStale(all)) }
+        runAction { (ActionSummary.clearedStale(count: await WorktreeActions.cleanUpStale(all)), false) }
     }
 
     func dismissActionResult() {
@@ -825,7 +826,7 @@ final class AppModel: ObservableObject {
 
     private func backToMainSummary(
         entries: [(item: BackToMainItem, stash: Bool)], outcomes: [String: BackToMainOutcome], skipped: [String]
-    ) -> String {
+    ) -> (summary: String, failed: Bool) {
         var moved: [String] = []
         var stashed: [String] = []
         var notPulled: [String] = []
@@ -848,9 +849,10 @@ final class AppModel: ObservableObject {
             }
         }
         let defaultBranch = entries.first?.item.defaultBranch ?? "main"
-        return ActionSummary.backToMain(
+        let summary = ActionSummary.backToMain(
             moved: moved, stashed: stashed, skipped: skipped, notPulled: notPulled, failed: failed, defaultBranch: defaultBranch
         )
+        return (summary, !failed.isEmpty)
     }
 
     // Progress callbacks hop to the main actor out of order, so only a higher count is taken.
@@ -862,12 +864,13 @@ final class AppModel: ObservableObject {
     // Shows why a confirmed action didn't run, so a click never ends with nothing visible.
     private func endWithoutAction(_ reason: String) {
         actionResult = reason
+        actionResultFailed = true
         menuOpensSinceResult = 0
         pane = .main
         if !isSyncing { refreshLive() }
     }
 
-    private func runAction(total: Int = 0, _ work: @escaping () async -> String) {
+    private func runAction(total: Int = 0, _ work: @escaping () async -> (summary: String, failed: Bool)) {
         guard !isActing else { return }
         guard actionGate.requestAction(isSyncing: isSyncing) else { return endWithoutAction(ActionSummary.waitingForSync) }
         isActing = true
@@ -877,10 +880,11 @@ final class AppModel: ObservableObject {
         if pane != .backToMainAll { pane = .main }
         let started = Date()
         Task {
-            let summary = await work()
+            let (summary, failed) = await work()
             actionHistory = actionHistoryStore.appending(ActionRun(started: started, summary: summary), to: actionHistory, limit: Self.historyLimit)
             actionHistoryStore.save(actionHistory)
             actionResult = summary
+            actionResultFailed = failed
             menuOpensSinceResult = 0
             if pane == .backToMainAll { pane = .main }
             await loadLive()
@@ -937,7 +941,7 @@ final class AppModel: ObservableObject {
 
     func showPreviewActions(
         live: [RepoLive], repoCount: Int, lastSync: Date?, stashes: [RepoSyncStash], restoreModes: [String: RestoreMode],
-        worktrees: [WorktreeDetails], plan: BackToMainPlan?, result: String?
+        worktrees: [WorktreeDetails], plan: BackToMainPlan?, result: String?, resultFailed: Bool = false
     ) {
         self.live = live
         self.repoCount = repoCount
@@ -947,6 +951,7 @@ final class AppModel: ObservableObject {
         worktreeDetails = worktrees
         backToMainPlan = plan
         actionResult = result
+        actionResultFailed = resultFailed
     }
 
     func showPreviewAccess(_ state: AccessState, folderMissing: Bool = false) {

@@ -111,12 +111,14 @@ enum Headless {
             render("remove-worktree-\(entry.name)", .removeWorktree(path: entry.details.worktree.path))
         }
 
+        showMenuSample(model, result: ActionSummary.couldNotMoveBack(repo: "infra", reason: "Rebase in progress"), failed: true)
+        render("main-failed", .main)
         showMenuSample(model)
         model.pane = .main
     }
 
     @MainActor
-    private static func showMenuSample(_ model: AppModel) {
+    private static func showMenuSample(_ model: AppModel, result: String? = nil, failed: Bool = false) {
         let sample = ActionSample()
         let stashes = sample.menuStashes
         model.showPreviewAccess(.working)
@@ -124,10 +126,11 @@ enum Headless {
             live: sample.liveAfterRun, repoCount: 86, lastSync: sample.lastSync, stashes: stashes.map(\.stash),
             restoreModes: Dictionary(uniqueKeysWithValues: stashes.map { ($0.stash.hash, $0.mode) }),
             worktrees: sample.worktrees.map(\.details), plan: sample.planAfterRun,
-            result: ActionSummary.backToMain(
+            result: result ?? ActionSummary.backToMain(
                 moved: ["api", "docs-site", "mobile-app"], stashed: ["mobile-app"], skipped: ["web-app"],
                 notPulled: [], failed: [], defaultBranch: "main"
-            )
+            ),
+            resultFailed: failed
         )
     }
 

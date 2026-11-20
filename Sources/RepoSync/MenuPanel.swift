@@ -373,7 +373,11 @@ private struct ResultLine: View {
     var body: some View {
         if let result = model.actionResult {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(.green)
+                if model.actionResultFailed {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(.orange)
+                } else {
+                    Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(.green)
+                }
                 Text(LineBreaks.keepingNamesWhole(result))
                     .font(.system(size: 12))
                     .fixedSize(horizontal: false, vertical: true)
