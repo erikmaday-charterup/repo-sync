@@ -71,7 +71,7 @@ enum RepoInspector {
         await changedFilesResult(in: folder, includeUntracked: includeUntracked).files
     }
 
-    private static func changedFilesResult(in folder: URL, includeUntracked: Bool) async -> (files: [ChangedFile], failure: String?) {
+    static func changedFilesResult(in folder: URL, includeUntracked: Bool) async -> (files: [ChangedFile], failure: String?) {
         let untracked = includeUntracked ? "--untracked-files=all" : "--untracked-files=no"
         let result = await Git.run(["status", "--porcelain", "-z", untracked, "--ignore-submodules=dirty"], in: folder, timeout: 30)
         guard result.ok else { return ([], failureMessage(result)) }

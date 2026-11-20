@@ -58,6 +58,12 @@ enum RestorePlanner {
     }
 
     static func facts(for stash: RepoSyncStash) async -> (RestoreFacts, commitsSinceStash: Int) {
+        let read = await readFacts(for: stash)
+        return (read.facts, read.commitsSinceStash)
+    }
+
+    // A status read that fails counts as dirty, so restore never runs on a checkout it couldn't inspect.
+    private static func readFacts(for stash: RepoSyncStash) async -> (facts: RestoreFacts, commitsSinceStash: Int, statusFailure: String?) {
         let repo = URL(fileURLWithPath: stash.repoPath)
         var tip: String?
         if let branch = stash.branch {
@@ -71,10 +77,16 @@ enum RestorePlanner {
         }
         let worktree = stash.branch.flatMap { branch in linked.first { $0.branch == branch }?.path }
 
-        let mainDirty = !(await RepoInspector.changedFiles(in: repo, includeUntracked: false)).isEmpty
+        let mainStatus = await RepoInspector.changedFilesResult(in: repo, includeUntracked: false)
+        var statusFailure = mainStatus.failure.map { statusFailureReason(folder: stash.repoName, message: $0) }
+        let mainDirty = mainStatus.failure != nil || !mainStatus.files.isEmpty
         var worktreeDirty = false
         if let worktree {
-            worktreeDirty = !(await RepoInspector.changedFiles(in: URL(fileURLWithPath: worktree), includeUntracked: false)).isEmpty
+            let status = await RepoInspector.changedFilesResult(in: URL(fileURLWithPath: worktree), includeUntracked: false)
+            worktreeDirty = status.failure != nil || !status.files.isEmpty
+            if statusFailure == nil, let failure = status.failure {
+                statusFailure = statusFailureReason(folder: URL(fileURLWithPath: worktree).lastPathComponent, message: failure)
+            }
         }
 
         let refs = await Git.run(["for-each-ref", "--format=%(refname:short)", "refs/heads"], in: repo, timeout: 10)
@@ -90,16 +102,17 @@ enum RestorePlanner {
             branchTip: tip, branchWorktree: worktree, mainCheckoutDirty: mainDirty,
             worktreeDirty: worktreeDirty, existingBranches: existing
         )
-        return (facts, commits)
+        return (facts, commits, statusFailure)
     }
 
     static func restore(_ stash: RepoSyncStash, mode: RestoreMode, newBranch: String?) async -> RestoreOutcome {
         let repo = URL(fileURLWithPath: stash.repoPath)
-        guard let position = await Stashes.position(of: stash.hash, in: repo) else { return .failed(reason: goneReason) }
+        guard await Stashes.position(of: stash.hash, in: repo) != nil else { return .failed(reason: goneReason) }
 
-        let fresh = await facts(for: stash)
-        let current = self.mode(for: stash, facts: fresh.0, commitsSinceStash: fresh.commitsSinceStash)
-        if let refusal = refusal(requested: mode, current: current, facts: fresh.0, repoName: stash.repoName) {
+        let fresh = await readFacts(for: stash)
+        if let failure = fresh.statusFailure { return .failed(reason: failure) }
+        let current = self.mode(for: stash, facts: fresh.facts, commitsSinceStash: fresh.commitsSinceStash)
+        if let refusal = refusal(requested: mode, current: current, facts: fresh.facts, repoName: stash.repoName) {
             return .failed(reason: refusal)
         }
 
@@ -112,9 +125,10 @@ enum RestorePlanner {
             return await applyAndDrop(stash, in: URL(fileURLWithPath: path), branch: branch)
         case .newBranch(let suggested, _):
             let name = newBranch ?? suggested
-            let created = await Git.run(["stash", "branch", name, position], in: repo, timeout: 60)
+            // Given a hash rather than stash@{n}, git creates the branch and applies but leaves the drop to us.
+            let created = await Git.run(["stash", "branch", name, stash.hash], in: repo, timeout: 60)
             guard created.ok else { return .failed(reason: SyncEngine.firstLine(created.stderr)) }
-            return .restored(files: stash.files.count, branch: name, repo: stash.repoName)
+            return await dropAfterApply(stash, branch: name)
         case .waiting(let reason):
             return .failed(reason: reason)
         }
@@ -137,9 +151,13 @@ enum RestorePlanner {
     }
 
     private static func applyAndDrop(_ stash: RepoSyncStash, in folder: URL, branch: String) async -> RestoreOutcome {
-        let repo = URL(fileURLWithPath: stash.repoPath)
         let applied = await Git.run(["stash", "apply", "--index", stash.hash], in: folder, timeout: 60)
         guard applied.ok else { return .failed(reason: SyncEngine.firstLine(applied.stderr)) }
+        return await dropAfterApply(stash, branch: branch)
+    }
+
+    private static func dropAfterApply(_ stash: RepoSyncStash, branch: String) async -> RestoreOutcome {
+        let repo = URL(fileURLWithPath: stash.repoPath)
         if let position = await Stashes.position(of: stash.hash, in: repo) {
             let dropped = await Git.run(["stash", "drop", position], in: repo, timeout: 30)
             guard dropped.ok else {
@@ -147,6 +165,10 @@ enum RestorePlanner {
             }
         }
         return .restored(files: stash.files.count, branch: branch, repo: stash.repoName)
+    }
+
+    private static func statusFailureReason(folder: String, message: String) -> String {
+        "Couldn't check \(folder) for uncommitted changes: \(message)"
     }
 
     private static func waitingReason(folder: String) -> String {

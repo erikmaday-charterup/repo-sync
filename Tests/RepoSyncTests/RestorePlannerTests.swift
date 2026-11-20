@@ -195,6 +195,40 @@ final class RestorePlannerTests: XCTestCase {
         XCTAssertNotNil(kept)
     }
 
+    func testNewBranchRestoreKeepsLaterManualStash() async throws {
+        let (url, stash) = try await stashedRepo()
+        try sandbox.git(["switch", "-q", "feature/x"], in: url)
+        try sandbox.git(["commit", "-q", "--allow-empty", "-m", "move on"], in: url)
+        try sandbox.git(["switch", "-q", "main"], in: url)
+        try "mine\n".write(to: url.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+        try sandbox.git(["stash", "push", "-q", "-m", "mine"], in: url)
+
+        let mode = RestoreMode.newBranch(suggested: "feature/x-restored", reason: .moved(commits: 1))
+        let outcome = await RestorePlanner.restore(stash, mode: mode, newBranch: nil)
+
+        XCTAssertEqual(outcome, .restored(files: 1, branch: "feature/x-restored", repo: "app"))
+        XCTAssertEqual(try read(url), "changed\n")
+        XCTAssertEqual(try sandbox.git(["stash", "list", "--format=%gs"], in: url), "On main: mine")
+    }
+
+    func testFailedStatusReadRefusesRestore() async throws {
+        let (url, stash) = try await stashedRepo()
+        try "not an index".write(to: url.appendingPathComponent(".git/index"), atomically: true, encoding: .utf8)
+
+        let planned = await RestorePlanner.facts(for: stash)
+        XCTAssertTrue(planned.0.mainCheckoutDirty)
+        let mode = RestorePlanner.mode(for: stash, facts: planned.0, commitsSinceStash: planned.commitsSinceStash)
+        guard case .waiting = mode else { return XCTFail("got \(mode)") }
+
+        let outcome = await RestorePlanner.restore(stash, mode: .usual(branch: "feature/x"), newBranch: nil)
+
+        guard case .failed(let reason) = outcome else { return XCTFail("got \(outcome)") }
+        XCTAssertTrue(reason.hasPrefix("Couldn't check app for uncommitted changes: "), reason)
+        XCTAssertEqual(try sandbox.git(["symbolic-ref", "--short", "HEAD"], in: url), "main")
+        let kept = await Stashes.position(of: stash.hash, in: url)
+        XCTAssertEqual(kept, "stash@{0}")
+    }
+
     func testRestoreGoneStashFails() async throws {
         let (url, stash) = try await stashedRepo()
         try sandbox.git(["stash", "drop", "-q"], in: url)
