@@ -210,4 +210,53 @@ final class BackToMainPlannerTests: XCTestCase {
         ]
         XCTAssertEqual(BackToMainPlanner.inspectionPaths(live), ["/feature", "/detached"])
     }
+
+    private func item(_ name: String, _ status: BackToMainStatus) -> BackToMainItem {
+        BackToMainItem(name: name, path: "/\(name)", branch: "feature", defaultBranch: "main", status: status)
+    }
+
+    func testRunListHonorsSkipForARepoThatBecameClean() {
+        let shown = BackToMainPlan(ready: [item("a", .ready)], needsChoice: [item("b", .needsChoice(files: edited)), item("c", .needsChoice(files: edited))], blocked: [])
+        let fresh = BackToMainPlan(ready: [item("a", .ready), item("b", .ready), item("c", .ready)], needsChoice: [], blocked: [])
+
+        let list = BackToMainPlanner.runList(shown: shown, fresh: fresh, stashing: ["/c"])
+
+        XCTAssertEqual(list.moves.map(\.item.name), ["a", "c"])
+        XCTAssertEqual(list.moves.map(\.stash), [false, false])
+        XCTAssertEqual(list.skipped, ["b"])
+        XCTAssertEqual(list.blocked, [])
+    }
+
+    func testRunListLeavesOutReposThePaneDidNotShow() {
+        let shown = BackToMainPlan(ready: [item("a", .ready)], needsChoice: [], blocked: [item("z", .blocked(reason: "Rebase in progress"))])
+        let fresh = BackToMainPlan(ready: [item("a", .ready), item("new", .ready), item("z", .ready)], needsChoice: [item("late", .needsChoice(files: edited))], blocked: [])
+
+        let list = BackToMainPlanner.runList(shown: shown, fresh: fresh, stashing: ["/late"])
+
+        XCTAssertEqual(list.moves.map(\.item.name), ["a"])
+        XCTAssertEqual(list.skipped, [])
+    }
+
+    func testRunListStashesChosenReposAndSkipsReadyOnesThatGotChanges() {
+        let shown = BackToMainPlan(ready: [item("a", .ready)], needsChoice: [item("b", .needsChoice(files: edited))], blocked: [])
+        let fresh = BackToMainPlan(ready: [], needsChoice: [item("a", .needsChoice(files: edited)), item("b", .needsChoice(files: edited))], blocked: [])
+
+        let list = BackToMainPlanner.runList(shown: shown, fresh: fresh, stashing: ["/b"])
+
+        XCTAssertEqual(list.moves.map(\.item.name), ["b"])
+        XCTAssertEqual(list.moves.map(\.stash), [true])
+        XCTAssertEqual(list.skipped, ["a"])
+    }
+
+    func testRunListReportsAConfirmedRepoThatIsNowBlocked() {
+        let shown = BackToMainPlan(ready: [item("a", .ready)], needsChoice: [item("b", .needsChoice(files: edited))], blocked: [])
+        let blockedA = item("a", .blocked(reason: "Merge in progress"))
+        let fresh = BackToMainPlan(ready: [], needsChoice: [], blocked: [blockedA, item("b", .blocked(reason: "Rebase in progress"))])
+
+        let list = BackToMainPlanner.runList(shown: shown, fresh: fresh, stashing: [])
+
+        XCTAssertTrue(list.moves.isEmpty)
+        XCTAssertEqual(list.blocked, [blockedA])
+        XCTAssertEqual(list.skipped, ["b"])
+    }
 }

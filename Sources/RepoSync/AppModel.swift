@@ -92,6 +92,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var worktreeDetails: [WorktreeDetails] = []
     @Published private(set) var backToMainPlan: BackToMainPlan?
     @Published private(set) var isActing = false
+    @Published private(set) var movingPaths: Set<String> = []
     @Published private(set) var actionProgress = (done: 0, total: 0)
     @Published private(set) var actionResult: String?
     @Published private(set) var actionResultFailed = false
@@ -733,7 +734,7 @@ final class AppModel: ObservableObject {
             let read = await RestorePlanner.facts(for: stash, mayRead: scope)
             return (stash.hash, RestorePlanner.mode(for: stash, facts: read.0, commitsSinceStash: read.commitsSinceStash))
         }
-        stashes = loadedStashes
+        stashes = Stashes.newestFirst(loadedStashes)
         restoreModes = Dictionary(modes, uniquingKeysWith: { first, _ in first })
 
         let names = Dictionary(snapshot.map { ($0.url.path, $0.name) }, uniquingKeysWith: { first, _ in first })
@@ -771,6 +772,7 @@ final class AppModel: ObservableObject {
     func backToMain(path: String, stash: Bool = false) {
         guard !isActing else { return }
         guard !isSyncing else { return endWithoutAction(ActionSummary.waitingForSync) }
+        movingPaths = [path]
         Task {
             let plan = await inspectedPlan(paths: [path])
             if let item = plan.ready.first {
@@ -779,6 +781,7 @@ final class AppModel: ObservableObject {
                 if stash {
                     startBackToMain([(item, true)], skipped: [])
                 } else {
+                    movingPaths = []
                     backToMainPlan = (backToMainPlan ?? BackToMainPlan(ready: [], needsChoice: [], blocked: [])).replacing(item)
                     pane = .backToMainOne(path: path)
                 }
@@ -791,14 +794,13 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func runBackToMain(stashing: Set<String>) {
+    func runBackToMain(shown: BackToMainPlan, stashing: Set<String>) {
         guard !isActing else { return }
         guard !isSyncing else { return endWithoutAction(ActionSummary.waitingForSync) }
         Task {
-            let plan = await inspectedPlan(paths: Set(repos.map(\.url.path)))
-            let entries = plan.ready.map { ($0, false) } + plan.needsChoice.filter { stashing.contains($0.path) }.map { ($0, true) }
-            let skipped = plan.needsChoice.filter { !stashing.contains($0.path) }.map(\.name)
-            startBackToMain(entries, skipped: skipped)
+            let fresh = await inspectedPlan(paths: Set((shown.ready + shown.needsChoice).map(\.path)))
+            let list = BackToMainPlanner.runList(shown: shown, fresh: fresh, stashing: stashing)
+            startBackToMain(list.moves, skipped: list.skipped, blocked: list.blocked)
         }
     }
 
@@ -866,9 +868,9 @@ final class AppModel: ObservableObject {
         if menuOpensSinceResult >= Self.resultMenuOpens { actionResult = nil }
     }
 
-    private func startBackToMain(_ entries: [(item: BackToMainItem, stash: Bool)], skipped: [String]) {
+    private func startBackToMain(_ entries: [(item: BackToMainItem, stash: Bool)], skipped: [String], blocked: [BackToMainItem] = []) {
         let ownerByPath = Dictionary(repos.map { ($0.url.path, $0.owner) }, uniquingKeysWith: { first, _ in first })
-        runAction(total: entries.count) { [self] in
+        runAction(total: entries.count, moving: Set(entries.map(\.item.path))) { [self] in
             let outcomes = await BackToMainRunner.runAll(
                 entries,
                 owner: { ownerByPath[$0.path] ?? "" },
@@ -877,12 +879,12 @@ final class AppModel: ObservableObject {
                     Task { @MainActor [weak self] in self?.advanceActionProgress(done: done, total: total) }
                 }
             )
-            return backToMainSummary(entries: entries, outcomes: outcomes, skipped: skipped)
+            return backToMainSummary(entries: entries, outcomes: outcomes, skipped: skipped, blocked: blocked)
         }
     }
 
     private func backToMainSummary(
-        entries: [(item: BackToMainItem, stash: Bool)], outcomes: [String: BackToMainOutcome], skipped: [String]
+        entries: [(item: BackToMainItem, stash: Bool)], outcomes: [String: BackToMainOutcome], skipped: [String], blocked: [BackToMainItem]
     ) -> (summary: String, failed: Bool) {
         var moved: [BackToMainItem] = []
         var stashed: [String] = []
@@ -905,6 +907,9 @@ final class AppModel: ObservableObject {
                 failed.append(FailedRepo(name: name, reason: "didn't finish"))
             }
         }
+        for item in blocked {
+            if case .blocked(let reason) = item.status { failed.append(FailedRepo(name: item.name, reason: reason)) }
+        }
         let summary = ActionSummary.backToMain(
             moved: moved.map(\.name), defaultBranches: moved.map(\.defaultBranch), stashed: stashed, skipped: skipped,
             notPulled: notPulled, failed: failed
@@ -920,6 +925,7 @@ final class AppModel: ObservableObject {
 
     // Shows why a confirmed action didn't run, so a click never ends with nothing visible.
     private func endWithoutAction(_ reason: String) {
+        movingPaths = []
         actionResult = reason
         actionResultFailed = true
         menuOpensSinceResult = 0
@@ -927,10 +933,11 @@ final class AppModel: ObservableObject {
         if !isSyncing { refreshLive() }
     }
 
-    private func runAction(total: Int = 0, _ work: @escaping () async -> (summary: String, failed: Bool)) {
+    private func runAction(total: Int = 0, moving: Set<String> = [], _ work: @escaping () async -> (summary: String, failed: Bool)) {
         guard !isActing else { return }
         guard actionGate.requestAction(isSyncing: isSyncing) else { return endWithoutAction(ActionSummary.waitingForSync) }
         isActing = true
+        movingPaths = moving
         actionProgress = (0, total)
         actionResult = nil
         // The bulk pane shows the run's progress, so it returns to the menu only when the run ends.
@@ -946,6 +953,7 @@ final class AppModel: ObservableObject {
             menuOpensSinceResult = 0
             if pane == .backToMainAll { pane = .main }
             await loadLive()
+            movingPaths = []
             isActing = false
             if let trigger = actionGate.actionFinished() { syncNow(trigger: trigger) }
         }
@@ -992,6 +1000,10 @@ final class AppModel: ObservableObject {
         isActing = false
     }
 
+    func showPreviewMoving(_ paths: Set<String>) {
+        movingPaths = paths
+    }
+
     func showPreviewActing(done: Int, total: Int) {
         isActing = true
         actionProgress = (done, total)
@@ -1004,7 +1016,7 @@ final class AppModel: ObservableObject {
         self.live = live
         self.repoCount = repoCount
         self.lastSync = lastSync
-        self.stashes = stashes
+        self.stashes = Stashes.newestFirst(stashes)
         self.restoreModes = restoreModes
         worktreeDetails = worktrees
         backToMainPlan = plan

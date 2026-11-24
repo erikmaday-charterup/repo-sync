@@ -42,6 +42,12 @@ struct BackToMainPlan: Equatable {
     }
 }
 
+struct BackToMainRunList {
+    let moves: [(item: BackToMainItem, stash: Bool)]
+    let skipped: [String]
+    let blocked: [BackToMainItem]
+}
+
 enum BackToMainPlanner {
     static func status(of checkout: RepoCheckout) -> BackToMainStatus {
         let defaultBranch = checkout.defaultBranch
@@ -84,6 +90,31 @@ enum BackToMainPlanner {
             }
         }
         return BackToMainPlan(ready: ready, needsChoice: needsChoice, blocked: blocked)
+    }
+
+    // Acts only on repos the pane showed, and a repo left on Skip stays skipped even if it has become clean.
+    static func runList(shown: BackToMainPlan, fresh: BackToMainPlan, stashing: Set<String>) -> BackToMainRunList {
+        let leftOnSkip = Set(shown.needsChoice.map(\.path)).subtracting(stashing)
+        let intended = Set(shown.ready.map(\.path)).union(shown.needsChoice.map(\.path).filter(stashing.contains))
+        var moves: [(item: BackToMainItem, stash: Bool)] = []
+        var skipped: [String] = []
+        var blocked: [BackToMainItem] = []
+        let items = (fresh.ready + fresh.needsChoice + fresh.blocked)
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        for item in items {
+            if leftOnSkip.contains(item.path) {
+                skipped.append(item.name)
+                continue
+            }
+            guard intended.contains(item.path) else { continue }
+            switch item.status {
+            case .ready: moves.append((item, false))
+            case .needsChoice: if stashing.contains(item.path) { moves.append((item, true)) } else { skipped.append(item.name) }
+            case .blocked: blocked.append(item)
+            case .onDefault: break
+            }
+        }
+        return BackToMainRunList(moves: moves, skipped: skipped, blocked: blocked)
     }
 
     private static func reason(for operation: InProgressOperation) -> String {

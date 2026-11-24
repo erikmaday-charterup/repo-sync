@@ -176,7 +176,7 @@ struct AllBackToMainPane: View {
                     Button("Cancel") { model.pane = .main }
                     Button(ActionPaneCopy.moveButton(count: count)) {
                         starting = true
-                        model.runBackToMain(stashing: stashing)
+                        model.runBackToMain(shown: plan, stashing: stashing)
                     }
                     .keyboardShortcut(.defaultAction)
                     .disabled(count == 0 || busy)

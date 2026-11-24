@@ -20,4 +20,10 @@ final class BackToMainLabelTests: XCTestCase {
         XCTAssertEqual(BackToMainLabel.paneTitle(defaultBranches: ["main"]), "All back to main")
         XCTAssertEqual(BackToMainLabel.paneTitle(defaultBranches: ["main", "master"]), "All back to the default branch")
     }
+
+    func testAllLinkNeedsAtLeastTwoRepos() {
+        XCTAssertFalse(BackToMainLabel.showsAll(count: 0))
+        XCTAssertFalse(BackToMainLabel.showsAll(count: 1))
+        XCTAssertTrue(BackToMainLabel.showsAll(count: 2))
+    }
 }

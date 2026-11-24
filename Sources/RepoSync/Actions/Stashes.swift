@@ -51,6 +51,10 @@ enum Stashes {
         return stashes
     }
 
+    static func newestFirst(_ stashes: [RepoSyncStash]) -> [RepoSyncStash] {
+        stashes.sorted { ($0.created, $1.repoName, $1.hash) > ($1.created, $0.repoName, $0.hash) }
+    }
+
     static func position(of hash: String, in repo: URL) async -> String? {
         let list = await Git.run(["stash", "list", "--format=%H"], in: repo, timeout: 30)
         guard list.ok else { return nil }

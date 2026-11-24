@@ -113,6 +113,15 @@ enum Headless {
 
         renderWorktreesTab(model: model, appearance: appearance, suffix: suffix, outDir: outDir, sample: sample)
 
+        model.showPreviewMoving([sample.path("api")])
+        render("main-moving", .main)
+        model.showPreviewMoving([])
+        model.showPreviewActions(
+            live: sample.liveMixedDefaults, repoCount: 86, lastSync: sample.lastSync, stashes: [], restoreModes: [:],
+            worktrees: sample.worktrees.map(\.details), plan: sample.planMixedDefaults, result: nil
+        )
+        render("main-mixed-defaults", .main)
+
         showMenuSample(model, result: ActionSummary.couldNotMoveBack(repo: "infra", reason: "Rebase in progress"), failed: true)
         render("main-failed", .main)
         showMenuSample(model)
@@ -218,6 +227,23 @@ enum Headless {
                     : repo
             }
             return (updated + onMain).sorted { $0.name < $1.name }
+        }
+
+        var liveMixedDefaults: [RepoLive] {
+            live.map { repo in
+                repo.name == "docs-site"
+                    ? RepoLive(name: repo.name, path: repo.path, branch: repo.branch, defaultBranch: "master", worktrees: repo.worktrees)
+                    : repo
+            }
+        }
+
+        var planMixedDefaults: BackToMainPlan {
+            let ready = plan.ready.map { item in
+                item.name == "docs-site"
+                    ? BackToMainItem(name: item.name, path: item.path, branch: item.branch, defaultBranch: "master", status: item.status)
+                    : item
+            }
+            return BackToMainPlan(ready: ready, needsChoice: plan.needsChoice, blocked: plan.blocked)
         }
 
         var planAfterRun: BackToMainPlan {

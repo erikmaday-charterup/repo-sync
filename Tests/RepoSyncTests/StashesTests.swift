@@ -102,4 +102,13 @@ final class StashesTests: XCTestCase {
         let gone = await Stashes.position(of: ours, in: url)
         XCTAssertNil(gone)
     }
+
+    func testNewestFirstAcrossRepos() {
+        func stash(_ repo: String, _ hash: String, _ seconds: TimeInterval) -> RepoSyncStash {
+            RepoSyncStash(repoName: repo, repoPath: "/\(repo)", hash: hash, base: "b", branch: "x", created: Date(timeIntervalSince1970: seconds), files: [])
+        }
+        let loaded = [stash("api", "a1", 10), stash("api", "a2", 40), stash("web", "w1", 30), stash("web", "w2", 20), stash("docs", "d1", 30)]
+
+        XCTAssertEqual(Stashes.newestFirst(loaded).map(\.hash), ["a2", "d1", "w1", "w2", "a1"])
+    }
 }

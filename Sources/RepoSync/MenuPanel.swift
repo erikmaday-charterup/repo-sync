@@ -226,6 +226,11 @@ enum BackToMainLabel {
         "All \(count) back to \(sharedName(defaultBranches))"
     }
 
+    // One repo is covered by its row's button, so the link appears from two.
+    static func showsAll(count: Int) -> Bool {
+        count > 1
+    }
+
     static func paneTitle(defaultBranches: [String]) -> String {
         "All back to \(sharedName(defaultBranches))"
     }
@@ -269,7 +274,7 @@ private struct RepoLists: View {
         if !offDefault.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 SectionLabel(offDefault.allSatisfy { $0.defaultBranch == "main" } ? "Off main" : "Off the default branch") {
-                    if let plan, plan.eligibleCount > 0 {
+                    if let plan, BackToMainLabel.showsAll(count: plan.eligibleCount) {
                         TextButton(title: BackToMainLabel.all(count: plan.eligibleCount, defaultBranches: (plan.ready + plan.needsChoice).map(\.defaultBranch))) {
                             model.openBackToMainAll()
                         }
@@ -320,14 +325,26 @@ struct SectionLabel<Trailing: View>: View {
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(text).font(.system(size: 12)).foregroundStyle(.tertiary)
-            Spacer(minLength: 8)
-            trailing
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                title
+                Spacer(minLength: 8)
+                trailing
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                title
+                trailing.padding(.leading, -6)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.top, 14)
         .padding(.bottom, 3)
+    }
+}
+
+extension SectionLabel {
+    private var title: some View {
+        Text(text).font(.system(size: 12)).foregroundStyle(.tertiary).lineLimit(1)
     }
 }
 
@@ -482,11 +499,15 @@ private struct RepoRow: View {
     let item: BackToMainItem?
 
     var body: some View {
+        let moving = model.movingPaths.contains(path)
         HoverRow(verticalPadding: 3) { hovering in
             HStack(spacing: 8) {
                 Text(name).font(.system(size: 13)).lineLimit(1).truncationMode(.middle).layoutPriority(1)
                 Spacer(minLength: 8)
-                if hovering {
+                if moving {
+                    ProgressView().controlSize(.mini)
+                }
+                if hovering && !moving {
                     hoverActions
                 } else {
                     Text(branch)
