@@ -2,7 +2,24 @@ import Foundation
 
 enum MoveOutcome: Equatable {
     case moved(newPath: String)
+    case movedWithoutRepair(newPath: String, reason: String)
     case failed(reason: String)
+
+    var newPath: String? {
+        switch self {
+        case .moved(let newPath), .movedWithoutRepair(let newPath, _): return newPath
+        case .failed: return nil
+        }
+    }
+
+    var description: String {
+        switch self {
+        case .moved(let newPath): return "Moved to \(newPath.abbreviatingHome)"
+        case .movedWithoutRepair(let newPath, let reason):
+            return "Moved to \(newPath.abbreviatingHome), but couldn't repair its worktrees: \(reason)"
+        case .failed(let reason): return reason
+        }
+    }
 }
 
 enum RepoMover {
@@ -13,12 +30,16 @@ enum RepoMover {
         let fileManager = FileManager.default
         let source = item.repo.url
         let destination = folder.appendingPathComponent(item.repo.name, isDirectory: true)
+        guard hasOwnGitFolder(source) else { return .failed(reason: MovePlanner.linkedWorktree) }
         if fileManager.fileExists(atPath: destination.path) { return .failed(reason: MovePlanner.nameTaken(in: folder.path)) }
         guard sameVolume(source.path, folder.path) else { return .failed(reason: MovePlanner.anotherDrive) }
 
         let listing = await Git.run(["worktree", "list", "--porcelain"], in: source, timeout: 10)
-        guard listing.ok else { return .failed(reason: SyncEngine.firstLine(listing.stderr)) }
-        let repairPaths = linkedWorktrees(SyncEngine.parseWorktrees(listing.stdout), of: source).map { worktree in
+        guard listing.ok else { return .failed(reason: listing.timedOut ? "Timed out" : SyncEngine.firstLine(listing.stderr)) }
+        let linked = linkedWorktrees(SyncEngine.parseWorktrees(listing.stdout), of: source)
+        if let blocker = blocker(among: linked) { return .failed(reason: blocker) }
+        // Naming a missing folder fails the whole repair, and unlocked ones are already prunable.
+        let repairPaths = linked.filter { fileManager.fileExists(atPath: $0.path) }.map { worktree in
             insidePath(of: worktree, in: source).map { destination.appendingPathComponent($0).path } ?? worktree.path
         }
         let relative = await usesRelativeLinks(source)
@@ -34,10 +55,14 @@ enum RepoMover {
         let flags = relative ? ["--relative-paths"] : []
         let repair = await Git.run(["worktree", "repair"] + flags + repairPaths, in: destination, timeout: 30)
         guard repair.ok else {
-            let message = repair.timedOut ? "Timed out" : SyncEngine.firstLine(repair.stderr)
-            return .failed(reason: "Moved to \(destination.path.abbreviatingHome), but couldn't repair its worktrees: \(message)")
+            return .movedWithoutRepair(newPath: destination.path, reason: repair.timedOut ? "Timed out" : SyncEngine.firstLine(repair.stderr))
         }
         return .moved(newPath: destination.path)
+    }
+
+    static func blocker(for repo: RepoRef) async -> String? {
+        let all = await SyncEngine.worktrees(in: repo.url)
+        return blocker(among: linkedWorktrees(all, of: repo.url))
     }
 
     static func worktreesInside(_ repo: RepoRef) async -> Int {
@@ -50,13 +75,19 @@ enum RepoMover {
         return firstVolume.isEqual(secondVolume)
     }
 
-    // Worktrees whose folders are gone can't be repaired, and naming them would fail the whole repair.
+    // A locked worktree with no folder can't be repaired now, and prune keeps it, so it would point at the old path for good.
+    private static func blocker(among linked: [Worktree]) -> String? {
+        linked.contains { $0.locked != nil && !FileManager.default.fileExists(atPath: $0.path) } ? MovePlanner.missingWorktree : nil
+    }
+
+    private static func hasOwnGitFolder(_ repo: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: repo.appendingPathComponent(".git").path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
+
     private static func linkedWorktrees(_ all: [Worktree], of repo: URL) -> [Worktree] {
         let own = repo.resolvingSymlinksInPath().path
-        return all.filter { worktree in
-            URL(fileURLWithPath: worktree.path).resolvingSymlinksInPath().path != own
-                && FileManager.default.fileExists(atPath: worktree.path)
-        }
+        return all.filter { URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().path != own }
     }
 
     private static func insidePath(of worktree: Worktree, in repo: URL) -> String? {

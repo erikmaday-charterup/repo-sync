@@ -22,18 +22,21 @@ struct MovePlan: Equatable {
 
 enum MovePlanner {
     static let anotherDrive = "Another drive"
+    static let missingWorktree = "A worktree's folder is missing"
+    static let linkedWorktree = "It's a worktree, not a repo"
 
     static func nameTaken(in folder: String) -> String {
         "Name taken in \(RepoPaths.normalized(folder).abbreviatingHome)"
     }
 
-    // `worktreesInside` is keyed by repo path, as `RepoMover.worktreesInside` counts them.
+    // `worktreesInside` and `blocked` are keyed by repo path, from `RepoMover.worktreesInside` and `RepoMover.blocker`.
     static func plan(
         org: String, repos: [RepoRef], to folder: String, existingNames: Set<String>, sameVolume: (String, String) -> Bool,
-        worktreesInside: [String: Int] = [:]
+        worktreesInside: [String: Int] = [:], blocked: [String: String] = [:]
     ) -> MovePlan {
         let targetKey = RepoPaths.key(folder)
         let insideByKey = Dictionary(worktreesInside.map { (RepoPaths.key($0.key), $0.value) }, uniquingKeysWith: { first, _ in first })
+        let blockedByKey = Dictionary(blocked.map { (RepoPaths.key($0.key), $0.value) }, uniquingKeysWith: { first, _ in first })
         let candidates = repos.filter { repo in
             repo.owner.caseInsensitiveCompare(org) == .orderedSame && RepoPaths.key(repo.folder) != targetKey
         }
@@ -44,6 +47,8 @@ enum MovePlanner {
         for repo in candidates {
             if !sameVolume(repo.folder, folder) {
                 staying.append((repo.name, anotherDrive))
+            } else if let reason = blockedByKey[RepoPaths.key(repo.url.path)] {
+                staying.append((repo.name, reason))
             } else if !taken.insert(RepoName.key(repo.name)).inserted {
                 staying.append((repo.name, nameTaken(in: folder)))
             } else {

@@ -81,9 +81,10 @@ final class RepoMoverTests: XCTestCase {
 
     func testRelativeLinksFromConfigAreKept() async throws {
         let repo = try makeRepo()
-        try sandbox.git(["config", "worktree.useRelativePaths", "true"], in: repo.url)
         let worktree = sandbox.folder.appendingPathComponent("api-feature")
         try addWorktree(to: repo, at: worktree, relative: false)
+        try sandbox.git(["config", "worktree.useRelativePaths", "true"], in: repo.url)
+        XCTAssertThrowsError(try sandbox.git(["config", "--get", "extensions.relativeWorktrees"], in: repo.url))
 
         let outcome = await move(repo)
 
@@ -136,9 +137,11 @@ final class RepoMoverTests: XCTestCase {
         let outcome = await move(repo)
 
         let moved = destination.appendingPathComponent("api")
-        guard case .failed(let reason) = outcome else { return XCTFail("Expected a failure, got \(outcome)") }
-        XCTAssertTrue(reason.hasPrefix("Moved to \(moved.path.abbreviatingHome), but couldn't repair its worktrees: "), reason)
-        XCTAssertFalse(reason.contains("error: "), reason)
+        guard case .movedWithoutRepair(let newPath, let reason) = outcome else { return XCTFail("Expected moved without repair, got \(outcome)") }
+        XCTAssertEqual(newPath, moved.path)
+        XCTAssertEqual(outcome.newPath, moved.path)
+        XCTAssertTrue(reason.hasPrefix("unable to locate repository"), reason)
+        XCTAssertEqual(outcome.description, "Moved to \(moved.path.abbreviatingHome), but couldn't repair its worktrees: \(reason)")
         XCTAssertTrue(FileManager.default.fileExists(atPath: moved.appendingPathComponent(".git").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: repo.url.path))
     }
@@ -151,6 +154,54 @@ final class RepoMoverTests: XCTestCase {
 
         XCTAssertEqual(outcome, .failed(reason: "Name taken in \(destination.path.abbreviatingHome)"))
         XCTAssertNoThrow(try sandbox.git(["status"], in: repo.url))
+    }
+
+    func testLockedWorktreeWithMissingFolderBlocksTheMove() async throws {
+        let repo = try makeRepo()
+        let worktree = sandbox.folder.appendingPathComponent("api-feature")
+        try addWorktree(to: repo, at: worktree, relative: false)
+        try sandbox.git(["worktree", "lock", worktree.path], in: repo.url)
+        try FileManager.default.moveItem(at: worktree, to: sandbox.root.appendingPathComponent("unplugged"))
+
+        let blocker = await RepoMover.blocker(for: repo)
+        let outcome = await move(repo)
+
+        XCTAssertEqual(blocker, "A worktree's folder is missing")
+        XCTAssertEqual(outcome, .failed(reason: "A worktree's folder is missing"))
+        XCTAssertNil(outcome.newPath)
+        XCTAssertNoThrow(try sandbox.git(["status"], in: repo.url))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+    }
+
+    func testUnlockedWorktreeWithMissingFolderDoesNotBlockTheMove() async throws {
+        let repo = try makeRepo()
+        let worktree = sandbox.folder.appendingPathComponent("api-feature")
+        try addWorktree(to: repo, at: worktree, relative: false)
+        try FileManager.default.removeItem(at: worktree)
+
+        let blocker = await RepoMover.blocker(for: repo)
+        let outcome = await move(repo)
+
+        XCTAssertNil(blocker)
+        XCTAssertEqual(outcome, .moved(newPath: destination.appendingPathComponent("api").path))
+    }
+
+    func testLinkedWorktreeIsNeverMovedAsARepo() async throws {
+        let repo = try makeRepo()
+        let worktree = sandbox.folder.appendingPathComponent("api-feature")
+        try addWorktree(to: repo, at: worktree, relative: false)
+        let asRepo = RepoRef(name: "api-feature", url: worktree, owner: "test-org", folder: sandbox.folder.path)
+
+        let outcome = await RepoMover.move(MoveItem(repo: asRepo, worktreesInside: 0), to: destination)
+
+        XCTAssertEqual(outcome, .failed(reason: "It's a worktree, not a repo"))
+        XCTAssertNoThrow(try sandbox.git(["status"], in: worktree))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+    }
+
+    func testOutcomeDescriptions() {
+        XCTAssertEqual(MoveOutcome.moved(newPath: "/tmp/infra/api").description, "Moved to /tmp/infra/api")
+        XCTAssertEqual(MoveOutcome.failed(reason: "Another drive").description, "Another drive")
     }
 
     func testSameVolumeComparesTheNearestExistingFolder() {

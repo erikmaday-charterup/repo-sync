@@ -13,10 +13,11 @@ final class MovePlannerTests: XCTestCase {
 
     private func plan(
         _ repos: [RepoRef], existingNames: Set<String> = [], sameVolume: @escaping (String, String) -> Bool = { _, _ in true },
-        worktreesInside: [String: Int] = [:]
+        worktreesInside: [String: Int] = [:], blocked: [String: String] = [:]
     ) -> MovePlan {
         MovePlanner.plan(
-            org: "infra-org", repos: repos, to: infra, existingNames: existingNames, sameVolume: sameVolume, worktreesInside: worktreesInside
+            org: "infra-org", repos: repos, to: infra, existingNames: existingNames, sameVolume: sameVolume,
+            worktreesInside: worktreesInside, blocked: blocked
         )
     }
 
@@ -68,6 +69,15 @@ final class MovePlannerTests: XCTestCase {
         let result = plan([deploy, repo("web")], worktreesInside: [deploy.url.path: 2])
 
         XCTAssertEqual(result.moving, [MoveItem(repo: deploy, worktreesInside: 2), MoveItem(repo: repo("web"), worktreesInside: 0)])
+    }
+
+    func testBlockedRepoStaysWithItsReasonAndFreesItsName() {
+        let stuck = repo("deploy")
+        let result = plan([stuck, repo("deploy", in: home + "/Work")], blocked: [stuck.url.path + "/": "A worktree's folder is missing"])
+
+        XCTAssertEqual(result.moving.map(\.repo.folder), [home + "/Work"])
+        XCTAssertEqual(result.staying.map(\.name), ["deploy"])
+        XCTAssertEqual(result.staying.map(\.reason), ["A worktree's folder is missing"])
     }
 
     func testEmptyPlanWhenNothingToMove() {
