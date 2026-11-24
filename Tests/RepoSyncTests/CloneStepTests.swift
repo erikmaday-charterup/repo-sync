@@ -385,6 +385,23 @@ final class CloneStepTests: XCTestCase {
         XCTAssertEqual(harness.cloned, ["new"])
     }
 
+    func testAfterAFolderChangeFromAFolderThatCantBeReadExcludedReposAreNeverCloned() async throws {
+        let before = MovePathState(
+            statuses: [], knownPaths: [], pendingDeletionPaths: [], exclusions: [harness.path("skip")], resolvedOwners: [:]
+        )
+        let after = carried(before, disk: [StepHarness.otherFolder: []])
+        harness.targets = [OrgFolder(owner: "test-org", folderPath: StepHarness.otherFolder.path, enabled: true, leftIn: [StepHarness.codeFolder.path])]
+        harness.existingFolders = [StepHarness.otherFolder]
+        harness.entriesByFolder = [StepHarness.otherFolder: []]
+        harness.known = after.knownPaths
+        harness.exclusions = after.exclusions
+        harness.orgRepos = [harness.repo("skip"), harness.repo("new")]
+
+        _ = await harness.step.cloneNewRepos()
+
+        XCTAssertEqual(harness.cloned, ["new"])
+    }
+
     func testAfterEveryRepoMovedAGoneRepoIsStillReportedNotCloned() async throws {
         let moved = MoveBookkeeping.applying(
             [MoveResult(item: MoveItem(repo: harness.local("api", owner: "test-org"), worktreesInside: 0),

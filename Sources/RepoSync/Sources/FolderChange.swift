@@ -1,7 +1,7 @@
 import Foundation
 
 enum FolderChange {
-    // Gone repos, exclusions and pending deletions follow the org so its new folder never clones them; known paths stay where another row uses the folder.
+    // Gone repos, exclusions and pending deletions follow the org so its new folder never clones them; a folder another row uses keeps its own record.
     static func carrying(
         from oldFolders: [String], to newFolder: String, state: MovePathState, entries: (String) -> Set<String>?, sharedFolders: [String]
     ) -> MovePathState {
@@ -11,7 +11,13 @@ enum FolderChange {
         let sharedKeys = Set(sharedFolders.map(RepoPaths.key))
         var result = state
         for old in oldFolders where RepoPaths.key(old) != newKey {
-            guard let onDisk = entries(old) else { continue }
+            // Copying never loses an exclusion, so one from a folder that can't be read is copied as it is.
+            guard let onDisk = entries(old) else {
+                let names = RepoPaths.names(in: old, of: state.exclusions)
+                result.exclusions = RepoPaths.union(result.exclusions, names.map { RepoPaths.path(of: $0, in: newFolder) })
+                continue
+            }
+            let shared = sharedKeys.contains(RepoPaths.key(old))
             let movable = { (path: String) -> String? in
                 guard let name = RepoPaths.name(of: path, in: old), !onDisk.containsRepo(name), !newEntries.containsRepo(name) else { return nil }
                 return name
@@ -22,12 +28,15 @@ enum FolderChange {
             let gone = (state.knownPaths ?? []).filter { movable($0) != nil }
             if let known = result.knownPaths, !gone.isEmpty {
                 let goneKeys = Set(gone.map(RepoPaths.key))
-                let kept = sharedKeys.contains(RepoPaths.key(old)) ? known : known.filter { !goneKeys.contains(RepoPaths.key($0)) }
+                let kept = shared ? known : known.filter { !goneKeys.contains(RepoPaths.key($0)) }
                 result.knownPaths = RepoPaths.union(kept, gone.compactMap(movable).map { RepoPaths.path(of: $0, in: newFolder) })
             }
 
-            result.pendingDeletionPaths = result.pendingDeletionPaths.map { path in
-                movable(path).map { RepoPaths.path(of: $0, in: newFolder) } ?? path
+            // A deletion in a folder another row uses may be that row's, so its prompt stays where it is.
+            if !shared {
+                result.pendingDeletionPaths = result.pendingDeletionPaths.map { path in
+                    movable(path).map { RepoPaths.path(of: $0, in: newFolder) } ?? path
+                }
             }
         }
         var seen = Set<String>()
@@ -37,16 +46,18 @@ enum FolderChange {
 }
 
 enum LeftFolders {
-    // A left folder goes once it holds none of the org's repos, no known repo that's gone and no pending deletion; one that can't be read always stays.
+    // Drops a left folder `repos` were scanned from once it holds none of the org's repos, gone known repos or pending deletions; others stay.
     static func pruned(
-        _ sources: RepoSources, repos: [RepoRef], knownPaths: Set<String>?, pendingDeletionPaths: [String],
+        _ sources: RepoSources, scanned: [String], repos: [RepoRef], knownPaths: Set<String>?, pendingDeletionPaths: [String],
         exists: (String) -> Bool, readable: (String) -> Bool
     ) -> RepoSources {
+        let scannedKeys = Set(scanned.map(RepoPaths.key))
         let orgs = sources.orgs.map { org -> OrgFolder in
             guard org.enabled, !org.leftIn.isEmpty else { return org }
             var pruned = org
             pruned.leftIn = org.leftIn.filter { folder in
                 let key = RepoPaths.key(folder)
+                guard scannedKeys.contains(key) else { return true }
                 let inFolder = { (path: String) in RepoPaths.key(RepoPaths.folder(of: path)) == key }
                 return !readable(folder)
                     || repos.contains { RepoPaths.key($0.folder) == key && $0.owner.caseInsensitiveCompare(org.owner) == .orderedSame }

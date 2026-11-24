@@ -30,11 +30,14 @@ final class FolderChangeTests: XCTestCase {
         XCTAssertEqual(after.exclusions, [code + "/skip-a", code + "/skip-b", code + "/here", infra + "/skip-a", infra + "/skip-b"])
     }
 
-    func testAFolderThatCantBeReadCarriesNothing() {
-        let before = state(known: [unplugged + "/gone"], pending: [unplugged + "/gone"], exclusions: [unplugged + "/skip"])
+    func testAFolderThatCantBeReadStillHasEveryExclusionCopiedAndLosesNothing() {
+        let before = state(known: [unplugged + "/gone"], pending: [unplugged + "/gone"], exclusions: [unplugged + "/skip", unplugged + "/here"])
 
-        XCTAssertEqual(carry(before, from: [unplugged], disk: [infra: []]).exclusions, before.exclusions)
-        XCTAssertEqual(carry(before, from: [unplugged], disk: [infra: []]).pendingDeletionPaths, before.pendingDeletionPaths)
+        let after = carry(before, from: [unplugged], disk: [infra: []])
+
+        XCTAssertEqual(after.exclusions, [unplugged + "/skip", unplugged + "/here", infra + "/skip", infra + "/here"])
+        XCTAssertEqual(after.knownPaths, before.knownPaths)
+        XCTAssertEqual(after.pendingDeletionPaths, before.pendingDeletionPaths)
     }
 
     // MARK: Known and pending deletions
@@ -54,6 +57,14 @@ final class FolderChangeTests: XCTestCase {
         let after = carry(before, disk: [code: [], infra: []], shared: [code + "/"])
 
         XCTAssertEqual(after.knownPaths, [code + "/gone", infra + "/gone"])
+    }
+
+    func testAPendingDeletionInAnOldFolderAnotherRowUsesStaysThere() {
+        let before = state(known: [code + "/gone"], pending: [code + "/gone"])
+
+        let after = carry(before, disk: [code: [], infra: []], shared: [code])
+
+        XCTAssertEqual(after.pendingDeletionPaths, [code + "/gone"])
     }
 
     func testANameAlreadyInTheNewFolderIsLeftAlone() {
@@ -78,13 +89,13 @@ final class FolderChangeTests: XCTestCase {
 
     private func pruned(
         repos: [RepoRef] = [], known: Set<String>? = nil, pending: [String] = [], existing: Set<String> = [], readable: Set<String>? = nil,
-        enabled: Bool = true
+        enabled: Bool = true, scanned: [String]? = nil
     ) -> [String] {
         let sources = RepoSources(
             orgs: [OrgFolder(owner: "infra-org", folderPath: infra, enabled: enabled, leftIn: [code, unplugged])], other: nil
         )
         let result = LeftFolders.pruned(
-            sources, repos: repos, knownPaths: known, pendingDeletionPaths: pending,
+            sources, scanned: scanned ?? [infra, code, unplugged], repos: repos, knownPaths: known, pendingDeletionPaths: pending,
             exists: { existing.contains($0) }, readable: { (readable ?? [code]).contains($0) }
         )
         return result.orgs[0].leftIn
@@ -98,6 +109,11 @@ final class FolderChangeTests: XCTestCase {
         XCTAssertEqual(pruned(repos: [repo("deploy", owner: "Infra-Org", in: code)]), [code, unplugged])
         XCTAssertEqual(pruned(known: [code + "/gone"]), [code, unplugged])
         XCTAssertEqual(pruned(pending: [code + "/gone"]), [code, unplugged])
+    }
+
+    func testALeftFolderThatWasntScannedIsNeverDropped() {
+        XCTAssertEqual(pruned(scanned: [infra, code + "/elsewhere"]), [code, unplugged])
+        XCTAssertEqual(pruned(scanned: [infra, code + "/"]), [unplugged])
     }
 
     func testAnUntickedOrgKeepsItsLeftFoldersForWhenItsTickedAgain() {

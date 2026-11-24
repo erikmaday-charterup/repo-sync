@@ -959,7 +959,8 @@ final class AppModel: ObservableObject {
     }
 
     private func refreshRepos() async {
-        let folders = sources.folders
+        let scanned = sources
+        let folders = scanned.folders
         guard !folders.isEmpty else {
             repos = []
             repoCount = 0
@@ -971,9 +972,9 @@ final class AppModel: ObservableObject {
         }
         missingFolders = Set(folders.filter { !CloneStep.directoryExists(URL(fileURLWithPath: $0)) }.map(RepoPaths.key))
         folderMissing = missingFolders.count == Set(folders.map(RepoPaths.key)).count
-        repos = await SyncEngine.discover(sources: sources, resolvedOwners: resolvedOwners, excluded: exclusions)
+        repos = await SyncEngine.discover(sources: scanned, resolvedOwners: resolvedOwners, excluded: exclusions)
         let pruned = LeftFolders.pruned(
-            sources, repos: repos, knownPaths: knownPaths, pendingDeletionPaths: pendingDeletionPaths,
+            sources, scanned: folders, repos: repos, knownPaths: knownPaths, pendingDeletionPaths: pendingDeletionPaths,
             exists: { FileManager.default.fileExists(atPath: $0) }, readable: { CloneStep.directoryExists(URL(fileURLWithPath: $0)) }
         )
         if pruned != sources { sources = pruned }
