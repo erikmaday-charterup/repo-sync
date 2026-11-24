@@ -147,6 +147,22 @@ final class WhatsNewTests: XCTestCase {
         XCTAssertEqual(commit.choosing, ["eng"])
     }
 
+    func testRetickingAnOrgUntickedEarlierHoldsItsCloningUntilItsReposAreChosen() {
+        let saved = RepoSources(
+            orgs: [OrgFolder(owner: "eng", folderPath: code, enabled: true), OrgFolder(owner: "web", folderPath: code, enabled: false)],
+            other: nil
+        )
+        let draft = OrgDraft.ticking("web", true, in: WhatsNew.draft(sources: saved, memberships: three, defaultFolder: code))
+
+        let commit = WhatsNew.committing(draft: draft, saved: saved, memberships: three)
+
+        XCTAssertEqual(commit.sources.orgs, [
+            OrgFolder(owner: "eng", folderPath: code, enabled: true),
+            OrgFolder(owner: "web", folderPath: code, enabled: true, clones: false)
+        ])
+        XCTAssertEqual(commit.choosing, ["web"])
+    }
+
     func testAnOwnerYouDontBelongToNeverStartsCloning() {
         let saved = RepoSources(orgs: [OrgFolder(owner: "jdoe", folderPath: code, enabled: true, clones: false)], other: nil)
         let draft = WhatsNew.draft(sources: saved, memberships: three, defaultFolder: code)
@@ -204,11 +220,13 @@ final class WhatsNewTests: XCTestCase {
         XCTAssertEqual(draft, RepoSources(orgs: [], other: OtherRepos(enabled: true, folderPath: code)))
     }
 
-    func testANewInstallSavesOnlyTickedRowsAndTheyClone() {
+    func testANewInstallSavesOnlyTickedRowsWhichCloneOnlyOnceTheirReposAreChosen() {
         var draft = NewInstall.draft(memberships: Memberships(logins: ["eng", "web"], ssoHidden: []), folder: code)
         draft = OrgDraft.choosingFolder(infra, for: "web", in: OrgDraft.ticking("web", true, in: draft))
 
-        XCTAssertEqual(NewInstall.committing(draft), RepoSources(orgs: [OrgFolder(owner: "web", folderPath: infra, enabled: true)], other: nil))
+        XCTAssertEqual(
+            NewInstall.committing(draft), RepoSources(orgs: [OrgFolder(owner: "web", folderPath: infra, enabled: true, clones: false)], other: nil)
+        )
         XCTAssertEqual(
             NewInstall.committing(OrganizationRows.settingOther(enabled: true, folder: code, in: draft)).other,
             OtherRepos(enabled: true, folderPath: code)

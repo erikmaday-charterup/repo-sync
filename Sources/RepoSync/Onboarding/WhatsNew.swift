@@ -91,8 +91,11 @@ enum WhatsNew {
             }
             var kept = before
             kept.enabled = org.enabled
+            if org.enabled && memberships.contains(org.owner) && (!before.enabled || !before.clones) {
+                kept.clones = false
+                choosing.append(org.owner)
+            }
             orgs.append(kept)
-            if org.enabled && memberships.contains(org.owner) && (!before.enabled || !before.clones) { choosing.append(org.owner) }
             if RepoPaths.key(folder) != RepoPaths.key(before.folderPath) {
                 folders.append(FolderTarget(owner: org.owner, folder: folder, checksMoves: org.enabled, changesFolder: true))
             }
@@ -170,9 +173,12 @@ enum NewInstall {
         draft.orgs.contains(where: \.enabled) || draft.other?.enabled == true
     }
 
+    // Orgs start cloning only once their repos were shown and chosen.
     static func committing(_ draft: RepoSources) -> RepoSources {
         RepoSources(
-            orgs: draft.orgs.filter(\.enabled).map { OrgFolder(owner: $0.owner, folderPath: RepoPaths.normalized($0.folderPath), enabled: true) },
+            orgs: draft.orgs.filter(\.enabled).map {
+                OrgFolder(owner: $0.owner, folderPath: RepoPaths.normalized($0.folderPath), enabled: true, clones: false)
+            },
             other: draft.other?.enabled == true ? draft.other : nil
         )
     }

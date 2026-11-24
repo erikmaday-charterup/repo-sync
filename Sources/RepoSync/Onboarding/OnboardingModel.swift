@@ -379,6 +379,8 @@ final class OnboardingModel: ObservableObject {
             }
         }
         folderError = nil
+        // Someone who just picked from the org list never needs What's new.
+        settings.whatsNewShown = true
         next()
     }
 
@@ -403,6 +405,7 @@ final class OnboardingModel: ObservableObject {
             for target in commit.folders {
                 if target.checksMoves {
                     let plan = await self.settings.movePlan(for: target.owner, to: target.folder)
+                    guard !Task.isCancelled else { return }
                     if !plan.moving.isEmpty || !plan.staying.isEmpty {
                         plans.append(plan)
                         continue
@@ -433,7 +436,7 @@ final class OnboardingModel: ObservableObject {
         isMoving = true
         movesTask = Task { [weak self] in
             await moving.value
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
             self.isMoving = false
             self.finishedMove()
         }
@@ -472,6 +475,7 @@ final class OnboardingModel: ObservableObject {
 
     func retry(_ org: String) {
         guard let target = targets[org.lowercased()] else { return }
+        reposTask?.cancel()
         reposTask = Task { [weak self] in
             guard let client = await self?.makeClient() else {
                 guard let self, !Task.isCancelled else { return }
@@ -489,7 +493,9 @@ final class OnboardingModel: ObservableObject {
         for org in orgRepos where org.state == .loaded { applyChoices(org) }
         let cloning = cloneCount > 0
         if !orgRepos.isEmpty {
-            settings.sources = orgRepos.reduce(settings.sources) { OrganizationRows.cloningNewRepos($1.org, in: $0) }
+            // An org whose repos weren't shown keeps syncing without cloning; Settings' "Clone new repos" turns it on.
+            let loaded = orgRepos.filter { $0.state == .loaded }
+            settings.sources = loaded.reduce(settings.sources) { OrganizationRows.cloningNewRepos($1.org, in: $0) }
             settings.requestSync()
         }
         history.append(step)

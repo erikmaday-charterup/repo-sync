@@ -288,6 +288,18 @@ final class OnboardingModelTests: XCTestCase {
         model.close()
     }
 
+    func testANewInstallNeverSeesWhatsNewAfterPickingItsOrgs() async {
+        let model = await newInstallModel(["eng", "web"])
+        model.setTicked("eng", true)
+        XCTAssertFalse(settings.whatsNewShown)
+
+        model.confirmFolder()
+
+        XCTAssertTrue(settings.whatsNewShown)
+        XCTAssertFalse(WhatsNew.shouldShow(shown: settings.whatsNewShown, hasSources: true, memberships: ["eng", "web"]))
+        model.close()
+    }
+
     func testInNoOrganizationsOtherReposAreSavedAndNothingIsCloned() async {
         let model = await newInstallModel([])
         XCTAssertEqual(model.draft.other, OtherRepos(enabled: true, folderPath: code))
@@ -371,6 +383,21 @@ final class OnboardingModelTests: XCTestCase {
         await waitUntil { (try? self.org("data", in: model).state) == .loaded }
         XCTAssertEqual(model.cloneCount, 5)
         model.close()
+    }
+
+    func testAnOrgWhoseReposDidntLoadIsSavedWithoutCloning() async throws {
+        let http = FixtureTransport()
+        stubThreeOrgs(http, failing: "data")
+        let model = await chooseReposModel(ticking: ["data", "eng", "web"], http: http)
+
+        model.finishRepos()
+
+        XCTAssertEqual(settings.sources.orgs, [
+            OrgFolder(owner: "data", folderPath: code, enabled: true, clones: false),
+            OrgFolder(owner: "eng", folderPath: code, enabled: true),
+            OrgFolder(owner: "web", folderPath: code, enabled: true)
+        ])
+        XCTAssertEqual(model.step, .cloning)
     }
 
     func testAnOrgWhoseSingleSignOnHidesItsReposSaysSo() async throws {
@@ -637,6 +664,49 @@ final class OnboardingModelTests: XCTestCase {
         XCTAssertEqual(settings.sources.orgs, [OrgFolder(owner: "eng", folderPath: code, enabled: true, clones: true)])
         XCTAssertEqual(settings.exclusions, [code + "/docs"])
         XCTAssertEqual(model.step, .cloning)
+    }
+
+    func testANewOrgFromWhatsNewWhoseReposDidntLoadStaysWithoutCloning() async {
+        let model = await whatsNewModel(saved: migrated)
+        model.setTicked("web", true)
+
+        model.continueWhatsNew()
+        await waitUntil { model.step == .repos && !model.orgRepos.contains { $0.state == .loading } }
+        model.finishRepos()
+
+        XCTAssertEqual(settings.sources.orgs, [
+            OrgFolder(owner: "eng", folderPath: code, enabled: true),
+            OrgFolder(owner: "web", folderPath: code, enabled: true, clones: false)
+        ])
+        XCTAssertEqual(model.step, .done)
+    }
+
+    func testClosingTheWindowWhileContinuePlansStopsThere() async {
+        let model = await whatsNewModel(saved: migrated)
+        model.setFolder(infra, for: "eng")
+
+        model.continueWhatsNew()
+        model.close()
+        try? await Task.sleep(nanoseconds: 100_000_000)
+
+        XCTAssertEqual(settings.folderChanges, [])
+        XCTAssertEqual(model.step, .whatsNew)
+    }
+
+    func testClosingTheWindowDuringAMoveDoesntGoOnToChoosingRepos() async {
+        settings.plans["web"] = webPlan()
+        let model = await whatsNewModel(saved: migrated)
+        model.setTicked("web", true)
+        model.continueWhatsNew()
+        await waitUntil { model.step == .move }
+
+        model.confirmMove()
+        model.close()
+        try? await Task.sleep(nanoseconds: 100_000_000)
+
+        XCTAssertEqual(settings.moved, [webPlan()])
+        XCTAssertEqual(model.step, .move)
+        XCTAssertEqual(model.orgRepos, [])
     }
 
     func testContinueWithNothingNewAndNoMovesIsDone() async {
