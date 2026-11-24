@@ -1,9 +1,11 @@
 import AppKit
 import SwiftUI
 
-private struct RepoTableRow: Identifiable {
+struct RepoTableRow: Identifiable {
     let name: String
     let path: String
+    let folder: String
+    let folderHint: String?
     let branch: String
     let status: String
     let statusRank: Int
@@ -11,9 +13,59 @@ private struct RepoTableRow: Identifiable {
     let lastPulled: Date?
     let worktrees: String
     let isOffDefault: Bool
+    let isExcluded: Bool
 
-    var id: String { name }
+    var id: String { path }
     var lastPulledSort: Date { lastPulled ?? .distantPast }
+}
+
+// Rows, selection and exclusion go by path, since two folders can hold repos with one name.
+enum RepoTable {
+    static func rows(live: [RepoLive], statuses: [RepoStatus], exclusions: Set<String>) -> [RepoTableRow] {
+        let byPath = RepoStatuses.byPath(statuses)
+        let excludedKeys = Set(exclusions.map(RepoPaths.key))
+        let hints = FolderHints(paths: live.map(\.path))
+        return live.map { repo in
+            let status = byPath[RepoPaths.key(repo.path)]
+            let excluded = excludedKeys.contains(RepoPaths.key(repo.path))
+            let (text, rank, mark) = excluded ? ("Excluded", 0, nil) : describe(status?.outcome)
+            return RepoTableRow(
+                name: repo.name,
+                path: repo.path,
+                folder: RepoPaths.folder(of: repo.path).abbreviatingHome,
+                folderHint: hints.hint(for: repo.path),
+                branch: repo.branch,
+                status: text,
+                statusRank: rank,
+                mark: mark,
+                lastPulled: status?.lastPulled,
+                worktrees: repo.worktrees.map(\.branch).joined(separator: ", "),
+                isOffDefault: repo.isOffDefault,
+                isExcluded: excluded
+            )
+        }
+    }
+
+    static func showsFolderColumn(_ rows: [RepoTableRow]) -> Bool {
+        Set(rows.map { RepoPaths.key(RepoPaths.folder(of: $0.path)) }).count > 1
+    }
+
+    static func target(of selection: Set<String>, in rows: [RepoTableRow]) -> RepoTableRow? {
+        guard selection.count == 1, let path = selection.first else { return nil }
+        let key = RepoPaths.key(path)
+        return rows.first { RepoPaths.key($0.path) == key }
+    }
+
+    private static func describe(_ outcome: RepoOutcome?) -> (String, Int, Color?) {
+        switch outcome {
+        case nil: return ("Not synced yet", 0, nil)
+        case .current: return ("Current", 0, nil)
+        case .pulled(let commits): return ("Pulled \(commits) \(commits == 1 ? "commit" : "commits")", 0, nil)
+        case .skipped(let reason, let behind):
+            return (behind > 0 ? "\(reason), \(behind) behind" : reason, 1, .orange)
+        case .failed(let reason): return (reason, 2, .red)
+        }
+    }
 }
 
 enum RepoScope: String, CaseIterable, Identifiable {
@@ -80,39 +132,28 @@ struct ReposView: View {
 
     @ViewBuilder private func reposTable(all: [RepoTableRow], shown: [RepoTableRow]) -> some View {
         VStack(spacing: 0) {
-            Table(shown, selection: $selection, sortOrder: $sortOrder) {
-                TableColumn("Repo", value: \.name, comparator: .localizedStandard) { row in
-                    HStack(spacing: 7) {
-                        Circle().fill(row.mark ?? .clear).frame(width: 6, height: 6)
-                        Text(row.name)
+            Group {
+                if RepoTable.showsFolderColumn(all) {
+                    Table(shown, selection: $selection, sortOrder: $sortOrder) {
+                        repoColumn
+                        folderColumn
+                        branchColumn
+                        statusColumn
+                        lastPulledColumn
+                        worktreesColumn
+                    }
+                } else {
+                    Table(shown, selection: $selection, sortOrder: $sortOrder) {
+                        repoColumn
+                        branchColumn
+                        statusColumn
+                        lastPulledColumn
+                        worktreesColumn
                     }
                 }
-                .width(min: 160, ideal: 210)
-
-                TableColumn("Branch", value: \.branch, comparator: .localizedStandard) { row in
-                    Text(row.branch).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
-                }
-                .width(min: 90, ideal: 130)
-
-                TableColumn("Status", value: \.statusRank) { row in
-                    Text(row.status).foregroundStyle(row.statusRank > 0 ? .primary : .secondary).help(row.status)
-                }
-                .width(min: 120, ideal: 230)
-
-                TableColumn("Last pulled", value: \.lastPulledSort) { row in
-                    TimelineView(.periodic(from: .now, by: 30)) { context in
-                        Text(RelativeTime.ago(row.lastPulled, now: context.date)).foregroundStyle(.secondary).monospacedDigit()
-                    }
-                }
-                .width(min: 80, ideal: 100)
-
-                TableColumn("Worktrees", value: \.worktrees, comparator: .localizedStandard) { row in
-                    Text(row.worktrees).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary).help(row.worktrees)
-                }
-                .width(min: 80, ideal: 160)
             }
-            .contextMenu(forSelectionType: String.self) { names in
-                if let name = names.first, let row = all.first(where: { $0.name == name }) {
+            .contextMenu(forSelectionType: String.self) { paths in
+                if let row = RepoTable.target(of: paths, in: all) {
                     Button("Open in Terminal") { model.openInTerminal(row.path) }
                     Button("Show in Finder") { model.showInFinder(row.path) }
                     Button("Copy path") {
@@ -120,14 +161,14 @@ struct ReposView: View {
                         NSPasteboard.general.setString(row.path, forType: .string)
                     }
                     Divider()
-                    if model.excludedNames.containsRepo(row.name) {
-                        Button("Include") { model.unexclude(row.name) }
+                    if row.isExcluded {
+                        Button("Include") { model.unexclude(path: row.path) }
                     } else {
-                        Button("Exclude") { model.exclude(row.name) }
+                        Button("Exclude") { model.exclude(path: row.path) }
                     }
                 }
-            } primaryAction: { names in
-                if let name = names.first, let row = all.first(where: { $0.name == name }) {
+            } primaryAction: { paths in
+                if let row = RepoTable.target(of: paths, in: all) {
                     model.openInTerminal(row.path)
                 }
             }
@@ -144,23 +185,56 @@ struct ReposView: View {
         }
     }
 
-    private var rows: [RepoTableRow] {
-        let excluded = model.excludedNames
-        return model.live.map { repo in
-            let status = model.status(at: repo.path)
-            let (text, rank, mark) = excluded.containsRepo(repo.name) ? ("Excluded", 0, nil) : describe(status?.outcome)
-            return RepoTableRow(
-                name: repo.name,
-                path: repo.path,
-                branch: repo.branch,
-                status: text,
-                statusRank: rank,
-                mark: mark,
-                lastPulled: status?.lastPulled,
-                worktrees: repo.worktrees.map(\.branch).joined(separator: ", "),
-                isOffDefault: repo.isOffDefault
-            )
+    private var repoColumn: some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
+        TableColumn("Repo", value: \.name, comparator: .localizedStandard) { row in
+            HStack(spacing: 7) {
+                Circle().fill(row.mark ?? .clear).frame(width: 6, height: 6)
+                RepoLabel.text(row.name, hint: row.folderHint)
+            }
         }
+        .width(min: 160, ideal: 210)
+    }
+
+    private var folderColumn: some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
+        TableColumn("Folder", value: \.folder, comparator: .localizedStandard) { row in
+            Text(row.folder).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
+                .lineLimit(1).truncationMode(.middle).help(row.folder)
+        }
+        .width(min: 80, ideal: 110)
+    }
+
+    private var branchColumn: some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
+        TableColumn("Branch", value: \.branch, comparator: .localizedStandard) { row in
+            Text(row.branch).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
+        }
+        .width(min: 90, ideal: 130)
+    }
+
+    private var statusColumn: some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
+        TableColumn("Status", value: \.statusRank) { row in
+            Text(row.status).foregroundStyle(row.statusRank > 0 ? .primary : .secondary).help(row.status)
+        }
+        .width(min: 120, ideal: 230)
+    }
+
+    private var lastPulledColumn: some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
+        TableColumn("Last pulled", value: \.lastPulledSort) { row in
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                Text(RelativeTime.ago(row.lastPulled, now: context.date)).foregroundStyle(.secondary).monospacedDigit()
+            }
+        }
+        .width(min: 80, ideal: 100)
+    }
+
+    private var worktreesColumn: some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
+        TableColumn("Worktrees", value: \.worktrees, comparator: .localizedStandard) { row in
+            Text(row.worktrees).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary).help(row.worktrees)
+        }
+        .width(min: 80, ideal: 160)
+    }
+
+    private var rows: [RepoTableRow] {
+        RepoTable.rows(live: model.live, statuses: model.statuses, exclusions: model.exclusions)
     }
 
     private func filtered(_ rows: [RepoTableRow]) -> [RepoTableRow] {
@@ -176,17 +250,6 @@ struct ReposView: View {
             $0.name.localizedCaseInsensitiveContains(needle)
                 || $0.branch.localizedCaseInsensitiveContains(needle)
                 || $0.worktrees.localizedCaseInsensitiveContains(needle)
-        }
-    }
-
-    private func describe(_ outcome: RepoOutcome?) -> (String, Int, Color?) {
-        switch outcome {
-        case nil: return ("Not synced yet", 0, nil)
-        case .current: return ("Current", 0, nil)
-        case .pulled(let commits): return ("Pulled \(commits) \(commits == 1 ? "commit" : "commits")", 0, nil)
-        case .skipped(let reason, let behind):
-            return (behind > 0 ? "\(reason), \(behind) behind" : reason, 1, .orange)
-        case .failed(let reason): return (reason, 2, .red)
         }
     }
 

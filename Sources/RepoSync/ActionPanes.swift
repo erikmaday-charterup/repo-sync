@@ -210,6 +210,7 @@ struct AllBackToMainPane: View {
         let branches = (plan.ready + plan.needsChoice).map(\.defaultBranch)
         let count = plan.moveCount(stashing: stashing)
         let busy = model.isSyncing || model.isActing
+        let hints = model.folderHints
 
         VStack(alignment: .leading, spacing: 0) {
             PaneHeader(title: BackToMainLabel.paneTitle(defaultBranches: branches), backTitle: "Back", back: .main)
@@ -218,7 +219,7 @@ struct AllBackToMainPane: View {
                 VStack(alignment: .leading, spacing: 0) {
                     if !plan.ready.isEmpty {
                         SectionLabel("Ready")
-                        ForEach(plan.ready) { ReadyRow(item: $0) }
+                        ForEach(plan.ready) { ReadyRow(item: $0, folderHint: hints.hint(for: $0.path)) }
                     }
                     if !plan.needsChoice.isEmpty {
                         SectionLabel("Uncommitted changes") {
@@ -227,14 +228,14 @@ struct AllBackToMainPane: View {
                                 .padding(.trailing, -6)
                         }
                         ForEach(plan.needsChoice) { item in
-                            ChoiceRow(item: item, stash: binding(stashing, item.path) { stashing = $0 },
+                            ChoiceRow(item: item, folderHint: hints.hint(for: item.path), stash: binding(stashing, item.path) { stashing = $0 },
                                       expanded: binding(expanded, item.path) { expanded = $0 })
                                 .disabled(busy || starting)
                         }
                     }
                     if !plan.blocked.isEmpty {
                         SectionLabel("Can't move back")
-                        ForEach(plan.blocked) { BlockedRow(item: $0) }
+                        ForEach(plan.blocked) { BlockedRow(item: $0, folderHint: hints.hint(for: $0.path)) }
                     }
                 }
             }
@@ -268,10 +269,11 @@ struct AllBackToMainPane: View {
 
 private struct ReadyRow: View {
     let item: BackToMainItem
+    let folderHint: String?
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(item.name).font(.system(size: 13)).lineLimit(1).truncationMode(.middle).layoutPriority(1)
+            RepoLabel.text(item.name, hint: folderHint).font(.system(size: 13)).lineLimit(1).truncationMode(.middle).layoutPriority(1)
             Spacer(minLength: 8)
             (Text(item.branchLabel) + Text(" → ").foregroundColor(Color(nsColor: .tertiaryLabelColor)) + Text(item.defaultBranch))
                 .font(.system(size: 12, design: .monospaced))
@@ -287,6 +289,7 @@ private struct ReadyRow: View {
 
 private struct ChoiceRow: View {
     let item: BackToMainItem
+    let folderHint: String?
     @Binding var stash: Bool
     @Binding var expanded: Bool
 
@@ -296,7 +299,7 @@ private struct ChoiceRow: View {
                 HStack(spacing: 8) {
                     Button { expanded.toggle() } label: {
                         HStack(spacing: 8) {
-                            Text(item.name).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
+                            RepoLabel.text(item.name, hint: folderHint).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
                             Spacer(minLength: 8)
                             Text(ActionPaneCopy.fileCount(files.count)).font(.system(size: 12)).foregroundStyle(.secondary)
                         }
@@ -328,10 +331,11 @@ private struct ChoiceRow: View {
 
 private struct BlockedRow: View {
     let item: BackToMainItem
+    let folderHint: String?
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(item.name).font(.system(size: 13)).lineLimit(1).truncationMode(.middle).layoutPriority(1)
+            RepoLabel.text(item.name, hint: folderHint).font(.system(size: 13)).lineLimit(1).truncationMode(.middle).layoutPriority(1)
             Spacer(minLength: 8)
             Text(reason)
                 .font(.system(size: 12))

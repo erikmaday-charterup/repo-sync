@@ -5,11 +5,13 @@ private struct WorktreeRow: Identifiable {
     let details: WorktreeDetails
     let changes: WorktreeChanges
     let folder: String
+    let repoHint: String?
 
-    init(_ details: WorktreeDetails) {
+    init(_ details: WorktreeDetails, hints: FolderHints) {
         self.details = details
         changes = WorktreeChanges(details)
         folder = details.worktree.path.abbreviatingHome
+        repoHint = hints.hint(for: details.repoPath)
     }
 
     var id: String { details.worktree.path }
@@ -31,7 +33,8 @@ struct WorktreesTab: View {
 
     var body: some View {
         let all = model.worktreeDetails
-        let shown = all.filter { WorktreeListing.matches($0, query: query) }.map(WorktreeRow.init).sorted(using: sortOrder)
+        let hints = model.folderHints
+        let shown = all.filter { WorktreeListing.matches($0, query: query) }.map { WorktreeRow($0, hints: hints) }.sorted(using: sortOrder)
         let stale = WorktreeListing.staleCount(all)
 
         VStack(spacing: 0) {
@@ -47,7 +50,7 @@ struct WorktreesTab: View {
                 TableColumn("Repo", value: \.repo, comparator: .localizedStandard) { row in
                     HStack(spacing: 7) {
                         Circle().fill(row.changes == .folderGone ? Color.orange : .clear).frame(width: 6, height: 6)
-                        Text(row.repo)
+                        RepoLabel.text(row.repo, hint: row.repoHint)
                     }
                 }
                 .width(min: 100, ideal: 130)

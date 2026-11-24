@@ -64,7 +64,7 @@ struct RepoLive: Identifiable {
     let defaultBranch: String
     let worktrees: [Worktree]
 
-    var id: String { name }
+    var id: String { path }
     var isOffDefault: Bool { branch != defaultBranch || !worktrees.isEmpty }
 }
 
@@ -96,24 +96,33 @@ enum SyncTrigger: String, Codable {
     case schedule, manual
 }
 
+// Runs saved before paths were kept have none, and an org that couldn't be listed has no path.
 struct PulledRepo: Codable, Hashable {
     let name: String
     let count: Int
     let commits: [Commit]
+    var path: String?
 }
 
 struct SkippedRepo: Codable, Hashable {
     let name: String
     let reason: String
     let behind: Int
+    var path: String?
 }
 
 struct FailedRepo: Codable, Hashable, Identifiable {
     let name: String
     let reason: String
+    var path: String?
 
-    // Two orgs can each report a repo with one name, so the reason keeps them apart.
-    var id: String { name + "\n" + reason }
+    // Two orgs can each report a repo with one name, so the path or reason keeps them apart.
+    var id: String { (path ?? name) + "\n" + reason }
+}
+
+struct NamedRepo: Hashable {
+    let name: String
+    let path: String?
 }
 
 struct SyncRun: Codable, Identifiable {
@@ -127,6 +136,16 @@ struct SyncRun: Codable, Identifiable {
     var skipped: [SkippedRepo] = []
     var failed: [FailedRepo] = []
     var cloned: [String] = []
+    var clonedPaths: [String] = []
+
+    var listedPaths: [String] {
+        clonedPaths + pulled.compactMap(\.path) + skipped.compactMap(\.path) + failed.compactMap(\.path)
+    }
+
+    var clonedRepos: [NamedRepo] {
+        guard !clonedPaths.isEmpty else { return cloned.map { NamedRepo(name: $0, path: nil) } }
+        return clonedPaths.map { NamedRepo(name: URL(fileURLWithPath: $0).lastPathComponent, path: $0) }
+    }
 
     var summary: String {
         if let stopped { return stopped }
@@ -147,7 +166,7 @@ struct SyncRun: Codable, Identifiable {
 
 extension SyncRun {
     private enum CodingKeys: String, CodingKey {
-        case id, started, duration, trigger, repoCount, stopped, pulled, skipped, failed, cloned
+        case id, started, duration, trigger, repoCount, stopped, pulled, skipped, failed, cloned, clonedPaths
     }
 
     init(from decoder: Decoder) throws {
@@ -162,6 +181,7 @@ extension SyncRun {
         skipped = try container.decode([SkippedRepo].self, forKey: .skipped)
         failed = try container.decode([FailedRepo].self, forKey: .failed)
         cloned = try container.decodeIfPresent([String].self, forKey: .cloned) ?? []
+        clonedPaths = try container.decodeIfPresent([String].self, forKey: .clonedPaths) ?? []
     }
 }
 

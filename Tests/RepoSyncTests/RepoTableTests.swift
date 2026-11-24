@@ -1,0 +1,59 @@
+import XCTest
+@testable import RepoSync
+
+final class RepoTableTests: XCTestCase {
+    private let eng = "/Users/someone/Code"
+    private let revops = "/Users/someone/Code/revops"
+
+    private func live(_ name: String, in folder: String, branch: String = "main") -> RepoLive {
+        RepoLive(name: name, path: "\(folder)/\(name)", branch: branch, defaultBranch: "main", worktrees: [])
+    }
+
+    private var sameNamed: [RepoLive] {
+        [live("docs", in: eng), live("docs", in: revops, branch: "fix/typos"), live("api", in: eng)]
+    }
+
+    func testSameNamedReposKeepTheirOwnRowsStatusesAndHints() {
+        let statuses = [
+            RepoStatus(name: "docs", path: "\(eng)/docs", outcome: .current),
+            RepoStatus(name: "docs", path: "\(revops)/docs", outcome: .failed(reason: "Timed out"))
+        ]
+
+        let rows = RepoTable.rows(live: sameNamed, statuses: statuses, exclusions: [])
+
+        XCTAssertEqual(rows.map(\.id), ["\(eng)/docs", "\(revops)/docs", "\(eng)/api"])
+        XCTAssertEqual(rows.map(\.status), ["Current", "Timed out", "Not synced yet"])
+        XCTAssertEqual(rows.map(\.folderHint), ["Code", "revops", nil])
+        XCTAssertEqual(rows.map(\.folder), [eng, revops, eng])
+    }
+
+    func testOnlyTheExcludedPathReadsExcluded() {
+        let rows = RepoTable.rows(live: sameNamed, statuses: [], exclusions: ["\(revops.uppercased())/DOCS"])
+
+        XCTAssertEqual(rows.map(\.status), ["Not synced yet", "Excluded", "Not synced yet"])
+        XCTAssertEqual(rows.map(\.isExcluded), [false, true, false])
+    }
+
+    func testTheFolderColumnShowsOnlyWhenReposSpanFolders() {
+        let oneFolder = RepoTable.rows(live: [live("docs", in: eng), live("api", in: eng + "/")], statuses: [], exclusions: [])
+        let twoFolders = RepoTable.rows(live: sameNamed, statuses: [], exclusions: [])
+
+        XCTAssertFalse(RepoTable.showsFolderColumn(oneFolder))
+        XCTAssertTrue(RepoTable.showsFolderColumn(twoFolders))
+        XCTAssertFalse(RepoTable.showsFolderColumn([]))
+    }
+
+    func testActionsTargetTheSelectedPathNotTheFirstSameNamedRepo() {
+        let rows = RepoTable.rows(live: sameNamed, statuses: [], exclusions: [])
+
+        XCTAssertEqual(RepoTable.target(of: ["\(revops)/docs"], in: rows)?.path, "\(revops)/docs")
+        XCTAssertEqual(RepoTable.target(of: ["\(eng)/docs"], in: rows)?.path, "\(eng)/docs")
+        XCTAssertNil(RepoTable.target(of: ["\(eng)/docs", "\(revops)/docs"], in: rows))
+        XCTAssertNil(RepoTable.target(of: ["\(eng)/gone"], in: rows))
+        XCTAssertNil(RepoTable.target(of: [], in: rows))
+    }
+
+    func testLiveReposAreIdentifiedByPath() {
+        XCTAssertNotEqual(sameNamed[0].id, sameNamed[1].id)
+    }
+}

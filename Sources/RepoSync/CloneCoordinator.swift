@@ -74,7 +74,7 @@ struct CloneCoordinator {
                 switch outcome {
                 case .cloned: cloned.append(job)
                 case .alreadyExists: break
-                case .failed(let reason): failed.append(FailedRepo(name: job.repo.name, reason: reason))
+                case .failed(let reason): failed.append(FailedRepo(name: job.repo.name, reason: reason, path: job.path))
                 }
                 done += 1
                 progress(done, total)

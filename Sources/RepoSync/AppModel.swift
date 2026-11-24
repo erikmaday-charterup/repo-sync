@@ -263,10 +263,6 @@ final class AppModel: ObservableObject {
 
     private static let noSources = RepoSources(orgs: [], other: nil)
 
-    var excludedNames: Set<String> {
-        firstFolder.map { Set(RepoPaths.names(in: $0, of: exclusions)) } ?? []
-    }
-
     var nextSync: Date? {
         guard !sources.folders.isEmpty else { return nil }
         guard let lastSync else { return Date() }
@@ -292,8 +288,9 @@ final class AppModel: ObservableObject {
         return statuses.contains { if case .failed = $0.outcome { return true } else { return false } }
     }
 
-    func status(at path: String) -> RepoStatus? {
-        RepoStatuses.status(at: path, in: statuses)
+    // Every repo the menu lists, deleted ones included, so a repeated name reads the same in every section.
+    var folderHints: FolderHints {
+        FolderHints(paths: live.map(\.path) + pendingDeletionPaths)
     }
 
     // MARK: Actions
@@ -556,16 +553,6 @@ final class AppModel: ObservableObject {
         requestSync()
     }
 
-    func exclude(_ name: String) {
-        guard let firstFolder else { return }
-        exclude(path: RepoPaths.path(of: name, in: firstFolder))
-    }
-
-    func unexclude(_ name: String) {
-        guard let firstFolder else { return }
-        unexclude(path: RepoPaths.path(of: name, in: firstFolder))
-    }
-
     func exclude(path: String) {
         pendingDeletionPaths = RepoPaths.removing(path, from: pendingDeletionPaths)
         let key = RepoPaths.key(path)
@@ -767,6 +754,7 @@ final class AppModel: ObservableObject {
         orgProblems = OrgAccess.updated(previous: orgProblems, orgs: syncedOrgs, access: accessReport, listing: cloneRun?.result)
         if let cloneRun { await followTransfers(cloneRun.result.resolvedOwners) }
         let cloned = cloneRun?.result.cloned ?? []
+        let clonedPaths = cloneRun?.result.clonedPaths ?? []
         let cloneFailures = cloneRun?.result.failed ?? []
         if !cloned.isEmpty {
             await refreshRepos()
@@ -788,7 +776,7 @@ final class AppModel: ObservableObject {
             if !cloned.isEmpty || !cloneFailures.isEmpty {
                 record(SyncRun(
                     started: started, duration: Date().timeIntervalSince(started), trigger: trigger,
-                    repoCount: 0, failed: cloneFailures, cloned: cloned
+                    repoCount: 0, failed: cloneFailures, cloned: cloned, clonedPaths: clonedPaths
                 ))
             }
             saveState()
@@ -815,13 +803,13 @@ final class AppModel: ObservableObject {
                     pulledNow = true
                 case .pulled(let count):
                     pulledNow = true
-                    run.pulled.append(PulledRepo(name: repo.name, count: count, commits: result.commits))
+                    run.pulled.append(PulledRepo(name: repo.name, count: count, commits: result.commits, path: repo.url.path))
                 case .skipped(let reason, let behind):
                     pulledNow = false
-                    run.skipped.append(SkippedRepo(name: repo.name, reason: reason, behind: behind))
+                    run.skipped.append(SkippedRepo(name: repo.name, reason: reason, behind: behind, path: repo.url.path))
                 case .failed(let reason):
                     pulledNow = false
-                    run.failed.append(FailedRepo(name: repo.name, reason: reason))
+                    run.failed.append(FailedRepo(name: repo.name, reason: reason, path: repo.url.path))
                 }
                 results.append(RepoStatus(
                     name: repo.name,
@@ -846,7 +834,8 @@ final class AppModel: ObservableObject {
             pulled: run.pulled.sorted { $0.name < $1.name },
             skipped: run.skipped.sorted { $0.name < $1.name },
             failed: (run.failed + cloneFailures).sorted { $0.name < $1.name },
-            cloned: cloned
+            cloned: cloned,
+            clonedPaths: clonedPaths
         ))
         saveState()
         logSummary(duration: Date().timeIntervalSince(started))
@@ -1283,6 +1272,11 @@ final class AppModel: ObservableObject {
         backToMainPlan = plan
         actionResult = result
         actionResultFailed = resultFailed
+    }
+
+    func showPreviewStatuses(_ statuses: [RepoStatus], pendingDeletionPaths: [String] = []) {
+        self.statuses = statuses
+        self.pendingDeletionPaths = pendingDeletionPaths
     }
 
     func showPreviewAccess(_ state: AccessState, folderMissing: Bool = false) {

@@ -45,6 +45,55 @@ final class HistoryTests: XCTestCase {
         XCTAssertFalse(run().isNotable(after: nil))
     }
 
+    func testARunListsThePathsOfTheReposItNames() {
+        let run = SyncRun(
+            started: Date(timeIntervalSince1970: 1_700_000_000), duration: 5, trigger: .schedule, repoCount: 3,
+            pulled: [PulledRepo(name: "docs", count: 1, commits: [], path: "/Code/docs")],
+            skipped: [SkippedRepo(name: "docs", reason: "dirty", behind: 1, path: "/Code/revops/docs")],
+            failed: [FailedRepo(name: "acme", reason: "Couldn't list repos")],
+            cloned: ["web"], clonedPaths: ["/Code/infra/web"]
+        )
+
+        XCTAssertEqual(run.listedPaths, ["/Code/infra/web", "/Code/docs", "/Code/revops/docs"])
+        XCTAssertEqual(run.clonedRepos, [NamedRepo(name: "web", path: "/Code/infra/web")])
+    }
+
+    func testPathsSurviveEncodeAndDecode() throws {
+        let original = SyncRun(
+            started: Date(timeIntervalSince1970: 1_700_000_000), duration: 5, trigger: .schedule, repoCount: 1,
+            pulled: [PulledRepo(name: "docs", count: 1, commits: [], path: "/Code/docs")],
+            failed: [FailedRepo(name: "api", reason: "Timed out", path: "/Code/api")],
+            cloned: ["web"], clonedPaths: ["/Code/web"]
+        )
+
+        let decoded = try JSONDecoder().decode(SyncRun.self, from: JSONEncoder().encode(original))
+
+        XCTAssertEqual(decoded.pulled.first?.path, "/Code/docs")
+        XCTAssertEqual(decoded.failed.first?.path, "/Code/api")
+        XCTAssertEqual(decoded.clonedPaths, ["/Code/web"])
+    }
+
+    func testOldRunsWithoutPathsListClonedReposByName() throws {
+        let json = """
+        [{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","started":720000000,"duration":8,"trigger":"schedule","repoCount":78,
+          "pulled":[{"name":"docs","count":1,"commits":[]}],"skipped":[{"name":"api","reason":"dirty","behind":0}],"failed":[],"cloned":["web"]}]
+        """
+
+        let run = try XCTUnwrap(try JSONDecoder().decode([SyncRun].self, from: Data(json.utf8)).first)
+
+        XCTAssertNil(run.pulled.first?.path)
+        XCTAssertNil(run.skipped.first?.path)
+        XCTAssertEqual(run.listedPaths, [])
+        XCTAssertEqual(run.clonedRepos, [NamedRepo(name: "web", path: nil)])
+    }
+
+    func testSameNamedFailuresInTwoFoldersHaveDifferentIDs() {
+        XCTAssertNotEqual(
+            FailedRepo(name: "docs", reason: "Timed out", path: "/Code/docs").id,
+            FailedRepo(name: "docs", reason: "Timed out", path: "/Code/revops/docs").id
+        )
+    }
+
     func testFailedReposWithOneNameButDifferentReasonsHaveDifferentIDs() {
         let clash = FailedRepo(name: "docs", reason: "docs from revops wasn't cloned: ~/Code/docs is another org's repo.")
         let pull = FailedRepo(name: "docs", reason: "Timed out")

@@ -256,20 +256,21 @@ private struct RepoLists: View {
         let stashes = model.stashes
         let plan = model.backToMainPlan
         let items = Dictionary((plan.map { $0.ready + $0.needsChoice + $0.blocked } ?? []).map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+        let hints = model.folderHints
 
         if !stashes.isEmpty {
             SectionLabel("Stashed")
-            ForEach(stashes) { StashRow(stash: $0) }
+            ForEach(stashes) { StashRow(stash: $0, folderHint: hints.hint(for: $0.repoPath)) }
         }
 
         if !deleted.isEmpty {
             SectionLabel("Deleted")
-            ForEach(deleted, id: \.self) { DeletedRow(path: $0) }
+            ForEach(deleted, id: \.self) { DeletedRow(path: $0, folderHint: hints.hint(for: $0)) }
         }
 
         if !attention.isEmpty {
             SectionLabel("Not pulled")
-            ForEach(attention) { AttentionRow(status: $0) }
+            ForEach(attention) { AttentionRow(status: $0, folderHint: hints.hint(for: $0.path)) }
         }
 
         if !offDefault.isEmpty {
@@ -285,7 +286,7 @@ private struct RepoLists: View {
                 }
                 ForEach(offDefault) { repo in
                     VStack(alignment: .leading, spacing: 0) {
-                        RepoRow(name: repo.name, path: repo.path, branch: repo.branch, item: items[repo.path])
+                        RepoRow(name: repo.name, folderHint: hints.hint(for: repo.path), path: repo.path, branch: repo.branch, item: items[repo.path])
                         ForEach(Array(repo.worktrees.enumerated()), id: \.element.id) { index, tree in
                             WorktreeRow(tree: tree, isLast: index == repo.worktrees.count - 1)
                         }
@@ -358,12 +359,13 @@ extension SectionLabel where Trailing == EmptyView {
 private struct StashRow: View {
     @EnvironmentObject private var model: AppModel
     let stash: RepoSyncStash
+    let folderHint: String?
 
     var body: some View {
         HoverRow(verticalPadding: 4) { _ in
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 8) {
-                    Text(stash.repoName).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
+                    RepoLabel.text(stash.repoName, hint: folderHint).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 8)
                     TextButton(title: "Restore") { model.pane = .restore(hash: stash.hash) }
                         .disabled(model.isSyncing || model.isActing)
@@ -425,13 +427,14 @@ struct FailureMark: View {
 private struct AttentionRow: View {
     @EnvironmentObject private var model: AppModel
     let status: RepoStatus
+    let folderHint: String?
 
     var body: some View {
         HoverRow(verticalPadding: 5) { hovering in
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 8) {
                     Circle().fill(dotColor).frame(width: 6, height: 6)
-                    Text(status.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                    RepoLabel.text(status.name, hint: folderHint).font(.system(size: 13, weight: .medium)).lineLimit(1)
                     Spacer(minLength: 8)
                     if hovering {
                         RowActions(path: status.path)
@@ -469,6 +472,7 @@ private struct AttentionRow: View {
 private struct DeletedRow: View {
     @EnvironmentObject private var model: AppModel
     let path: String
+    let folderHint: String?
 
     private var name: String { URL(fileURLWithPath: path).lastPathComponent }
 
@@ -476,7 +480,7 @@ private struct DeletedRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Circle().fill(Color.orange).frame(width: 6, height: 6)
-                Text("\(Text(name).fontWeight(.medium).foregroundColor(.primary)) was removed from your folder.")
+                Text("\(Text(name).fontWeight(.medium).foregroundColor(.primary))\(RepoLabel.hintText(folderHint)) was removed from your folder.")
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
@@ -497,6 +501,7 @@ private struct DeletedRow: View {
 private struct RepoRow: View {
     @EnvironmentObject private var model: AppModel
     let name: String
+    let folderHint: String?
     let path: String
     let branch: String
     let item: BackToMainItem?
@@ -505,7 +510,7 @@ private struct RepoRow: View {
         let moving = model.movingPaths.contains(path)
         HoverRow(verticalPadding: 3) { hovering in
             HStack(spacing: 8) {
-                Text(name).font(.system(size: 13)).lineLimit(1).truncationMode(.middle).layoutPriority(1)
+                RepoLabel.text(name, hint: folderHint).font(.system(size: 13)).lineLimit(1).truncationMode(.middle).layoutPriority(1)
                 Spacer(minLength: 8)
                 if moving {
                     ProgressView().controlSize(.mini)
@@ -753,6 +758,16 @@ private struct ChooseFolderPrompt: View {
 }
 
 // MARK: Shared pieces
+
+enum RepoLabel {
+    static func text(_ name: String, hint: String?) -> Text {
+        Text(name) + hintText(hint)
+    }
+
+    static func hintText(_ hint: String?) -> Text {
+        Text(hint.map { " · \($0)" } ?? "").foregroundColor(Color(nsColor: .tertiaryLabelColor))
+    }
+}
 
 struct CopyableCommand: View {
     private static let copiedSeconds: UInt64 = 2

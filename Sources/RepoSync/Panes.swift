@@ -199,7 +199,7 @@ struct RunDetailPane: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 16)
                 FittedScroll(maxHeight: 420) {
-                    RunDetails(run: run).padding(.bottom, 6)
+                    RunDetails(run: run, hints: FolderHints(paths: run.listedPaths + model.live.map(\.path))).padding(.bottom, 6)
                 }
             } else {
                 PaneHeader(title: "Sync history", backTitle: "History", back: .history)
@@ -223,6 +223,7 @@ struct RunDetailPane: View {
 
 private struct RunDetails: View {
     let run: SyncRun
+    let hints: FolderHints
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -235,8 +236,8 @@ private struct RunDetails: View {
             }
             if !run.cloned.isEmpty {
                 PaneSectionLabel("Cloned")
-                ForEach(run.cloned, id: \.self) { name in
-                    Text(name)
+                ForEach(run.clonedRepos, id: \.self) { repo in
+                    RepoLabel.text(repo.name, hint: hint(repo.path))
                         .font(.system(size: 13, weight: .medium))
                         .padding(.horizontal, 16)
                         .padding(.vertical, 4)
@@ -245,10 +246,10 @@ private struct RunDetails: View {
             }
             if !run.pulled.isEmpty {
                 PaneSectionLabel("Pulled")
-                ForEach(run.pulled, id: \.name) { repo in
+                ForEach(run.pulled, id: \.self) { repo in
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .firstTextBaseline) {
-                            Text(repo.name).font(.system(size: 13, weight: .medium))
+                            RepoLabel.text(repo.name, hint: hint(repo.path)).font(.system(size: 13, weight: .medium))
                             Spacer()
                             Text(repo.count == 1 ? "1 commit" : "\(repo.count) commits")
                                 .font(.system(size: 12))
@@ -274,22 +275,27 @@ private struct RunDetails: View {
             }
             if !run.skipped.isEmpty {
                 PaneSectionLabel("Skipped")
-                ForEach(run.skipped, id: \.name) { repo in
-                    IssueRow(name: repo.name, detail: repo.reason, trailing: repo.behind > 0 ? "\(repo.behind) behind" : nil, color: .orange)
+                ForEach(run.skipped, id: \.self) { repo in
+                    IssueRow(name: repo.name, folderHint: hint(repo.path), detail: repo.reason, trailing: repo.behind > 0 ? "\(repo.behind) behind" : nil, color: .orange)
                 }
             }
             if !run.failed.isEmpty {
                 PaneSectionLabel("Failed")
                 ForEach(run.failed) { repo in
-                    IssueRow(name: repo.name, detail: repo.reason, trailing: nil, color: .red)
+                    IssueRow(name: repo.name, folderHint: hint(repo.path), detail: repo.reason, trailing: nil, color: .red)
                 }
             }
         }
+    }
+
+    private func hint(_ path: String?) -> String? {
+        path.flatMap(hints.hint(for:))
     }
 }
 
 private struct IssueRow: View {
     let name: String
+    let folderHint: String?
     let detail: String
     let trailing: String?
     let color: Color
@@ -298,7 +304,7 @@ private struct IssueRow: View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 8) {
                 Circle().fill(color).frame(width: 6, height: 6)
-                Text(name).font(.system(size: 13, weight: .medium))
+                RepoLabel.text(name, hint: folderHint).font(.system(size: 13, weight: .medium))
                 Spacer()
                 if let trailing { Text(trailing).font(.system(size: 12)).foregroundStyle(.secondary) }
             }
@@ -390,7 +396,7 @@ struct SettingsPane: View {
                     ForEach(Array(excluded.enumerated()), id: \.element.path) { index, repo in
                         if index > 0 { RowDivider() }
                         HStack(spacing: 10) {
-                            (Text(repo.name) + Text(repo.folderHint.map { " · \($0)" } ?? "").foregroundColor(Color(nsColor: .tertiaryLabelColor)))
+                            RepoLabel.text(repo.name, hint: repo.folderHint)
                                 .font(.system(size: 12))
                                 .lineLimit(1)
                                 .truncationMode(.middle)

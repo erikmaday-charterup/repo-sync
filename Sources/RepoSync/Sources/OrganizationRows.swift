@@ -48,15 +48,10 @@ struct ExcludedRepo: Equatable {
 
 enum ExcludedRepos {
     static func rows(_ paths: [String]) -> [ExcludedRepo] {
-        let names = paths.map { URL(fileURLWithPath: $0).lastPathComponent }
-        var counts: [String: Int] = [:]
-        for name in names { counts[RepoName.key(name), default: 0] += 1 }
-        return zip(paths, names)
-            .map { path, name in
-                ExcludedRepo(
-                    path: path, name: name,
-                    folderHint: (counts[RepoName.key(name)] ?? 0) > 1 ? URL(fileURLWithPath: RepoPaths.folder(of: path)).lastPathComponent : nil
-                )
+        let hints = FolderHints(paths: paths)
+        return paths
+            .map { path in
+                ExcludedRepo(path: path, name: URL(fileURLWithPath: path).lastPathComponent, folderHint: hints.hint(for: path))
             }
             .sorted { first, second in
                 let order = first.name.localizedCaseInsensitiveCompare(second.name)

@@ -92,7 +92,7 @@ final class CloneCoordinatorTests: XCTestCase {
         let result = await coordinator.run(targets: [target("test-org")], disk: disk(), known: nil, excluded: []) { _, _ in }
 
         XCTAssertEqual(result.cloned, ["good"])
-        XCTAssertEqual(result.failed, [FailedRepo(name: "bad", reason: "disk full")])
+        XCTAssertEqual(result.failed, [FailedRepo(name: "bad", reason: "disk full", path: Self.code + "/bad")])
     }
 
     func testListingFailureIsReportedAndOtherOrgsStillClone() async {

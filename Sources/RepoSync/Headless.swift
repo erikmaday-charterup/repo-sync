@@ -41,6 +41,7 @@ enum Headless {
             renderProblems(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderOrganizations(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderActions(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            renderRepeatedNames(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderOnboarding(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
         }
         exit(0)
@@ -232,6 +233,121 @@ enum Headless {
         render("main-failed", .main)
         showMenuSample(model)
         model.pane = .main
+    }
+
+    @MainActor
+    private static func renderRepeatedNames(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        func render<V: View>(_ name: String, _ view: V) {
+            snapshot(view.environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        let sample = RepeatedNamesSample()
+        let run = sample.run
+        let previousHistory = model.history
+        let previousStatuses = model.statuses
+        let previousDeleted = model.pendingDeletionPaths
+        model.showPreviewIdle()
+        model.showPreviewActions(
+            live: sample.live, repoCount: sample.live.count, lastSync: Date().addingTimeInterval(-240), stashes: sample.stashes,
+            restoreModes: Dictionary(uniqueKeysWithValues: sample.stashes.map { ($0.hash, RestoreMode.usual(branch: $0.branch ?? "main")) }),
+            worktrees: sample.worktrees, plan: sample.plan, result: nil
+        )
+        model.showPreviewStatuses(sample.statuses, pendingDeletionPaths: [sample.path("Code/infra/api")])
+        model.loadPreviewHistory([run])
+
+        model.pane = .main
+        render("main-repeated-names", MenuPanel())
+        model.pane = .run(run.id)
+        render("run-repeated-names", MenuPanel())
+        model.pane = .backToMainAll
+        render("back-to-main-all-repeated-names", MenuPanel())
+        render("repos-folders", ReposView().frame(width: 820, height: 400))
+        render("worktrees-tab-repeated-names", ReposView(scope: .worktrees).frame(width: 820, height: 360))
+
+        model.showPreviewStatuses(previousStatuses, pendingDeletionPaths: previousDeleted)
+        model.loadPreviewHistory(previousHistory)
+        showMenuSample(model)
+        model.pane = .main
+    }
+
+    // Generic names only. Two folders each hold a docs repo, and api appears in both too once one is deleted.
+    private struct RepeatedNamesSample {
+        private let home = FileManager.default.homeDirectoryForCurrentUser
+        private let now = Date()
+
+        func path(_ relative: String) -> String {
+            home.appendingPathComponent(relative).path
+        }
+
+        private var preview: Worktree {
+            Worktree(path: path("Code/infra/docs-preview"), branch: "feature/preview", head: "3b8e1f0")
+        }
+
+        var live: [RepoLive] {
+            [
+                RepoLive(name: "api", path: path("Code/api"), branch: "main", defaultBranch: "main", worktrees: []),
+                RepoLive(name: "docs", path: path("Code/docs"), branch: "chore/typos", defaultBranch: "main", worktrees: []),
+                RepoLive(name: "web-app", path: path("Code/web-app"), branch: "main", defaultBranch: "main", worktrees: []),
+                RepoLive(name: "docs", path: path("Code/infra/docs"), branch: "fix/links", defaultBranch: "main", worktrees: [preview]),
+                RepoLive(name: "terraform-modules", path: path("Code/infra/terraform-modules"), branch: "main", defaultBranch: "main", worktrees: [])
+            ]
+        }
+
+        var statuses: [RepoStatus] {
+            [
+                RepoStatus(name: "api", path: path("Code/api"), outcome: .current, lastPulled: now.addingTimeInterval(-240)),
+                RepoStatus(name: "docs", path: path("Code/docs"), outcome: .skipped(reason: "Uncommitted changes on chore/typos", behind: 2),
+                           lastPulled: now.addingTimeInterval(-7200)),
+                RepoStatus(name: "web-app", path: path("Code/web-app"), outcome: .pulled(commits: 3), lastPulled: now.addingTimeInterval(-240)),
+                RepoStatus(name: "docs", path: path("Code/infra/docs"), outcome: .failed(reason: "Timed out"), lastPulled: now.addingTimeInterval(-86400)),
+                RepoStatus(name: "terraform-modules", path: path("Code/infra/terraform-modules"), outcome: .current,
+                           lastPulled: now.addingTimeInterval(-240))
+            ]
+        }
+
+        var stashes: [RepoSyncStash] {
+            [
+                RepoSyncStash(repoName: "docs", repoPath: path("Code/docs"), hash: "c1", base: "0c1", branch: "chore/typos",
+                              created: now.addingTimeInterval(-3600), files: [ChangedFile(status: "M", path: "guides/setup.md")]),
+                RepoSyncStash(repoName: "docs", repoPath: path("Code/infra/docs"), hash: "c2", base: "0c2", branch: "fix/links",
+                              created: now.addingTimeInterval(-26 * 3600), files: [ChangedFile(status: "M", path: "runbooks/dns.md")])
+            ]
+        }
+
+        var worktrees: [WorktreeDetails] {
+            [
+                WorktreeDetails(
+                    repoName: "docs", repoPath: path("Code/infra/docs"), worktree: preview, changes: [], ignoredCount: 0, firstIgnored: nil,
+                    hasSubmodules: false, headIsKept: true, lastCommit: now.addingTimeInterval(-7200), driveConnected: true, readError: nil
+                ),
+                WorktreeDetails(
+                    repoName: "docs", repoPath: path("Code/docs"),
+                    worktree: Worktree(path: path("Code/docs-search"), branch: "feature/search", head: "9d04c2a"),
+                    changes: [ChangedFile(status: "M", path: "search/index.ts")], ignoredCount: 0, firstIgnored: nil,
+                    hasSubmodules: false, headIsKept: true, lastCommit: now.addingTimeInterval(-3 * 3600), driveConnected: true, readError: nil
+                )
+            ]
+        }
+
+        var plan: BackToMainPlan {
+            BackToMainPlan(
+                ready: [BackToMainItem(name: "docs", path: path("Code/docs"), branch: "chore/typos", defaultBranch: "main", status: .ready)],
+                needsChoice: [BackToMainItem(name: "docs", path: path("Code/infra/docs"), branch: "fix/links", defaultBranch: "main",
+                                             status: .needsChoice(files: [ChangedFile(status: "M", path: "runbooks/dns.md")]))],
+                blocked: []
+            )
+        }
+
+        var run: SyncRun {
+            SyncRun(
+                started: now.addingTimeInterval(-600), duration: 6, trigger: .manual, repoCount: 5,
+                pulled: [
+                    PulledRepo(name: "docs", count: 1, commits: [Commit(sha: "4e1a9c2", subject: "Fix broken links")], path: path("Code/docs")),
+                    PulledRepo(name: "web-app", count: 3, commits: [], path: path("Code/web-app"))
+                ],
+                skipped: [SkippedRepo(name: "docs", reason: "Uncommitted changes on fix/links", behind: 1, path: path("Code/infra/docs"))],
+                cloned: ["api"], clonedPaths: [path("Code/infra/api")]
+            )
+        }
     }
 
     @MainActor
