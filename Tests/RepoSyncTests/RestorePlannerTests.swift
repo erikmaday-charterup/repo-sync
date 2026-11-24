@@ -246,6 +246,26 @@ final class RestorePlannerTests: XCTestCase {
         XCTAssertEqual(kept, "stash@{0}")
     }
 
+    func testFailedApplyKeepsTheStash() async throws {
+        try sandbox.makeRemote("app", commits: 2)
+        let url = try sandbox.clone("app")
+        try sandbox.git(["switch", "-q", "-c", "feature/x"], in: url)
+        try "stashed\n".write(to: url.appendingPathComponent("new.txt"), atomically: true, encoding: .utf8)
+        try sandbox.git(["add", "new.txt"], in: url)
+        let item = BackToMainItem(name: "app", path: url.path, branch: "feature/x", defaultBranch: "main", status: .ready)
+        guard case .movedAndStashed = await BackToMainRunner.run(item, owner: "test-org", stash: true) else { return XCTFail("stash failed") }
+        let loaded = await Stashes.load(repoName: "app", repo: url)
+        let stash = try XCTUnwrap(loaded.first)
+        try "in the way\n".write(to: url.appendingPathComponent("new.txt"), atomically: true, encoding: .utf8)
+
+        let outcome = await RestorePlanner.restore(stash, mode: .usual(branch: "feature/x"), newBranch: nil)
+
+        guard case .failed = outcome else { return XCTFail("got \(outcome)") }
+        XCTAssertEqual(try read(url, "new.txt"), "in the way\n")
+        let kept = await Stashes.position(of: stash.hash, in: url)
+        XCTAssertEqual(kept, "stash@{0}")
+    }
+
     func testRestoreGoneStashFails() async throws {
         let (url, stash) = try await stashedRepo()
         try sandbox.git(["stash", "drop", "-q"], in: url)

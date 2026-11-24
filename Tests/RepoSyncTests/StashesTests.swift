@@ -36,6 +36,24 @@ final class StashesTests: XCTestCase {
         guard case .none = Stashes.branch(fromSubject: "On main: my own stash") else { return XCTFail("expected not ours") }
     }
 
+    func testMarkerMustOpenTheMessage() {
+        guard case .none = Stashes.branch(fromSubject: "On main: notes on repo-sync: from feature/x") else {
+            return XCTFail("a person's stash that mentions the marker isn't ours")
+        }
+        guard case .none = Stashes.branch(fromSubject: "repo-sync: from feature/x") else { return XCTFail("expected git's prefix") }
+        XCTAssertEqual(Stashes.branch(fromSubject: "On detached: repo-sync: from detached"), .some("detached"))
+    }
+
+    func testLoadIgnoresAPersonsStashThatMentionsTheMarker() async throws {
+        let url = try makeRepo()
+        try sandbox.git(["switch", "-q", "-c", "feature/x"], in: url)
+        _ = try stash(url, message: "before repo-sync: from feature/x", content: "one\n")
+
+        let stashes = await Stashes.load(repoName: "app", repo: url)
+
+        XCTAssertEqual(stashes, [])
+    }
+
     func testParseList() {
         let parsed = Stashes.parseList("abc123\tOn x: repo-sync: from x\t1700000000\n\nbad line\n")
         XCTAssertEqual(parsed.count, 1)

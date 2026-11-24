@@ -203,7 +203,7 @@ private struct ReadyRow: View {
         HStack(spacing: 8) {
             Text(item.name).font(.system(size: 13)).lineLimit(1).truncationMode(.middle).layoutPriority(1)
             Spacer(minLength: 8)
-            (Text(item.branch) + Text(" → ").foregroundColor(Color(nsColor: .tertiaryLabelColor)) + Text(item.defaultBranch))
+            (Text(item.branchLabel) + Text(" → ").foregroundColor(Color(nsColor: .tertiaryLabelColor)) + Text(item.defaultBranch))
                 .font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -310,14 +310,14 @@ struct BackToMainPane: View {
         VStack(alignment: .leading, spacing: 0) {
             PaneHeader(title: BackToMainLabel.row(defaultBranch: item?.defaultBranch ?? "main"), backTitle: "Back", back: .main)
             if let item, case .needsChoice(let files) = item.status {
-                PaneLead(ActionPaneCopy.backToMainLead(repo: item.name, branch: item.branch))
+                PaneLead(ActionPaneCopy.backToMainLead(repo: item.name, branch: item.branchLabel))
                 FileList(files: files)
-                PaneHint(ActionPaneCopy.backToMainHint(branch: item.branch))
+                PaneHint(ActionPaneCopy.backToMainHint(branch: item.branchLabel))
                 PaneButtons {
                     Button { model.pane = .main } label: {
-                        Text(ActionPaneCopy.keepButton(branch: item.branch)).lineLimit(1).truncationMode(.middle)
+                        Text(ActionPaneCopy.keepButton(branch: item.branchLabel)).lineLimit(1).truncationMode(.middle)
                     }
-                    .help(ActionPaneCopy.keepButton(branch: item.branch))
+                    .help(ActionPaneCopy.keepButton(branch: item.branchLabel))
                     Button(ActionPaneCopy.stashAndMoveBack) { model.backToMain(path: path, stash: true) }
                         .keyboardShortcut(.defaultAction)
                         .disabled(model.isSyncing || model.isActing)

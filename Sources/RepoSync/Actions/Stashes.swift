@@ -12,7 +12,9 @@ struct RepoSyncStash: Equatable, Identifiable {
 }
 
 enum Stashes {
-    private static let detachedPrefix = "detached "
+    private static let detachedPrefix = "\(BackToMainItem.detachedLabel) "
+    private static let subjectPrefix = "On "
+    private static let subjectSeparator = ": "
 
     static func parseList(_ output: String) -> [(hash: String, subject: String, created: Date)] {
         output.split(separator: "\n").compactMap { line -> (hash: String, subject: String, created: Date)? in
@@ -22,9 +24,12 @@ enum Stashes {
         }
     }
 
+    // git writes "On <branch>: <message>", and a branch name can't hold a colon, so the marker must open the message.
     static func branch(fromSubject subject: String) -> String?? {
-        guard let marker = subject.range(of: BackToMainRunner.stashMarker) else { return nil }
-        let rest = String(subject[marker.upperBound...])
+        guard subject.hasPrefix(subjectPrefix), let separator = subject.range(of: subjectSeparator) else { return nil }
+        let message = subject[separator.upperBound...]
+        guard message.hasPrefix(BackToMainRunner.stashMarker) else { return nil }
+        let rest = String(message.dropFirst(BackToMainRunner.stashMarker.count))
         if rest.hasPrefix(detachedPrefix) { return .some(nil) }
         return .some(rest)
     }

@@ -8,12 +8,11 @@ enum BackToMainOutcome: Equatable {
 
 enum BackToMainRunner {
     static let stashMarker = "repo-sync: from "
-    private static let detachedLabel = "detached"
     private static let shortShaLength = 7
 
     static func stashMessage(branch: String?, head: String) -> String {
         if let branch { return "\(stashMarker)\(branch)" }
-        return "\(stashMarker)\(detachedLabel) \(head.prefix(shortShaLength))"
+        return "\(stashMarker)\(BackToMainItem.detachedLabel) \(head.prefix(shortShaLength))"
     }
 
     static func run(_ item: BackToMainItem, owner: String, stash: Bool) async -> BackToMainOutcome {
@@ -23,13 +22,12 @@ enum BackToMainRunner {
         if stash {
             let head = await Git.run(["rev-parse", "HEAD"], in: url, timeout: 10)
             guard head.ok else { return .failed(reason: SyncEngine.firstLine(head.stderr)) }
-            let branch: String? = item.branch == detachedLabel ? nil : item.branch
             let before = await stashTip(in: url)
-            let push = await Git.run(["stash", "push", "-m", stashMessage(branch: branch, head: head.trimmed)], in: url, timeout: 60)
+            let push = await Git.run(["stash", "push", "-m", stashMessage(branch: item.branch, head: head.trimmed)], in: url, timeout: 60)
             guard push.ok else { return .failed(reason: SyncEngine.firstLine(push.stderr)) }
             let after = await stashTip(in: url)
             guard let after, after != before else {
-                return .failed(reason: "Nothing was stashed, so the repo stayed on \(item.branch)")
+                return .failed(reason: "Nothing was stashed, so the repo stayed on \(item.branchLabel)")
             }
             stashHash = after
         }

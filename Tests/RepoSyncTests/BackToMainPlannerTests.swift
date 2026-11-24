@@ -154,8 +154,15 @@ final class BackToMainPlannerTests: XCTestCase {
         XCTAssertEqual(plan.ready.map(\.name), ["Alpha", "beta", "gamma"])
     }
 
-    func testDetachedItemBranchIsDetached() {
+    func testDetachedItemHasNoBranchAndShowsDetached() {
         let plan = BackToMainPlanner.plan([(name: "a", checkout: checkout(path: "/a", branch: nil))], excluded: [])
+        guard let item = plan.ready.first else { return XCTFail("expected a ready item") }
+        XCTAssertNil(item.branch)
+        XCTAssertEqual(item.branchLabel, "detached")
+    }
+
+    func testABranchNamedDetachedStaysABranch() {
+        let plan = BackToMainPlanner.plan([(name: "a", checkout: checkout(path: "/a", branch: "detached"))], excluded: [])
         XCTAssertEqual(plan.ready.first?.branch, "detached")
     }
 

@@ -12,7 +12,7 @@ final class BackToMainRunnerTests: XCTestCase {
         sandbox.cleanup()
     }
 
-    private func item(_ name: String, branch: String = "feature") -> BackToMainItem {
+    private func item(_ name: String, branch: String? = "feature") -> BackToMainItem {
         BackToMainItem(
             name: name, path: sandbox.folder.appendingPathComponent(name).path,
             branch: branch, defaultBranch: "main", status: .ready
@@ -91,6 +91,62 @@ final class BackToMainRunnerTests: XCTestCase {
 
         XCTAssertEqual(outcome, .moved(pulled: false))
         XCTAssertEqual(try sandbox.git(["rev-parse", "--abbrev-ref", "HEAD"], in: url), "main")
+    }
+
+    func testDetachedRepoStashesAsDetachedAndMovesBack() async throws {
+        let url = try makeOnBranch("app")
+        try "one".write(to: url.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+        try sandbox.git(["add", "file.txt"], in: url)
+        try sandbox.git(["commit", "-q", "-m", "add file"], in: url)
+        try sandbox.git(["switch", "-q", "--detach"], in: url)
+        let head = try sandbox.git(["rev-parse", "HEAD"], in: url)
+        try "two".write(to: url.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+
+        let outcome = await BackToMainRunner.run(item("app", branch: nil), owner: "test-org", stash: true)
+
+        guard case .movedAndStashed = outcome else { return XCTFail("got \(outcome)") }
+        XCTAssertEqual(try sandbox.git(["stash", "list", "--format=%gs"], in: url), "On (no branch): repo-sync: from detached \(head.prefix(7))")
+        XCTAssertEqual(try sandbox.git(["rev-parse", "--abbrev-ref", "HEAD"], in: url), "main")
+        let stashes = await Stashes.load(repoName: "app", repo: url)
+        XCTAssertEqual(stashes.count, 1)
+        XCTAssertNil(stashes.first?.branch)
+    }
+
+    func testBranchNamedDetachedIsStashedAsThatBranch() async throws {
+        let url = try makeOnBranch("app", branch: "detached")
+        try "one".write(to: url.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+        try sandbox.git(["add", "file.txt"], in: url)
+        try sandbox.git(["commit", "-q", "-m", "add file"], in: url)
+        try "two".write(to: url.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+
+        let outcome = await BackToMainRunner.run(item("app", branch: "detached"), owner: "test-org", stash: true)
+
+        guard case .movedAndStashed = outcome else { return XCTFail("got \(outcome)") }
+        let stashes = await Stashes.load(repoName: "app", repo: url)
+        XCTAssertEqual(stashes.first?.branch, "detached")
+    }
+
+    func testFailedSwitchAfterAStashKeepsTheStash() async throws {
+        let url = try makeOnBranch("app")
+        try sandbox.git(["switch", "-q", "main"], in: url)
+        try "main's".write(to: url.appendingPathComponent("clash"), atomically: true, encoding: .utf8)
+        try sandbox.git(["add", "clash"], in: url)
+        try sandbox.git(["commit", "-q", "-m", "add clash"], in: url)
+        try sandbox.git(["switch", "-q", "feature"], in: url)
+        try "one".write(to: url.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+        try sandbox.git(["add", "file.txt"], in: url)
+        try sandbox.git(["commit", "-q", "-m", "add file"], in: url)
+        try "two".write(to: url.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+        try "mine".write(to: url.appendingPathComponent("clash"), atomically: true, encoding: .utf8)
+
+        let outcome = await BackToMainRunner.run(item("app"), owner: "test-org", stash: true)
+
+        guard case .failed = outcome else { return XCTFail("got \(outcome)") }
+        XCTAssertEqual(try sandbox.git(["rev-parse", "--abbrev-ref", "HEAD"], in: url), "feature")
+        XCTAssertEqual(try sandbox.git(["stash", "list", "--format=%gs"], in: url), "On feature: repo-sync: from feature")
+        XCTAssertEqual(try String(contentsOf: url.appendingPathComponent("clash"), encoding: .utf8), "mine")
+        let stashes = await Stashes.load(repoName: "app", repo: url)
+        XCTAssertEqual(stashes.first?.files, [ChangedFile(status: "M", path: "file.txt")])
     }
 
     func testRunAllContinuesPastFailures() async throws {

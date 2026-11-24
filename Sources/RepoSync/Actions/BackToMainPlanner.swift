@@ -8,13 +8,16 @@ enum BackToMainStatus: Equatable {
 }
 
 struct BackToMainItem: Equatable, Identifiable {
+    static let detachedLabel = "detached"
+
     let name: String
     let path: String
-    let branch: String
+    let branch: String?
     let defaultBranch: String
     let status: BackToMainStatus
 
     var id: String { path }
+    var branchLabel: String { branch ?? Self.detachedLabel }
 }
 
 struct BackToMainPlan: Equatable {
@@ -69,7 +72,7 @@ enum BackToMainPlanner {
             let item = BackToMainItem(
                 name: entry.name,
                 path: entry.checkout.path,
-                branch: entry.checkout.branch ?? "detached",
+                branch: entry.checkout.branch,
                 defaultBranch: entry.checkout.defaultBranch,
                 status: status
             )
