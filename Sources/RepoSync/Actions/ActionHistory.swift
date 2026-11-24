@@ -4,6 +4,22 @@ struct ActionRun: Codable, Identifiable, Equatable {
     var id = UUID()
     let started: Date
     let summary: String
+    var failed = false
+}
+
+extension ActionRun {
+    private enum CodingKeys: String, CodingKey {
+        case id, started, summary, failed
+    }
+
+    // actions.json files written before the failure flag existed still load.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        started = try container.decode(Date.self, forKey: .started)
+        summary = try container.decode(String.self, forKey: .summary)
+        failed = try container.decodeIfPresent(Bool.self, forKey: .failed) ?? false
+    }
 }
 
 enum HistoryEntry: Identifiable {
@@ -26,12 +42,14 @@ enum HistoryEntry: Identifiable {
 }
 
 enum ActionSummary {
+    // `defaultBranches` are the moved repos' own default branches, so a mixed set reads "the default branch".
     static func backToMain(
-        moved: [String], stashed: [String], skipped: [String],
-        notPulled: [String], failed: [String], defaultBranch: String
+        moved: [String], defaultBranches: [String], stashed: [String], skipped: [String],
+        notPulled: [String], failed: [FailedRepo]
     ) -> String {
         var sentences: [String] = []
-        let failedSentence = failed.isEmpty ? nil : "\(failed.joined(separator: ", ")) failed."
+        let failedSentence = failureSentence(failed)
+        let defaultBranch = BackToMainLabel.sharedName(defaultBranches)
 
         if moved.count == 1 {
             let suffix = notPulled.isEmpty ? "" : ", not pulled"
@@ -54,6 +72,13 @@ enum ActionSummary {
 
         if !moved.isEmpty, let failedSentence { sentences.append(failedSentence) }
         return sentences.isEmpty ? "Nothing to move." : sentences.joined(separator: " ")
+    }
+
+    private static func failureSentence(_ failed: [FailedRepo]) -> String? {
+        guard let first = failed.first else { return nil }
+        let reason = first.reason.trimmingCharacters(in: CharacterSet(charactersIn: ".:").union(.whitespaces))
+        if failed.count == 1 { return "\(first.name) failed: \(reason)." }
+        return "\(failed.map(\.name).joined(separator: ", ")) failed. \(first.name): \(reason)."
     }
 
     static func restored(files: Int, branch: String, repo: String) -> String {

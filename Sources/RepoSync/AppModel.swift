@@ -484,7 +484,7 @@ final class AppModel: ObservableObject {
     }
 
     func syncNow(trigger: SyncTrigger = .manual) {
-        guard mode.syncs, !isSyncing, folderURL != nil, actionGate.requestSync(isActing: isActing) else { return }
+        guard mode.syncs, !isSyncing, folderURL != nil, actionGate.requestSync(isActing: isActing, trigger: trigger) else { return }
         isSyncing = true
         progress = (0, 0)
         Task {
@@ -808,6 +808,8 @@ final class AppModel: ObservableObject {
             switch await RestorePlanner.restore(stash, mode: mode, newBranch: newBranch) {
             case .restored(let files, let branch, let repo):
                 return (ActionSummary.restored(files: files, branch: branch, repo: repo), false)
+            case .refused(let reason):
+                return ("\(reason).", true)
             case .failed(let reason):
                 return ("Couldn't restore the stash in \(stash.repoName): \(reason)", true)
             }
@@ -882,30 +884,30 @@ final class AppModel: ObservableObject {
     private func backToMainSummary(
         entries: [(item: BackToMainItem, stash: Bool)], outcomes: [String: BackToMainOutcome], skipped: [String]
     ) -> (summary: String, failed: Bool) {
-        var moved: [String] = []
+        var moved: [BackToMainItem] = []
         var stashed: [String] = []
         var notPulled: [String] = []
-        var failed: [String] = []
+        var failed: [FailedRepo] = []
         for entry in entries {
             let name = entry.item.name
             switch outcomes[entry.item.path] {
             case .moved(let pulled):
-                moved.append(name)
+                moved.append(entry.item)
                 if !pulled { notPulled.append(name) }
             case .movedAndStashed(_, let pulled):
-                moved.append(name)
+                moved.append(entry.item)
                 stashed.append(name)
                 if !pulled { notPulled.append(name) }
             case .failed(let reason):
-                failed.append(name)
+                failed.append(FailedRepo(name: name, reason: reason))
                 log("Back to main failed for \(name): \(reason)")
             case nil:
-                failed.append(name)
+                failed.append(FailedRepo(name: name, reason: "didn't finish"))
             }
         }
-        let defaultBranch = entries.first?.item.defaultBranch ?? "main"
         let summary = ActionSummary.backToMain(
-            moved: moved, stashed: stashed, skipped: skipped, notPulled: notPulled, failed: failed, defaultBranch: defaultBranch
+            moved: moved.map(\.name), defaultBranches: moved.map(\.defaultBranch), stashed: stashed, skipped: skipped,
+            notPulled: notPulled, failed: failed
         )
         return (summary, !failed.isEmpty)
     }
@@ -936,7 +938,8 @@ final class AppModel: ObservableObject {
         let started = Date()
         Task {
             let (summary, failed) = await work()
-            actionHistory = actionHistoryStore.appending(ActionRun(started: started, summary: summary), to: actionHistory, limit: Self.historyLimit)
+            let run = ActionRun(started: started, summary: summary, failed: failed)
+            actionHistory = actionHistoryStore.appending(run, to: actionHistory, limit: Self.historyLimit)
             actionHistoryStore.save(actionHistory)
             actionResult = summary
             actionResultFailed = failed
@@ -944,7 +947,7 @@ final class AppModel: ObservableObject {
             if pane == .backToMainAll { pane = .main }
             await loadLive()
             isActing = false
-            if actionGate.actionFinished() { syncNow() }
+            if let trigger = actionGate.actionFinished() { syncNow(trigger: trigger) }
         }
     }
 

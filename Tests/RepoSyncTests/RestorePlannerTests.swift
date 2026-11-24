@@ -195,7 +195,7 @@ final class RestorePlannerTests: XCTestCase {
 
         let mode = RestorePlanner.mode(for: stash, facts: scoped.0, commitsSinceStash: scoped.commitsSinceStash)
         let outcome = await RestorePlanner.restore(stash, mode: mode, newBranch: nil)
-        guard case .failed = outcome else { return XCTFail("restored into a dirty worktree: \(outcome)") }
+        XCTAssertEqual(outcome, .refused(reason: "app-x has uncommitted changes, so nothing was restored"))
         XCTAssertEqual(try read(tree), "mine\n")
     }
 
@@ -205,7 +205,7 @@ final class RestorePlannerTests: XCTestCase {
 
         let outcome = await RestorePlanner.restore(stash, mode: .usual(branch: "feature/x"), newBranch: nil)
 
-        XCTAssertEqual(outcome, .failed(reason: "Waiting: app has uncommitted changes"))
+        XCTAssertEqual(outcome, .refused(reason: "app has uncommitted changes, so nothing was restored"))
         XCTAssertEqual(try read(url), "mine\n")
         XCTAssertEqual(try sandbox.git(["rev-parse", "--abbrev-ref", "HEAD"], in: url), "main")
         let kept = await Stashes.position(of: stash.hash, in: url)

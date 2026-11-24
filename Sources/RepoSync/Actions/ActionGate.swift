@@ -1,17 +1,17 @@
 import Foundation
 
 struct ActionGate {
-    private var syncDeferred = false
+    private var deferredSync: SyncTrigger?
 
     // Returns true when the action should start now.
     mutating func requestAction(isSyncing: Bool) -> Bool {
         !isSyncing
     }
 
-    // Returns false when an action is running, and remembers to sync once it ends.
-    mutating func requestSync(isActing: Bool) -> Bool {
+    // Returns false when an action is running, and remembers to sync once it ends; a person's request outranks the schedule.
+    mutating func requestSync(isActing: Bool, trigger: SyncTrigger) -> Bool {
         if isActing {
-            syncDeferred = true
+            if deferredSync != .manual { deferredSync = trigger }
             return false
         }
         return true
@@ -22,9 +22,9 @@ struct ActionGate {
         !isActing
     }
 
-    // Returns true when a sync was requested during the action that just finished.
-    mutating func actionFinished() -> Bool {
-        defer { syncDeferred = false }
-        return syncDeferred
+    // Returns how a sync requested during the action that just finished was triggered, if one was.
+    mutating func actionFinished() -> SyncTrigger? {
+        defer { deferredSync = nil }
+        return deferredSync
     }
 }

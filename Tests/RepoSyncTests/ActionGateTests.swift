@@ -12,31 +12,49 @@ final class ActionGateTests: XCTestCase {
         var gate = ActionGate()
 
         XCTAssertFalse(gate.requestAction(isSyncing: true))
-        XCTAssertFalse(gate.actionFinished())
+        XCTAssertNil(gate.actionFinished())
     }
 
     func testSyncRequestedWhileActingIsDeferredUntilTheActionEnds() {
         var gate = ActionGate()
 
-        XCTAssertFalse(gate.requestSync(isActing: true))
-        XCTAssertTrue(gate.actionFinished())
-        XCTAssertFalse(gate.actionFinished())
+        XCTAssertFalse(gate.requestSync(isActing: true, trigger: .manual))
+        XCTAssertEqual(gate.actionFinished(), .manual)
+        XCTAssertNil(gate.actionFinished())
     }
 
     func testSyncRequestedWhileIdleStartsImmediately() {
         var gate = ActionGate()
 
-        XCTAssertTrue(gate.requestSync(isActing: false))
-        XCTAssertFalse(gate.actionFinished())
+        XCTAssertTrue(gate.requestSync(isActing: false, trigger: .manual))
+        XCTAssertNil(gate.actionFinished())
     }
 
     func testRepeatedSyncRequestsWhileActingDeferOnlyOnce() {
         var gate = ActionGate()
 
-        XCTAssertFalse(gate.requestSync(isActing: true))
-        XCTAssertFalse(gate.requestSync(isActing: true))
-        XCTAssertTrue(gate.actionFinished())
-        XCTAssertFalse(gate.actionFinished())
+        XCTAssertFalse(gate.requestSync(isActing: true, trigger: .manual))
+        XCTAssertFalse(gate.requestSync(isActing: true, trigger: .manual))
+        XCTAssertEqual(gate.actionFinished(), .manual)
+        XCTAssertNil(gate.actionFinished())
+    }
+
+    func testDeferredScheduledSyncKeepsItsTrigger() {
+        var gate = ActionGate()
+
+        XCTAssertFalse(gate.requestSync(isActing: true, trigger: .schedule))
+        XCTAssertEqual(gate.actionFinished(), .schedule)
+    }
+
+    func testManualRequestOutranksTheScheduleEitherWay() {
+        var gate = ActionGate()
+        XCTAssertFalse(gate.requestSync(isActing: true, trigger: .schedule))
+        XCTAssertFalse(gate.requestSync(isActing: true, trigger: .manual))
+        XCTAssertEqual(gate.actionFinished(), .manual)
+
+        XCTAssertFalse(gate.requestSync(isActing: true, trigger: .manual))
+        XCTAssertFalse(gate.requestSync(isActing: true, trigger: .schedule))
+        XCTAssertEqual(gate.actionFinished(), .manual)
     }
 
     func testBackgroundRefreshWaitsForARunningAction() {

@@ -23,6 +23,7 @@ enum RestoreMode: Equatable {
 
 enum RestoreOutcome: Equatable {
     case restored(files: Int, branch: String, repo: String)
+    case refused(reason: String)
     case failed(reason: String)
 }
 
@@ -31,26 +32,27 @@ enum RestorePlanner {
     private static let goneReason = "This stash no longer exists"
 
     static func mode(for stash: RepoSyncStash, facts: RestoreFacts, commitsSinceStash: Int) -> RestoreMode {
-        let mainWaiting = RestoreMode.waiting(reason: waitingReason(folder: stash.repoName))
+        if let folder = dirtyFolder(for: stash, facts: facts) { return .waiting(reason: waitingReason(folder: folder)) }
         guard let branch = stash.branch else {
-            if facts.mainCheckoutDirty { return mainWaiting }
             return .newBranch(suggested: deduped(restoredSuffix, existing: facts.existingBranches), reason: .detached)
         }
         guard let tip = facts.branchTip else {
-            if facts.mainCheckoutDirty { return mainWaiting }
             return .newBranch(suggested: suggestedName(for: branch, existing: facts.existingBranches), reason: .deleted)
         }
         if tip != stash.base {
-            if facts.mainCheckoutDirty { return mainWaiting }
             let suggested = suggestedName(for: branch, existing: facts.existingBranches)
             return .newBranch(suggested: suggested, reason: .moved(commits: commitsSinceStash))
         }
-        if let worktree = facts.branchWorktree {
-            if facts.worktreeDirty { return .waiting(reason: waitingReason(folder: URL(fileURLWithPath: worktree).lastPathComponent)) }
-            return .inWorktree(branch: branch, path: worktree)
-        }
-        if facts.mainCheckoutDirty { return mainWaiting }
+        if let worktree = facts.branchWorktree { return .inWorktree(branch: branch, path: worktree) }
         return .usual(branch: branch)
+    }
+
+    // The folder a restore would put the changes in, when it has changes of its own; only an unmoved branch open in a worktree goes there.
+    private static func dirtyFolder(for stash: RepoSyncStash, facts: RestoreFacts) -> String? {
+        if stash.branch != nil, let tip = facts.branchTip, tip == stash.base, let worktree = facts.branchWorktree {
+            return facts.worktreeDirty ? URL(fileURLWithPath: worktree).lastPathComponent : nil
+        }
+        return facts.mainCheckoutDirty ? stash.repoName : nil
     }
 
     static func suggestedName(for branch: String, existing: Set<String>) -> String {
@@ -115,8 +117,8 @@ enum RestorePlanner {
         let fresh = await readFacts(for: stash)
         if let failure = fresh.statusFailure { return .failed(reason: failure) }
         let current = self.mode(for: stash, facts: fresh.facts, commitsSinceStash: fresh.commitsSinceStash)
-        if let refusal = refusal(requested: mode, current: current, facts: fresh.facts, repoName: stash.repoName) {
-            return .failed(reason: refusal)
+        if let refusal = refusal(requested: mode, current: current, stash: stash, facts: fresh.facts) {
+            return .refused(reason: refusal)
         }
 
         switch mode {
@@ -132,8 +134,8 @@ enum RestorePlanner {
             let created = await Git.run(["stash", "branch", name, stash.hash], in: repo, timeout: 60)
             guard created.ok else { return .failed(reason: SyncEngine.firstLine(created.stderr)) }
             return await dropAfterApply(stash, branch: name)
-        case .waiting(let reason):
-            return .failed(reason: reason)
+        case .waiting:
+            return .refused(reason: changedReason(repo: stash.repoName))
         }
     }
 
@@ -144,13 +146,13 @@ enum RestorePlanner {
     }
 
     // Re-checked at run time so a stale pane can't apply onto a moved branch or on top of new changes.
-    private static func refusal(requested: RestoreMode, current: RestoreMode, facts: RestoreFacts, repoName: String) -> String? {
+    private static func refusal(requested: RestoreMode, current: RestoreMode, stash: RepoSyncStash, facts: RestoreFacts) -> String? {
         if case .newBranch = requested {
-            return facts.mainCheckoutDirty ? waitingReason(folder: repoName) : nil
+            return facts.mainCheckoutDirty ? dirtyReason(folder: stash.repoName) : nil
         }
+        if let folder = dirtyFolder(for: stash, facts: facts) { return dirtyReason(folder: folder) }
         if requested == current { return nil }
-        if case .waiting(let reason) = current { return reason }
-        return "\(repoName) changed while this was open, so nothing was restored"
+        return changedReason(repo: stash.repoName)
     }
 
     private static func applyAndDrop(_ stash: RepoSyncStash, in folder: URL, branch: String) async -> RestoreOutcome {
@@ -176,6 +178,14 @@ enum RestorePlanner {
 
     private static func waitingReason(folder: String) -> String {
         "Waiting: \(folder) has uncommitted changes"
+    }
+
+    private static func dirtyReason(folder: String) -> String {
+        "\(folder) has uncommitted changes, so nothing was restored"
+    }
+
+    private static func changedReason(repo: String) -> String {
+        "\(repo) changed while this was open, so nothing was restored"
     }
 
     private static func deduped(_ name: String, existing: Set<String>) -> String {

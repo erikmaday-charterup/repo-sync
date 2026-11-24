@@ -234,7 +234,7 @@ enum BackToMainLabel {
         "Each repo's folder goes back to \(sharedName(defaultBranches)) and gets pulled. Worktrees stay as they are."
     }
 
-    private static func sharedName(_ defaultBranches: [String]) -> String {
+    static func sharedName(_ defaultBranches: [String]) -> String {
         let distinct = Set(defaultBranches)
         return distinct.count == 1 ? distinct.first ?? "main" : "the default branch"
     }
@@ -374,7 +374,7 @@ private struct ResultLine: View {
         if let result = model.actionResult {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 if model.actionResultFailed {
-                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(.orange)
+                    FailureMark()
                 } else {
                     Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(.green)
                 }
@@ -395,6 +395,12 @@ private struct ResultLine: View {
             .padding(.top, 2)
             .padding(.bottom, 6)
         }
+    }
+}
+
+struct FailureMark: View {
+    var body: some View {
+        Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(.orange)
     }
 }
 

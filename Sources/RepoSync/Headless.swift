@@ -134,8 +134,10 @@ enum Headless {
         let now = Date()
         let actions = [
             ActionRun(started: now.addingTimeInterval(-600), summary: ActionSummary.removedWorktree(branch: "feature/refunds", repo: "billing-service")),
+            ActionRun(started: now.addingTimeInterval(-2 * 3600), summary: "admin-portal has uncommitted changes, so nothing was restored.", failed: true),
             ActionRun(started: now.addingTimeInterval(-3 * 3600), summary: ActionSummary.backToMain(
-                moved: ["api", "docs-site", "mobile-app"], stashed: ["mobile-app"], skipped: ["web-app"], notPulled: [], failed: [], defaultBranch: "main")),
+                moved: ["api", "docs-site", "mobile-app"], defaultBranches: ["main", "main", "main"], stashed: ["mobile-app"], skipped: ["web-app"],
+                notPulled: [], failed: [])),
             ActionRun(started: now.addingTimeInterval(-26 * 3600), summary: ActionSummary.clearedStale(count: 2))
         ]
         model.loadPreviewHistory(sampleHistory(), actions: actions)
@@ -155,8 +157,8 @@ enum Headless {
             restoreModes: Dictionary(uniqueKeysWithValues: stashes.map { ($0.stash.hash, $0.mode) }),
             worktrees: sample.worktrees.map(\.details), plan: sample.planAfterRun,
             result: result ?? ActionSummary.backToMain(
-                moved: ["api", "docs-site", "mobile-app"], stashed: ["mobile-app"], skipped: ["web-app"],
-                notPulled: [], failed: [], defaultBranch: "main"
+                moved: ["api", "docs-site", "mobile-app"], defaultBranches: ["main", "main", "main"], stashed: ["mobile-app"], skipped: ["web-app"],
+                notPulled: [], failed: []
             ),
             resultFailed: failed
         )

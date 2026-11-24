@@ -4,11 +4,11 @@ import XCTest
 final class ActionHistoryTests: XCTestCase {
     private func summary(
         moved: [String] = [], stashed: [String] = [], skipped: [String] = [],
-        notPulled: [String] = [], failed: [String] = [], branch: String = "main"
+        notPulled: [String] = [], failed: [String] = [], branch: String = "main", branches: [String]? = nil
     ) -> String {
         ActionSummary.backToMain(
-            moved: moved, stashed: stashed, skipped: skipped,
-            notPulled: notPulled, failed: failed, defaultBranch: branch
+            moved: moved, defaultBranches: branches ?? moved.map { _ in branch }, stashed: stashed, skipped: skipped,
+            notPulled: notPulled, failed: failed.map { FailedRepo(name: $0, reason: "boom") }
         )
     }
 
@@ -46,7 +46,7 @@ final class ActionHistoryTests: XCTestCase {
     }
 
     func testBackToMainFailureAppends() {
-        XCTAssertEqual(summary(moved: ["api"], failed: ["infra"]), "Moved api back to main. infra failed.")
+        XCTAssertEqual(summary(moved: ["api"], failed: ["infra"]), "Moved api back to main. infra failed: boom.")
     }
 
     func testBackToMainOnlyStashedCapitalizes() {
@@ -60,16 +60,32 @@ final class ActionHistoryTests: XCTestCase {
     func testBackToMainJoinsNamesInOrderAndUsesBranch() {
         XCTAssertEqual(
             summary(moved: ["a", "b"], stashed: ["b", "a"], failed: ["x", "y"], branch: "master"),
-            "Moved 2 repos back to master. Stashed b, a. x, y failed."
+            "Moved 2 repos back to master. Stashed b, a. x, y failed. x: boom."
         )
     }
 
     func testBackToMainNothingMovedWithFailures() {
-        XCTAssertEqual(summary(failed: ["infra", "web"]), "infra, web failed.")
+        XCTAssertEqual(summary(failed: ["infra", "web"]), "infra, web failed. infra: boom.")
     }
 
     func testBackToMainNothingMovedFailuresThenSkipped() {
-        XCTAssertEqual(summary(skipped: ["checkout"], failed: ["infra"]), "infra failed. Skipped checkout.")
+        XCTAssertEqual(summary(skipped: ["checkout"], failed: ["infra"]), "infra failed: boom. Skipped checkout.")
+    }
+
+    func testBackToMainMixedDefaultBranchesSaysTheDefaultBranch() {
+        XCTAssertEqual(
+            summary(moved: ["api", "legacy"], branches: ["main", "master"]),
+            "Moved 2 repos back to the default branch."
+        )
+        XCTAssertEqual(summary(moved: ["legacy"], branches: ["master"]), "Moved legacy back to master.")
+    }
+
+    func testBackToMainFailureReasonDropsGitsTrailingPunctuation() {
+        let failed = [FailedRepo(name: "infra", reason: "Your local changes to the following files would be overwritten by checkout:")]
+        XCTAssertEqual(
+            ActionSummary.backToMain(moved: [], defaultBranches: [], stashed: [], skipped: [], notPulled: [], failed: failed),
+            "infra failed: Your local changes to the following files would be overwritten by checkout."
+        )
     }
 
     func testRestored() {
@@ -102,6 +118,28 @@ final class ActionHistoryTests: XCTestCase {
         let runs = [action(2), action(1)]
         store.save(runs)
         XCTAssertEqual(store.load(), runs)
+    }
+
+    func testFailedFlagRoundTrips() throws {
+        let store = ActionHistoryStore(url: try tempDir().appendingPathComponent("actions.json"))
+        let runs = [ActionRun(started: Date(timeIntervalSince1970: 1), summary: "x", failed: true), action(0)]
+        store.save(runs)
+        XCTAssertEqual(store.load().map(\.failed), [true, false])
+    }
+
+    func testFileWrittenBeforeTheFailedFlagStillLoads() throws {
+        let url = try tempDir().appendingPathComponent("actions.json")
+        let written = """
+        [{"id":"7D3C1F0A-2B4E-4C5D-8E9F-0A1B2C3D4E5F","started":700000000,"summary":"Moved api back to main."}]
+        """
+        try Data(written.utf8).write(to: url)
+
+        let loaded = ActionHistoryStore(url: url).load()
+
+        XCTAssertEqual(loaded.count, 1)
+        XCTAssertEqual(loaded[0].summary, "Moved api back to main.")
+        XCTAssertEqual(loaded[0].started, Date(timeIntervalSinceReferenceDate: 700_000_000))
+        XCTAssertFalse(loaded[0].failed)
     }
 
     func testUnreadableFileLoadsEmpty() throws {

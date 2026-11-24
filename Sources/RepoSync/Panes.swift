@@ -143,6 +143,7 @@ private struct ActionRow: View {
                 .font(.system(size: 13))
                 .monospacedDigit()
                 .frame(width: 66, alignment: .leading)
+            if run.failed { FailureMark() }
             Text(run.summary)
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
