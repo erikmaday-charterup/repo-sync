@@ -35,6 +35,34 @@ struct OrgRow: Equatable, Identifiable {
     }
 
     var offersCloneNewRepos: Bool { enabled && !clones && !notMember }
+
+    var removable: Bool { isSaved && notMember }
+}
+
+struct ExcludedRepo: Equatable {
+    let path: String
+    let name: String
+    // The folder's last component, shown only when another excluded repo has the same name.
+    let folderHint: String?
+}
+
+enum ExcludedRepos {
+    static func rows(_ paths: [String]) -> [ExcludedRepo] {
+        let names = paths.map { URL(fileURLWithPath: $0).lastPathComponent }
+        var counts: [String: Int] = [:]
+        for name in names { counts[RepoName.key(name), default: 0] += 1 }
+        return zip(paths, names)
+            .map { path, name in
+                ExcludedRepo(
+                    path: path, name: name,
+                    folderHint: (counts[RepoName.key(name)] ?? 0) > 1 ? URL(fileURLWithPath: RepoPaths.folder(of: path)).lastPathComponent : nil
+                )
+            }
+            .sorted { first, second in
+                let order = first.name.localizedCaseInsensitiveCompare(second.name)
+                return order == .orderedSame ? first.path < second.path : order == .orderedAscending
+            }
+    }
 }
 
 enum OrganizationRows {
@@ -48,9 +76,11 @@ enum OrganizationRows {
     static let ssoSteps = [
         "1. Open github.com and sign in.",
         "2. Open the organization's page and sign in through its single sign-on.",
-        "3. In Terminal, run gh auth refresh -h github.com so gh's login is approved for the organization.",
+        "3. In Terminal, run gh auth refresh -h github.com (or gh auth login again) so gh's login is approved for the organization.",
         "4. Sync again."
     ]
+    static let ssoCommand = "gh auth refresh -h github.com"
+    static let remove = "Remove"
     static let missingFolder = "This folder is missing."
     static let chooseFolder = "Choose folder…"
 
@@ -135,11 +165,20 @@ enum OrganizationRows {
         return org.enabled && RepoPaths.key(org.folderPath) != RepoPaths.key(folder)
     }
 
-    // `leftIn` is where this org's repos still sit after the change; an org you belong to that isn't saved yet is added unticked.
-    static func changingFolder(of owner: String, to folder: String, leftIn: [String], in sources: RepoSources) -> RepoSources {
+    static func oldFolders(of owner: String, in sources: RepoSources) -> [String] {
+        sources.orgs.first { $0.id == owner.lowercased() }.map { [$0.folderPath] + $0.leftIn } ?? []
+    }
+
+    static func foldersUsed(byOthersThan owner: String, in sources: RepoSources) -> [String] {
+        let others = sources.orgs.filter { $0.id != owner.lowercased() }.flatMap { [$0.folderPath] + $0.leftIn }
+        return others + [sources.other?.folderPath].compactMap { $0 }
+    }
+
+    // Old folders are remembered as left so repos there keep syncing; an org you belong to that isn't saved yet is added unticked.
+    static func changingFolder(of owner: String, to folder: String, in sources: RepoSources) -> RepoSources {
         let newKey = RepoPaths.key(folder)
         var seen: Set<String> = [newKey]
-        let left = leftIn.map(RepoPaths.normalized).filter { seen.insert(RepoPaths.key($0)).inserted }
+        let left = oldFolders(of: owner, in: sources).map(RepoPaths.normalized).filter { seen.insert(RepoPaths.key($0)).inserted }
         guard sources.orgs.contains(where: { $0.id == owner.lowercased() }) else {
             return RepoSources(
                 orgs: sources.orgs + [OrgFolder(owner: owner, folderPath: RepoPaths.normalized(folder), enabled: false)],
@@ -152,6 +191,11 @@ enum OrganizationRows {
             moved.leftIn = left
             return moved
         }
+    }
+
+    // The repos stay on disk; they just stop syncing.
+    static func removing(_ owner: String, in sources: RepoSources) -> RepoSources {
+        RepoSources(orgs: sources.orgs.filter { $0.id != owner.lowercased() }, other: sources.other)
     }
 
     static func settingOther(enabled: Bool, folder: String, in sources: RepoSources) -> RepoSources {

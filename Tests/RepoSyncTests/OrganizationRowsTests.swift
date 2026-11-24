@@ -161,23 +161,91 @@ final class OrganizationRowsTests: XCTestCase {
         XCTAssertFalse(OrganizationRows.needsMovePlan(owner: "web-org", to: infra, in: sources))
     }
 
-    func testChangingAFolderRemembersWhereReposWereLeftButNeverTheNewFolder() {
-        let updated = OrganizationRows.changingFolder(of: "eng-org", to: infra, leftIn: [code, infra + "/", code + "/"], in: sources)
+    func testChangingAFolderRemembersTheOldFoldersButNeverTheNewOne() {
+        let withLeft = RepoSources(
+            orgs: [OrgFolder(owner: "eng-org", folderPath: code, enabled: true, leftIn: [infra + "/", personal])] + sources.orgs.dropFirst(),
+            other: sources.other
+        )
 
-        XCTAssertEqual(updated.orgs[0], OrgFolder(owner: "eng-org", folderPath: infra, enabled: true, leftIn: [code]))
+        let updated = OrganizationRows.changingFolder(of: "eng-org", to: infra, in: withLeft)
+
+        XCTAssertEqual(updated.orgs[0], OrgFolder(owner: "eng-org", folderPath: infra, enabled: true, leftIn: [code, personal]))
         XCTAssertEqual(Array(updated.orgs.dropFirst()), Array(sources.orgs.dropFirst()))
     }
 
     func testChangingBackToALeftFolderForgetsItAsLeft() {
-        let left = OrganizationRows.changingFolder(of: "eng-org", to: infra, leftIn: [code], in: sources)
+        let left = OrganizationRows.changingFolder(of: "eng-org", to: infra, in: sources)
 
-        let back = OrganizationRows.changingFolder(of: "eng-org", to: code, leftIn: [code, infra], in: left)
+        let back = OrganizationRows.changingFolder(of: "eng-org", to: code, in: left)
 
         XCTAssertEqual(back.orgs[0], OrgFolder(owner: "eng-org", folderPath: code, enabled: true, leftIn: [infra]))
     }
 
+    func testAnUntickedRowsOldFolderIsRememberedSoTickingItLaterKeepsItsReposThere() throws {
+        let moved = OrganizationRows.changingFolder(of: "data-org", to: infra, in: sources)
+        XCTAssertEqual(moved.orgs[2].leftIn, [code])
+
+        let ticked = OrganizationRows.ticking(try row("data-org", in: rows(moved)), in: moved)
+
+        XCTAssertTrue(ticked.folders.contains(code))
+        XCTAssertEqual(ticked.orgs[2].folderPath, infra)
+    }
+
+    func testOldFoldersAreTheFolderThenTheLeftOnes() {
+        let withLeft = RepoSources(orgs: [OrgFolder(owner: "eng-org", folderPath: code, enabled: true, leftIn: [personal])], other: nil)
+
+        XCTAssertEqual(OrganizationRows.oldFolders(of: "ENG-ORG", in: withLeft), [code, personal])
+        XCTAssertEqual(OrganizationRows.oldFolders(of: "web-org", in: withLeft), [])
+    }
+
+    func testFoldersOtherRowsUseLeaveOutTheOrgItself() {
+        let withLeft = RepoSources(
+            orgs: [
+                OrgFolder(owner: "eng-org", folderPath: code, enabled: true),
+                OrgFolder(owner: "data-org", folderPath: infra, enabled: false, leftIn: ["/old"])
+            ],
+            other: OtherRepos(enabled: false, folderPath: personal)
+        )
+
+        XCTAssertEqual(OrganizationRows.foldersUsed(byOthersThan: "eng-org", in: withLeft), [infra, "/old", personal])
+    }
+
+    // MARK: Removing
+
+    func testOnlyOwnersThatArentYourOrgsCanBeRemoved() throws {
+        let rows = rows()
+        XCTAssertTrue(try row("someone", in: rows).removable)
+        XCTAssertFalse(try row("eng-org", in: rows).removable)
+        XCTAssertFalse(try row("web-org", in: rows).removable)
+    }
+
+    func testRemovingDropsTheRowAndNothingElse() {
+        let updated = OrganizationRows.removing("SOMEONE", in: sources)
+
+        XCTAssertEqual(updated.orgs.map(\.owner), ["eng-org", "infra-org", "data-org", "sales-org"])
+        XCTAssertEqual(updated.other, sources.other)
+    }
+
+    // MARK: Single sign-on
+
+    func testSingleSignOnStepsMatchTheRecordedOnesAndOfferTheCommand() {
+        XCTAssertEqual(OrganizationRows.ssoSteps[2], "3. In Terminal, run gh auth refresh -h github.com (or gh auth login again) so gh's login is approved for the organization.")
+        XCTAssertEqual(OrganizationRows.ssoCommand, "gh auth refresh -h github.com")
+        XCTAssertEqual(OrganizationRows.ssoSteps.count, 4)
+    }
+
+    // MARK: Excluded repos
+
+    func testExcludedReposSharingANameShowTheirFolder() {
+        let rows = ExcludedRepos.rows([code + "/docs", personal + "/web", infra + "/Docs"])
+
+        XCTAssertEqual(rows.map(\.name), ["docs", "Docs", "web"])
+        XCTAssertEqual(rows.map(\.folderHint), ["Code", "infra", nil])
+        XCTAssertEqual(rows.map(\.path), [code + "/docs", infra + "/Docs", personal + "/web"])
+    }
+
     func testChangingTheFolderOfAnOrgNotSavedYetAddsItUnticked() {
-        let updated = OrganizationRows.changingFolder(of: "web-org", to: infra, leftIn: [], in: sources)
+        let updated = OrganizationRows.changingFolder(of: "web-org", to: infra, in: sources)
 
         XCTAssertEqual(updated.orgs.last, OrgFolder(owner: "web-org", folderPath: infra, enabled: false))
     }

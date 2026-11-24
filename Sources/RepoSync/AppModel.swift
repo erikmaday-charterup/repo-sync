@@ -127,6 +127,7 @@ final class AppModel: ObservableObject {
     private var menuOpensSinceResult = 0
     private var isCheckingForUpdate = false
     private var resolvedOwners: [String: String] = [:]
+    private var planningTask: Task<Void, Never>?
     // The first folder last configured, kept while nothing is ticked so names and the old keys still have a folder.
     private var lastFolder: String?
     private let ghStatus: GhStatus
@@ -361,25 +362,41 @@ final class AppModel: ObservableObject {
     // A ticked org with repos outside the new folder asks first; anything else changes right away.
     func changeFolder(of owner: String, to folder: String) {
         guard mode.allowsFolder(folder) else { return log("Sandbox: refused \(folder), which is outside the sandbox folder") }
+        planningTask?.cancel()
         guard OrganizationRows.needsMovePlan(owner: owner, to: folder, in: sources) else {
-            let left = sources.orgs.first { $0.id == owner.lowercased() }?.leftIn ?? []
-            sources = OrganizationRows.changingFolder(of: owner, to: folder, leftIn: left, in: sources)
-            return
+            return changeFolderInPlace(of: owner, to: folder)
         }
         let folders = sources.folders
         let owners = resolvedOwners
-        Task {
+        planningTask = Task {
             let repos = await SyncEngine.scan(folders: folders, resolvedOwners: owners).filter {
                 $0.owner.caseInsensitiveCompare(owner) == .orderedSame
             }
             let plan = await Self.movePlan(org: owner, repos: repos, to: folder)
-            guard !plan.moving.isEmpty || !plan.staying.isEmpty else {
-                sources = OrganizationRows.changingFolder(of: owner, to: folder, leftIn: [], in: sources)
-                return
-            }
-            pendingMove = PendingMove(plan: plan, repos: repos)
+            guard !Task.isCancelled else { return }
+            guard !plan.moving.isEmpty || !plan.staying.isEmpty else { return changeFolderInPlace(of: owner, to: folder) }
+            pendingMove = PendingMove(plan: plan)
             pane = .moveRepos(org: owner)
         }
+    }
+
+    // Exclusions, gone repos and pending deletions go along, and the old folders are kept until nothing of the org is in them.
+    private func changeFolderInPlace(of owner: String, to folder: String) {
+        adopt(FolderChange.carrying(
+            from: OrganizationRows.oldFolders(of: owner, in: sources), to: folder, state: pathState, entries: Self.readableEntries,
+            sharedFolders: OrganizationRows.foldersUsed(byOthersThan: owner, in: sources)
+        ))
+        sources = OrganizationRows.changingFolder(of: owner, to: folder, in: sources)
+        saveState()
+    }
+
+    private nonisolated static func readableEntries(in folder: String) -> Set<String>? {
+        let url = URL(fileURLWithPath: folder, isDirectory: true)
+        return CloneStep.directoryExists(url) ? folderEntries(in: url) : nil
+    }
+
+    func removeOrg(_ owner: String) {
+        sources = OrganizationRows.removing(owner, in: sources)
     }
 
     private nonisolated static func movePlan(org: String, repos: [RepoRef], to folder: String) async -> MovePlan {
@@ -398,9 +415,7 @@ final class AppModel: ObservableObject {
     func leaveRepos() {
         guard let move = pendingMove else { return }
         pendingMove = nil
-        sources = OrganizationRows.changingFolder(
-            of: move.plan.org, to: move.plan.to, leftIn: MoveBookkeeping.foldersLeft(leaving: move.plan), in: sources
-        )
+        changeFolderInPlace(of: move.plan.org, to: move.plan.to)
         pane = .settings
     }
 
@@ -418,11 +433,7 @@ final class AppModel: ObservableObject {
                 advanceActionProgress(done: results.count, total: items.count)
             }
             adopt(MoveBookkeeping.applying(results, to: pathState))
-            sources = OrganizationRows.changingFolder(
-                of: move.plan.org, to: move.plan.to, leftIn: MoveBookkeeping.foldersLeft(after: results, plan: move.plan, repos: move.repos),
-                in: sources
-            )
-            saveState()
+            changeFolderInPlace(of: move.plan.org, to: move.plan.to)
             await refreshRepos()
             // The gate holds this until the move ends.
             syncNow(trigger: .manual)
@@ -961,6 +972,11 @@ final class AppModel: ObservableObject {
         missingFolders = Set(folders.filter { !CloneStep.directoryExists(URL(fileURLWithPath: $0)) }.map(RepoPaths.key))
         folderMissing = missingFolders.count == Set(folders.map(RepoPaths.key)).count
         repos = await SyncEngine.discover(sources: sources, resolvedOwners: resolvedOwners, excluded: exclusions)
+        let pruned = LeftFolders.pruned(
+            sources, repos: repos, knownPaths: knownPaths, pendingDeletionPaths: pendingDeletionPaths,
+            exists: { FileManager.default.fileExists(atPath: $0) }, readable: { CloneStep.directoryExists(URL(fileURLWithPath: $0)) }
+        )
+        if pruned != sources { sources = pruned }
         repoCount = repos.count
         statuses = RepoStatuses.pruned(statuses, keeping: repos.filter { !$0.excluded })
         await loadLive()
@@ -1292,9 +1308,11 @@ final class AppModel: ObservableObject {
     }
 
     func showPreviewOrganizations(
-        _ sources: RepoSources, memberships: Memberships?, problems: [String: OrgProblem], repoCount: Int, missingFolders: [String] = []
+        _ sources: RepoSources, memberships: Memberships?, problems: [String: OrgProblem], repoCount: Int, missingFolders: [String] = [],
+        exclusions: Set<String> = []
     ) {
         self.sources = sources
+        self.exclusions = exclusions
         self.memberships = memberships
         orgProblems = problems
         self.repoCount = repoCount

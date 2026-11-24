@@ -1,9 +1,8 @@
 import Foundation
 
-// A move waiting for the person in the move pane, with the repos its plan was made from.
+// A move waiting for the person in the move pane.
 struct PendingMove: Equatable {
     let plan: MovePlan
-    let repos: [RepoRef]
 }
 
 struct MoveResult: Equatable {
@@ -27,20 +26,6 @@ enum MoveBookkeeping {
             guard let newPath = result.outcome.newPath else { return current }
             return moving(result.item.repo.url.path, to: newPath, in: current)
         }
-    }
-
-    static func foldersLeft(leaving plan: MovePlan) -> [String] {
-        plan.from
-    }
-
-    // `repos` are the ones the plan was made from, so a staying name can be traced to its folder.
-    static func foldersLeft(after results: [MoveResult], plan: MovePlan, repos: [RepoRef]) -> [String] {
-        let movingKeys = Set(plan.moving.map { RepoPaths.key($0.repo.url.path) })
-        let stayingNames = RepoName.keys(plan.staying.map(\.name))
-        let staying = repos.filter { stayingNames.contains(RepoName.key($0.name)) && !movingKeys.contains(RepoPaths.key($0.url.path)) }
-        let failed = results.filter { $0.outcome.newPath == nil }.map(\.item.repo)
-        let keys = Set((staying + failed).map { RepoPaths.key($0.folder) })
-        return plan.from.filter { keys.contains(RepoPaths.key($0)) }
     }
 
     private static func moving(_ oldPath: String, to newPath: String, in state: MovePathState) -> MovePathState {

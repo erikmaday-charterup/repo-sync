@@ -324,12 +324,6 @@ struct SettingsPane: View {
         .task(id: model.setup?.isReady) { await model.loadMemberships() }
     }
 
-    private var excludedPaths: [String] {
-        model.exclusions.sorted { first, second in
-            URL(fileURLWithPath: first).lastPathComponent.localizedCaseInsensitiveCompare(URL(fileURLWithPath: second).lastPathComponent) == .orderedAscending
-        }
-    }
-
     private var orgRows: [OrgRow] {
         OrganizationRows.rows(sources: model.sources, memberships: model.memberships, defaultFolder: model.defaultFolder)
     }
@@ -388,21 +382,27 @@ struct SettingsPane: View {
                 }
             }
 
-            let excluded = excludedPaths
+            let excluded = ExcludedRepos.rows(Array(model.exclusions))
             SettingsGroup(title: "Excluded repos", footer: "Excluded repos are never cloned or synced.") {
                 if excluded.isEmpty {
                     SettingsRow("None") { EmptyView() }
                 } else {
-                    ForEach(Array(excluded.enumerated()), id: \.element) { index, path in
-                        let name = URL(fileURLWithPath: path).lastPathComponent
+                    ForEach(Array(excluded.enumerated()), id: \.element.path) { index, repo in
                         if index > 0 { RowDivider() }
-                        SettingsRow(name, truncatesLabel: true) {
-                            Button { model.unexclude(path: path) } label: {
+                        HStack(spacing: 10) {
+                            (Text(repo.name) + Text(repo.folderHint.map { " · \($0)" } ?? "").foregroundColor(Color(nsColor: .tertiaryLabelColor)))
+                                .font(.system(size: 12))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer(minLength: 8)
+                            Button { model.unexclude(path: repo.path) } label: {
                                 Image(systemName: "minus.circle").foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
-                            .help("Include \(path.abbreviatingHome) again")
+                            .help("Include \(repo.path.abbreviatingHome) again")
                         }
+                        .frame(minHeight: 32)
+                        .padding(.horizontal, 10)
                     }
                 }
             }
@@ -579,6 +579,10 @@ private struct OrgSettingsRow: View {
         .frame(minHeight: 32)
         .padding(.horizontal, 10)
         .padding(.vertical, hasDetails ? 7 : 0)
+        .contentShape(Rectangle())
+        .contextMenu {
+            if row.removable { Button(OrganizationRows.remove) { model.removeOrg(row.owner) } }
+        }
     }
 
     private var hasDetails: Bool {
@@ -613,7 +617,10 @@ private struct OrgSettingsRow: View {
             TextButton(title: OrganizationRows.howToFix) { howToFix() }.padding(.leading, -6)
             if showsSteps {
                 VStack(alignment: .leading, spacing: 2) {
-                    ForEach(OrganizationRows.ssoSteps, id: \.self) { RowNote(text: $0, color: .secondary) }
+                    ForEach(OrganizationRows.ssoSteps, id: \.self) { step in
+                        RowNote(text: step, color: .secondary)
+                        if step == OrganizationRows.ssoSteps[2] { CopyableCommand(command: OrganizationRows.ssoCommand).padding(.vertical, 2) }
+                    }
                 }
                 .padding(.top, 2)
             }

@@ -135,9 +135,15 @@ enum MovePaneCopy {
 
     static func lead(_ plan: MovePlan) -> Phrase {
         let count = plan.moving.count + plan.staying.count
+        let to = RepoPaths.normalized(plan.to).abbreviatingHome
+        if plan.moving.isEmpty {
+            let start: Phrase.Part = count == 1 ? .text("The \(plan.org) repo in ") : .text("None of the \(count) \(plan.org) repos in ")
+            let end = count == 1 ? ". The reason is below." : ". The reasons are below."
+            let verb = count == 1 ? " can't move to " : " can move to "
+            return Phrase(parts: [start] + folderParts(plan.from) + [.text(verb), .code(to), .text(end)])
+        }
         let start: Phrase.Part = count == 1 ? .text("1 \(plan.org) repo is in ") : .text("\(count) \(plan.org) repos are in ")
         let ask = count == 1 ? ". Move it to " : ". Move them to "
-        let to = RepoPaths.normalized(plan.to).abbreviatingHome
         return Phrase(parts: [start] + folderParts(plan.from) + [.text(ask), .code(to), .text("?")])
     }
 
@@ -446,7 +452,7 @@ struct MoveReposPane: View {
                 }
             }
         }
-        PaneHint(Phrase(.text(MovePaneCopy.note)))
+        if !plan.moving.isEmpty { PaneHint(Phrase(.text(MovePaneCopy.note))) }
         PaneButtons {
             Button(MovePaneCopy.leave) { model.leaveRepos() }
                 .keyboardShortcut(plan.moving.isEmpty ? .defaultAction : nil)

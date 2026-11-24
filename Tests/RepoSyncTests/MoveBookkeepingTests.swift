@@ -58,40 +58,6 @@ final class MoveBookkeepingTests: XCTestCase {
         XCTAssertNil(updated.knownPaths)
     }
 
-    // MARK: Folders left behind
-
-    func testLeavingThemLeavesEveryOldFolder() {
-        let plan = MovePlan(org: "infra-org", from: [code, work], to: infra, moving: [item("deploy"), item("api", in: work)], staying: [])
-
-        XCTAssertEqual(MoveBookkeeping.foldersLeft(leaving: plan), [code, work])
-    }
-
-    func testAfterMovingOnlyFoldersStillHoldingReposAreLeft() {
-        let repos = [repo("deploy"), repo("shared-ci"), repo("api", in: work), repo("docs", in: home + "/Docs")]
-        let plan = MovePlan(
-            org: "infra-org", from: [code, work, home + "/Docs"], to: infra,
-            moving: [item("deploy"), item("api", in: work), item("docs", in: home + "/Docs")],
-            staying: [(name: "shared-ci", reason: "Name taken in ~/Code/infra")]
-        )
-        let results = [
-            MoveResult(item: item("deploy"), outcome: .moved(newPath: infra + "/deploy")),
-            MoveResult(item: item("api", in: work), outcome: .failed(reason: "Permission denied")),
-            MoveResult(item: item("docs", in: home + "/Docs"), outcome: .movedWithoutRepair(newPath: infra + "/docs", reason: "Timed out"))
-        ]
-
-        XCTAssertEqual(MoveBookkeeping.foldersLeft(after: results, plan: plan, repos: repos), [code, work])
-    }
-
-    func testAfterMovingEverythingNoFolderIsLeft() {
-        let plan = MovePlan(org: "infra-org", from: [code], to: infra, moving: [item("deploy")], staying: [])
-
-        let left = MoveBookkeeping.foldersLeft(
-            after: [MoveResult(item: item("deploy"), outcome: .moved(newPath: infra + "/deploy"))], plan: plan, repos: [repo("deploy")]
-        )
-
-        XCTAssertEqual(left, [])
-    }
-
     // MARK: Result line
 
     func testResultSaysWhatMovedAndWhatStayed() {
@@ -158,6 +124,17 @@ final class MoveBookkeepingTests: XCTestCase {
         XCTAssertEqual(MovePaneCopy.stayingTitle(plan), "Staying in ~/Code")
         XCTAssertEqual(MovePaneCopy.moveButton(count: 13), "Move 13 repos")
         XCTAssertEqual(MovePaneCopy.moveButton(count: 1), "Move 1 repo")
+    }
+
+    func testWhenNothingCanMoveTheLeadSaysSoInsteadOfAsking() {
+        let plan = MovePlan(
+            org: "infra-org", from: [code], to: infra, moving: [],
+            staying: [(name: "a", reason: "Another drive"), (name: "b", reason: "Another drive")]
+        )
+        let one = MovePlan(org: "infra-org", from: [code], to: infra, moving: [], staying: [(name: "a", reason: "Another drive")])
+
+        XCTAssertEqual(MovePaneCopy.lead(plan).plain, "None of the 2 infra-org repos in ~/Code can move to ~/Code/infra. The reasons are below.")
+        XCTAssertEqual(MovePaneCopy.lead(one).plain, "The infra-org repo in ~/Code can't move to ~/Code/infra. The reason is below.")
     }
 
     func testLongListsShowTwoNamesAndCountTheRest() {

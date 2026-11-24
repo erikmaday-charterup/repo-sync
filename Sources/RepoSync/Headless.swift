@@ -94,7 +94,8 @@ enum Headless {
         model.showPreviewOrganizations(
             sample.sources, memberships: sample.memberships,
             problems: ["acme-infrastructure": .ssoRequired(nil), "acme-sales": .accessRefused("Authentication failed")],
-            repoCount: 117, missingFolders: [sample.folder("Desktop/Code")]
+            repoCount: 117, missingFolders: [sample.folder("Desktop/Code")],
+            exclusions: [sample.folder("Code/docs"), sample.folder("Code/infra/docs"), sample.folder("Code/legacy-api")]
         )
         render("settings-organizations-problems", SettingsPane(maxHeight: 1400))
 
@@ -103,6 +104,8 @@ enum Headless {
         render("move-repos-all", MoveReposPane(org: sample.move.plan.org, showsAll: true))
         model.showPreviewMove(sample.smallMove)
         render("move-repos-few", MoveReposPane(org: sample.smallMove.plan.org))
+        model.showPreviewMove(sample.nothingMoves)
+        render("move-repos-none", MoveReposPane(org: sample.nothingMoves.plan.org))
 
         let results = sample.move.plan.moving.map { MoveResult(item: $0, outcome: .moved(newPath: sample.folder("Code/infra/\($0.repo.name)"))) }
         showMenuSample(model, result: MoveSummary.text(plan: sample.move.plan, results: results).text)
@@ -160,7 +163,15 @@ enum Headless {
                 org: "acme-infrastructure", from: [folder("Code")], to: folder("Code/infra"), moving: moving,
                 staying: [(name: "shared-ci", reason: MovePlanner.nameTaken(in: folder("Code/infra")))]
             )
-            return PendingMove(plan: plan, repos: moving.map(\.repo))
+            return PendingMove(plan: plan)
+        }
+
+        var nothingMoves: PendingMove {
+            let plan = MovePlan(
+                org: "acme-infrastructure", from: [folder("Code")], to: folder("Code/infra"), moving: [],
+                staying: [(name: "shared-ci", reason: MovePlanner.nameTaken(in: folder("Code/infra"))), (name: "archive", reason: MovePlanner.anotherDrive)]
+            )
+            return PendingMove(plan: plan)
         }
 
         var smallMove: PendingMove {
@@ -169,7 +180,7 @@ enum Headless {
                 org: "acme-infrastructure", from: [folder("Code"), folder("Work")], to: folder("Code/infra"), moving: moving,
                 staying: [(name: "shared-ci", reason: MovePlanner.nameTaken(in: folder("Code/infra"))), (name: "archive", reason: MovePlanner.anotherDrive)]
             )
-            return PendingMove(plan: plan, repos: moving.map(\.repo))
+            return PendingMove(plan: plan)
         }
     }
 

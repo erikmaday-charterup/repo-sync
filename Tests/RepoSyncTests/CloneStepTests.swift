@@ -359,6 +359,58 @@ final class CloneStepTests: XCTestCase {
         XCTAssertEqual(run.bookkeeping?.pendingDeletionPaths, [harness.path("gone", in: left)])
     }
 
+    private func carried(_ state: MovePathState, disk: [URL: Set<String>]) -> MovePathState {
+        FolderChange.carrying(
+            from: [StepHarness.codeFolder.path], to: StepHarness.otherFolder.path, state: state,
+            entries: { path in disk[URL(fileURLWithPath: path)] }, sharedFolders: []
+        )
+    }
+
+    func testAfterAFolderChangeTheOrgsExcludedReposAreNeverCloned() async throws {
+        let before = MovePathState(
+            statuses: [], knownPaths: [harness.path("here")], pendingDeletionPaths: [],
+            exclusions: [harness.path("skip-a"), harness.path("skip-b")], resolvedOwners: [:]
+        )
+        let after = carried(before, disk: [StepHarness.codeFolder: ["here"], StepHarness.otherFolder: []])
+        harness.targets = [OrgFolder(owner: "test-org", folderPath: StepHarness.otherFolder.path, enabled: true, leftIn: [StepHarness.codeFolder.path])]
+        harness.existingFolders = [StepHarness.codeFolder, StepHarness.otherFolder]
+        harness.entriesByFolder = [StepHarness.codeFolder: ["here"], StepHarness.otherFolder: []]
+        harness.localRepos = [harness.local("here", owner: "test-org")]
+        harness.known = after.knownPaths
+        harness.exclusions = after.exclusions
+        harness.orgRepos = [harness.repo("here"), harness.repo("skip-a"), harness.repo("skip-b"), harness.repo("new")]
+
+        _ = await harness.step.cloneNewRepos()
+
+        XCTAssertEqual(harness.cloned, ["new"])
+    }
+
+    func testAfterEveryRepoMovedAGoneRepoIsStillReportedNotCloned() async throws {
+        let moved = MoveBookkeeping.applying(
+            [MoveResult(item: MoveItem(repo: harness.local("api", owner: "test-org"), worktreesInside: 0),
+                        outcome: .moved(newPath: harness.path("api", in: StepHarness.otherFolder)))],
+            to: MovePathState(
+                statuses: [], knownPaths: [harness.path("api"), harness.path("gone")], pendingDeletionPaths: [harness.path("gone")],
+                exclusions: [], resolvedOwners: [:]
+            )
+        )
+        let after = carried(moved, disk: [StepHarness.codeFolder: [], StepHarness.otherFolder: ["api"]])
+        harness.targets = [OrgFolder(owner: "test-org", folderPath: StepHarness.otherFolder.path, enabled: true)]
+        harness.existingFolders = [StepHarness.otherFolder]
+        harness.entriesByFolder = [StepHarness.otherFolder: ["api"]]
+        harness.localRepos = [harness.local("api", owner: "test-org", in: StepHarness.otherFolder)]
+        harness.known = after.knownPaths
+        harness.pending = after.pendingDeletionPaths
+        harness.orgRepos = [harness.repo("api"), harness.repo("gone")]
+
+        let cloneRun = await harness.step.cloneNewRepos()
+        let run = try XCTUnwrap(cloneRun)
+
+        XCTAssertEqual(harness.cloned, [])
+        XCTAssertEqual(after.pendingDeletionPaths, [harness.path("gone", in: StepHarness.otherFolder)])
+        XCTAssertEqual(run.bookkeeping?.pendingDeletionPaths, [harness.path("gone", in: StepHarness.otherFolder)])
+    }
+
     func testClonesNewReposWithGhsTokenAndRecordsThemAsKnown() async throws {
         harness.entries = ["here"]
         harness.orgRepos = [harness.repo("here"), harness.repo("new")]
