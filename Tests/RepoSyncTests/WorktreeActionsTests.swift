@@ -46,6 +46,16 @@ final class WorktreeActionsTests: XCTestCase {
         return (repo, folder)
     }
 
+    private func listed(_ repo: URL, _ folder: URL) async throws -> Worktree {
+        let own = folder.resolvingSymlinksInPath().path
+        let trees = await SyncEngine.worktrees(in: repo)
+        return try XCTUnwrap(trees.first { URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().path == own })
+    }
+
+    private func confirmed(_ repo: URL, _ folder: URL) async throws -> WorktreeDetails {
+        await WorktreeActions.details(repoName: "app", repo: repo, worktree: try await listed(repo, folder))
+    }
+
     func testRemovalLocked() {
         XCTAssertEqual(WorktreeActions.removal(for: details(locked: "on a usb stick")), .blocked(reason: "Locked: on a usb stick"))
         XCTAssertEqual(WorktreeActions.removal(for: details(locked: "")), .blocked(reason: "Locked"))
@@ -124,8 +134,8 @@ final class WorktreeActionsTests: XCTestCase {
         XCTAssertEqual(skipped.changes, [])
         XCTAssertEqual(WorktreeActions.removal(for: skipped), .blocked(reason: "Checking this folder for changes…"))
         XCTAssertEqual(WorktreeChanges(skipped), .notChecked)
-        let refused = await WorktreeActions.remove(skipped)
-        XCTAssertFalse(refused)
+        let refused = await WorktreeActions.remove(confirmed: skipped)
+        XCTAssertNotEqual(refused, .removed)
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
 
         let checked = await WorktreeActions.details(repoName: "app", repo: repo, worktree: tree)
@@ -146,28 +156,80 @@ final class WorktreeActionsTests: XCTestCase {
 
     func testRemoveCleanWorktree() async throws {
         let (repo, folder) = try makeWorktree()
-        let found = await WorktreeActions.details(repoName: "app", repo: repo, worktree: Worktree(path: folder.path, branch: "wip"))
-        let removed = await WorktreeActions.remove(found)
-        XCTAssertTrue(removed)
+        let found = try await confirmed(repo, folder)
+        let removed = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(removed, .removed)
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
     }
 
     func testRemoveWithChangesUsesForceAndKeepsBranch() async throws {
         let (repo, folder) = try makeWorktree()
         try "x".write(to: folder.appendingPathComponent("new.txt"), atomically: true, encoding: .utf8)
-        let found = await WorktreeActions.details(repoName: "app", repo: repo, worktree: Worktree(path: folder.path, branch: "wip"))
+        let found = try await confirmed(repo, folder)
         XCTAssertEqual(WorktreeActions.removal(for: found), .withChanges)
-        let removed = await WorktreeActions.remove(found)
-        XCTAssertTrue(removed)
+        let removed = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(removed, .removed)
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
         XCTAssertTrue(try sandbox.git(["branch", "--list", "wip"], in: repo).contains("wip"))
     }
 
     func testRemoveRefusesBlockedWorktree() async throws {
         let (repo, folder) = try makeWorktree()
-        let found = await WorktreeActions.details(repoName: "app", repo: repo, worktree: Worktree(path: folder.path, branch: "wip", locked: "keep"))
-        let removed = await WorktreeActions.remove(found)
-        XCTAssertFalse(removed)
+        try sandbox.git(["worktree", "lock", "--reason", "keep", folder.path], in: repo)
+        let found = try await confirmed(repo, folder)
+        XCTAssertEqual(WorktreeActions.removal(for: found), .blocked(reason: "Locked: keep"))
+        let removed = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(removed, .failed(reason: "Locked: keep"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    func testRemoveRefusesWhenAConfirmedCleanFolderGotChanges() async throws {
+        let (repo, folder) = try makeWorktree()
+        let found = try await confirmed(repo, folder)
+        XCTAssertEqual(WorktreeActions.removal(for: found), .clean)
+        try "new work".write(to: folder.appendingPathComponent("new.txt"), atomically: true, encoding: .utf8)
+
+        let result = await WorktreeActions.remove(confirmed: found)
+
+        XCTAssertEqual(result, .changed)
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("new.txt"), encoding: .utf8), "new work")
+    }
+
+    func testRemoveRefusesWhenMoreFilesChangedThanTheConfirmationNamed() async throws {
+        let (repo, folder) = try makeWorktree()
+        try "one".write(to: folder.appendingPathComponent("one.txt"), atomically: true, encoding: .utf8)
+        let found = try await confirmed(repo, folder)
+        XCTAssertEqual(found.changes.count, 1)
+        try "two".write(to: folder.appendingPathComponent("two.txt"), atomically: true, encoding: .utf8)
+
+        let result = await WorktreeActions.remove(confirmed: found)
+
+        XCTAssertEqual(result, .changed)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("two.txt").path))
+    }
+
+    func testRemoveRefusesADetachedWorktreeThatGotNewCommits() async throws {
+        let (repo, folder) = try makeWorktree()
+        try sandbox.git(["checkout", "-q", "--detach"], in: folder)
+        let found = try await confirmed(repo, folder)
+        XCTAssertTrue(found.headIsKept)
+        XCTAssertEqual(WorktreeActions.removal(for: found), .clean)
+        try sandbox.git(["commit", "-q", "--allow-empty", "-m", "only here"], in: folder)
+
+        let result = await WorktreeActions.remove(confirmed: found)
+
+        XCTAssertEqual(result, .changed)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    func testRemoveRefusesAWorktreeLockedAfterTheConfirmation() async throws {
+        let (repo, folder) = try makeWorktree()
+        let found = try await confirmed(repo, folder)
+        try sandbox.git(["worktree", "lock", folder.path], in: repo)
+
+        let result = await WorktreeActions.remove(confirmed: found)
+
+        XCTAssertEqual(result, .changed)
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
     }
 
@@ -188,7 +250,10 @@ final class WorktreeActionsTests: XCTestCase {
     func testCleanUpStaleSkipsDisconnectedDrive() async throws {
         let connected = try prunableWorktree("one")
         let away = try prunableWorktree("two")
-        let count = await WorktreeActions.cleanUpStale([connected.details, with(driveConnected: false, away.details)])
+        let awayPath = away.details.worktree.path
+        let count = await WorktreeActions.cleanUpStale([connected.details, with(driveConnected: false, away.details)]) {
+            URL(fileURLWithPath: $0).lastPathComponent != URL(fileURLWithPath: awayPath).lastPathComponent
+        }
         XCTAssertEqual(count, 1)
         let first = await SyncEngine.worktrees(in: connected.repo)
         let second = await SyncEngine.worktrees(in: away.repo)
@@ -200,15 +265,44 @@ final class WorktreeActionsTests: XCTestCase {
         try sandbox.makeRemote("mixed", commits: 2)
         let repo = try sandbox.clone("mixed")
         var entries: [WorktreeDetails] = []
-        for (name, connected) in [("here", true), ("away", false)] {
+        for (name, connected) in [("here", true), ("away", true)] {
             let folder = sandbox.root.appendingPathComponent("gone-\(name)")
             try sandbox.git(["worktree", "add", "-q", "-b", name, folder.path], in: repo)
             try FileManager.default.removeItem(at: folder)
             entries.append(WorktreeDetails(repoName: "mixed", repoPath: repo.path, worktree: Worktree(path: folder.path, branch: name, prunable: true), changes: [], ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: true, lastCommit: nil, driveConnected: connected, readError: nil))
         }
-        let count = await WorktreeActions.cleanUpStale(entries)
+        let count = await WorktreeActions.cleanUpStale(entries) { !$0.hasSuffix("gone-away") }
         XCTAssertEqual(count, 0)
         let remaining = await SyncEngine.worktrees(in: repo)
         XCTAssertEqual(remaining.count, 3)
+    }
+
+    func testCleanUpStaleSkipsAnEntryWhoseDriveWentAwayAfterTheListing() async throws {
+        let stale = try prunableWorktree("late")
+        XCTAssertTrue(stale.details.driveConnected)
+
+        let count = await WorktreeActions.cleanUpStale([stale.details]) { _ in false }
+
+        XCTAssertEqual(count, 0)
+        let remaining = await SyncEngine.worktrees(in: stale.repo)
+        XCTAssertEqual(remaining.count, 2)
+    }
+
+    func testCleanUpStaleNeitherCountsNorPrunesALockedEntry() async throws {
+        let stale = try prunableWorktree("kept")
+        let locked = sandbox.root.appendingPathComponent("gone-kept-locked")
+        try sandbox.git(["worktree", "add", "-q", "-b", "kept-locked", locked.path], in: stale.repo)
+        try sandbox.git(["worktree", "lock", locked.path], in: stale.repo)
+        try FileManager.default.removeItem(at: locked)
+        let lockedEntry = WorktreeDetails(
+            repoName: "kept", repoPath: stale.repo.path, worktree: Worktree(path: locked.path, branch: "kept-locked", locked: "", prunable: true),
+            changes: [], ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: true, lastCommit: nil, driveConnected: true, readError: nil
+        )
+
+        let count = await WorktreeActions.cleanUpStale([stale.details, lockedEntry]) { _ in true }
+
+        XCTAssertEqual(count, 1)
+        let remaining = await SyncEngine.worktrees(in: stale.repo)
+        XCTAssertEqual(remaining.map(\.branch).sorted(), ["kept-locked", "main"])
     }
 }

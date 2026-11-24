@@ -450,7 +450,7 @@ struct RemoveWorktreePane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PaneHeader(title: "Remove worktree", backTitle: "Back", back: .main)
-            RemoveWorktreeContent(path: path, cancel: { model.pane = .main }, confirm: { model.removeWorktree(path: path) })
+            RemoveWorktreeContent(path: path, cancel: { model.pane = .main }, confirm: { model.removeWorktree($0) })
         }
     }
 }
@@ -468,7 +468,7 @@ struct RemoveWorktreeSheet: View {
                 .padding(.top, 16)
                 .padding(.bottom, 8)
             RemoveWorktreeContent(path: path, cancel: { dismiss() }, confirm: {
-                model.removeWorktree(path: path)
+                model.removeWorktree($0)
                 dismiss()
             })
             .padding(.bottom, 12)
@@ -481,7 +481,7 @@ struct RemoveWorktreeContent: View {
     @EnvironmentObject private var model: AppModel
     let path: String
     let cancel: () -> Void
-    let confirm: () -> Void
+    let confirm: (WorktreeDetails) -> Void
 
     var body: some View {
         Group {
@@ -508,7 +508,7 @@ struct RemoveWorktreeContent: View {
             ignoredLine(details)
             PaneButtons {
                 Button("Cancel", action: cancel)
-                Button("Remove", action: confirm)
+                Button("Remove") { confirm(details) }
                     .keyboardShortcut(.defaultAction)
                     .disabled(busy)
             }
@@ -521,7 +521,7 @@ struct RemoveWorktreeContent: View {
             PaneButtons {
                 Button("Cancel", action: cancel)
                     .keyboardShortcut(.defaultAction)
-                DestructiveButton(title: "Remove anyway", action: confirm)
+                DestructiveButton(title: "Remove anyway") { confirm(details) }
                     .disabled(busy)
             }
         case .blocked(let reason):

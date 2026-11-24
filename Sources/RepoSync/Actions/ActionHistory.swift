@@ -64,6 +64,10 @@ enum ActionSummary {
         "Removed the \(branch) worktree from \(repo)."
     }
 
+    static func worktreeChanged(folder: String) -> String {
+        "\(folder) changed while this was open, so nothing was removed."
+    }
+
     static func clearedStale(count: Int) -> String {
         "Cleared \(count) stale worktree \(count == 1 ? "entry" : "entries")."
     }

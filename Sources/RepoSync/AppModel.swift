@@ -824,12 +824,18 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func removeWorktree(path: String) {
-        guard let details = worktreeDetails.first(where: { $0.worktree.path == path }) else { return }
-        runAction {
-            await WorktreeActions.remove(details)
-                ? (ActionSummary.removedWorktree(branch: details.worktree.branch, repo: details.repoName), false)
-                : ("Couldn't remove the \(details.worktree.branch) worktree from \(details.repoName)", true)
+    func removeWorktree(_ confirmed: WorktreeDetails) {
+        let branch = confirmed.worktree.branch
+        runAction { [self] in
+            switch await WorktreeActions.remove(confirmed: confirmed) {
+            case .removed:
+                return (ActionSummary.removedWorktree(branch: branch, repo: confirmed.repoName), false)
+            case .changed:
+                return (ActionSummary.worktreeChanged(folder: confirmed.worktree.folderName), true)
+            case .failed(let reason):
+                log("Couldn't remove the worktree at \(confirmed.worktree.path): \(reason)")
+                return ("Couldn't remove the \(branch) worktree from \(confirmed.repoName)", true)
+            }
         }
     }
 

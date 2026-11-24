@@ -58,7 +58,7 @@ enum WorktreeListing {
 
     // Mirrors `cleanUpStale`, which skips a whole repo that has any stale entry on an unmounted drive.
     static func staleCount(_ all: [WorktreeDetails]) -> Int {
-        let stale = all.filter { $0.worktree.prunable }
+        let stale = all.filter { $0.worktree.prunable && $0.worktree.locked == nil }
         return Dictionary(grouping: stale, by: \.repoPath).values
             .filter { $0.allSatisfy(\.driveConnected) }
             .reduce(0) { $0 + $1.count }

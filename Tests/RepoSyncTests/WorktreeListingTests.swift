@@ -4,12 +4,12 @@ import XCTest
 final class WorktreeListingTests: XCTestCase {
     private func details(
         repo: String = "api", path: String = "/Users/someone/Code/api-fix", branch: String = "fix/login",
-        repoPath: String? = nil, prunable: Bool = false, connected: Bool = true,
+        repoPath: String? = nil, prunable: Bool = false, locked: String? = nil, connected: Bool = true,
         changes: Int = 0, readError: String? = nil
     ) -> WorktreeDetails {
         WorktreeDetails(
             repoName: repo, repoPath: repoPath ?? "/Users/someone/Code/\(repo)",
-            worktree: Worktree(path: path, branch: branch, prunable: prunable),
+            worktree: Worktree(path: path, branch: branch, locked: locked, prunable: prunable),
             changes: (0..<changes).map { ChangedFile(status: "M", path: "f\($0)") },
             ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: true,
             lastCommit: nil, driveConnected: connected, readError: readError
@@ -65,6 +65,11 @@ final class WorktreeListingTests: XCTestCase {
             details(path: "/x/a", prunable: true),
             details(repo: "web", path: "/x/b", prunable: true), details(repo: "web", path: "/Volumes/Off/c", prunable: true, connected: false)
         ]
+        XCTAssertEqual(WorktreeListing.staleCount(all), 1)
+    }
+
+    func testStaleCountLeavesOutLockedEntriesBecausePruneKeepsThem() {
+        let all = [details(path: "/x/a", prunable: true), details(path: "/x/b", prunable: true, locked: "on a stick")]
         XCTAssertEqual(WorktreeListing.staleCount(all), 1)
     }
 
