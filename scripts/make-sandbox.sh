@@ -1,12 +1,15 @@
 #!/bin/bash
 # Builds a throwaway world for `RepoSync --sandbox <folder>`: three orgs on a stand-in GitHub (origins/<org>/<name>.git)
 # and, unless --empty, a Code folder with one repo per back to main, stash and worktree case.
-# Usage: make-sandbox.sh [--empty] <folder>   (rebuilds the folder if an earlier run made it; refuses any other folder)
+# --legacy also seeds the sandbox settings with a 1.0.1 setup (one folder, two orgs, one of them cloning) to try the update on.
+# Usage: make-sandbox.sh [--empty | --legacy] <folder>   (rebuilds the folder if an earlier run made it; refuses any other folder)
 set -euo pipefail
 
 EMPTY=0
-if [ "${1:-}" = "--empty" ]; then EMPTY=1; shift; fi
-[ $# -eq 1 ] || { echo "Usage: make-sandbox.sh [--empty] <folder>" >&2; exit 2; }
+LEGACY=0
+if [ "${1:-}" = "--empty" ]; then EMPTY=1; shift; elif [ "${1:-}" = "--legacy" ]; then LEGACY=1; shift; fi
+[ $# -eq 1 ] || { echo "Usage: make-sandbox.sh [--empty | --legacy] <folder>" >&2; exit 2; }
+SANDBOX_SETTINGS="com.erikmaday.RepoSync.sandbox"
 ROOT="$1"
 MARKER=".repo-sync-sandbox"
 
@@ -139,6 +142,19 @@ git worktree add -q -b spike/search "$ROOT/worktrees/docs-site-gone"
 rm -rf "$ROOT/worktrees/docs-site-gone"
 
 rm -rf "$ROOT/scratch"
-echo "Sandbox ready at $ROOT"
+
+if [ "$LEGACY" -eq 1 ]; then
+  # Only the sandbox's own settings, never the app's real ones. The suite is cleared so an earlier run's new settings don't hide the old keys.
+  defaults delete "$SANDBOX_SETTINGS" >/dev/null 2>&1 || true
+  defaults write "$SANDBOX_SETTINGS" folderPath -string "$ROOT/Code"
+  defaults write "$SANDBOX_SETTINGS" repoFilter -string organizations
+  defaults write "$SANDBOX_SETTINGS" organizations -string "sandbox-web, sandbox-data"
+  defaults write "$SANDBOX_SETTINGS" cloneOrgs -array sandbox-web
+  # The app clears the sandbox settings on a launch with no support folder, so it's made here to keep the seeded ones.
+  mkdir -p "$ROOT/support"
+  echo "Sandbox ready at $ROOT with 1.0.1 settings: $ROOT/Code, organizations sandbox-web and sandbox-data, cloning sandbox-web"
+else
+  echo "Sandbox ready at $ROOT"
+fi
 echo "Run it from the app bundle, which keeps it out of the Dock (the real app keeps running):"
 echo "  scripts/build-app.sh --no-install && open -n \".build/Repo Sync.app\" --args --sandbox \"$ROOT\""
