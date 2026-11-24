@@ -54,13 +54,19 @@ final class SandboxGitHubTests: XCTestCase {
     }
 
     func testGitEnvironmentSendsGitHubURLsToTheOriginsFolder() async throws {
-        let environment = SandboxGitHub.gitEnvironment(Git.environment, root: root)
-        let destination = root.appendingPathComponent("clone")
-        let result = await Subprocess.run(
-            Git.executable, ["clone", "-q", "https://github.com/org-b/three.git", destination.path], environment: environment, timeout: 30
-        )
-        XCTAssertTrue(result.ok, result.stderr)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: destination.appendingPathComponent(".git").path))
+        var base = Git.environment
+        base["GIT_CONFIG_GLOBAL"] = "/dev/null"
+        base["GIT_CONFIG_NOSYSTEM"] = "1"
+        // A URL the sandbox missed would fail here instead of reaching GitHub over SSH.
+        base["GIT_SSH_COMMAND"] = "/usr/bin/false"
+        let environment = SandboxGitHub.gitEnvironment(base, root: root)
+        let urls = ["https://github.com/org-b/three.git", "git@github.com:org-b/three.git", "ssh://git@github.com/org-b/three.git"]
+        for (index, url) in urls.enumerated() {
+            let destination = root.appendingPathComponent("clone-\(index)")
+            let result = await Subprocess.run(Git.executable, ["clone", "-q", url, destination.path], environment: environment, timeout: 30)
+            XCTAssertTrue(result.ok, url)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: destination.appendingPathComponent(".git").path), url)
+        }
     }
 
     func testSandboxGhReportsSignedInWithTheSandboxToken() async {

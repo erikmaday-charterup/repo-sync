@@ -8,6 +8,7 @@ enum SandboxGitHub {
     static let archivedMarker = "repo-sync-archived"
 
     private static let githubPrefix = "https://github.com/"
+    private static let githubURLPrefixes = [githubPrefix, "git@github.com:", "ssh://git@github.com/"]
     private static let apiHost = "api.github.com"
     private static let bareSuffix = ".git"
     private static let repoSizeKB = 128
@@ -19,9 +20,12 @@ enum SandboxGitHub {
     // Every github.com URL resolves inside the sandbox, so nothing it runs can reach the real GitHub.
     static func gitEnvironment(_ base: [String: String], root: URL) -> [String: String] {
         var environment = base
-        environment["GIT_CONFIG_COUNT"] = "1"
-        environment["GIT_CONFIG_KEY_0"] = "url.\(origins(in: root).path)/.insteadOf"
-        environment["GIT_CONFIG_VALUE_0"] = githubPrefix
+        let key = "url.\(origins(in: root).path)/.insteadOf"
+        environment["GIT_CONFIG_COUNT"] = String(githubURLPrefixes.count)
+        for (index, prefix) in githubURLPrefixes.enumerated() {
+            environment["GIT_CONFIG_KEY_\(index)"] = key
+            environment["GIT_CONFIG_VALUE_\(index)"] = prefix
+        }
         return environment
     }
 
