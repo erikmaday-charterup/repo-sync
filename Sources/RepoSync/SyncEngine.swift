@@ -32,29 +32,43 @@ enum SyncEngine {
 
     // MARK: Discovery
 
-    static func discover(folder: URL, filter: RepoFilter, organizations: [String], excluded: Set<String> = []) async -> [RepoRef] {
-        let fm = FileManager.default
-        guard let entries = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey]) else {
+    static func discover(sources: RepoSources, resolvedOwners: [String: String], excluded: Set<String>) async -> [RepoRef] {
+        let excludedKeys = Set(excluded.map(RepoPaths.key))
+        let ownerByKey = Dictionary(resolvedOwners.map { (RepoPaths.key($0.key), $0.value) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<String>()
+        let folders = sources.folders.filter { seen.insert(RepoPaths.key($0)).inserted }
+
+        var found: [RepoRef] = []
+        for folder in folders {
+            let normalized = RepoPaths.normalized(folder)
+            let candidates = repoCandidates(in: URL(fileURLWithPath: normalized, isDirectory: true))
+            let repos = await concurrentMap(candidates, limit: 16) { url -> RepoRef? in
+                let result = await Git.run(["config", "--get", "remote.origin.url"], in: url, timeout: 10)
+                guard result.ok, let originOwner = githubOwner(of: result.trimmed) else { return nil }
+                let key = RepoPaths.key(url.path)
+                let owner = ownerByKey[key] ?? originOwner
+                guard sources.syncs(owner: owner, inFolder: folder) else { return nil }
+                return RepoRef(
+                    name: url.lastPathComponent, url: url, owner: owner, folder: normalized,
+                    excluded: excludedKeys.contains(key),
+                    usesHTTPS: result.trimmed.lowercased().hasPrefix("https://")
+                )
+            }
+            found += repos.compactMap { $0 }
+        }
+        return found.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    // A linked worktree's .git is a file, so only directories holding a .git directory count as repos.
+    private static func repoCandidates(in folder: URL) -> [URL] {
+        guard let entries = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey]) else {
             return []
         }
-        let candidates = entries.filter { url in
+        return entries.filter { url in
             !Cloner.isInProgressClone(url.lastPathComponent)
                 && (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-                && fm.fileExists(atPath: url.appendingPathComponent(".git").path)
+                && (try? url.appendingPathComponent(".git", isDirectory: true).resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
         }
-        let allowedOwners = Set(organizations.map { $0.lowercased() })
-
-        let found = await concurrentMap(candidates, limit: 16) { url -> RepoRef? in
-            let result = await Git.run(["config", "--get", "remote.origin.url"], in: url, timeout: 10)
-            guard result.ok, let owner = githubOwner(of: result.trimmed) else { return nil }
-            if filter == .organizations && !allowedOwners.contains(owner.lowercased()) { return nil }
-            return RepoRef(
-                name: url.lastPathComponent, url: url, owner: owner,
-                excluded: excluded.containsRepo(url.lastPathComponent),
-                usesHTTPS: result.trimmed.lowercased().hasPrefix("https://")
-            )
-        }
-        return found.compactMap { $0 }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     static func githubOwner(of remote: String) -> String? {

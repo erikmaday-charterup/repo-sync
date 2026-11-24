@@ -404,11 +404,12 @@ struct SettingsPane: View {
                 }
             }
 
+            let excludedNames = model.excludedNames
             SettingsGroup(title: "Excluded repos", footer: "Excluded repos are never cloned or synced.") {
-                if model.excludedNames.isEmpty {
+                if excludedNames.isEmpty {
                     SettingsRow("None") { EmptyView() }
                 } else {
-                    ForEach(Array(model.excludedNames.sorted().enumerated()), id: \.element) { index, name in
+                    ForEach(Array(excludedNames.sorted().enumerated()), id: \.element) { index, name in
                         if index > 0 { RowDivider() }
                         SettingsRow(name, truncatesLabel: true) {
                             Button { model.unexclude(name) } label: {

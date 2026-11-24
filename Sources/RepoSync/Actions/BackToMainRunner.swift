@@ -39,7 +39,7 @@ enum BackToMainRunner {
         let switched = await Git.run(switchArguments, in: url, timeout: 60)
         guard switched.ok else { return .failed(reason: SyncEngine.firstLine(switched.stderr)) }
 
-        let synced = await SyncEngine.sync(RepoRef(name: item.name, url: url, owner: owner))
+        let synced = await SyncEngine.sync(RepoRef(name: item.name, url: url, owner: owner, folder: RepoPaths.normalized(url.deletingLastPathComponent().path)))
         let pulled: Bool
         switch synced.outcome {
         case .current, .pulled: pulled = true

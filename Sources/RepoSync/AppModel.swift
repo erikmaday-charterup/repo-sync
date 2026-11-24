@@ -786,7 +786,7 @@ final class AppModel: ObservableObject {
             return
         }
         folderMissing = !CloneStep.directoryExists(folderURL)
-        repos = await SyncEngine.discover(folder: folderURL, filter: filter, organizations: organizationList, excluded: excludedNames)
+        repos = await SyncEngine.discover(sources: sources, resolvedOwners: resolvedOwners, excluded: exclusions)
         repoCount = repos.count
         let names = Set(repos.filter { !$0.excluded }.map(\.name))
         statuses.removeAll { !names.contains($0.name) }

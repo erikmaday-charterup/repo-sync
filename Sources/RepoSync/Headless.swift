@@ -469,7 +469,10 @@ enum Headless {
     }
 
     private static func syncOnce(folder: URL) async {
-        let repos = await SyncEngine.discover(folder: folder, filter: .allGitHub, organizations: [])
+        let repos = await SyncEngine.discover(
+            sources: RepoSources(orgs: [], other: OtherRepos(enabled: true, folderPath: folder.path)),
+            resolvedOwners: [:], excluded: []
+        )
         print("Found \(repos.count) GitHub repos in \(folder.path)")
         guard let first = repos.first else { return }
 

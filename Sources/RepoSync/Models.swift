@@ -4,6 +4,7 @@ struct RepoRef: Hashable {
     let name: String
     let url: URL
     let owner: String
+    let folder: String
     var excluded: Bool = false
     var usesHTTPS: Bool = true
 }

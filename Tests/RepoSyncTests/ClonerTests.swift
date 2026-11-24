@@ -114,7 +114,10 @@ final class ClonerTests: XCTestCase {
         let inProgress = partialCloneFolder("busy")
         try sandbox.git(["clone", "-q", "\(TestRepos.remoteURLPrefix)busy.git", inProgress.path], in: sandbox.root)
 
-        let found = await SyncEngine.discover(folder: sandbox.folder, filter: .allGitHub, organizations: [])
+        let found = await SyncEngine.discover(
+            sources: RepoSources(orgs: [], other: OtherRepos(enabled: true, folderPath: sandbox.folder.path)),
+            resolvedOwners: [:], excluded: []
+        )
 
         XCTAssertEqual(found.map(\.name), ["done"])
     }

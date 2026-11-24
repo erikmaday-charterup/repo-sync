@@ -11,11 +11,11 @@ enum RepoPaths {
     }
 
     static func path(of name: String, in folder: String) -> String {
-        URL(fileURLWithPath: normalized(folder), isDirectory: true).appendingPathComponent(name).path
+        URL(fileURLWithPath: normalized(folder), isDirectory: true).appendingPathComponent(name, isDirectory: true).path
     }
 
     static func name(of path: String, in folder: String) -> String? {
-        let url = URL(fileURLWithPath: normalized(path))
+        let url = URL(fileURLWithPath: normalized(path), isDirectory: true)
         guard key(url.deletingLastPathComponent().path) == key(folder) else { return nil }
         return url.lastPathComponent
     }

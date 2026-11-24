@@ -115,3 +115,13 @@ final class RepoPathsTests: XCTestCase {
         XCTAssertEqual(rebased, ["/Users/me/Repos/api", "/Volumes/Work/docs"])
     }
 }
+
+final class RepoPathsPureTests: XCTestCase {
+    func testPathsInAFolderThatDoesNotExistMapWithoutTheDisk() {
+        let folder = "/nonexistent-\(UUID().uuidString)/Code"
+        let path = RepoPaths.path(of: "api", in: folder)
+
+        XCTAssertEqual(path, "\(folder)/api")
+        XCTAssertEqual(RepoPaths.name(of: path, in: folder), "api")
+    }
+}
