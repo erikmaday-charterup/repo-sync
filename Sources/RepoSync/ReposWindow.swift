@@ -68,6 +68,19 @@ enum RepoTable {
     }
 }
 
+// Ideal widths fit the window's default 820 pt, so the Folder column takes its room from the others.
+private struct ColumnWidths {
+    static let folder: CGFloat = 100
+    static let usual = ColumnWidths(repo: 190, branch: 120, status: 200, lastPulled: 95, worktrees: 130)
+    static let withFolder = ColumnWidths(repo: 160, branch: 110, status: 140, lastPulled: 90, worktrees: 100)
+
+    let repo: CGFloat
+    let branch: CGFloat
+    let status: CGFloat
+    let lastPulled: CGFloat
+    let worktrees: CGFloat
+}
+
 enum RepoScope: String, CaseIterable, Identifiable {
     case all, notPulled, offMain, worktrees
     var id: String { rawValue }
@@ -135,20 +148,20 @@ struct ReposView: View {
             Group {
                 if RepoTable.showsFolderColumn(all) {
                     Table(shown, selection: $selection, sortOrder: $sortOrder) {
-                        repoColumn
+                        repoColumn(.withFolder)
                         folderColumn
-                        branchColumn
-                        statusColumn
-                        lastPulledColumn
-                        worktreesColumn
+                        branchColumn(.withFolder)
+                        statusColumn(.withFolder)
+                        lastPulledColumn(.withFolder)
+                        worktreesColumn(.withFolder)
                     }
                 } else {
                     Table(shown, selection: $selection, sortOrder: $sortOrder) {
-                        repoColumn
-                        branchColumn
-                        statusColumn
-                        lastPulledColumn
-                        worktreesColumn
+                        repoColumn(.usual)
+                        branchColumn(.usual)
+                        statusColumn(.usual)
+                        lastPulledColumn(.usual)
+                        worktreesColumn(.usual)
                     }
                 }
             }
@@ -185,14 +198,14 @@ struct ReposView: View {
         }
     }
 
-    private var repoColumn: some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
+    private func repoColumn(_ widths: ColumnWidths) -> some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
         TableColumn("Repo", value: \.name, comparator: .localizedStandard) { row in
             HStack(spacing: 7) {
                 Circle().fill(row.mark ?? .clear).frame(width: 6, height: 6)
                 RepoLabel.text(row.name, hint: row.folderHint)
             }
         }
-        .width(min: 160, ideal: 210)
+        .width(min: 160, ideal: widths.repo)
     }
 
     private var folderColumn: some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
@@ -200,37 +213,37 @@ struct ReposView: View {
             Text(row.folder).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
                 .lineLimit(1).truncationMode(.middle).help(row.folder)
         }
-        .width(min: 80, ideal: 110)
+        .width(min: 80, ideal: ColumnWidths.folder)
     }
 
-    private var branchColumn: some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
+    private func branchColumn(_ widths: ColumnWidths) -> some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
         TableColumn("Branch", value: \.branch, comparator: .localizedStandard) { row in
             Text(row.branch).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
         }
-        .width(min: 90, ideal: 130)
+        .width(min: 90, ideal: widths.branch)
     }
 
-    private var statusColumn: some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
+    private func statusColumn(_ widths: ColumnWidths) -> some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
         TableColumn("Status", value: \.statusRank) { row in
             Text(row.status).foregroundStyle(row.statusRank > 0 ? .primary : .secondary).help(row.status)
         }
-        .width(min: 120, ideal: 230)
+        .width(min: 120, ideal: widths.status)
     }
 
-    private var lastPulledColumn: some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
+    private func lastPulledColumn(_ widths: ColumnWidths) -> some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
         TableColumn("Last pulled", value: \.lastPulledSort) { row in
             TimelineView(.periodic(from: .now, by: 30)) { context in
                 Text(RelativeTime.ago(row.lastPulled, now: context.date)).foregroundStyle(.secondary).monospacedDigit()
             }
         }
-        .width(min: 80, ideal: 100)
+        .width(min: 80, ideal: widths.lastPulled)
     }
 
-    private var worktreesColumn: some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
+    private func worktreesColumn(_ widths: ColumnWidths) -> some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
         TableColumn("Worktrees", value: \.worktrees, comparator: .localizedStandard) { row in
             Text(row.worktrees).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary).help(row.worktrees)
         }
-        .width(min: 80, ideal: 160)
+        .width(min: 80, ideal: widths.worktrees)
     }
 
     private var rows: [RepoTableRow] {

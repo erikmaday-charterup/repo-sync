@@ -87,6 +87,19 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(run.clonedRepos, [NamedRepo(name: "web", path: nil)])
     }
 
+    func testASameNamedRepoSkippedInAnotherFolderIsNotable() {
+        func skipping(_ paths: [String]) -> SyncRun {
+            SyncRun(
+                started: Date(timeIntervalSince1970: 1_700_000_000), duration: 5, trigger: .schedule, repoCount: 2,
+                skipped: paths.map { SkippedRepo(name: "docs", reason: "dirty", behind: 1, path: $0) }
+            )
+        }
+
+        XCTAssertTrue(skipping(["/Code/docs", "/Code/revops/docs"]).isNotable(after: skipping(["/Code/docs"])))
+        XCTAssertFalse(skipping(["/Code/docs"]).isNotable(after: skipping(["/Code/docs"])))
+        XCTAssertFalse(run(skipped: ["docs"]).isNotable(after: run(skipped: ["docs"])))
+    }
+
     func testSameNamedFailuresInTwoFoldersHaveDifferentIDs() {
         XCTAssertNotEqual(
             FailedRepo(name: "docs", reason: "Timed out", path: "/Code/docs").id,

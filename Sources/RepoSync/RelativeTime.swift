@@ -24,9 +24,14 @@ enum RelativeTime {
     }
 }
 
+enum DisplayHome {
+    // Preview samples live under the preview's own folder, which it shows as ~ so renders read like a real home.
+    static var path = FileManager.default.homeDirectoryForCurrentUser.path
+}
+
 extension String {
     var abbreviatingHome: String {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let home = DisplayHome.path
         return hasPrefix(home) ? "~" + dropFirst(home.count) : self
     }
 }

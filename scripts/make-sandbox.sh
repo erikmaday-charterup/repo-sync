@@ -9,7 +9,7 @@ EMPTY=0
 LEGACY=0
 if [ "${1:-}" = "--empty" ]; then EMPTY=1; shift; elif [ "${1:-}" = "--legacy" ]; then LEGACY=1; shift; fi
 [ $# -eq 1 ] || { echo "Usage: make-sandbox.sh [--empty | --legacy] <folder>" >&2; exit 2; }
-SANDBOX_SETTINGS="com.erikmaday.RepoSync.sandbox"
+SANDBOX_SETTINGS="com.erikmaday.RepoSync.sandbox"  # RunMode.sandboxSettingsSuite in Swift
 ROOT="$1"
 MARKER=".repo-sync-sandbox"
 

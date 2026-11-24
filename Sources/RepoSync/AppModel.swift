@@ -115,7 +115,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
     private var timer: Timer?
     private var discoveryTask: Task<Void, Never>?
     private var repos: [RepoRef] = []
@@ -166,7 +166,8 @@ final class AppModel: ObservableObject {
             ghStatus = .live
             githubTransport = HTTPTransports.urlSession
         case .preview:
-            defaults = .standard
+            UserDefaults.standard.removePersistentDomain(forName: RunMode.previewSettingsSuite)
+            defaults = UserDefaults(suiteName: RunMode.previewSettingsSuite)!
             ghStatus = Self.previewGhStatus
             githubTransport = { _ in throw GitHubError.notFound }
         case .sandbox(let root):
@@ -211,10 +212,7 @@ final class AppModel: ObservableObject {
         if sourcesRefused { log("Sandbox: refused the saved repo sources, which have a folder outside the sandbox folder") }
 
         openAtLogin = SMAppService.mainApp.status == .enabled
-        guard mode.syncs else {
-            Task { await refreshRepos() }
-            return
-        }
+        guard mode.syncs else { return }
         guard mode.isLive else {
             start()
             return
@@ -930,7 +928,9 @@ final class AppModel: ObservableObject {
 
     // MARK: Discovery
 
+    // Preview never scans folders, so its renders only ever show the samples.
     private func settingsChanged() {
+        guard !isPreview else { return }
         discoveryTask?.cancel()
         discoveryTask = Task {
             try? await Task.sleep(nanoseconds: 400_000_000)
@@ -940,6 +940,7 @@ final class AppModel: ObservableObject {
     }
 
     private func refreshRepos() async {
+        guard !isPreview else { return }
         let scanned = sources
         let folders = scanned.folders
         guard !folders.isEmpty else {

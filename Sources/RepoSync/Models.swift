@@ -109,6 +109,8 @@ struct SkippedRepo: Codable, Hashable {
     let reason: String
     let behind: Int
     var path: String?
+
+    var key: String { path ?? name }
 }
 
 struct FailedRepo: Codable, Hashable, Identifiable {
@@ -160,7 +162,7 @@ struct SyncRun: Codable, Identifiable {
     // A run is worth listing when something happened that the previous run didn't already show.
     func isNotable(after previous: SyncRun?) -> Bool {
         if stopped != nil || !cloned.isEmpty || !pulled.isEmpty || !failed.isEmpty { return true }
-        return Set(skipped.map(\.name)) != Set(previous?.skipped.map(\.name) ?? [])
+        return Set(skipped.map(\.key)) != Set(previous?.skipped.map(\.key) ?? [])
     }
 }
 

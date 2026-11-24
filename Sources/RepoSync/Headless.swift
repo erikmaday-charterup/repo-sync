@@ -10,6 +10,7 @@ enum Headless {
         guard let flag = args.firstIndex(of: "--render-preview"), args.indices.contains(flag + 1) else { return }
         let outDir = URL(fileURLWithPath: args[flag + 1])
         let model = AppModel(mode: .preview)
+        DisplayHome.path = sampleHome.path
         model.showPreviewSetup(readySetup, login: "erikmaday")
         if args.indices.contains(flag + 2) {
             model.loadPreviewState(from: URL(fileURLWithPath: args[flag + 2]))
@@ -119,10 +120,8 @@ enum Headless {
 
     // Generic names only: the app is public, so previews never show real orgs or repos.
     private struct OrganizationSample {
-        private let home = FileManager.default.homeDirectoryForCurrentUser
-
         func folder(_ relative: String) -> String {
-            home.appendingPathComponent(relative).path
+            sampleHome.appendingPathComponent(relative).path
         }
 
         var sources: RepoSources {
@@ -271,11 +270,10 @@ enum Headless {
 
     // Generic names only. Two folders each hold a docs repo, and api appears in both too once one is deleted.
     private struct RepeatedNamesSample {
-        private let home = FileManager.default.homeDirectoryForCurrentUser
         private let now = Date()
 
         func path(_ relative: String) -> String {
-            home.appendingPathComponent(relative).path
+            sampleHome.appendingPathComponent(relative).path
         }
 
         private var preview: Worktree {
@@ -408,7 +406,7 @@ enum Headless {
             let details: WorktreeDetails
         }
 
-        private let code = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Code")
+        private let code = sampleHome.appendingPathComponent("Code")
         private let now = Date()
         private let longBranch = "feature/ABC-1234-add-saved-payment-methods-to-checkout"
 
@@ -562,7 +560,8 @@ enum Headless {
     private static func renderOnboarding(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
         let sample = OnboardingSample()
         func onboardingModel(_ start: OnboardingStep) -> OnboardingModel {
-            OnboardingModel(settings: model, start: start, checkSetup: { readySetup }, requestGitInstall: {}, makeClient: { nil }, sleep: { _ in })
+            OnboardingModel(settings: model, start: start, checkSetup: { readySetup }, requestGitInstall: {}, makeClient: { nil }, sleep: { _ in },
+                            homeDirectory: model.onboardingHome)
         }
         func render(_ name: String, _ onboarding: OnboardingModel, _ step: OnboardingStep, flow: OnboardingFlow = .newInstall,
                     setup: SetupReport? = readySetup, installingGit: Bool = false) {
@@ -639,10 +638,8 @@ enum Headless {
 
     // Generic names only, like the other samples.
     private struct OnboardingSample {
-        private let home = FileManager.default.homeDirectoryForCurrentUser
-
         func folder(_ relative: String) -> String {
-            home.appendingPathComponent(relative).path
+            sampleHome.appendingPathComponent(relative).path
         }
 
         let memberships = Memberships(logins: ["acme-engineering", "acme-infrastructure", "acme-sales"], ssoHidden: [])
@@ -753,6 +750,12 @@ enum Headless {
                 org("acme-sales", salesNames)
             ]
         }
+    }
+
+    // Samples live under the preview's own folder, never in the person's home.
+    private static var sampleHome: URL {
+        let temporary = FileManager.default.temporaryDirectory
+        return RunMode.preview.folders(applicationSupport: temporary, home: temporary, temporary: temporary).home
     }
 
     private static let readySetup = SetupReport(gitVersion: "2.54", gitInstalled: true, ghInstalled: true, ghSignedIn: true, gitUsesLogin: true)

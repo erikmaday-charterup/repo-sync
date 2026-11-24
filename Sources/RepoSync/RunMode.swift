@@ -8,6 +8,7 @@ enum RunMode: Equatable {
 
     static let sandboxFlag = "--sandbox"
     static let sandboxSettingsSuite = "com.erikmaday.RepoSync.sandbox"
+    static let previewSettingsSuite = "com.erikmaday.RepoSync.preview"
     static let reposFolderName = "Code"
 
     private static let supportFolderName = "RepoSync"
