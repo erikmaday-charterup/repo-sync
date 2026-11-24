@@ -17,4 +17,12 @@ final class FolderScopeTests: XCTestCase {
     func testSymlinkedPathsCompareByTheirRealLocation() {
         XCTAssertTrue(FolderScope.contains("/tmp", "/private/tmp/worktree"))
     }
+
+    func testAPathIsInScopeWhenItIsInsideAnyConfiguredFolder() {
+        let folders = ["/Users/me/Code", "/Volumes/Work/repos"]
+        XCTAssertTrue(FolderScope.contains(anyOf: folders, "/Users/me/Code/api"))
+        XCTAssertTrue(FolderScope.contains(anyOf: folders, "/Volumes/Work/repos/infra/.claude/worktrees/fix"))
+        XCTAssertFalse(FolderScope.contains(anyOf: folders, "/Users/me/Desktop/api"))
+        XCTAssertFalse(FolderScope.contains(anyOf: [], "/Users/me/Code/api"))
+    }
 }

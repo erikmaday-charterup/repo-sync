@@ -31,6 +31,11 @@ enum RunMode: Equatable {
         return FolderScope.contains(root.path, path)
     }
 
+    // Checks unticked rows too, so ticking one later can't reach outside the sandbox.
+    func allowsSources(_ sources: RepoSources) -> Bool {
+        (sources.orgs.map(\.folderPath) + [sources.other?.folderPath].compactMap { $0 }).allSatisfy(allowsFolder)
+    }
+
     func folders(applicationSupport: URL, home: URL, temporary: URL) -> RunFolders {
         switch self {
         case .live:

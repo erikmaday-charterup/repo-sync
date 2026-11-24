@@ -173,11 +173,28 @@ struct PersistedState: Codable {
     var accessChecked: Date?
     var knownRepos: Set<String>?
     var pendingDeletions: [String] = []
+    var knownPaths: Set<String>?
+    var pendingDeletionPaths: [String] = []
+    var resolvedOwners: [String: String] = [:]
 }
 
 extension PersistedState {
     private enum CodingKeys: String, CodingKey {
-        case lastSync, statuses, access, accessChecked, knownRepos, pendingDeletions
+        case lastSync, statuses, access, accessChecked, knownRepos, pendingDeletions, knownPaths, pendingDeletionPaths, resolvedOwners
+    }
+
+    // An older version decides what not to re-clone from the name fields, so they're always written for repos in the first folder.
+    static func saving(
+        lastSync: Date?, statuses: [RepoStatus], access: AccessState, accessChecked: Date?,
+        knownRepos: Set<String>?, pendingDeletions: [String], firstFolder: String?, resolvedOwners: [String: String]
+    ) -> PersistedState {
+        PersistedState(
+            lastSync: lastSync, statuses: statuses, access: access, accessChecked: accessChecked,
+            knownRepos: knownRepos, pendingDeletions: pendingDeletions,
+            knownPaths: firstFolder.flatMap { folder in knownRepos.map { Set($0.map { RepoPaths.path(of: $0, in: folder) }) } },
+            pendingDeletionPaths: firstFolder.map { folder in pendingDeletions.map { RepoPaths.path(of: $0, in: folder) } } ?? [],
+            resolvedOwners: resolvedOwners
+        )
     }
 
     init(from decoder: Decoder) throws {
@@ -188,5 +205,8 @@ extension PersistedState {
         accessChecked = try container.decodeIfPresent(Date.self, forKey: .accessChecked)
         knownRepos = try container.decodeIfPresent(Set<String>.self, forKey: .knownRepos)
         pendingDeletions = try container.decodeIfPresent([String].self, forKey: .pendingDeletions) ?? []
+        knownPaths = try container.decodeIfPresent(Set<String>.self, forKey: .knownPaths)
+        pendingDeletionPaths = try container.decodeIfPresent([String].self, forKey: .pendingDeletionPaths) ?? []
+        resolvedOwners = try container.decodeIfPresent([String: String].self, forKey: .resolvedOwners) ?? [:]
     }
 }

@@ -8,6 +8,10 @@ enum FolderScope {
         return target == base || target.hasPrefix(base + "/")
     }
 
+    static func contains(anyOf folders: [String], _ path: String) -> Bool {
+        folders.contains { contains($0, path) }
+    }
+
     // realpath on the deepest part that exists, since Foundation's resolver drops /private and a worktree folder may be gone.
     private static func resolved(_ path: String) -> String {
         var existing = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL

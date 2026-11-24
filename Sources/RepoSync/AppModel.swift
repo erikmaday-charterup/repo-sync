@@ -4,7 +4,7 @@ import ServiceManagement
 
 @MainActor
 final class AppModel: ObservableObject {
-    private enum Key {
+    enum Key {
         static let folderPath = "folderPath"
         static let filter = "repoFilter"
         static let organizations = "organizations"
@@ -15,6 +15,9 @@ final class AppModel: ObservableObject {
         static let exclusions = "exclusions"
         static let lastUpdateCheck = "lastUpdateCheck"
         static let onboardingDismissed = "onboardingDismissed"
+        static let repoSources = "repoSources"
+        static let whatsNewShown = "multiOrgIntroShown"
+        static let pathExclusions = "pathExclusions"
     }
 
     enum StopReason {
@@ -42,23 +45,40 @@ final class AppModel: ObservableObject {
             }
             defaults.set(folderPath, forKey: Key.folderPath)
             if folderPath != oldValue { forgetKnownRepos() }
+            legacySettingsChanged()
+            if folderPath != oldValue { rebaseExclusions(from: oldValue, to: folderPath) }
             settingsChanged()
         }
     }
     @Published var filter: RepoFilter {
-        didSet { defaults.set(filter.rawValue, forKey: Key.filter); settingsChanged() }
+        didSet { defaults.set(filter.rawValue, forKey: Key.filter); legacySettingsChanged(); settingsChanged() }
     }
     @Published var organizations: String {
-        didSet { defaults.set(organizations, forKey: Key.organizations); settingsChanged() }
+        didSet { defaults.set(organizations, forKey: Key.organizations); legacySettingsChanged(); settingsChanged() }
     }
     @Published var intervalMinutes: Int {
         didSet { defaults.set(intervalMinutes, forKey: Key.intervalMinutes) }
     }
     @Published var cloneOrgs: [String] {
-        didSet { defaults.set(cloneOrgs, forKey: Key.cloneOrgs) }
+        didSet { defaults.set(cloneOrgs, forKey: Key.cloneOrgs); legacySettingsChanged() }
     }
-    @Published var exclusions: Set<String> {
-        didSet { defaults.set(exclusions.sorted(), forKey: Key.exclusions); settingsChanged() }
+    // Which folders exist; until the Settings UI edits it directly, it's re-derived whenever an old setting changes.
+    @Published private(set) var sources: RepoSources {
+        didSet {
+            if !mode.allowsSources(sources) {
+                log("Sandbox: refused repo sources with a folder outside the sandbox folder")
+                sources = oldValue
+                return
+            }
+            if !isPreview { SourcesStorage.save(sources, defaults: defaults) }
+        }
+    }
+    // Paths of excluded repos.
+    @Published private(set) var exclusions: Set<String> {
+        didSet {
+            if !isPreview { SourcesStorage.saveExclusions(exclusions, firstFolder: firstFolder, defaults: defaults) }
+            settingsChanged()
+        }
     }
     @Published var openAtLogin: Bool = false
 
@@ -107,6 +127,7 @@ final class AppModel: ObservableObject {
     private var actionGate = ActionGate()
     private var menuOpensSinceResult = 0
     private var isCheckingForUpdate = false
+    private var resolvedOwners: [String: String] = [:]
     private let ghStatus: GhStatus
 
     private static let historyLimit = 500
@@ -168,22 +189,30 @@ final class AppModel: ObservableObject {
         historyURL = support.appendingPathComponent("history.json")
         actionHistoryStore = ActionHistoryStore(url: support.appendingPathComponent("actions.json"))
 
+        let saved = SourcesStorage.legacy(in: defaults)
         if let repos = folders.repos {
             try? fileManager.createDirectory(at: repos, withIntermediateDirectories: true)
-            folderPath = repos.path
-        } else {
-            folderPath = defaults.string(forKey: Key.folderPath)
         }
-        filter = RepoFilter(rawValue: defaults.string(forKey: Key.filter) ?? "") ?? .allGitHub
-        organizations = defaults.string(forKey: Key.organizations) ?? ""
+        let legacy = LegacySettings(
+            folderPath: folders.repos?.path ?? saved.folderPath, filter: saved.filter, organizations: saved.organizations, cloneOrgs: saved.cloneOrgs
+        )
+        folderPath = legacy.folderPath
+        filter = legacy.filter
+        organizations = legacy.organizations
         let storedInterval = defaults.integer(forKey: Key.intervalMinutes)
         intervalMinutes = Self.intervalChoices.contains(storedInterval) ? storedInterval : 60
-        cloneOrgs = defaults.stringArray(forKey: Key.cloneOrgs) ?? []
-        exclusions = Set(defaults.stringArray(forKey: Key.exclusions) ?? [])
+        cloneOrgs = legacy.cloneOrgs
+        let stored = mode == .preview ? nil : SourcesStorage.load(defaults: defaults)
+        let initialSources = stored ?? SourcesStorage.derived(from: legacy) ?? Self.noSources
+        let sourcesRefused = !mode.allowsSources(initialSources)
+        let startingSources = sourcesRefused ? Self.noSources : initialSources
+        sources = startingSources
+        exclusions = SourcesStorage.loadExclusions(defaults: defaults, firstFolder: Self.firstFolder(of: startingSources, folderPath: legacy.folderPath))
 
         loadState()
         loadHistory()
         actionHistory = actionHistoryStore.load()
+        if sourcesRefused { log("Sandbox: refused the saved repo sources, which have a folder outside the sandbox folder") }
 
         openAtLogin = SMAppService.mainApp.status == .enabled
         guard mode.syncs else {
@@ -228,6 +257,19 @@ final class AppModel: ObservableObject {
     // MARK: Derived
 
     var folderURL: URL? { folderPath.map { URL(fileURLWithPath: $0) } }
+
+    var firstFolder: String? { Self.firstFolder(of: sources, folderPath: folderPath) }
+
+    // Falls back to the old repos folder while no row is ticked, so a name still has a folder to belong to.
+    private static func firstFolder(of sources: RepoSources, folderPath: String?) -> String? {
+        sources.folders.first ?? folderPath.map(RepoPaths.normalized)
+    }
+
+    private static let noSources = RepoSources(orgs: [], other: nil)
+
+    var excludedNames: Set<String> {
+        firstFolder.map { Set(RepoPaths.names(in: $0, of: exclusions)) } ?? []
+    }
 
     var organizationList: [String] {
         OrganizationList.parse(organizations)
@@ -350,16 +392,47 @@ final class AppModel: ObservableObject {
     }
 
     func exclude(_ name: String) {
-        pendingDeletions.removeRepo(name)
-        if !exclusions.containsRepo(name) { exclusions.insert(name) }
-        saveState()
+        guard let firstFolder else { return }
+        exclude(path: RepoPaths.path(of: name, in: firstFolder))
     }
 
     func unexclude(_ name: String) {
-        pendingDeletions.removeRepo(name)
-        exclusions.removeRepo(name)
-        knownRepos?.removeRepo(name)
+        guard let firstFolder else { return }
+        unexclude(path: RepoPaths.path(of: name, in: firstFolder))
+    }
+
+    func exclude(path: String) {
+        if let name = nameInFirstFolder(path) { pendingDeletions.removeRepo(name) }
+        let key = RepoPaths.key(path)
+        if !exclusions.contains(where: { RepoPaths.key($0) == key }) { exclusions.insert(RepoPaths.normalized(path)) }
         saveState()
+    }
+
+    func unexclude(path: String) {
+        if let name = nameInFirstFolder(path) {
+            pendingDeletions.removeRepo(name)
+            knownRepos?.removeRepo(name)
+        }
+        let key = RepoPaths.key(path)
+        exclusions = exclusions.filter { RepoPaths.key($0) != key }
+        saveState()
+    }
+
+    private func nameInFirstFolder(_ path: String) -> String? {
+        firstFolder.flatMap { RepoPaths.name(of: path, in: $0) }
+    }
+
+    private func legacySettingsChanged() {
+        let legacy = LegacySettings(folderPath: folderPath, filter: filter, organizations: organizations, cloneOrgs: cloneOrgs)
+        let derived = SourcesStorage.derived(from: legacy) ?? Self.noSources
+        if derived != sources { sources = derived }
+    }
+
+    // Old exclusions were names that followed the repos folder, so they move with it until Settings edits sources directly.
+    private func rebaseExclusions(from oldFolder: String?, to newFolder: String?) {
+        guard let oldFolder, let newFolder else { return }
+        let rebased = RepoPaths.rebased(exclusions, from: oldFolder, to: newFolder)
+        if rebased != exclusions { exclusions = rebased }
     }
 
     // MARK: git and gh
@@ -651,7 +724,7 @@ final class AppModel: ObservableObject {
         CloneStep(
             settings: { [unowned self] in
                 CloneStepSettings(
-                    folder: folderURL, cloneOrgs: cloneOrgs, known: knownRepos, exclusions: exclusions, pending: pendingDeletions
+                    folder: folderURL, cloneOrgs: cloneOrgs, known: knownRepos, exclusions: excludedNames, pending: pendingDeletions
                 )
             },
             folderExists: CloneStep.directoryExists,
@@ -713,7 +786,7 @@ final class AppModel: ObservableObject {
             return
         }
         folderMissing = !CloneStep.directoryExists(folderURL)
-        repos = await SyncEngine.discover(folder: folderURL, filter: filter, organizations: organizationList, excluded: exclusions)
+        repos = await SyncEngine.discover(folder: folderURL, filter: filter, organizations: organizationList, excluded: excludedNames)
         repoCount = repos.count
         let names = Set(repos.filter { !$0.excluded }.map(\.name))
         statuses.removeAll { !names.contains($0.name) }
@@ -722,8 +795,8 @@ final class AppModel: ObservableObject {
 
     private func loadLive() async {
         let snapshot = repos
-        let reposFolder = folderPath
-        let scope: @Sendable (String) -> Bool = { path in reposFolder.map { FolderScope.contains($0, path) } ?? false }
+        let folders = sources.folders
+        let scope: @Sendable (String) -> Bool = { path in FolderScope.contains(anyOf: folders, path) }
         let results = await concurrentMap(snapshot, limit: 12) { await SyncEngine.live($0) }
         live = results
 
@@ -760,7 +833,7 @@ final class AppModel: ObservableObject {
         let checkouts = await concurrentMap(targets, limit: Self.inspectionConcurrency) { repo -> (name: String, checkout: RepoCheckout) in
             (repo.name, await RepoInspector.inspect(repo.url))
         }
-        return BackToMainPlanner.plan(checkouts, excluded: exclusions)
+        return BackToMainPlanner.plan(checkouts, excludedPaths: exclusions)
     }
 
     // MARK: Back to main, stashes and worktrees
@@ -1071,12 +1144,13 @@ final class AppModel: ObservableObject {
         accessChecked = state.accessChecked
         knownRepos = state.knownRepos
         pendingDeletions = state.pendingDeletions
+        resolvedOwners = state.resolvedOwners
     }
 
     private func saveState() {
-        let state = PersistedState(
+        let state = PersistedState.saving(
             lastSync: lastSync, statuses: statuses, access: access, accessChecked: accessChecked,
-            knownRepos: knownRepos, pendingDeletions: pendingDeletions
+            knownRepos: knownRepos, pendingDeletions: pendingDeletions, firstFolder: firstFolder, resolvedOwners: resolvedOwners
         )
         if let data = try? JSONEncoder().encode(state) {
             try? data.write(to: stateURL, options: .atomic)

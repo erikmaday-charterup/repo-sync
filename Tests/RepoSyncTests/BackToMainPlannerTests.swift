@@ -122,14 +122,14 @@ final class BackToMainPlannerTests: XCTestCase {
 
     func testOnDefaultIsLeftOut() {
         XCTAssertEqual(BackToMainPlanner.status(of: checkout(branch: "main")), .onDefault)
-        let plan = BackToMainPlanner.plan([(name: "app", checkout: checkout(branch: "main"))], excluded: [])
+        let plan = BackToMainPlanner.plan([(name: "app", checkout: checkout(branch: "main"))], excludedPaths: [])
         XCTAssertTrue(plan.ready.isEmpty && plan.needsChoice.isEmpty && plan.blocked.isEmpty)
     }
 
     func testOnDefaultWinsOverBlockedReasons() {
         let state = checkout(branch: "main", operation: .rebase, inspectionError: "fatal: oops")
         XCTAssertEqual(BackToMainPlanner.status(of: state), .onDefault)
-        let plan = BackToMainPlanner.plan([(name: "app", checkout: state)], excluded: [])
+        let plan = BackToMainPlanner.plan([(name: "app", checkout: state)], excludedPaths: [])
         XCTAssertTrue(plan.ready.isEmpty && plan.needsChoice.isEmpty && plan.blocked.isEmpty)
     }
 
@@ -139,30 +139,38 @@ final class BackToMainPlannerTests: XCTestCase {
 
     func testExcludedReposLeftOut() {
         let plan = BackToMainPlanner.plan(
-            [(name: "a", checkout: checkout(path: "/a")), (name: "b", checkout: checkout(path: "/b"))],
-            excluded: ["a"]
+            [(name: "a", checkout: checkout(path: "/code/a")), (name: "b", checkout: checkout(path: "/code/b"))],
+            excludedPaths: ["/code/a"]
         )
         XCTAssertEqual(plan.ready.map(\.name), ["b"])
         XCTAssertEqual(plan.eligibleCount, 1)
     }
 
+    func testExclusionIsByPathSoASameNamedRepoElsewhereStays() {
+        let plan = BackToMainPlanner.plan(
+            [(name: "docs", checkout: checkout(path: "/code/docs")), (name: "docs", checkout: checkout(path: "/work/docs"))],
+            excludedPaths: ["/Code/docs/"]
+        )
+        XCTAssertEqual(plan.ready.map(\.path), ["/work/docs"])
+    }
+
     func testListsAreSortedByNameCaseInsensitively() {
         let plan = BackToMainPlanner.plan(
             [(name: "beta", checkout: checkout(path: "/b")), (name: "Alpha", checkout: checkout(path: "/a")), (name: "gamma", checkout: checkout(path: "/g"))],
-            excluded: []
+            excludedPaths: []
         )
         XCTAssertEqual(plan.ready.map(\.name), ["Alpha", "beta", "gamma"])
     }
 
     func testDetachedItemHasNoBranchAndShowsDetached() {
-        let plan = BackToMainPlanner.plan([(name: "a", checkout: checkout(path: "/a", branch: nil))], excluded: [])
+        let plan = BackToMainPlanner.plan([(name: "a", checkout: checkout(path: "/a", branch: nil))], excludedPaths: [])
         guard let item = plan.ready.first else { return XCTFail("expected a ready item") }
         XCTAssertNil(item.branch)
         XCTAssertEqual(item.branchLabel, "detached")
     }
 
     func testABranchNamedDetachedStaysABranch() {
-        let plan = BackToMainPlanner.plan([(name: "a", checkout: checkout(path: "/a", branch: "detached"))], excluded: [])
+        let plan = BackToMainPlanner.plan([(name: "a", checkout: checkout(path: "/a", branch: "detached"))], excludedPaths: [])
         XCTAssertEqual(plan.ready.first?.branch, "detached")
     }
 
@@ -173,7 +181,7 @@ final class BackToMainPlannerTests: XCTestCase {
             (name: "c1", checkout: checkout(path: "/c1", changedFiles: edited)),
             (name: "c2", checkout: checkout(path: "/c2", changedFiles: edited)),
             (name: "b1", checkout: checkout(path: "/b1", operation: .rebase)),
-        ], excluded: [])
+        ], excludedPaths: [])
         XCTAssertEqual(plan.eligibleCount, 4)
         XCTAssertEqual(plan.moveCount(stashing: ["/c1"]), 3)
         XCTAssertEqual(plan.moveCount(stashing: ["/b1", "/nope"]), 2)
@@ -184,7 +192,7 @@ final class BackToMainPlannerTests: XCTestCase {
             (name: "a", checkout: checkout(path: "/a")),
             (name: "b", checkout: checkout(path: "/b")),
             (name: "c", checkout: checkout(path: "/c", changedFiles: edited)),
-        ], excluded: [])
+        ], excludedPaths: [])
         let fresh = BackToMainItem(name: "b", path: "/b", branch: "feature", defaultBranch: "main", status: .needsChoice(files: edited))
 
         let replaced = plan.replacing(fresh)
@@ -195,7 +203,7 @@ final class BackToMainPlannerTests: XCTestCase {
     }
 
     func testReplacingWithOnDefaultDropsTheItem() {
-        let plan = BackToMainPlanner.plan([(name: "a", checkout: checkout(path: "/a"))], excluded: [])
+        let plan = BackToMainPlanner.plan([(name: "a", checkout: checkout(path: "/a"))], excludedPaths: [])
         let back = BackToMainItem(name: "a", path: "/a", branch: "main", defaultBranch: "main", status: .onDefault)
         XCTAssertEqual(plan.replacing(back).eligibleCount, 0)
     }

@@ -120,7 +120,7 @@ struct ReposView: View {
                         NSPasteboard.general.setString(row.path, forType: .string)
                     }
                     Divider()
-                    if model.exclusions.containsRepo(row.name) {
+                    if model.excludedNames.containsRepo(row.name) {
                         Button("Include") { model.unexclude(row.name) }
                     } else {
                         Button("Exclude") { model.exclude(row.name) }
@@ -145,9 +145,10 @@ struct ReposView: View {
     }
 
     private var rows: [RepoTableRow] {
-        model.live.map { repo in
+        let excluded = model.excludedNames
+        return model.live.map { repo in
             let status = model.status(for: repo.name)
-            let (text, rank, mark) = model.exclusions.containsRepo(repo.name) ? ("Excluded", 0, nil) : describe(status?.outcome)
+            let (text, rank, mark) = excluded.containsRepo(repo.name) ? ("Excluded", 0, nil) : describe(status?.outcome)
             return RepoTableRow(
                 name: repo.name,
                 path: repo.path,

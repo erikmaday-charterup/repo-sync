@@ -62,4 +62,21 @@ final class RunModeTests: XCTestCase {
         XCTAssertFalse(sandbox.allowsFolder("/tmp/box/../Code"))
         XCTAssertTrue(RunMode.live.allowsFolder("/Users/me/Code"))
     }
+
+    func testSandboxRefusesSourcesWithAnyFolderOutsideItself() {
+        let sandbox = RunMode.sandbox(root: URL(fileURLWithPath: "/tmp/box", isDirectory: true))
+        let inside = RepoSources(
+            orgs: [OrgFolder(owner: "eng", folderPath: "/tmp/box/Code", enabled: true)],
+            other: OtherRepos(enabled: true, folderPath: "/tmp/box/Other")
+        )
+        var unticked = inside
+        unticked.orgs.append(OrgFolder(owner: "infra", folderPath: "/Users/me/Code", enabled: false))
+        var other = inside
+        other.other = OtherRepos(enabled: true, folderPath: "/Users/me/Code")
+
+        XCTAssertTrue(sandbox.allowsSources(inside))
+        XCTAssertFalse(sandbox.allowsSources(unticked))
+        XCTAssertFalse(sandbox.allowsSources(other))
+        XCTAssertTrue(RunMode.live.allowsSources(other))
+    }
 }

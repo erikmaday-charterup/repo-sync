@@ -20,7 +20,7 @@ protocol OnboardingSettings: AnyObject {
     var filter: RepoFilter { get set }
     var organizations: String { get set }
     var cloneOrgs: [String] { get set }
-    var exclusions: Set<String> { get }
+    var excludedNames: Set<String> { get }
     var knownRepos: Set<String>? { get }
     var setup: SetupReport? { get }
     func exclude(_ name: String)
@@ -312,8 +312,8 @@ final class OnboardingModel: ObservableObject {
         for choice in repoChoices where choice.isSelectable {
             let name = choice.repo.name
             if !choice.selected {
-                if !settings.exclusions.containsRepo(name) { settings.exclude(name) }
-            } else if settings.exclusions.containsRepo(name) || (!choice.alreadyHere && settings.knownRepos?.containsRepo(name) == true) {
+                if !settings.excludedNames.containsRepo(name) { settings.exclude(name) }
+            } else if settings.excludedNames.containsRepo(name) || (!choice.alreadyHere && settings.knownRepos?.containsRepo(name) == true) {
                 settings.unexclude(name)
             }
         }
@@ -355,7 +355,7 @@ final class OnboardingModel: ObservableObject {
                 self.repoChoices = Self.choices(
                     for: repos,
                     present: AppModel.folderEntries(in: folder),
-                    excluded: self.settings.exclusions,
+                    excluded: self.settings.excludedNames,
                     known: self.settings.knownRepos
                 )
                 self.reposState = .loaded

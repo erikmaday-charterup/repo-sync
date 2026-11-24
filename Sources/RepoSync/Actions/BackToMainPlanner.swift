@@ -67,13 +67,14 @@ enum BackToMainPlanner {
         Set(live.filter { $0.branch != $0.defaultBranch }.map(\.path))
     }
 
-    static func plan(_ checkouts: [(name: String, checkout: RepoCheckout)], excluded: Set<String>) -> BackToMainPlan {
+    static func plan(_ checkouts: [(name: String, checkout: RepoCheckout)], excludedPaths: Set<String>) -> BackToMainPlan {
         var ready: [BackToMainItem] = []
         var needsChoice: [BackToMainItem] = []
         var blocked: [BackToMainItem] = []
 
+        let excludedKeys = Set(excludedPaths.map(RepoPaths.key))
         let sorted = checkouts.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        for entry in sorted where !excluded.contains(entry.name) {
+        for entry in sorted where !excludedKeys.contains(RepoPaths.key(entry.checkout.path)) {
             let status = status(of: entry.checkout)
             let item = BackToMainItem(
                 name: entry.name,

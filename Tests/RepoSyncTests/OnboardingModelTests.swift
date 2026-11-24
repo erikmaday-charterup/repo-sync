@@ -7,15 +7,15 @@ private final class FakeSettings: OnboardingSettings {
     var filter: RepoFilter = .allGitHub
     var organizations = ""
     var cloneOrgs: [String] = []
-    var exclusions: Set<String> = []
+    var excludedNames: Set<String> = []
     var knownRepos: Set<String>?
     var setup: SetupReport?
     var syncRequests = 0
 
-    func exclude(_ name: String) { exclusions.insert(name) }
+    func exclude(_ name: String) { excludedNames.insert(name) }
 
     func unexclude(_ name: String) {
-        exclusions.remove(name)
+        excludedNames.remove(name)
         knownRepos?.remove(name)
     }
 
@@ -249,7 +249,7 @@ final class OnboardingModelTests: XCTestCase {
 
         model.finishRepos()
 
-        XCTAssertEqual(settings.exclusions, ["kept-archive"])
+        XCTAssertEqual(settings.excludedNames, ["kept-archive"])
     }
 
     func testSelectAllAndNone() {
@@ -275,7 +275,7 @@ final class OnboardingModelTests: XCTestCase {
 
         model.finishRepos()
 
-        XCTAssertEqual(settings.exclusions, ["unwanted", "here-but-unwanted"])
+        XCTAssertEqual(settings.excludedNames, ["unwanted", "here-but-unwanted"])
         XCTAssertEqual(settings.cloneOrgs, ["test-org"])
         XCTAssertEqual(settings.syncRequests, 1)
         XCTAssertEqual(model.step, .cloning)
@@ -283,7 +283,7 @@ final class OnboardingModelTests: XCTestCase {
 
     func testFinishingReposIncludesReselectedRepos() {
         settings.folderPath = "/tmp/code"
-        settings.exclusions = ["was-excluded", "other-org-repo"]
+        settings.excludedNames = ["was-excluded", "other-org-repo"]
         settings.knownRepos = ["was-deleted", "here"]
         let model = makeModel(start: .repos)
         model.showRepos(org: "test-org", choices: [
@@ -294,7 +294,7 @@ final class OnboardingModelTests: XCTestCase {
 
         model.finishRepos()
 
-        XCTAssertEqual(settings.exclusions, ["other-org-repo"])
+        XCTAssertEqual(settings.excludedNames, ["other-org-repo"])
         XCTAssertEqual(settings.knownRepos, ["here"])
     }
 
