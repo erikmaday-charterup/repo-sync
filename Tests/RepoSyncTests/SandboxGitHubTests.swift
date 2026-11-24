@@ -69,6 +69,28 @@ final class SandboxGitHubTests: XCTestCase {
         }
     }
 
+    func testThePersonsOwnInsteadOfRulesCannotSendSandboxURLsOutOverSSH() async throws {
+        let personal = root.appendingPathComponent("personal-gitconfig")
+        try "[url \"git@github.com:\"]\n\tinsteadOf = https://github.com/\n".write(to: personal, atomically: true, encoding: .utf8)
+        var base = Git.environment
+        base["GIT_CONFIG_GLOBAL"] = personal.path
+        let environment = SandboxGitHub.gitEnvironment(base, root: root)
+        let destination = root.appendingPathComponent("clone-personal")
+        let cloned = await Subprocess.run(
+            Git.executable, ["clone", "-q", "https://github.com/org-b/three.git", destination.path], environment: environment, timeout: 30
+        )
+        XCTAssertTrue(cloned.ok, cloned.stderr)
+
+        try "work\n".write(to: destination.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        let added = await Subprocess.run(Git.executable, ["-C", destination.path, "add", "notes.txt"], environment: environment, timeout: 30)
+        XCTAssertTrue(added.ok, added.stderr)
+        let committed = await Subprocess.run(Git.executable, ["-C", destination.path, "commit", "-q", "-m", "Notes"], environment: environment, timeout: 30)
+        XCTAssertTrue(committed.ok, committed.stderr)
+        try "more\n".write(to: destination.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        let stashed = await Subprocess.run(Git.executable, ["-C", destination.path, "stash", "push", "-m", "repo-sync: from main"], environment: environment, timeout: 30)
+        XCTAssertTrue(stashed.ok, stashed.stderr)
+    }
+
     func testSandboxGhReportsSignedInWithTheSandboxToken() async {
         let token = await SandboxGitHub.ghStatus.token()
         XCTAssertEqual(token, "sandbox-token")

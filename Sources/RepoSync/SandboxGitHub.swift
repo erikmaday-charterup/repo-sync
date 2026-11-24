@@ -12,14 +12,20 @@ enum SandboxGitHub {
     private static let apiHost = "api.github.com"
     private static let bareSuffix = ".git"
     private static let repoSizeKB = 128
+    private static let sandboxIdentity = (name: "Sandbox", email: "sandbox@example.com")
 
     static func origins(in root: URL) -> URL {
         root.appendingPathComponent(originsFolderName, isDirectory: true)
     }
 
     // Every github.com URL resolves inside the sandbox, so nothing it runs can reach the real GitHub.
+    // The person's own git config is ignored, since its insteadOf rules would win a tie and send URLs out over SSH.
     static func gitEnvironment(_ base: [String: String], root: URL) -> [String: String] {
         var environment = base
+        environment["GIT_CONFIG_GLOBAL"] = "/dev/null"
+        environment["GIT_CONFIG_NOSYSTEM"] = "1"
+        for key in ["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"] { environment[key] = sandboxIdentity.name }
+        for key in ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"] { environment[key] = sandboxIdentity.email }
         let key = "url.\(origins(in: root).path)/.insteadOf"
         environment["GIT_CONFIG_COUNT"] = String(githubURLPrefixes.count)
         for (index, prefix) in githubURLPrefixes.enumerated() {
