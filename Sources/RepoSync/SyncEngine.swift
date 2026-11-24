@@ -35,22 +35,32 @@ enum SyncEngine {
     static func discover(sources: RepoSources, resolvedOwners: [String: String], excluded: Set<String>) async -> [RepoRef] {
         let excludedKeys = Set(excluded.map(RepoPaths.key))
         let ownerByKey = Dictionary(resolvedOwners.map { (RepoPaths.key($0.key), $0.value) }, uniquingKeysWith: { first, _ in first })
+        let found = await scan(folders: sources.folders).compactMap { repo -> RepoRef? in
+            let key = RepoPaths.key(repo.url.path)
+            let owner = ownerByKey[key] ?? repo.owner
+            guard sources.syncs(owner: owner, inFolder: repo.folder) else { return nil }
+            return RepoRef(
+                name: repo.name, url: repo.url, owner: owner, folder: repo.folder,
+                excluded: excludedKeys.contains(key), usesHTTPS: repo.usesHTTPS
+            )
+        }
+        return found.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    // Every repo in the folders with the owner its origin names, before any sync rules apply.
+    static func scan(folders: [String]) async -> [RepoRef] {
         var seen = Set<String>()
-        let folders = sources.folders.filter { seen.insert(RepoPaths.key($0)).inserted }
+        let unique = folders.filter { seen.insert(RepoPaths.key($0)).inserted }
 
         var found: [RepoRef] = []
-        for folder in folders {
+        for folder in unique {
             let normalized = RepoPaths.normalized(folder)
             let candidates = repoCandidates(in: URL(fileURLWithPath: normalized, isDirectory: true))
             let repos = await concurrentMap(candidates, limit: 16) { url -> RepoRef? in
                 let result = await Git.run(["config", "--get", "remote.origin.url"], in: url, timeout: 10)
-                guard result.ok, let originOwner = githubOwner(of: result.trimmed) else { return nil }
-                let key = RepoPaths.key(url.path)
-                let owner = ownerByKey[key] ?? originOwner
-                guard sources.syncs(owner: owner, inFolder: folder) else { return nil }
+                guard result.ok, let owner = githubOwner(of: result.trimmed) else { return nil }
                 return RepoRef(
                     name: url.lastPathComponent, url: url, owner: owner, folder: normalized,
-                    excluded: excludedKeys.contains(key),
                     usesHTTPS: result.trimmed.lowercased().hasPrefix("https://")
                 )
             }

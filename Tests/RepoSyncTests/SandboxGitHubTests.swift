@@ -42,6 +42,25 @@ final class SandboxGitHubTests: XCTestCase {
         XCTAssertEqual(Set(repos.map(\.owner)), ["org-a"])
     }
 
+    func testRepoLookupAnswersFullNameWhenTheRepoExists() async throws {
+        let name = try await client().fullName(owner: "org-a", name: "two")
+        XCTAssertEqual(name, "org-a/two")
+    }
+
+    func testRepoLookupFindsARepoUnderItsCurrentOrgFromAnOldOwner() async throws {
+        let name = try await client().fullName(owner: "old-owner", name: "three")
+        XCTAssertEqual(name, "org-b/three")
+    }
+
+    func testRepoLookupIsNotFoundWhenNoOriginHasTheRepo() async {
+        do {
+            _ = try await client().fullName(owner: "org-a", name: "missing")
+            XCTFail("expected notFound")
+        } catch {
+            XCTAssertEqual(error as? GitHubError, .notFound)
+        }
+    }
+
     func testUnknownOrgAndOtherHostsAreNotFound() async {
         do {
             _ = try await client().repos(org: "real-company")

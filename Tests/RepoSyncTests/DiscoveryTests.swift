@@ -40,6 +40,16 @@ final class DiscoveryTests: XCTestCase {
         XCTAssertEqual(found.map(\.owner), ["eng", "ops"])
     }
 
+    func testScanReturnsEveryRepoWithItsOriginOwnerWhetherOrNotItSyncs() async throws {
+        try makeRepo("api", owner: "eng", in: sandbox.folder)
+        try makeRepo("moved", owner: "old-org", in: second)
+
+        let found = await SyncEngine.scan(folders: [sandbox.folder.path, second.path, sandbox.folder.path])
+
+        XCTAssertEqual(found.map(\.name), ["api", "moved"])
+        XCTAssertEqual(found.map(\.owner), ["eng", "old-org"])
+    }
+
     func testOtherReposOnlyCountInTheirOwnFolder() async throws {
         try makeRepo("api", owner: "eng", in: sandbox.folder)
         try makeRepo("elsewhere", owner: "someone", in: sandbox.folder)

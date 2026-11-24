@@ -32,6 +32,21 @@ final class CloneCoordinatorTests: XCTestCase {
         XCTAssertEqual(progressCalls.map { $0[1] }, [2, 2, 2])
     }
 
+    func testResultCarriesEachSuccessfulListingByOrg() async {
+        let coordinator = CloneCoordinator(
+            listRepos: { org in
+                if org == "down" { throw GitHubError.http(503) }
+                return [self.repo("a", owner: org)]
+            },
+            clone: { _ in .cloned }
+        )
+
+        let result = await coordinator.run(orgs: ["up", "down", "also"], present: [], known: nil, excluded: []) { _, _ in }
+
+        XCTAssertEqual(Set(result.listings.keys), ["up", "also"])
+        XCTAssertEqual(result.listings["up"]?.map(\.name), ["a"])
+    }
+
     func testUnauthorizedListingReportsRevokedAndClonesNothing() async {
         var cloneCalls = 0
         let coordinator = CloneCoordinator(

@@ -69,6 +69,9 @@ enum SandboxGitHub {
         case 3 where parts[0] == "orgs" && parts[2] == "repos":
             guard orgs(in: root).contains(parts[1]) else { return notFound }
             return json(repos(org: parts[1], root: root))
+        case 3 where parts[0] == "repos":
+            guard let fullName = fullName(owner: parts[1], name: parts[2], root: root) else { return notFound }
+            return json(["full_name": fullName])
         default:
             return notFound
         }
@@ -98,6 +101,17 @@ enum SandboxGitHub {
                 "owner": ["login": org]
             ]
         }
+    }
+
+    // GitHub follows a transfer's redirect, so a repo missing under its asked owner is found under whichever org holds it now.
+    private static func fullName(owner: String, name: String, root: URL) -> String? {
+        let all = orgs(in: root)
+        let ordered = all.filter { $0 == owner } + all.filter { $0 != owner }
+        for org in ordered {
+            let bare = origins(in: root).appendingPathComponent(org).appendingPathComponent(name + bareSuffix)
+            if FileManager.default.fileExists(atPath: bare.path) { return "\(org)/\(name)" }
+        }
+        return nil
     }
 
     private static func entries(in folder: URL) -> [String] {

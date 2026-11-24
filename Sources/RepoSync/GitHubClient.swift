@@ -97,6 +97,12 @@ struct GitHubClient {
         return repos
     }
 
+    func fullName(owner: String, name: String) async throws -> String {
+        let (data, _) = try await send(apiRequest(path: "/repos/\(owner)/\(name)"))
+        let wire: RepoNameWire = try Self.decode(data)
+        return wire.fullName
+    }
+
     func latestRelease(owner: String, repo: String) async throws -> Release {
         let (data, _) = try await send(apiRequest(path: "/repos/\(owner)/\(repo)/releases/latest"))
         let wire: ReleaseWire = try Self.decode(data)
@@ -187,6 +193,14 @@ private struct RepoWire: Decodable {
 
     var repo: GitHubRepo {
         GitHubRepo(name: name, cloneURL: cloneURL, sizeKB: size, archived: archived, owner: owner.login)
+    }
+}
+
+private struct RepoNameWire: Decodable {
+    let fullName: String
+
+    enum CodingKeys: String, CodingKey {
+        case fullName = "full_name"
     }
 }
 

@@ -615,6 +615,7 @@ final class AppModel: ObservableObject {
         } else if !cloneOrgs.isEmpty, let problem = setupProblem {
             cloneProblem = problem.failedTitle
         }
+        if let cloneRun { await followTransfers(listings: cloneRun.result.listings) }
         let cloned = cloneRun?.result.cloned ?? []
         let cloneFailures = cloneRun?.result.failed ?? []
         if !cloned.isEmpty {
@@ -718,6 +719,17 @@ final class AppModel: ObservableObject {
         guard let bookkeeping = cloneRun.bookkeeping else { return }
         knownRepos = bookkeeping.knownRepos
         pendingDeletions = bookkeeping.pendingDeletions
+    }
+
+    private func followTransfers(listings: [String: [GitHubRepo]]) async {
+        let local = await SyncEngine.scan(folders: sources.folders)
+        let candidates = OwnerResolver.candidates(local: local, listings: listings, cached: resolvedOwners)
+        guard !candidates.isEmpty, let client = await githubClient() else { return }
+        let resolved = await OwnerResolver.resolve(candidates) { owner, name in try await client.fullName(owner: owner, name: name) }
+        guard !resolved.isEmpty else { return }
+        resolvedOwners = OwnerResolver.merge(cached: resolvedOwners, resolved: resolved)
+        saveState()
+        await refreshRepos()
     }
 
     private func makeCloneStep() -> CloneStep {

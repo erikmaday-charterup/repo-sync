@@ -99,6 +99,22 @@ final class GitHubClientTests: XCTestCase {
         XCTAssertEqual(beta.sizeKB, 512000)
     }
 
+    func testFullNameReturnsTheCurrentOwnerAndName() async throws {
+        stub.stub("https://api.github.com/repos/old-org/deploy-tools", body: Data(#"{"full_name":"new-org/deploy-tools"}"#.utf8))
+        let name = try await client().fullName(owner: "old-org", name: "deploy-tools")
+        XCTAssertEqual(name, "new-org/deploy-tools")
+    }
+
+    func testFullNameThrowsNotFoundWhenTheRepoIsGone() async {
+        stub.stub("https://api.github.com/repos/old-org/gone", body: Data("{}".utf8), status: 404)
+        do {
+            _ = try await client().fullName(owner: "old-org", name: "gone")
+            XCTFail("expected notFound")
+        } catch {
+            XCTAssertEqual(error as? GitHubError, .notFound)
+        }
+    }
+
     func test401MapsToUnauthorized() async throws {
         let bad = Data(#"{"message":"Bad credentials"}"#.utf8)
         let urls = [

@@ -7,6 +7,7 @@ struct CloneStepResult {
     let tokenRevoked: Bool
     let listed: Bool
     var listingFailed = false
+    var listings: [String: [GitHubRepo]] = [:]
 }
 
 struct CloneCoordinator {
@@ -24,11 +25,14 @@ struct CloneCoordinator {
         progress: @escaping (Int, Int) -> Void
     ) async -> CloneStepResult {
         var orgRepos: [GitHubRepo] = []
+        var listings: [String: [GitHubRepo]] = [:]
         var failed: [FailedRepo] = []
         var listedAny = false
         for org in orgs {
             do {
-                orgRepos += try await listRepos(org)
+                let listing = try await listRepos(org)
+                listings[org] = listing
+                orgRepos += listing
                 listedAny = true
             } catch GitHubError.unauthorized {
                 return CloneStepResult(cloned: [], failed: [], deleted: [], tokenRevoked: true, listed: false)
@@ -67,7 +71,8 @@ struct CloneCoordinator {
             deleted: plan.deleted,
             tokenRevoked: false,
             listed: listedAny,
-            listingFailed: listingFailures > 0
+            listingFailed: listingFailures > 0,
+            listings: listings
         )
     }
 
