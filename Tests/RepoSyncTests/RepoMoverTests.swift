@@ -1,0 +1,159 @@
+import XCTest
+@testable import RepoSync
+
+final class RepoMoverTests: XCTestCase {
+    private var sandbox: TestRepos!
+
+    override func setUpWithError() throws {
+        sandbox = try TestRepos.makeSandbox()
+    }
+
+    override func tearDown() {
+        sandbox.cleanup()
+    }
+
+    private var destination: URL { sandbox.root.appendingPathComponent("infra") }
+
+    private func makeRepo() throws -> RepoRef {
+        try sandbox.makeRemote("api", commits: 2)
+        let url = try sandbox.clone("api")
+        return RepoRef(name: "api", url: url, owner: "test-org", folder: sandbox.folder.path)
+    }
+
+    private func addWorktree(to repo: RepoRef, at folder: URL, relative: Bool) throws {
+        let flags = relative ? ["--relative-paths"] : []
+        try sandbox.git(["worktree", "add", "-q"] + flags + ["-b", "feature", folder.path], in: repo.url)
+    }
+
+    private func move(_ repo: RepoRef) async -> MoveOutcome {
+        let inside = await RepoMover.worktreesInside(repo)
+        return await RepoMover.move(MoveItem(repo: repo, worktreesInside: inside), to: destination)
+    }
+
+    private func resolved(_ path: String) -> String {
+        URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+    }
+
+    private func assertWorks(_ worktree: URL, from repo: URL, relative: Bool, file: StaticString = #filePath, line: UInt = #line) throws {
+        XCTAssertNoThrow(try sandbox.git(["status"], in: worktree), file: file, line: line)
+        let listed = SyncEngine.parseWorktrees(try sandbox.git(["worktree", "list", "--porcelain"], in: repo))
+        let entry = listed.first { resolved($0.path) == resolved(worktree.path) }
+        XCTAssertNotNil(entry, "\(worktree.path) missing from \(listed.map(\.path))", file: file, line: line)
+        XCTAssertEqual(entry?.prunable, false, file: file, line: line)
+        let link = try String(contentsOf: worktree.appendingPathComponent(".git"), encoding: .utf8)
+        XCTAssertEqual(link.hasPrefix("gitdir: /"), !relative, link, file: file, line: line)
+    }
+
+    private func checkMove(insideRepo: Bool, relative: Bool) async throws {
+        let repo = try makeRepo()
+        let worktree = insideRepo ? repo.url.appendingPathComponent(".worktrees/feature") : sandbox.folder.appendingPathComponent("api-feature")
+        try addWorktree(to: repo, at: worktree, relative: relative)
+        let inside = await RepoMover.worktreesInside(repo)
+        XCTAssertEqual(inside, insideRepo ? 1 : 0)
+
+        let outcome = await move(repo)
+
+        let moved = destination.appendingPathComponent("api")
+        XCTAssertEqual(outcome, .moved(newPath: moved.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: repo.url.path))
+        XCTAssertNoThrow(try sandbox.git(["status"], in: moved))
+        let newWorktree = insideRepo ? moved.appendingPathComponent(".worktrees/feature") : worktree
+        try assertWorks(newWorktree, from: moved, relative: relative)
+        let listed = SyncEngine.parseWorktrees(try sandbox.git(["worktree", "list", "--porcelain"], in: moved)).map { resolved($0.path) }
+        XCTAssertFalse(listed.contains { $0.hasPrefix(resolved(repo.url.path) + "/") || $0 == resolved(repo.url.path) }, "\(listed)")
+    }
+
+    func testWorktreeInsideWithAbsoluteLinksMovesAndWorks() async throws {
+        try await checkMove(insideRepo: true, relative: false)
+    }
+
+    func testWorktreeOutsideWithAbsoluteLinksStaysAndWorks() async throws {
+        try await checkMove(insideRepo: false, relative: false)
+    }
+
+    func testWorktreeInsideWithRelativeLinksMovesAndStaysRelative() async throws {
+        try await checkMove(insideRepo: true, relative: true)
+    }
+
+    func testWorktreeOutsideWithRelativeLinksStaysAndStaysRelative() async throws {
+        try await checkMove(insideRepo: false, relative: true)
+    }
+
+    func testRelativeLinksFromConfigAreKept() async throws {
+        let repo = try makeRepo()
+        try sandbox.git(["config", "worktree.useRelativePaths", "true"], in: repo.url)
+        let worktree = sandbox.folder.appendingPathComponent("api-feature")
+        try addWorktree(to: repo, at: worktree, relative: false)
+
+        let outcome = await move(repo)
+
+        let moved = destination.appendingPathComponent("api")
+        XCTAssertEqual(outcome, .moved(newPath: moved.path))
+        try assertWorks(worktree, from: moved, relative: true)
+    }
+
+    func testDestinationFolderIsCreatedWhenMissing() async throws {
+        let repo = try makeRepo()
+        let nested = sandbox.root.appendingPathComponent("work/infra")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: nested.path))
+
+        let outcome = await RepoMover.move(MoveItem(repo: repo, worktreesInside: 0), to: nested)
+
+        XCTAssertEqual(outcome, .moved(newPath: nested.appendingPathComponent("api").path))
+        XCTAssertNoThrow(try sandbox.git(["status"], in: nested.appendingPathComponent("api")))
+    }
+
+    func testMoveKeepsStashUncommittedUntrackedAndIgnoredFiles() async throws {
+        let repo = try makeRepo()
+        try "notes\n".write(to: repo.url.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        try "*.log\n".write(to: repo.url.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+        try sandbox.git(["add", "notes.txt", ".gitignore"], in: repo.url)
+        try sandbox.git(["commit", "-q", "-m", "notes"], in: repo.url)
+        try "stashed\n".write(to: repo.url.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        try sandbox.git(["stash", "push", "-q", "-m", "kept"], in: repo.url)
+        try "edited\n".write(to: repo.url.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        try "new\n".write(to: repo.url.appendingPathComponent("draft.txt"), atomically: true, encoding: .utf8)
+        try "debug\n".write(to: repo.url.appendingPathComponent("build.log"), atomically: true, encoding: .utf8)
+
+        let outcome = await move(repo)
+
+        let moved = destination.appendingPathComponent("api")
+        XCTAssertEqual(outcome, .moved(newPath: moved.path))
+        XCTAssertTrue(try sandbox.git(["stash", "list"], in: moved).contains("kept"))
+        let status = try sandbox.git(["status", "--porcelain", "--ignored"], in: moved)
+        XCTAssertTrue(status.contains("M notes.txt"), status)
+        XCTAssertTrue(status.contains("?? draft.txt"), status)
+        XCTAssertTrue(status.contains("!! build.log"), status)
+        XCTAssertEqual(try String(contentsOf: moved.appendingPathComponent("notes.txt"), encoding: .utf8), "edited\n")
+    }
+
+    func testRepairFailureIsReportedWithTheNewPath() async throws {
+        let repo = try makeRepo()
+        let worktree = sandbox.folder.appendingPathComponent("api-feature")
+        try addWorktree(to: repo, at: worktree, relative: false)
+        try "garbage\n".write(to: worktree.appendingPathComponent(".git"), atomically: true, encoding: .utf8)
+
+        let outcome = await move(repo)
+
+        let moved = destination.appendingPathComponent("api")
+        guard case .failed(let reason) = outcome else { return XCTFail("Expected a failure, got \(outcome)") }
+        XCTAssertTrue(reason.hasPrefix("Moved to \(moved.path.abbreviatingHome), but couldn't repair its worktrees: "), reason)
+        XCTAssertFalse(reason.contains("error: "), reason)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: moved.appendingPathComponent(".git").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: repo.url.path))
+    }
+
+    func testTakenDestinationNameFailsWithoutMoving() async throws {
+        let repo = try makeRepo()
+        try FileManager.default.createDirectory(at: destination.appendingPathComponent("API"), withIntermediateDirectories: true)
+
+        let outcome = await move(repo)
+
+        XCTAssertEqual(outcome, .failed(reason: "Name taken in \(destination.path.abbreviatingHome)"))
+        XCTAssertNoThrow(try sandbox.git(["status"], in: repo.url))
+    }
+
+    func testSameVolumeComparesTheNearestExistingFolder() {
+        XCTAssertTrue(RepoMover.sameVolume(sandbox.folder.path, sandbox.root.appendingPathComponent("not/yet/here").path))
+    }
+}
