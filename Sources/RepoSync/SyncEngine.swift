@@ -34,17 +34,23 @@ enum SyncEngine {
 
     static func discover(sources: RepoSources, resolvedOwners: [String: String], excluded: Set<String>) async -> [RepoRef] {
         let excludedKeys = Set(excluded.map(RepoPaths.key))
+        return await scan(folders: sources.folders, resolvedOwners: resolvedOwners).compactMap { repo -> RepoRef? in
+            guard sources.syncs(owner: repo.owner, inFolder: repo.folder) else { return nil }
+            var found = repo
+            found.excluded = excludedKeys.contains(RepoPaths.key(repo.url.path))
+            return found
+        }
+    }
+
+    // Every repo in the folders with its real owner: the resolved one when a transfer was followed, else the one its origin names.
+    static func scan(folders: [String], resolvedOwners: [String: String]) async -> [RepoRef] {
         let ownerByKey = Dictionary(resolvedOwners.map { (RepoPaths.key($0.key), $0.value) }, uniquingKeysWith: { first, _ in first })
-        let found = await scan(folders: sources.folders).compactMap { repo -> RepoRef? in
-            let key = RepoPaths.key(repo.url.path)
-            let owner = ownerByKey[key] ?? repo.owner
-            guard sources.syncs(owner: owner, inFolder: repo.folder) else { return nil }
-            return RepoRef(
-                name: repo.name, url: repo.url, owner: owner, folder: repo.folder,
-                excluded: excludedKeys.contains(key), usesHTTPS: repo.usesHTTPS
+        return await scan(folders: folders).map { repo in
+            RepoRef(
+                name: repo.name, url: repo.url, owner: ownerByKey[RepoPaths.key(repo.url.path)] ?? repo.owner, folder: repo.folder,
+                usesHTTPS: repo.usesHTTPS
             )
         }
-        return found.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     // Every repo in the folders with the owner its origin names, before any sync rules apply.

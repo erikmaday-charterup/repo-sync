@@ -1,10 +1,10 @@
 import Foundation
 
 struct CloneBookkeeping: Equatable {
-    let knownRepos: Set<String>?
-    let pendingDeletions: [String]
+    let knownPaths: Set<String>?
+    let pendingDeletionPaths: [String]
 
-    // `known`, `exclusions` and `pending` are the current values, so choices made while the run was in flight win over the plan.
+    // Everything here is a path. `known`, `exclusions` and `pending` are the current values, so choices made while the run was in flight win over the plan.
     static func apply(
         result: CloneStepResult,
         present: Set<String>,
@@ -12,13 +12,15 @@ struct CloneBookkeeping: Equatable {
         exclusions: Set<String>,
         pending: [String]
     ) -> CloneBookkeeping {
-        let stillPending = result.deleted.filter { known?.containsRepo($0) == true && !exclusions.containsRepo($0) }
+        let stillPending = result.deleted.filter { path in
+            known.map { RepoPaths.contains($0, path) } == true && !RepoPaths.contains(exclusions, path)
+        }
         let updatedKnown = result.listed || known != nil
-            ? (known ?? []).unionRepos(present).unionRepos(result.cloned)
+            ? RepoPaths.union(RepoPaths.union(known ?? [], present), result.clonedPaths)
             : known
         return CloneBookkeeping(
-            knownRepos: updatedKnown,
-            pendingDeletions: result.listed ? stillPending.sorted() : pending
+            knownPaths: updatedKnown,
+            pendingDeletionPaths: result.listed ? stillPending.sorted() : pending
         )
     }
 }

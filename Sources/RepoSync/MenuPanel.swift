@@ -251,7 +251,7 @@ private struct RepoLists: View {
     var body: some View {
         let attention = model.needsAttention
         let offDefault = model.offDefault
-        let deleted = model.pendingDeletions
+        let deleted = model.pendingDeletionPaths
         let stashes = model.stashes
         let plan = model.backToMainPlan
         let items = Dictionary((plan.map { $0.ready + $0.needsChoice + $0.blocked } ?? []).map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
@@ -263,7 +263,7 @@ private struct RepoLists: View {
 
         if !deleted.isEmpty {
             SectionLabel("Deleted")
-            ForEach(deleted, id: \.self) { DeletedRow(name: $0) }
+            ForEach(deleted, id: \.self) { DeletedRow(path: $0) }
         }
 
         if !attention.isEmpty {
@@ -467,7 +467,9 @@ private struct AttentionRow: View {
 
 private struct DeletedRow: View {
     @EnvironmentObject private var model: AppModel
-    let name: String
+    let path: String
+
+    private var name: String { URL(fileURLWithPath: path).lastPathComponent }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -480,8 +482,8 @@ private struct DeletedRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 6) {
-                Button("Exclude it") { model.excludeDeleted(name) }
-                Button("Clone it again") { model.recloneDeleted(name) }
+                Button("Exclude it") { model.excludeDeleted(path: path) }
+                Button("Clone it again") { model.recloneDeleted(path: path) }
             }
             .controlSize(.small)
             .padding(.leading, 14)

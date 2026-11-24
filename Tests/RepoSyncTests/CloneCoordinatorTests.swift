@@ -3,6 +3,25 @@ import XCTest
 
 @MainActor
 final class CloneCoordinatorTests: XCTestCase {
+    nonisolated private static let code = "/Users/someone/Code"
+    nonisolated private static let home = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Code").path
+
+    private func target(_ owner: String, folder: String = code) -> OrgFolder {
+        OrgFolder(owner: owner, folderPath: folder, enabled: true)
+    }
+
+    private func disk(_ entries: Set<String> = [], in folder: String = code, repos: [RepoRef] = []) -> CloneDisk {
+        CloneDisk(entries: [folder: entries], repos: repos)
+    }
+
+    private func path(_ name: String, in folder: String = code) -> String {
+        "\(folder)/\(name)"
+    }
+
+    private func local(_ name: String, owner: String, in folder: String) -> RepoRef {
+        RepoRef(name: name, url: URL(fileURLWithPath: path(name, in: folder)), owner: owner, folder: folder)
+    }
+
     private func repo(_ name: String, owner: String = "test-org") -> GitHubRepo {
         GitHubRepo(
             name: name,
@@ -17,10 +36,10 @@ final class CloneCoordinatorTests: XCTestCase {
         var progressCalls: [[Int]] = []
         let coordinator = CloneCoordinator(
             listRepos: { _ in [self.repo("a"), self.repo("b"), self.repo("present")] },
-            clone: { _ in .cloned }
+            clone: { _, _ in .cloned }
         )
 
-        let result = await coordinator.run(orgs: ["test-org"], present: ["present"], known: nil, excluded: []) { done, total in
+        let result = await coordinator.run(targets: [target("test-org")], disk: disk(["present"]), known: nil, excluded: []) { done, total in
             progressCalls.append([done, total])
         }
 
@@ -38,10 +57,10 @@ final class CloneCoordinatorTests: XCTestCase {
                 if org == "down" { throw GitHubError.http(503) }
                 return [self.repo("a", owner: org)]
             },
-            clone: { _ in .cloned }
+            clone: { _, _ in .cloned }
         )
 
-        let result = await coordinator.run(orgs: ["up", "down", "also"], present: [], known: nil, excluded: []) { _, _ in }
+        let result = await coordinator.run(targets: [target("up"), target("down"), target("also")], disk: disk(), known: nil, excluded: []) { _, _ in }
 
         XCTAssertEqual(Set(result.listings.keys), ["up", "also"])
         XCTAssertEqual(result.listings["up"]?.map(\.name), ["a"])
@@ -54,10 +73,10 @@ final class CloneCoordinatorTests: XCTestCase {
                 if org == "second" { throw GitHubError.unauthorized }
                 return [self.repo("a")]
             },
-            clone: { _ in cloneCalls += 1; return .cloned }
+            clone: { _, _ in cloneCalls += 1; return .cloned }
         )
 
-        let result = await coordinator.run(orgs: ["first", "second"], present: [], known: nil, excluded: []) { _, _ in }
+        let result = await coordinator.run(targets: [target("first"), target("second")], disk: disk(), known: nil, excluded: []) { _, _ in }
 
         XCTAssertTrue(result.tokenRevoked)
         XCTAssertEqual(result.cloned, [])
@@ -67,10 +86,10 @@ final class CloneCoordinatorTests: XCTestCase {
     func testCloneFailureIsReportedNotThrown() async {
         let coordinator = CloneCoordinator(
             listRepos: { _ in [self.repo("good"), self.repo("bad")] },
-            clone: { $0.name == "bad" ? .failed("disk full") : .cloned }
+            clone: { repo, _ in repo.name == "bad" ? .failed("disk full") : .cloned }
         )
 
-        let result = await coordinator.run(orgs: ["test-org"], present: [], known: nil, excluded: []) { _, _ in }
+        let result = await coordinator.run(targets: [target("test-org")], disk: disk(), known: nil, excluded: []) { _, _ in }
 
         XCTAssertEqual(result.cloned, ["good"])
         XCTAssertEqual(result.failed, [FailedRepo(name: "bad", reason: "disk full")])
@@ -82,10 +101,10 @@ final class CloneCoordinatorTests: XCTestCase {
                 if org == "down" { throw GitHubError.http(503) }
                 return [self.repo("a")]
             },
-            clone: { _ in .cloned }
+            clone: { _, _ in .cloned }
         )
 
-        let result = await coordinator.run(orgs: ["down", "up"], present: [], known: nil, excluded: []) { _, _ in }
+        let result = await coordinator.run(targets: [target("down"), target("up")], disk: disk(), known: nil, excluded: []) { _, _ in }
 
         XCTAssertEqual(result.cloned, ["a"])
         XCTAssertEqual(result.failed.map(\.name), ["down"])
@@ -96,10 +115,10 @@ final class CloneCoordinatorTests: XCTestCase {
     func testNothingListedWhenEveryOrgFails() async {
         let coordinator = CloneCoordinator(
             listRepos: { _ in throw GitHubError.http(503) },
-            clone: { _ in .cloned }
+            clone: { _, _ in .cloned }
         )
 
-        let result = await coordinator.run(orgs: ["down"], present: [], known: nil, excluded: []) { _, _ in }
+        let result = await coordinator.run(targets: [target("down")], disk: disk(), known: nil, excluded: []) { _, _ in }
 
         XCTAssertFalse(result.listed)
         XCTAssertEqual(result.deleted, [])
@@ -108,10 +127,10 @@ final class CloneCoordinatorTests: XCTestCase {
     func testAlreadyExistingFolderIsNeitherClonedNorFailed() async {
         let coordinator = CloneCoordinator(
             listRepos: { _ in [self.repo("racy")] },
-            clone: { _ in .alreadyExists }
+            clone: { _, _ in .alreadyExists }
         )
 
-        let result = await coordinator.run(orgs: ["test-org"], present: [], known: nil, excluded: []) { _, _ in }
+        let result = await coordinator.run(targets: [target("test-org")], disk: disk(), known: nil, excluded: []) { _, _ in }
 
         XCTAssertEqual(result.cloned, [])
         XCTAssertEqual(result.failed, [])
@@ -120,12 +139,14 @@ final class CloneCoordinatorTests: XCTestCase {
     func testReportsDeletedRepos() async {
         let coordinator = CloneCoordinator(
             listRepos: { _ in [self.repo("gone"), self.repo("here")] },
-            clone: { _ in .cloned }
+            clone: { _, _ in .cloned }
         )
 
-        let result = await coordinator.run(orgs: ["test-org"], present: ["here"], known: ["gone", "here"], excluded: []) { _, _ in }
+        let result = await coordinator.run(
+            targets: [target("test-org")], disk: disk(["here"]), known: [path("gone"), path("here")], excluded: []
+        ) { _, _ in }
 
-        XCTAssertEqual(result.deleted, ["gone"])
+        XCTAssertEqual(result.deleted, [path("gone")])
         XCTAssertEqual(result.cloned, [])
     }
 
@@ -136,14 +157,152 @@ final class CloneCoordinatorTests: XCTestCase {
         try sandbox.makeRemote("beta", commits: 1)
         let coordinator = CloneCoordinator(
             listRepos: { _ in [self.repo("alpha"), self.repo("beta")] },
-            clone: { await Cloner.clone($0, into: sandbox.folder) }
+            clone: { repo, folder in await Cloner.clone(repo, into: folder) }
         )
 
-        let result = await coordinator.run(orgs: ["test-org"], present: [], known: nil, excluded: []) { _, _ in }
+        let result = await coordinator.run(
+            targets: [target("test-org", folder: sandbox.folder.path)], disk: disk(in: sandbox.folder.path), known: nil, excluded: []
+        ) { _, _ in }
 
         XCTAssertEqual(result.cloned, ["alpha", "beta"])
         for name in ["alpha", "beta"] {
             XCTAssertTrue(FileManager.default.fileExists(atPath: sandbox.folder.appendingPathComponent(name).appendingPathComponent(".git").path))
         }
+    }
+
+    // MARK: One folder per org
+
+    func testEachOrgClonesIntoItsOwnFolder() async {
+        var clonedInto: [String: String] = [:]
+        let coordinator = CloneCoordinator(
+            listRepos: { org in [self.repo("\(org)-api", owner: org)] },
+            clone: { repo, folder in clonedInto[repo.name] = folder.path; return .cloned }
+        )
+
+        let result = await coordinator.run(
+            targets: [target("eng", folder: "/work/eng"), target("revops", folder: "/work/revops")],
+            disk: CloneDisk(entries: ["/work/eng": [], "/work/revops": []], repos: []), known: nil, excluded: []
+        ) { _, _ in }
+
+        XCTAssertEqual(clonedInto, ["eng-api": "/work/eng", "revops-api": "/work/revops"])
+        XCTAssertEqual(result.cloned, ["eng-api", "revops-api"])
+        XCTAssertEqual(Set(result.clonedPaths), ["/work/eng/eng-api", "/work/revops/revops-api"])
+    }
+
+    func testRepoOfThisOrgInAnotherConfiguredFolderIsNotClonedAgain() async {
+        var cloneCalls: [String] = []
+        let coordinator = CloneCoordinator(
+            listRepos: { _ in [self.repo("api", owner: "eng"), self.repo("web", owner: "eng")] },
+            clone: { repo, _ in cloneCalls.append(repo.name); return .cloned }
+        )
+
+        let result = await coordinator.run(
+            targets: [target("eng", folder: "/new")],
+            disk: CloneDisk(entries: ["/new": []], repos: [local("api", owner: "ENG", in: "/old")]),
+            known: ["/old/api"], excluded: []
+        ) { _, _ in }
+
+        XCTAssertEqual(cloneCalls, ["web"])
+        XCTAssertEqual(result.deleted, [])
+        XCTAssertEqual(result.failed, [])
+    }
+
+    func testTwoOrgsInOneFolderWithTheSameNameReportTheClash() async {
+        var cloneCalls: [String] = []
+        let coordinator = CloneCoordinator(
+            listRepos: { org in [self.repo("docs", owner: org)] },
+            clone: { repo, _ in cloneCalls.append(repo.owner); return .cloned }
+        )
+
+        let result = await coordinator.run(
+            targets: [target("acme-engineering", folder: Self.home), target("acme-sales", folder: Self.home)],
+            disk: disk(in: Self.home), known: nil, excluded: []
+        ) { _, _ in }
+
+        XCTAssertEqual(cloneCalls, ["acme-engineering"])
+        XCTAssertEqual(result.cloned, ["docs"])
+        XCTAssertEqual(result.failed, [
+            FailedRepo(name: "docs", reason: "docs from acme-sales wasn't cloned: ~/Code/docs is another org's repo.")
+        ])
+    }
+
+    func testNameAlreadyTakenByAnotherOrgsRepoIsReportedNotCloned() async {
+        var cloneCalls = 0
+        let coordinator = CloneCoordinator(
+            listRepos: { org in [self.repo("docs", owner: org)] },
+            clone: { _, _ in cloneCalls += 1; return .cloned }
+        )
+
+        let result = await coordinator.run(
+            targets: [target("acme-sales", folder: Self.home)],
+            disk: disk(["docs"], in: Self.home, repos: [local("docs", owner: "acme-engineering", in: Self.home)]),
+            known: [path("docs", in: Self.home)], excluded: []
+        ) { _, _ in }
+
+        XCTAssertEqual(cloneCalls, 0)
+        XCTAssertEqual(result.deleted, [])
+        XCTAssertEqual(result.failed, [
+            FailedRepo(name: "docs", reason: "docs from acme-sales wasn't cloned: ~/Code/docs is another org's repo.")
+        ])
+    }
+
+    func testNameInTheFolderThatIsNotAGitHubRepoStillBlocksCloningQuietly() async {
+        var cloneCalls = 0
+        let coordinator = CloneCoordinator(
+            listRepos: { _ in [self.repo("notes")] },
+            clone: { _, _ in cloneCalls += 1; return .cloned }
+        )
+
+        let result = await coordinator.run(targets: [target("test-org")], disk: disk(["notes"]), known: nil, excluded: []) { _, _ in }
+
+        XCTAssertEqual(cloneCalls, 0)
+        XCTAssertEqual(result.failed, [])
+    }
+
+    func testExclusionsAndDeletionsAreByPathInTheOrgsFolder() async {
+        var cloneCalls: [String] = []
+        let coordinator = CloneCoordinator(
+            listRepos: { _ in [self.repo("skip"), self.repo("gone"), self.repo("elsewhere")] },
+            clone: { repo, _ in cloneCalls.append(repo.name); return .cloned }
+        )
+
+        let result = await coordinator.run(
+            targets: [target("test-org")], disk: disk(),
+            known: [path("gone"), "/other/elsewhere"], excluded: [path("SKIP"), "/other/elsewhere"]
+        ) { _, _ in }
+
+        XCTAssertEqual(cloneCalls, ["elsewhere"])
+        XCTAssertEqual(result.deleted, [path("gone")])
+    }
+
+    func testTransferredRepoIsResolvedBeforePlanningSoItIsNeitherClonedAgainNorAClash() async {
+        var cloneCalls: [String] = []
+        var resolverSaw: [String] = []
+        let moved = "/work/eng/deploy"
+        let coordinator = CloneCoordinator(
+            listRepos: { org in [self.repo("deploy", owner: org), self.repo("\(org)-new", owner: org)] },
+            clone: { repo, _ in cloneCalls.append(repo.name); return .cloned },
+            resolveOwners: { local, listings in
+                resolverSaw = local.map(\.url.path) + listings.keys.sorted()
+                return [moved: "infra"]
+            }
+        )
+
+        let ownFolder = await coordinator.run(
+            targets: [target("infra", folder: "/work/infra")],
+            disk: CloneDisk(entries: ["/work/infra": []], repos: [local("deploy", owner: "eng", in: "/work/eng")]),
+            known: nil, excluded: []
+        ) { _, _ in }
+        let sharedFolder = await coordinator.run(
+            targets: [target("infra", folder: "/work/eng")],
+            disk: CloneDisk(entries: ["/work/eng": ["deploy"]], repos: [local("deploy", owner: "eng", in: "/work/eng")]),
+            known: nil, excluded: []
+        ) { _, _ in }
+
+        XCTAssertEqual(resolverSaw, [moved, "infra"])
+        XCTAssertEqual(cloneCalls, ["infra-new", "infra-new"])
+        XCTAssertEqual(ownFolder.failed, [])
+        XCTAssertEqual(sharedFolder.failed, [])
+        XCTAssertEqual(ownFolder.resolvedOwners, [moved: "infra"])
     }
 }

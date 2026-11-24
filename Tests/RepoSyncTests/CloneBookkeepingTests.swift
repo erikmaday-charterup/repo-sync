@@ -2,25 +2,42 @@ import XCTest
 @testable import RepoSync
 
 final class CloneBookkeepingTests: XCTestCase {
-    private func result(cloned: [String] = [], deleted: Set<String> = [], listed: Bool = true) -> CloneStepResult {
-        CloneStepResult(cloned: cloned, failed: [], deleted: deleted, tokenRevoked: false, listed: listed)
+    private let folder = "/Users/someone/Code"
+
+    private func path(_ name: String) -> String {
+        "\(folder)/\(name)"
+    }
+
+    private func paths(_ names: String...) -> Set<String> {
+        Set(names.map(path))
+    }
+
+    private func result(clonedPaths: [String] = [], deleted: Set<String> = [], listed: Bool = true) -> CloneStepResult {
+        CloneStepResult(
+            cloned: clonedPaths.map { URL(fileURLWithPath: $0).lastPathComponent }, clonedPaths: clonedPaths,
+            failed: [], deleted: deleted, tokenRevoked: false, listed: listed
+        )
+    }
+
+    private func knownNames(_ update: CloneBookkeeping) -> Set<String>? {
+        update.knownPaths.map { Set(RepoPaths.names(in: folder, of: $0)) }
     }
 
     func testDeletedRepoIsReportedAndStaysKnown() {
         let update = CloneBookkeeping.apply(
-            result: result(deleted: ["gone"]), present: ["here"], known: ["gone", "here"], exclusions: [], pending: []
+            result: result(deleted: paths("gone")), present: paths("here"), known: paths("gone", "here"), exclusions: [], pending: []
         )
 
-        XCTAssertEqual(update.pendingDeletions, ["gone"])
-        XCTAssertEqual(update.knownRepos, ["gone", "here"])
+        XCTAssertEqual(update.pendingDeletionPaths, [path("gone")])
+        XCTAssertEqual(update.knownPaths, paths("gone", "here"))
     }
 
     func testKnownIsAUnionSoDeletedRepoIsNotRecloned() {
         let first = CloneBookkeeping.apply(
-            result: result(deleted: ["gone"]), present: ["here"], known: ["gone", "here"], exclusions: [], pending: []
+            result: result(deleted: paths("gone")), present: paths("here"), known: paths("gone", "here"), exclusions: [], pending: []
         )
         let second = ClonePlanner.plan(
-            orgRepos: [repo("gone"), repo("here")], present: ["here"], known: first.knownRepos, excluded: []
+            orgRepos: [repo("gone"), repo("here")], present: ["here"], occupiedBy: [:], known: knownNames(first), excluded: []
         )
 
         XCTAssertEqual(second.toClone, [])
@@ -29,67 +46,75 @@ final class CloneBookkeepingTests: XCTestCase {
 
     func testRepoExcludedDuringRunStaysDismissed() {
         let update = CloneBookkeeping.apply(
-            result: result(deleted: ["gone"]), present: [], known: ["gone"], exclusions: ["gone"], pending: []
+            result: result(deleted: paths("gone")), present: [], known: paths("gone"), exclusions: paths("gone"), pending: []
         )
 
-        XCTAssertEqual(update.pendingDeletions, [])
+        XCTAssertEqual(update.pendingDeletionPaths, [])
     }
 
     func testRepoRecloneRequestedDuringRunStaysDismissedAndUnknown() {
         let update = CloneBookkeeping.apply(
-            result: result(deleted: ["gone"]), present: ["here"], known: ["here"], exclusions: [], pending: []
+            result: result(deleted: paths("gone")), present: paths("here"), known: paths("here"), exclusions: [], pending: []
         )
 
-        XCTAssertEqual(update.pendingDeletions, [])
-        XCTAssertEqual(update.knownRepos, ["here"])
-        let next = ClonePlanner.plan(orgRepos: [repo("gone"), repo("here")], present: ["here"], known: update.knownRepos, excluded: [])
+        XCTAssertEqual(update.pendingDeletionPaths, [])
+        XCTAssertEqual(update.knownPaths, paths("here"))
+        let next = ClonePlanner.plan(orgRepos: [repo("gone"), repo("here")], present: ["here"], occupiedBy: [:], known: knownNames(update), excluded: [])
         XCTAssertEqual(next.toClone.map(\.name), ["gone"])
     }
 
     func testFirstListedRunInitialisesKnown() {
         let update = CloneBookkeeping.apply(
-            result: result(cloned: ["new"]), present: ["here"], known: nil, exclusions: [], pending: []
+            result: result(clonedPaths: [path("new")]), present: paths("here"), known: nil, exclusions: [], pending: []
         )
 
-        XCTAssertEqual(update.knownRepos, ["here", "new"])
+        XCTAssertEqual(update.knownPaths, paths("here", "new"))
     }
 
     func testUnlistedRunLeavesStateAlone() {
         let nothingKnown = CloneBookkeeping.apply(
-            result: result(listed: false), present: ["here"], known: nil, exclusions: [], pending: ["x"]
+            result: result(listed: false), present: paths("here"), known: nil, exclusions: [], pending: [path("x")]
         )
-        XCTAssertNil(nothingKnown.knownRepos)
-        XCTAssertEqual(nothingKnown.pendingDeletions, ["x"])
+        XCTAssertNil(nothingKnown.knownPaths)
+        XCTAssertEqual(nothingKnown.pendingDeletionPaths, [path("x")])
 
         let known = CloneBookkeeping.apply(
-            result: result(listed: false), present: ["here"], known: ["old"], exclusions: [], pending: ["x"]
+            result: result(listed: false), present: paths("here"), known: paths("old"), exclusions: [], pending: [path("x")]
         )
-        XCTAssertEqual(known.knownRepos, ["old", "here"])
-        XCTAssertEqual(known.pendingDeletions, ["x"])
+        XCTAssertEqual(known.knownPaths, paths("old", "here"))
+        XCTAssertEqual(known.pendingDeletionPaths, [path("x")])
     }
 
     func testDeletionStaysPendingWhenKnownDiffersOnlyInCase() {
         let update = CloneBookkeeping.apply(
-            result: result(deleted: ["foo"]), present: [], known: ["Foo"], exclusions: [], pending: []
+            result: result(deleted: paths("foo")), present: [], known: paths("Foo"), exclusions: [], pending: []
         )
 
-        XCTAssertEqual(update.pendingDeletions, ["foo"])
+        XCTAssertEqual(update.pendingDeletionPaths, [path("foo")])
     }
 
     func testExclusionDifferingOnlyInCaseDismissesTheDeletion() {
         let update = CloneBookkeeping.apply(
-            result: result(deleted: ["foo"]), present: [], known: ["foo"], exclusions: ["FOO"], pending: []
+            result: result(deleted: paths("foo")), present: [], known: paths("foo"), exclusions: paths("FOO"), pending: []
         )
 
-        XCTAssertEqual(update.pendingDeletions, [])
+        XCTAssertEqual(update.pendingDeletionPaths, [])
     }
 
     func testKnownKeepsOneSpellingPerRepo() {
         let update = CloneBookkeeping.apply(
-            result: result(cloned: ["Foo"]), present: ["foo", "bar"], known: ["foo"], exclusions: [], pending: []
+            result: result(clonedPaths: [path("Foo")]), present: paths("foo", "bar"), known: paths("foo"), exclusions: [], pending: []
         )
 
-        XCTAssertEqual(update.knownRepos, ["foo", "bar"])
+        XCTAssertEqual(update.knownPaths, paths("foo", "bar"))
+    }
+
+    func testKnownPathsInOtherFoldersAreKept() {
+        let update = CloneBookkeeping.apply(
+            result: result(clonedPaths: ["/work/revops/ops"]), present: paths("here"), known: ["/work/eng/api"], exclusions: [], pending: []
+        )
+
+        XCTAssertEqual(update.knownPaths, ["/work/eng/api", path("here"), "/work/revops/ops"])
     }
 
     func testFollowUpSyncRunsAfterCurrentOneWhenRequestedMidSync() {

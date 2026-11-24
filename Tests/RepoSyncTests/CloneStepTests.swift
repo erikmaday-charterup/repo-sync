@@ -3,16 +3,18 @@ import XCTest
 
 @MainActor
 private final class StepHarness {
-    static let codeFolder = URL(fileURLWithPath: "/Users/someone/Code")
-    static let otherFolder = URL(fileURLWithPath: "/Users/someone/Other")
+    nonisolated static let codeFolder = URL(fileURLWithPath: "/Users/someone/Code")
+    nonisolated static let otherFolder = URL(fileURLWithPath: "/Users/someone/Other")
 
     var folder: URL? = codeFolder
-    var cloneOrgs = ["test-org"]
+    var targets = [OrgFolder(owner: "test-org", folderPath: codeFolder.path, enabled: true)]
     var known: Set<String>?
     var exclusions: Set<String> = []
     var pending: [String] = []
     var existingFolders: Set<URL> = [codeFolder]
     var entries: Set<String> = []
+    var entriesByFolder: [URL: Set<String>] = [:]
+    var localRepos: [RepoRef] = []
 
     var hasRepoToCheck = true
     var accessResults: [AccessState] = [.working]
@@ -28,15 +30,17 @@ private final class StepHarness {
     var whileListing: () -> Void = {}
     var listedOrgs: [String] = []
     var cloned: [String] = []
+    var clonedInto: [String] = []
     var logs: [String] = []
 
     var step: CloneStep {
         CloneStep(
             settings: { [unowned self] in
-                CloneStepSettings(folder: folder, cloneOrgs: cloneOrgs, known: known, exclusions: exclusions, pending: pending)
+                CloneStepSettings(folder: folder, targets: targets, known: known, exclusions: exclusions, pending: pending)
             },
             folderExists: { [unowned self] in existingFolders.contains($0) },
-            folderEntries: { [unowned self] _ in entries },
+            folderEntries: { [unowned self] in entriesByFolder[$0] ?? entries },
+            localRepos: { [unowned self] in localRepos },
             checkAccess: { [unowned self] in
                 guard hasRepoToCheck else { return nil }
                 accessChecks += 1
@@ -47,17 +51,18 @@ private final class StepHarness {
                 return token
             },
             loginRejected: { [unowned self] in loginRejections += 1 },
-            makeCoordinator: { [unowned self] token, _ in
+            makeCoordinator: { [unowned self] token in
                 coordinatorTokens.append(token)
                 return CloneCoordinator(
                     listRepos: { org in
                         self.listedOrgs.append(org)
                         self.whileListing()
                         if let error = self.listError { throw error }
-                        return self.orgRepos
+                        return self.orgRepos.filter { $0.owner.caseInsensitiveCompare(org) == .orderedSame }
                     },
-                    clone: { repo in
+                    clone: { repo, folder in
                         self.cloned.append(repo.name)
+                        self.clonedInto.append(folder.appendingPathComponent(repo.name).path)
                         return .cloned
                     }
                 )
@@ -66,8 +71,12 @@ private final class StepHarness {
         )
     }
 
-    func repo(_ name: String) -> GitHubRepo {
-        GitHubRepo(name: name, cloneURL: URL(string: "https://github.com/test-org/\(name).git")!, sizeKB: 1, archived: false, owner: "test-org")
+    func repo(_ name: String, owner: String = "test-org") -> GitHubRepo {
+        GitHubRepo(name: name, cloneURL: URL(string: "https://github.com/\(owner)/\(name).git")!, sizeKB: 1, archived: false, owner: owner)
+    }
+
+    func path(_ name: String, in folder: URL = codeFolder) -> String {
+        folder.appendingPathComponent(name).path
     }
 }
 
@@ -92,7 +101,7 @@ final class CloneStepTests: XCTestCase {
 
     func testMissingFolderClonesNothingAndReportsNoDeletions() async {
         harness.existingFolders = []
-        harness.known = ["a", "b"]
+        harness.known = [harness.path("a"), harness.path("b")]
         harness.orgRepos = [harness.repo("a"), harness.repo("b"), harness.repo("c")]
 
         let run = await harness.step.cloneNewRepos()
@@ -148,7 +157,7 @@ final class CloneStepTests: XCTestCase {
         let run = try XCTUnwrap(cloneRun)
 
         XCTAssertEqual(run.result.cloned, ["new"])
-        XCTAssertEqual(run.bookkeeping?.knownRepos, ["here", "new"])
+        XCTAssertEqual(run.bookkeeping?.knownPaths, [harness.path("here"), harness.path("new")])
         XCTAssertEqual(harness.coordinatorTokens, ["gho_from_gh"])
     }
 
@@ -164,12 +173,12 @@ final class CloneStepTests: XCTestCase {
     }
 
     func testFolderChangedDuringTheRunDiscardsBookkeeping() async throws {
-        harness.known = ["here"]
+        harness.known = [harness.path("here")]
         harness.entries = ["here"]
         harness.orgRepos = [harness.repo("here"), harness.repo("new")]
         let harness = harness!
         harness.whileListing = { [unowned harness] in
-            harness.folder = StepHarness.otherFolder
+            harness.targets = [OrgFolder(owner: "test-org", folderPath: StepHarness.otherFolder.path, enabled: true)]
             harness.existingFolders.insert(StepHarness.otherFolder)
             harness.known = nil
         }
@@ -182,7 +191,7 @@ final class CloneStepTests: XCTestCase {
     }
 
     func testFolderVanishingDuringTheRunDiscardsBookkeeping() async throws {
-        harness.known = ["here", "gone"]
+        harness.known = [harness.path("here"), harness.path("gone")]
         harness.entries = ["here"]
         harness.orgRepos = [harness.repo("here"), harness.repo("gone")]
         let harness = harness!
@@ -213,24 +222,70 @@ final class CloneStepTests: XCTestCase {
         let firstRun = await harness.step.cloneNewRepos()
         let first = try XCTUnwrap(firstRun)
         XCTAssertEqual(harness.cloned, [])
-        XCTAssertEqual(first.bookkeeping?.knownRepos, ["foo"])
+        XCTAssertEqual(first.bookkeeping?.knownPaths, [harness.path("foo")])
 
-        harness.known = first.bookkeeping?.knownRepos
+        harness.known = first.bookkeeping?.knownPaths
         harness.entries = []
         let secondRun = await harness.step.cloneNewRepos()
         let second = try XCTUnwrap(secondRun)
 
         XCTAssertEqual(harness.cloned, [])
-        XCTAssertEqual(second.bookkeeping?.pendingDeletions, ["foo"])
+        XCTAssertEqual(second.bookkeeping?.pendingDeletionPaths, [harness.path("foo")])
     }
 
     func testStartsCloningOnlyWhenThereIsSomethingToDo() async {
         var started = 0
-        harness.cloneOrgs = []
+        harness.targets = []
 
         let run = await harness.step.cloneNewRepos(onStart: { started += 1 })
 
         XCTAssertNil(run)
         XCTAssertEqual(started, 0)
+    }
+
+    // MARK: One folder per org
+
+    func testEachOrgClonesIntoItsOwnFolderAndKnownReposArePaths() async throws {
+        harness.targets = [
+            OrgFolder(owner: "eng", folderPath: StepHarness.codeFolder.path, enabled: true),
+            OrgFolder(owner: "revops", folderPath: StepHarness.otherFolder.path, enabled: true)
+        ]
+        harness.existingFolders = [StepHarness.codeFolder, StepHarness.otherFolder]
+        harness.entriesByFolder = [StepHarness.codeFolder: ["here"], StepHarness.otherFolder: []]
+        harness.orgRepos = [harness.repo("api", owner: "eng"), harness.repo("ops", owner: "revops")]
+
+        let cloneRun = await harness.step.cloneNewRepos()
+        let run = try XCTUnwrap(cloneRun)
+
+        XCTAssertEqual(harness.clonedInto.sorted(), [harness.path("api"), harness.path("ops", in: StepHarness.otherFolder)])
+        XCTAssertEqual(run.bookkeeping?.knownPaths, [harness.path("here"), harness.path("api"), harness.path("ops", in: StepHarness.otherFolder)])
+    }
+
+    func testRepoLeftInAnotherConfiguredFolderIsNotClonedAgain() async throws {
+        harness.targets = [OrgFolder(owner: "eng", folderPath: StepHarness.otherFolder.path, enabled: true)]
+        harness.existingFolders = [StepHarness.codeFolder, StepHarness.otherFolder]
+        harness.localRepos = [RepoRef(name: "api", url: URL(fileURLWithPath: harness.path("api")), owner: "eng", folder: StepHarness.codeFolder.path)]
+        harness.orgRepos = [harness.repo("api", owner: "eng")]
+
+        let cloneRun = await harness.step.cloneNewRepos()
+        _ = try XCTUnwrap(cloneRun)
+
+        XCTAssertEqual(harness.cloned, [])
+    }
+
+    func testOrgWhoseFolderIsMissingIsSkippedAndItsReposAreNotReportedDeleted() async throws {
+        harness.targets = [
+            OrgFolder(owner: "eng", folderPath: StepHarness.codeFolder.path, enabled: true),
+            OrgFolder(owner: "revops", folderPath: StepHarness.otherFolder.path, enabled: true)
+        ]
+        harness.known = [harness.path("ops", in: StepHarness.otherFolder)]
+        harness.orgRepos = [harness.repo("api", owner: "eng"), harness.repo("ops", owner: "revops")]
+
+        let cloneRun = await harness.step.cloneNewRepos()
+        let run = try XCTUnwrap(cloneRun)
+
+        XCTAssertEqual(harness.listedOrgs, ["eng"])
+        XCTAssertEqual(harness.cloned, ["api"])
+        XCTAssertEqual(run.bookkeeping?.pendingDeletionPaths, [])
     }
 }

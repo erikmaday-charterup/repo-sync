@@ -24,6 +24,26 @@ enum RepoPaths {
         paths.compactMap { name(of: $0, in: folder) }
     }
 
+    static func contains<Paths: Sequence>(_ paths: Paths, _ path: String) -> Bool where Paths.Element == String {
+        let target = key(path)
+        return paths.contains { key($0) == target }
+    }
+
+    static func removing<Paths: Sequence>(_ path: String, from paths: Paths) -> [String] where Paths.Element == String {
+        let target = key(path)
+        return paths.filter { key($0) != target }
+    }
+
+    // Keeps the spelling already there when two paths differ only by case.
+    static func union<Paths: Sequence>(_ paths: Set<String>, _ more: Paths) -> Set<String> where Paths.Element == String {
+        var result = paths
+        var keys = Set(paths.map(key))
+        for path in more where keys.insert(key(path)).inserted {
+            result.insert(path)
+        }
+        return result
+    }
+
     static func rebased(_ paths: Set<String>, from oldFolder: String, to newFolder: String) -> Set<String> {
         Set(paths.map { path in name(of: path, in: oldFolder).map { self.path(of: $0, in: newFolder) } ?? path })
     }

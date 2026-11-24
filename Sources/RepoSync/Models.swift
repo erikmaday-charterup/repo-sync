@@ -187,14 +187,25 @@ extension PersistedState {
     // An older version decides what not to re-clone from the name fields, so they're always written for repos in the first folder.
     static func saving(
         lastSync: Date?, statuses: [RepoStatus], access: AccessState, accessChecked: Date?,
-        knownRepos: Set<String>?, pendingDeletions: [String], firstFolder: String?, resolvedOwners: [String: String]
+        knownPaths: Set<String>?, pendingDeletionPaths: [String], firstFolder: String?, resolvedOwners: [String: String]
     ) -> PersistedState {
         PersistedState(
             lastSync: lastSync, statuses: statuses, access: access, accessChecked: accessChecked,
-            knownRepos: knownRepos, pendingDeletions: pendingDeletions,
-            knownPaths: firstFolder.flatMap { folder in knownRepos.map { Set($0.map { RepoPaths.path(of: $0, in: folder) }) } },
-            pendingDeletionPaths: firstFolder.map { folder in pendingDeletions.map { RepoPaths.path(of: $0, in: folder) } } ?? [],
+            knownRepos: firstFolder.flatMap { folder in knownPaths.map { Set(RepoPaths.names(in: folder, of: $0)) } },
+            pendingDeletions: firstFolder.map { RepoPaths.names(in: $0, of: pendingDeletionPaths) } ?? [],
+            knownPaths: knownPaths,
+            pendingDeletionPaths: pendingDeletionPaths,
             resolvedOwners: resolvedOwners
+        )
+    }
+
+    // An older version rewrites the file without the path fields, so their absence means the names are the latest.
+    func cloneRecords(firstFolder: String?) -> (known: Set<String>?, pending: [String]) {
+        if let knownPaths { return (knownPaths, pendingDeletionPaths) }
+        guard let firstFolder else { return (nil, []) }
+        return (
+            knownRepos.map { Set($0.map { RepoPaths.path(of: $0, in: firstFolder) }) },
+            pendingDeletions.map { RepoPaths.path(of: $0, in: firstFolder) }
         )
     }
 

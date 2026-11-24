@@ -99,8 +99,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var githubLogin: String?
     @Published private(set) var isCheckingSetup = false
     @Published private(set) var accessCheckedOverHTTPS = true
-    @Published private(set) var knownRepos: Set<String>?
-    @Published private(set) var pendingDeletions: [String] = []
+    // Paths of repos seen in the clone folders, so one that disappears is reported instead of cloned again.
+    @Published private(set) var knownPaths: Set<String>?
+    @Published private(set) var pendingDeletionPaths: [String] = []
     @Published private(set) var folderMissing = false
     // Why the latest sync couldn't look for new repos, for the onboarding cloning step.
     @Published private(set) var cloneProblem: String?
@@ -285,7 +286,12 @@ final class AppModel: ObservableObject {
         statuses.filter { $0.outcome.needsAttention }
     }
 
-    var hasPendingDeletions: Bool { !pendingDeletions.isEmpty }
+    var hasPendingDeletions: Bool { !pendingDeletionPaths.isEmpty }
+
+    var knownRepos: Set<String>? {
+        guard let knownPaths else { return nil }
+        return firstFolder.map { Set(RepoPaths.names(in: $0, of: knownPaths)) } ?? []
+    }
 
     var setupProblem: SetupItem? { setup?.firstProblem }
 
@@ -380,13 +386,12 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func excludeDeleted(_ name: String) {
-        exclude(name)
+    func excludeDeleted(path: String) {
+        exclude(path: path)
     }
 
-    func recloneDeleted(_ name: String) {
-        pendingDeletions.removeRepo(name)
-        knownRepos?.removeRepo(name)
+    func recloneDeleted(path: String) {
+        forgetDeletion(path)
         saveState()
         requestSync()
     }
@@ -402,24 +407,22 @@ final class AppModel: ObservableObject {
     }
 
     func exclude(path: String) {
-        if let name = nameInFirstFolder(path) { pendingDeletions.removeRepo(name) }
+        pendingDeletionPaths = RepoPaths.removing(path, from: pendingDeletionPaths)
         let key = RepoPaths.key(path)
         if !exclusions.contains(where: { RepoPaths.key($0) == key }) { exclusions.insert(RepoPaths.normalized(path)) }
         saveState()
     }
 
     func unexclude(path: String) {
-        if let name = nameInFirstFolder(path) {
-            pendingDeletions.removeRepo(name)
-            knownRepos?.removeRepo(name)
-        }
+        forgetDeletion(path)
         let key = RepoPaths.key(path)
         exclusions = exclusions.filter { RepoPaths.key($0) != key }
         saveState()
     }
 
-    private func nameInFirstFolder(_ path: String) -> String? {
-        firstFolder.flatMap { RepoPaths.name(of: path, in: $0) }
+    private func forgetDeletion(_ path: String) {
+        pendingDeletionPaths = RepoPaths.removing(path, from: pendingDeletionPaths)
+        knownPaths = knownPaths.map { Set(RepoPaths.removing(path, from: $0)) }
     }
 
     private func legacySettingsChanged() {
@@ -540,8 +543,8 @@ final class AppModel: ObservableObject {
     }
 
     private func forgetKnownRepos() {
-        knownRepos = nil
-        pendingDeletions = []
+        knownPaths = nil
+        pendingDeletionPaths = []
         saveState()
     }
 
@@ -612,10 +615,10 @@ final class AppModel: ObservableObject {
         isCloning = false
         if let cloneRun {
             apply(cloneRun)
-        } else if !cloneOrgs.isEmpty, let problem = setupProblem {
+        } else if !sources.cloneTargets().isEmpty, let problem = setupProblem {
             cloneProblem = problem.failedTitle
         }
-        if let cloneRun { await followTransfers(listings: cloneRun.result.listings) }
+        if let cloneRun { await followTransfers(cloneRun.result.resolvedOwners) }
         let cloned = cloneRun?.result.cloned ?? []
         let cloneFailures = cloneRun?.result.failed ?? []
         if !cloned.isEmpty {
@@ -717,16 +720,11 @@ final class AppModel: ObservableObject {
             cloneProblem = StopReason.listingFailed
         }
         guard let bookkeeping = cloneRun.bookkeeping else { return }
-        knownRepos = bookkeeping.knownRepos
-        pendingDeletions = bookkeeping.pendingDeletions
+        knownPaths = bookkeeping.knownPaths
+        pendingDeletionPaths = bookkeeping.pendingDeletionPaths
     }
 
-    private func followTransfers(listings: [String: [GitHubRepo]]) async {
-        guard listings.values.contains(where: { !$0.isEmpty }) else { return }
-        let local = await SyncEngine.scan(folders: sources.folders)
-        let candidates = OwnerResolver.candidates(local: local, listings: listings, cached: resolvedOwners)
-        guard !candidates.isEmpty, let client = await githubClient() else { return }
-        let resolved = await OwnerResolver.resolve(candidates) { owner, name in try await client.fullName(owner: owner, name: name) }
+    private func followTransfers(_ resolved: [String: String]) async {
         guard !resolved.isEmpty else { return }
         resolvedOwners = OwnerResolver.merge(cached: resolvedOwners, resolved: resolved)
         saveState()
@@ -737,11 +735,12 @@ final class AppModel: ObservableObject {
         CloneStep(
             settings: { [unowned self] in
                 CloneStepSettings(
-                    folder: folderURL, cloneOrgs: cloneOrgs, known: knownRepos, exclusions: excludedNames, pending: pendingDeletions
+                    folder: folderURL, targets: sources.cloneTargets(), known: knownPaths, exclusions: exclusions, pending: pendingDeletionPaths
                 )
             },
             folderExists: CloneStep.directoryExists,
             folderEntries: Self.folderEntries,
+            localRepos: { [unowned self] in await SyncEngine.scan(folders: sources.folders, resolvedOwners: resolvedOwners) },
             checkAccess: { [unowned self] in
                 guard let repo = repos.first(where: { !$0.excluded }) else { return nil }
                 accessCheckedOverHTTPS = repo.usesHTTPS
@@ -749,15 +748,21 @@ final class AppModel: ObservableObject {
             },
             readToken: { [unowned self] in await ghStatus.token() },
             loginRejected: { [unowned self] in githubRejectedLogin() },
-            makeCoordinator: { [unowned self] token, folder in
+            makeCoordinator: { [unowned self] token in
                 let client = GitHubClient(token: token, transport: githubTransport)
                 return CloneCoordinator(
                     listRepos: { try await client.repos(org: $0) },
-                    clone: { [weak self] repo in
+                    clone: { [weak self] repo, folder in
                         self?.cloneStarted(repo.name)
                         let outcome = await Cloner.clone(repo, into: folder)
                         self?.cloneFinished(repo.name, outcome: outcome)
                         return outcome
+                    },
+                    // The local repos already carry the cached owners, so only unresolved mismatches are looked up.
+                    resolveOwners: { local, listings in
+                        let candidates = OwnerResolver.candidates(local: local, listings: listings, cached: [:])
+                        guard !candidates.isEmpty else { return [:] }
+                        return await OwnerResolver.resolve(candidates) { owner, name in try await client.fullName(owner: owner, name: name) }
                     }
                 )
             },
@@ -1145,7 +1150,7 @@ final class AppModel: ObservableObject {
               let state = try? JSONDecoder().decode(PersistedState.self, from: data) else { return }
         statuses = state.statuses
         access = state.access
-        pendingDeletions = state.pendingDeletions
+        pendingDeletionPaths = state.cloneRecords(firstFolder: firstFolder).pending
     }
 
     private func loadState() {
@@ -1155,15 +1160,16 @@ final class AppModel: ObservableObject {
         statuses = state.statuses
         access = state.access
         accessChecked = state.accessChecked
-        knownRepos = state.knownRepos
-        pendingDeletions = state.pendingDeletions
+        let records = state.cloneRecords(firstFolder: firstFolder)
+        knownPaths = records.known
+        pendingDeletionPaths = records.pending
         resolvedOwners = state.resolvedOwners
     }
 
     private func saveState() {
         let state = PersistedState.saving(
             lastSync: lastSync, statuses: statuses, access: access, accessChecked: accessChecked,
-            knownRepos: knownRepos, pendingDeletions: pendingDeletions, firstFolder: firstFolder, resolvedOwners: resolvedOwners
+            knownPaths: knownPaths, pendingDeletionPaths: pendingDeletionPaths, firstFolder: firstFolder, resolvedOwners: resolvedOwners
         )
         if let data = try? JSONEncoder().encode(state) {
             try? data.write(to: stateURL, options: .atomic)
