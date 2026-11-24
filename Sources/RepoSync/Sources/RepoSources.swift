@@ -29,7 +29,7 @@ struct RepoSources: Codable, Equatable {
             return org.enabled
         }
         guard let other = other else { return false }
-        return other.enabled && other.folderPath == folder
+        return other.enabled && RepoPaths.key(other.folderPath) == RepoPaths.key(folder)
     }
 
     func cloneTargets() -> [OrgFolder] {

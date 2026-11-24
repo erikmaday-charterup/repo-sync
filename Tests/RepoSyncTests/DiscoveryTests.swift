@@ -77,6 +77,18 @@ final class DiscoveryTests: XCTestCase {
         XCTAssertEqual(found.map(\.name), ["api"])
     }
 
+    func testOtherReposMatchTheirFolderWhenItIsSpelledDifferently() async throws {
+        try makeRepo("mine", owner: "someone", in: sandbox.folder)
+        let sources = RepoSources(
+            orgs: orgs([("eng", sandbox.folder)]),
+            other: OtherRepos(enabled: true, folderPath: sandbox.folder.path.uppercased() + "/")
+        )
+
+        let found = await SyncEngine.discover(sources: sources, resolvedOwners: [:], excluded: [])
+
+        XCTAssertEqual(found.map(\.name), ["mine"])
+    }
+
     func testACachedResolvedOwnerOverridesTheOrigin() async throws {
         let repo = try makeRepo("renamed", owner: "old-name", in: sandbox.folder)
         let sources = RepoSources(orgs: orgs([("new-name", sandbox.folder)]), other: nil)
