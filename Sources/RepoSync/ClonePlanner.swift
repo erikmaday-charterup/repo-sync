@@ -73,6 +73,11 @@ struct CloneDisk: Equatable {
         entriesByFolder[RepoPaths.key(folder)] ?? []
     }
 
+    // False for a folder that wasn't read, like one on a drive that isn't plugged in.
+    func hasEntries(in folder: String) -> Bool {
+        entriesByFolder[RepoPaths.key(folder)] != nil
+    }
+
     func resolving(_ owners: [String: String]) -> CloneDisk {
         CloneDisk(entriesByFolder: entriesByFolder, repos: repos, resolvedOwners: OwnerResolver.merge(cached: resolvedOwners, resolved: owners))
     }
@@ -119,19 +124,41 @@ extension ClonePlanner {
             let occupiedBy = Dictionary(reposHere.map { ($0.name, $0.owner) }, uniquingKeysWith: { first, _ in first })
                 .merging(claimed[folderKey] ?? [:]) { current, _ in current }
 
+            let left = leftBehind(target, disk: disk, known: known)
+
             let orgPlan = plan(
                 orgRepos: repos,
-                present: Set(orgsRepos).union(unowned).union(unconfirmed),
+                present: Set(orgsRepos).union(unowned).union(unconfirmed).union(left.unreadable),
                 occupiedBy: occupiedBy,
-                known: known.map { Set(RepoPaths.names(in: folder, of: $0)) },
+                known: known.map { Set(RepoPaths.names(in: folder, of: $0)).union(left.gone.keys) },
                 excluded: Set(RepoPaths.names(in: folder, of: excluded))
             )
             claimed[folderKey, default: [:]].merge(orgPlan.toClone.map { ($0.name, target.owner) }) { current, _ in current }
             jobs += orgPlan.toClone.map { CloneJob(repo: $0, folder: folder) }
-            deleted.formUnion(orgPlan.deleted.map { RepoPaths.path(of: $0, in: folder) })
+            let knownHere = RepoName.keys(known.map { RepoPaths.names(in: folder, of: $0) } ?? [])
+            deleted.formUnion(orgPlan.deleted.map { name in
+                knownHere.contains(RepoName.key(name)) ? RepoPaths.path(of: name, in: folder) : left.gone[name] ?? RepoPaths.path(of: name, in: folder)
+            })
             clashes += orgPlan.clashes.map { FailedRepo(name: $0.name, reason: clashReason(name: $0.name, org: target.owner, folder: folder)) }
         }
         return FolderClonePlan(jobs: jobs, deleted: deleted, clashes: clashes)
+    }
+
+    // Known repos in folders the org left repos in: gone ones (name to path) are deletions, and ones on a folder that wasn't read count as present.
+    private static func leftBehind(_ target: OrgFolder, disk: CloneDisk, known: Set<String>?) -> (gone: [String: String], unreadable: Set<String>) {
+        var gone: [String: String] = [:]
+        var unreadable = Set<String>()
+        for folder in target.leftIn where RepoPaths.key(folder) != RepoPaths.key(target.folderPath) {
+            for path in known ?? [] {
+                guard let name = RepoPaths.name(of: path, in: folder) else { continue }
+                if !disk.hasEntries(in: folder) {
+                    unreadable.insert(name)
+                } else if !disk.entries(in: folder).containsRepo(name) && gone[name] == nil {
+                    gone[name] = path
+                }
+            }
+        }
+        return (gone, unreadable)
     }
 
     static func clashReason(name: String, org: String, folder: String) -> String {

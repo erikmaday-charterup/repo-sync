@@ -1,0 +1,204 @@
+import XCTest
+@testable import RepoSync
+
+final class OrganizationRowsTests: XCTestCase {
+    private let code = "/Users/someone/Code"
+    private let infra = "/Users/someone/Code/infra"
+    private let personal = "/Users/someone/Desktop/Code"
+
+    private var sources: RepoSources {
+        RepoSources(
+            orgs: [
+                OrgFolder(owner: "eng-org", folderPath: code, enabled: true),
+                OrgFolder(owner: "infra-org", folderPath: infra, enabled: true),
+                OrgFolder(owner: "data-org", folderPath: code, enabled: false, clones: false),
+                OrgFolder(owner: "someone", folderPath: code, enabled: true, clones: false),
+                OrgFolder(owner: "sales-org", folderPath: code, enabled: true, clones: false)
+            ],
+            other: OtherRepos(enabled: true, folderPath: personal)
+        )
+    }
+
+    private let memberships = Memberships(logins: ["eng-org", "Infra-Org", "data-org", "sales-org", "web-org"], ssoHidden: ["hidden-org"])
+
+    private func rows(_ sources: RepoSources? = nil, memberships: Memberships? = nil) -> [OrgRow] {
+        OrganizationRows.rows(sources: sources ?? self.sources, memberships: memberships ?? self.memberships, defaultFolder: personal)
+    }
+
+    private func row(_ owner: String, in rows: [OrgRow]) throws -> OrgRow {
+        try XCTUnwrap(rows.first { $0.owner == owner })
+    }
+
+    // MARK: Rows to show
+
+    func testSavedRowsComeFirstInOrderThenOrgsYouBelongToUnticked() {
+        XCTAssertEqual(rows().map(\.owner), ["eng-org", "infra-org", "data-org", "someone", "sales-org", "hidden-org", "web-org"])
+        XCTAssertEqual(rows().map(\.enabled), [true, true, false, true, true, false, false])
+    }
+
+    func testOrgsYouBelongToButHaventAddedSitOnTheMostUsedFolder() throws {
+        let rows = rows()
+
+        XCTAssertEqual(try row("web-org", in: rows).folderPath, code)
+        XCTAssertEqual(try row("hidden-org", in: rows).folderPath, code)
+        XCTAssertFalse(try row("web-org", in: rows).isSaved)
+        XCTAssertTrue(try row("eng-org", in: rows).isSaved)
+    }
+
+    func testMostUsedFolderCountsTickedOrgsAndTheFirstWinsATie() {
+        XCTAssertEqual(OrganizationRows.mostUsedFolder(in: sources), code)
+        let tie = RepoSources(
+            orgs: [
+                OrgFolder(owner: "a", folderPath: infra, enabled: true),
+                OrgFolder(owner: "b", folderPath: code + "/", enabled: true),
+                OrgFolder(owner: "c", folderPath: code, enabled: false),
+                OrgFolder(owner: "d", folderPath: code, enabled: false)
+            ],
+            other: nil
+        )
+        XCTAssertEqual(OrganizationRows.mostUsedFolder(in: tie), infra)
+        XCTAssertNil(OrganizationRows.mostUsedFolder(in: RepoSources(orgs: [], other: OtherRepos(enabled: true, folderPath: personal))))
+    }
+
+    func testWithNoOrgFolderNewRowsUseTheDefaultFolder() throws {
+        let rows = rows(RepoSources(orgs: [], other: nil))
+
+        XCTAssertEqual(rows.map(\.folderPath), Array(repeating: personal, count: 6))
+    }
+
+    func testOrgsHiddenBySingleSignOnAreMarked() throws {
+        let rows = rows()
+
+        XCTAssertTrue(try row("hidden-org", in: rows).ssoHidden)
+        XCTAssertFalse(try row("web-org", in: rows).ssoHidden)
+    }
+
+    func testMembershipIsMatchedWithoutCaseAndRowsAreNotListedTwice() {
+        XCTAssertEqual(rows().filter { $0.id == "infra-org" }.count, 1)
+    }
+
+    func testWithoutMembershipsOnlySavedRowsShowAndNoneIsCalledAStranger() {
+        let rows = OrganizationRows.rows(sources: sources, memberships: nil, defaultFolder: personal)
+
+        XCTAssertEqual(rows.map(\.owner), ["eng-org", "infra-org", "data-org", "someone", "sales-org"])
+        XCTAssertFalse(rows.contains { $0.notMember })
+    }
+
+    // MARK: Subtitles
+
+    func testOwnersThatArentYourOrgsSayReposKeepSyncingAndNothingIsCloned() throws {
+        let stranger = try row("someone", in: rows())
+
+        XCTAssertTrue(stranger.notMember)
+        XCTAssertEqual(stranger.subtitle, "Not one of your organizations. Repos already here keep syncing. Nothing new is cloned.")
+        XCTAssertFalse(stranger.offersCloneNewRepos)
+    }
+
+    func testATickedOrgThatDoesntCloneSaysSoAndOffersCloning() throws {
+        let sales = try row("sales-org", in: rows())
+
+        XCTAssertEqual(sales.subtitle, "Repos already here keep syncing. New repos aren't cloned.")
+        XCTAssertTrue(sales.offersCloneNewRepos)
+    }
+
+    func testOrdinaryAndUntickedRowsHaveNoSubtitle() throws {
+        let rows = rows()
+
+        XCTAssertNil(try row("eng-org", in: rows).subtitle)
+        XCTAssertNil(try row("data-org", in: rows).subtitle)
+        XCTAssertNil(try row("web-org", in: rows).subtitle)
+    }
+
+    func testOtherReposSubtitleShowsOnlyWhenTicked() {
+        XCTAssertEqual(OrganizationRows.otherSubtitle(OtherRepos(enabled: true, folderPath: personal)), "Keeps other repos in this folder pulled. Nothing is cloned.")
+        XCTAssertNil(OrganizationRows.otherSubtitle(OtherRepos(enabled: false, folderPath: personal)))
+        XCTAssertNil(OrganizationRows.otherSubtitle(nil))
+    }
+
+    // MARK: Ticking
+
+    func testTickingAnUntickedRowSyncsAndClonesIt() throws {
+        let updated = OrganizationRows.ticking(try row("data-org", in: rows()), in: sources)
+
+        XCTAssertEqual(updated.orgs[2], OrgFolder(owner: "data-org", folderPath: code, enabled: true, clones: true))
+    }
+
+    func testTickingAnOrgYouBelongToAddsItOnItsShownFolder() throws {
+        let updated = OrganizationRows.ticking(try row("web-org", in: rows()), in: sources)
+
+        XCTAssertEqual(updated.orgs.last, OrgFolder(owner: "web-org", folderPath: code, enabled: true, clones: true))
+        XCTAssertEqual(updated.orgs.count, sources.orgs.count + 1)
+    }
+
+    func testTickingAnOwnerThatIsntYourOrgNeverStartsCloning() throws {
+        let unticked = OrganizationRows.unticking("someone", in: sources)
+        let stranger = try row("someone", in: rows(unticked))
+
+        let updated = OrganizationRows.ticking(stranger, in: unticked)
+
+        XCTAssertEqual(updated.orgs[3], OrgFolder(owner: "someone", folderPath: code, enabled: true, clones: false))
+    }
+
+    func testUntickingKeepsTheFolderAndTheCloneChoice() {
+        let updated = OrganizationRows.unticking("INFRA-ORG", in: sources)
+
+        XCTAssertEqual(updated.orgs[1], OrgFolder(owner: "infra-org", folderPath: infra, enabled: false, clones: true))
+        XCTAssertEqual(updated.orgs.filter(\.enabled).count, sources.orgs.filter(\.enabled).count - 1)
+    }
+
+    func testCloneNewReposTurnsCloningOn() {
+        let updated = OrganizationRows.cloningNewRepos("sales-org", in: sources)
+
+        XCTAssertEqual(updated.orgs[4], OrgFolder(owner: "sales-org", folderPath: code, enabled: true, clones: true))
+    }
+
+    // MARK: Folders
+
+    func testOnlyATickedOrgMovingToAnotherFolderNeedsAMovePlan() {
+        XCTAssertTrue(OrganizationRows.needsMovePlan(owner: "eng-org", to: infra, in: sources))
+        XCTAssertFalse(OrganizationRows.needsMovePlan(owner: "Eng-Org", to: code + "/", in: sources))
+        XCTAssertFalse(OrganizationRows.needsMovePlan(owner: "data-org", to: infra, in: sources))
+        XCTAssertFalse(OrganizationRows.needsMovePlan(owner: "web-org", to: infra, in: sources))
+    }
+
+    func testChangingAFolderRemembersWhereReposWereLeftButNeverTheNewFolder() {
+        let updated = OrganizationRows.changingFolder(of: "eng-org", to: infra, leftIn: [code, infra + "/", code + "/"], in: sources)
+
+        XCTAssertEqual(updated.orgs[0], OrgFolder(owner: "eng-org", folderPath: infra, enabled: true, leftIn: [code]))
+        XCTAssertEqual(Array(updated.orgs.dropFirst()), Array(sources.orgs.dropFirst()))
+    }
+
+    func testChangingBackToALeftFolderForgetsItAsLeft() {
+        let left = OrganizationRows.changingFolder(of: "eng-org", to: infra, leftIn: [code], in: sources)
+
+        let back = OrganizationRows.changingFolder(of: "eng-org", to: code, leftIn: [code, infra], in: left)
+
+        XCTAssertEqual(back.orgs[0], OrgFolder(owner: "eng-org", folderPath: code, enabled: true, leftIn: [infra]))
+    }
+
+    func testChangingTheFolderOfAnOrgNotSavedYetAddsItUnticked() {
+        let updated = OrganizationRows.changingFolder(of: "web-org", to: infra, leftIn: [], in: sources)
+
+        XCTAssertEqual(updated.orgs.last, OrgFolder(owner: "web-org", folderPath: infra, enabled: false))
+    }
+
+    func testFolderChoicesAreTheFoldersInUseThenTheRowsOwn() {
+        XCTAssertEqual(OrganizationRows.folderChoices(in: sources, current: infra), [code, infra, personal])
+        XCTAssertEqual(OrganizationRows.folderChoices(in: sources, current: "/Volumes/Work"), [code, infra, personal, "/Volumes/Work"])
+    }
+
+    func testOtherReposCanBeTickedOnAFolderAndUnticked() {
+        let off = OrganizationRows.settingOther(enabled: false, folder: personal, in: sources)
+        XCTAssertEqual(off.other, OtherRepos(enabled: false, folderPath: personal))
+
+        let moved = OrganizationRows.settingOther(enabled: true, folder: code, in: RepoSources(orgs: [], other: nil))
+        XCTAssertEqual(moved.other, OtherRepos(enabled: true, folderPath: code))
+    }
+
+    // MARK: Footer
+
+    func testFooterCountsReposAndFolders() {
+        XCTAssertEqual(OrganizationRows.footer(repoCount: 117, folderCount: 2), "117 repos in 2 folders.")
+        XCTAssertEqual(OrganizationRows.footer(repoCount: 1, folderCount: 1), "1 repo in 1 folder.")
+    }
+}

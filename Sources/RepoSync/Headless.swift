@@ -17,6 +17,7 @@ enum Headless {
         }
         RunLoop.main.run(until: Date().addingTimeInterval(4))
         showMenuSample(model)
+        model.showPreviewOrganizations(OrganizationSample().plain, memberships: nil, problems: [:], repoCount: 86)
 
         var panes: [(String, Pane)] = [("main", .main), ("history", .history), ("settings", .settings)]
         if let notable = model.history.first(where: { !$0.pulled.isEmpty }) { panes.append(("run", .run(notable.id))) }
@@ -38,6 +39,7 @@ enum Headless {
             snapshot(ReposView().environmentObject(model).frame(width: 820, height: 560), appearance: appearance,
                      to: outDir.appendingPathComponent("repos-\(suffix).png"))
             renderProblems(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            renderOrganizations(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderActions(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderOnboarding(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
         }
@@ -76,6 +78,99 @@ enum Headless {
         render("main-update-failed")
         model.showPreviewUpdate(nil, failed: false)
         model.pane = .main
+    }
+
+    @MainActor
+    private static func renderOrganizations(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        func render<V: View>(_ name: String, _ view: V) {
+            snapshot(view.modifier(MenuPanelFrame()).environmentObject(model), appearance: appearance,
+                     to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        let sample = OrganizationSample()
+        model.showPreviewIdle()
+        model.showPreviewOrganizations(sample.sources, memberships: sample.memberships, problems: sample.problems, repoCount: 117)
+        model.pane = .settings
+        render("settings-organizations", SettingsPane(maxHeight: 1400))
+        model.showPreviewOrganizations(
+            sample.sources, memberships: sample.memberships,
+            problems: ["acme-infrastructure": .ssoRequired(nil), "acme-sales": .accessRefused("Authentication failed")],
+            repoCount: 117, missingFolders: [sample.folder("Desktop/Code")]
+        )
+        render("settings-organizations-problems", SettingsPane(maxHeight: 1400))
+
+        model.showPreviewMove(sample.move)
+        render("move-repos", MoveReposPane(org: sample.move.plan.org))
+        render("move-repos-all", MoveReposPane(org: sample.move.plan.org, showsAll: true))
+        model.showPreviewMove(sample.smallMove)
+        render("move-repos-few", MoveReposPane(org: sample.smallMove.plan.org))
+
+        let results = sample.move.plan.moving.map { MoveResult(item: $0, outcome: .moved(newPath: sample.folder("Code/infra/\($0.repo.name)"))) }
+        showMenuSample(model, result: MoveSummary.text(plan: sample.move.plan, results: results).text)
+        model.pane = .main
+        render("main-moved", MenuPanel())
+        showMenuSample(model)
+        model.showPreviewOrganizations(sample.plain, memberships: nil, problems: [:], repoCount: 86)
+        model.pane = .main
+    }
+
+    // Generic names only: the app is public, so previews never show real orgs or repos.
+    private struct OrganizationSample {
+        private let home = FileManager.default.homeDirectoryForCurrentUser
+
+        func folder(_ relative: String) -> String {
+            home.appendingPathComponent(relative).path
+        }
+
+        var sources: RepoSources {
+            RepoSources(
+                orgs: [
+                    OrgFolder(owner: "acme-engineering", folderPath: folder("Code"), enabled: true),
+                    OrgFolder(owner: "acme-infrastructure", folderPath: folder("Code/infra"), enabled: true),
+                    OrgFolder(owner: "acme-sales", folderPath: folder("Code"), enabled: true, clones: false),
+                    OrgFolder(owner: "acme-data", folderPath: folder("Code"), enabled: false),
+                    OrgFolder(owner: "jdoe", folderPath: folder("Code"), enabled: true, clones: false)
+                ],
+                other: OtherRepos(enabled: true, folderPath: folder("Desktop/Code"))
+            )
+        }
+
+        var plain: RepoSources {
+            RepoSources(orgs: [], other: OtherRepos(enabled: true, folderPath: folder("Code")))
+        }
+
+        let memberships = Memberships(
+            logins: ["acme-engineering", "acme-infrastructure", "acme-sales", "acme-data", "acme-design"], ssoHidden: ["acme-research"]
+        )
+
+        let problems: [String: OrgProblem] = ["acme-infrastructure": .ssoRequired(nil)]
+
+        private func item(_ name: String, worktrees: Int = 0) -> MoveItem {
+            let path = folder("Code/\(name)")
+            return MoveItem(
+                repo: RepoRef(name: name, url: URL(fileURLWithPath: path, isDirectory: true), owner: "acme-infrastructure", folder: folder("Code")),
+                worktreesInside: worktrees
+            )
+        }
+
+        var move: PendingMove {
+            let names = ["terraform-modules", "vpc-config", "dns-records", "k8s-manifests", "monitoring", "alerting", "ci-runners",
+                         "secrets-sync", "backup-jobs", "cost-reports", "edge-proxy", "log-shipping", "status-page"]
+            let moving = names.enumerated().map { index, name in item(name, worktrees: index == 0 ? 1 : 0) }
+            let plan = MovePlan(
+                org: "acme-infrastructure", from: [folder("Code")], to: folder("Code/infra"), moving: moving,
+                staying: [(name: "shared-ci", reason: MovePlanner.nameTaken(in: folder("Code/infra")))]
+            )
+            return PendingMove(plan: plan, repos: moving.map(\.repo))
+        }
+
+        var smallMove: PendingMove {
+            let moving = [item("terraform-modules", worktrees: 2), item("vpc-config")]
+            let plan = MovePlan(
+                org: "acme-infrastructure", from: [folder("Code"), folder("Work")], to: folder("Code/infra"), moving: moving,
+                staying: [(name: "shared-ci", reason: MovePlanner.nameTaken(in: folder("Code/infra"))), (name: "archive", reason: MovePlanner.anotherDrive)]
+            )
+            return PendingMove(plan: plan, repos: moving.map(\.repo))
+        }
     }
 
     @MainActor

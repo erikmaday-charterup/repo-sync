@@ -23,7 +23,7 @@ enum RepoOutcome: Codable, Equatable {
     }
 }
 
-struct RepoStatus: Codable, Identifiable {
+struct RepoStatus: Codable, Equatable, Identifiable {
     let name: String
     let path: String
     var outcome: RepoOutcome
@@ -108,9 +108,12 @@ struct SkippedRepo: Codable, Hashable {
     let behind: Int
 }
 
-struct FailedRepo: Codable, Hashable {
+struct FailedRepo: Codable, Hashable, Identifiable {
     let name: String
     let reason: String
+
+    // Two orgs can each report a repo with one name, so the reason keeps them apart.
+    var id: String { name + "\n" + reason }
 }
 
 struct SyncRun: Codable, Identifiable {
@@ -163,7 +166,7 @@ extension SyncRun {
 }
 
 enum Pane: Equatable {
-    case main, history, run(UUID), settings
+    case main, history, run(UUID), settings, moveRepos(org: String)
     case backToMainAll, backToMainOne(path: String), restore(hash: String), deleteStash(hash: String), removeWorktree(path: String)
 }
 

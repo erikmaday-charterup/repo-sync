@@ -6,13 +6,15 @@ struct OrgFolder: Codable, Equatable, Identifiable {
     var enabled: Bool
     // An org that was only synced before the update must not start cloning every repo it has.
     var clones: Bool = true
+    // Folders still holding this org's repos after its folder changed, so they keep syncing and are never cloned again.
+    var leftIn: [String] = []
 
     var id: String { owner.lowercased() }
 }
 
 extension OrgFolder {
     private enum CodingKeys: String, CodingKey {
-        case owner, folderPath, enabled, clones
+        case owner, folderPath, enabled, clones, leftIn
     }
 
     init(from decoder: Decoder) throws {
@@ -21,6 +23,7 @@ extension OrgFolder {
         folderPath = try container.decode(String.self, forKey: .folderPath)
         enabled = try container.decode(Bool.self, forKey: .enabled)
         clones = try container.decodeIfPresent(Bool.self, forKey: .clones) ?? true
+        leftIn = try container.decodeIfPresent([String].self, forKey: .leftIn) ?? []
     }
 }
 
@@ -35,7 +38,8 @@ struct RepoSources: Codable, Equatable {
 
     var folders: [String] {
         var result: [String] = []
-        let paths = orgs.filter(\.enabled).map(\.folderPath) + (other.flatMap { $0.enabled ? [$0.folderPath] : nil } ?? [])
+        let enabled = orgs.filter(\.enabled)
+        let paths = enabled.map(\.folderPath) + (other.flatMap { $0.enabled ? [$0.folderPath] : nil } ?? []) + enabled.flatMap(\.leftIn)
         for path in paths where !result.contains(path) { result.append(path) }
         return result
     }

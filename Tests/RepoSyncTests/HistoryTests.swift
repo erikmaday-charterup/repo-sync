@@ -44,4 +44,12 @@ final class HistoryTests: XCTestCase {
         XCTAssertTrue(run(cloned: ["a"]).isNotable(after: nil))
         XCTAssertFalse(run().isNotable(after: nil))
     }
+
+    func testFailedReposWithOneNameButDifferentReasonsHaveDifferentIDs() {
+        let clash = FailedRepo(name: "docs", reason: "docs from revops wasn't cloned: ~/Code/docs is another org's repo.")
+        let pull = FailedRepo(name: "docs", reason: "Timed out")
+
+        XCTAssertNotEqual(clash.id, pull.id)
+        XCTAssertEqual(clash.id, FailedRepo(name: "docs", reason: clash.reason).id)
+    }
 }

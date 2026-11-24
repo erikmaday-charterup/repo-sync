@@ -62,4 +62,31 @@ final class RepoSourcesTests: XCTestCase {
         XCTAssertEqual(Set(keys), ["orgs", "other"])
         XCTAssertEqual(try JSONDecoder().decode(RepoSources.self, from: data), sources)
     }
+
+    func testFoldersIncludeTheFoldersAnEnabledOrgLeftReposInAfterEverythingElse() {
+        let left = RepoSources(
+            orgs: [
+                OrgFolder(owner: "eng", folderPath: "/b", enabled: true, leftIn: ["/old", "/a"]),
+                OrgFolder(owner: "infra", folderPath: "/a", enabled: true),
+                OrgFolder(owner: "data", folderPath: "/d", enabled: false, leftIn: ["/never"])
+            ],
+            other: OtherRepos(enabled: true, folderPath: "/c")
+        )
+
+        XCTAssertEqual(left.folders, ["/b", "/a", "/c", "/old"])
+    }
+
+    func testRowsStoredWithoutLeftFoldersLoadWithNone() throws {
+        let stored = Data(#"{"orgs":[{"owner":"eng","folderPath":"/a","enabled":true,"clones":false}]}"#.utf8)
+
+        let decoded = try JSONDecoder().decode(RepoSources.self, from: stored)
+
+        XCTAssertEqual(decoded.orgs.map(\.leftIn), [[]])
+    }
+
+    func testLeftFoldersSurviveARoundTrip() throws {
+        let original = RepoSources(orgs: [OrgFolder(owner: "eng", folderPath: "/b", enabled: true, leftIn: ["/old"])], other: nil)
+
+        XCTAssertEqual(try JSONDecoder().decode(RepoSources.self, from: JSONEncoder().encode(original)), original)
+    }
 }

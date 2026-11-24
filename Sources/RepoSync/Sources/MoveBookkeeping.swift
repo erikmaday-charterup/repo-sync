@@ -1,0 +1,112 @@
+import Foundation
+
+// A move waiting for the person in the move pane, with the repos its plan was made from.
+struct PendingMove: Equatable {
+    let plan: MovePlan
+    let repos: [RepoRef]
+}
+
+struct MoveResult: Equatable {
+    let item: MoveItem
+    let outcome: MoveOutcome
+}
+
+// Everything Repo Sync keeps per repo path, which has to follow a repo to its new folder.
+struct MovePathState {
+    var statuses: [RepoStatus]
+    var knownPaths: Set<String>?
+    var pendingDeletionPaths: [String]
+    var exclusions: Set<String>
+    var resolvedOwners: [String: String]
+}
+
+enum MoveBookkeeping {
+    // Only a failed move leaves a repo where it was; a move without repaired worktrees still moved it.
+    static func applying(_ results: [MoveResult], to state: MovePathState) -> MovePathState {
+        results.reduce(state) { current, result in
+            guard let newPath = result.outcome.newPath else { return current }
+            return moving(result.item.repo.url.path, to: newPath, in: current)
+        }
+    }
+
+    static func foldersLeft(leaving plan: MovePlan) -> [String] {
+        plan.from
+    }
+
+    // `repos` are the ones the plan was made from, so a staying name can be traced to its folder.
+    static func foldersLeft(after results: [MoveResult], plan: MovePlan, repos: [RepoRef]) -> [String] {
+        let movingKeys = Set(plan.moving.map { RepoPaths.key($0.repo.url.path) })
+        let stayingNames = RepoName.keys(plan.staying.map(\.name))
+        let staying = repos.filter { stayingNames.contains(RepoName.key($0.name)) && !movingKeys.contains(RepoPaths.key($0.url.path)) }
+        let failed = results.filter { $0.outcome.newPath == nil }.map(\.item.repo)
+        let keys = Set((staying + failed).map { RepoPaths.key($0.folder) })
+        return plan.from.filter { keys.contains(RepoPaths.key($0)) }
+    }
+
+    private static func moving(_ oldPath: String, to newPath: String, in state: MovePathState) -> MovePathState {
+        let oldKey = RepoPaths.key(oldPath)
+        let replace = { (path: String) in RepoPaths.key(path) == oldKey ? newPath : path }
+        return MovePathState(
+            statuses: state.statuses.map { status in
+                RepoPaths.key(status.path) == oldKey
+                    ? RepoStatus(name: status.name, path: newPath, outcome: status.outcome, lastPulled: status.lastPulled)
+                    : status
+            },
+            knownPaths: state.knownPaths.map { Set($0.map(replace)) },
+            pendingDeletionPaths: state.pendingDeletionPaths.map(replace),
+            exclusions: Set(state.exclusions.map(replace)),
+            resolvedOwners: Dictionary(state.resolvedOwners.map { (replace($0.key), $0.value) }, uniquingKeysWith: { first, _ in first })
+        )
+    }
+}
+
+enum MoveSummary {
+    private static let namedLimit = 3
+
+    static func text(plan: MovePlan, results: [MoveResult]) -> (text: String, failed: Bool) {
+        let moved = results.filter { $0.outcome.newPath != nil }.map(\.item.repo.name)
+        let failed = results.compactMap { result -> FailedRepo? in
+            guard case .failed(let reason) = result.outcome else { return nil }
+            return FailedRepo(name: result.item.repo.name, reason: reason)
+        }
+        let unrepaired = results.filter { if case .movedWithoutRepair = $0.outcome { return true } else { return false } }
+        let stayed = plan.staying.map(\.name) + failed.map(\.name)
+        let to = RepoPaths.normalized(plan.to).abbreviatingHome
+
+        var sentences: [String] = []
+        if moved.count == 1 {
+            sentences.append("Moved \(moved[0]) to \(to).")
+        } else if moved.count > 1 {
+            sentences.append("Moved \(moved.count) repos to \(to).")
+        }
+        if !stayed.isEmpty {
+            let who = stayed.count <= namedLimit ? names(stayed) : "\(stayed.count) repos"
+            sentences.append("\(who) stayed in \(folders(plan.from)).")
+        }
+        if let first = failed.first {
+            let reason = trimmed(first.reason)
+            sentences.append(failed.count == 1
+                ? "\(first.name) couldn't move: \(reason)."
+                : "\(failed.map(\.name).joined(separator: ", ")) couldn't move. \(first.name): \(reason).")
+        }
+        for result in unrepaired {
+            sentences.append("\(result.item.repo.name): \(trimmed(result.outcome.description)).")
+        }
+        let text = sentences.isEmpty ? "Nothing moved." : sentences.joined(separator: " ")
+        return (text, !failed.isEmpty || !unrepaired.isEmpty)
+    }
+
+    static func folders(_ paths: [String]) -> String {
+        names(paths.map { RepoPaths.normalized($0).abbreviatingHome })
+    }
+
+    static func names(_ items: [String]) -> String {
+        guard let last = items.last else { return "" }
+        guard items.count > 1 else { return last }
+        return items.dropLast().joined(separator: ", ") + " and " + last
+    }
+
+    private static func trimmed(_ text: String) -> String {
+        text.trimmingCharacters(in: CharacterSet(charactersIn: ".").union(.whitespaces))
+    }
+}

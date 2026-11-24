@@ -10,6 +10,7 @@ struct MenuPanel: View {
             case .history: HistoryPane()
             case .run(let id): RunDetailPane(id: id)
             case .settings: SettingsPane()
+            case .moveRepos(let org): MoveReposPane(org: org)
             case .backToMainAll: AllBackToMainPane()
             case .backToMainOne(let path): BackToMainPane(path: path)
             case .restore(let hash): RestorePane(hash: hash)

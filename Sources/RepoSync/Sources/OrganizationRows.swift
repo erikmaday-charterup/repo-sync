@@ -1,0 +1,171 @@
+import Foundation
+
+struct Memberships: Equatable {
+    let logins: [String]
+    let ssoHidden: [String]
+
+    var all: [String] { logins + ssoHidden }
+
+    func contains(_ owner: String) -> Bool {
+        all.contains { $0.caseInsensitiveCompare(owner) == .orderedSame }
+    }
+
+    func hides(_ owner: String) -> Bool {
+        ssoHidden.contains { $0.caseInsensitiveCompare(owner) == .orderedSame }
+    }
+}
+
+struct OrgRow: Equatable, Identifiable {
+    let owner: String
+    let folderPath: String
+    let enabled: Bool
+    let clones: Bool
+    // false for an org you belong to that isn't in the settings yet.
+    let isSaved: Bool
+    // Only known once your memberships are listed.
+    let notMember: Bool
+    let ssoHidden: Bool
+
+    var id: String { owner.lowercased() }
+
+    var subtitle: String? {
+        guard enabled else { return nil }
+        if notMember { return OrganizationRows.notMemberSubtitle }
+        return clones ? nil : OrganizationRows.notCloningSubtitle
+    }
+
+    var offersCloneNewRepos: Bool { enabled && !clones && !notMember }
+}
+
+enum OrganizationRows {
+    static let notMemberSubtitle = "Not one of your organizations. Repos already here keep syncing. Nothing new is cloned."
+    static let notCloningSubtitle = "Repos already here keep syncing. New repos aren't cloned."
+    static let otherReposSubtitle = "Keeps other repos in this folder pulled. Nothing is cloned."
+    static let otherReposLabel = "Other GitHub repos"
+    static let cloneNewRepos = "Clone new repos"
+    static let ssoNote = "GitHub hides this organization's repos until gh's login is approved for its single sign-on."
+    static let howToFix = "How to fix"
+    static let ssoSteps = [
+        "1. Open github.com and sign in.",
+        "2. Open the organization's page and sign in through its single sign-on.",
+        "3. In Terminal, run gh auth refresh -h github.com so gh's login is approved for the organization.",
+        "4. Sync again."
+    ]
+    static let missingFolder = "This folder is missing."
+    static let chooseFolder = "Choose folder…"
+
+    static func rows(sources: RepoSources, memberships: Memberships?, defaultFolder: String) -> [OrgRow] {
+        let saved = sources.orgs.map { org in
+            OrgRow(
+                owner: org.owner, folderPath: org.folderPath, enabled: org.enabled, clones: org.clones, isSaved: true,
+                notMember: memberships.map { !$0.contains(org.owner) } ?? false, ssoHidden: memberships?.hides(org.owner) ?? false
+            )
+        }
+        guard let memberships else { return saved }
+        let folder = mostUsedFolder(in: sources) ?? defaultFolder
+        var seen = Set(saved.map(\.id))
+        let added = memberships.all
+            .filter { seen.insert($0.lowercased()).inserted }
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+            .map { owner in
+                OrgRow(
+                    owner: owner, folderPath: folder, enabled: false, clones: true, isSaved: false, notMember: false,
+                    ssoHidden: memberships.hides(owner)
+                )
+            }
+        return saved + added
+    }
+
+    static func mostUsedFolder(in sources: RepoSources) -> String? {
+        var counts: [String: Int] = [:]
+        var order: [(key: String, folder: String)] = []
+        for org in sources.orgs where org.enabled {
+            let key = RepoPaths.key(org.folderPath)
+            if counts[key] == nil { order.append((key, RepoPaths.normalized(org.folderPath))) }
+            counts[key, default: 0] += 1
+        }
+        let best = order.map { counts[$0.key] ?? 0 }.max()
+        return order.first { counts[$0.key] == best }?.folder
+    }
+
+    static func otherSubtitle(_ other: OtherRepos?) -> String? {
+        other?.enabled == true ? otherReposSubtitle : nil
+    }
+
+    // Folders already in use, then the row's own when it's somewhere else.
+    static func folderChoices(in sources: RepoSources, current: String) -> [String] {
+        var seen = Set<String>()
+        return (sources.folders + [current]).map(RepoPaths.normalized).filter { seen.insert(RepoPaths.key($0)).inserted }
+    }
+
+    static func ticking(_ row: OrgRow, in sources: RepoSources) -> RepoSources {
+        let clones = row.notMember ? row.clones : true
+        guard row.isSaved else {
+            return RepoSources(
+                orgs: sources.orgs + [OrgFolder(owner: row.owner, folderPath: row.folderPath, enabled: true, clones: clones)],
+                other: sources.other
+            )
+        }
+        return updating(row.owner, in: sources) { org in
+            var ticked = org
+            ticked.enabled = true
+            ticked.clones = clones
+            return ticked
+        }
+    }
+
+    static func unticking(_ owner: String, in sources: RepoSources) -> RepoSources {
+        updating(owner, in: sources) { org in
+            var unticked = org
+            unticked.enabled = false
+            return unticked
+        }
+    }
+
+    static func cloningNewRepos(_ owner: String, in sources: RepoSources) -> RepoSources {
+        updating(owner, in: sources) { org in
+            var cloning = org
+            cloning.clones = true
+            return cloning
+        }
+    }
+
+    static func needsMovePlan(owner: String, to folder: String, in sources: RepoSources) -> Bool {
+        guard let org = sources.orgs.first(where: { $0.id == owner.lowercased() }) else { return false }
+        return org.enabled && RepoPaths.key(org.folderPath) != RepoPaths.key(folder)
+    }
+
+    // `leftIn` is where this org's repos still sit after the change; an org you belong to that isn't saved yet is added unticked.
+    static func changingFolder(of owner: String, to folder: String, leftIn: [String], in sources: RepoSources) -> RepoSources {
+        let newKey = RepoPaths.key(folder)
+        var seen: Set<String> = [newKey]
+        let left = leftIn.map(RepoPaths.normalized).filter { seen.insert(RepoPaths.key($0)).inserted }
+        guard sources.orgs.contains(where: { $0.id == owner.lowercased() }) else {
+            return RepoSources(
+                orgs: sources.orgs + [OrgFolder(owner: owner, folderPath: RepoPaths.normalized(folder), enabled: false)],
+                other: sources.other
+            )
+        }
+        return updating(owner, in: sources) { org in
+            var moved = org
+            moved.folderPath = RepoPaths.normalized(folder)
+            moved.leftIn = left
+            return moved
+        }
+    }
+
+    static func settingOther(enabled: Bool, folder: String, in sources: RepoSources) -> RepoSources {
+        RepoSources(orgs: sources.orgs, other: OtherRepos(enabled: enabled, folderPath: RepoPaths.normalized(folder)))
+    }
+
+    static func footer(repoCount: Int, folderCount: Int) -> String {
+        let repos = repoCount == 1 ? "1 repo" : "\(repoCount) repos"
+        let folders = folderCount == 1 ? "1 folder" : "\(folderCount) folders"
+        return "\(repos) in \(folders)."
+    }
+
+    private static func updating(_ owner: String, in sources: RepoSources, _ change: (OrgFolder) -> OrgFolder) -> RepoSources {
+        let id = owner.lowercased()
+        return RepoSources(orgs: sources.orgs.map { $0.id == id ? change($0) : $0 }, other: sources.other)
+    }
+}

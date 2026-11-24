@@ -12,6 +12,10 @@ struct Phrase: Equatable {
         self.parts = parts
     }
 
+    init(parts: [Part]) {
+        self.parts = parts
+    }
+
     var plain: String {
         parts.map { part in
             switch part {
@@ -119,6 +123,66 @@ enum ActionPaneCopy {
         let items = count == 1 ? "1 ignored item" : "\(count) ignored items"
         guard let first else { return "Also deletes \(items)." }
         return "Also deletes \(items), like \(first)."
+    }
+}
+
+enum MovePaneCopy {
+    static let title = "Move repos"
+    static let leave = "Leave them"
+    static let showAll = "Show all"
+    static let note = "Close editors, terminals and Claude sessions open in these repos first. They'll lose track of the folder."
+    private static let collapsedNames = 2
+
+    static func lead(_ plan: MovePlan) -> Phrase {
+        let count = plan.moving.count + plan.staying.count
+        let start: Phrase.Part = count == 1 ? .text("1 \(plan.org) repo is in ") : .text("\(count) \(plan.org) repos are in ")
+        let ask = count == 1 ? ". Move it to " : ". Move them to "
+        let to = RepoPaths.normalized(plan.to).abbreviatingHome
+        return Phrase(parts: [start] + folderParts(plan.from) + [.text(ask), .code(to), .text("?")])
+    }
+
+    static func movingTitle(_ plan: MovePlan) -> String {
+        "Moving \(plan.moving.count)"
+    }
+
+    static func stayingTitle(_ plan: MovePlan) -> String {
+        "Staying in \(MoveSummary.folders(plan.from))"
+    }
+
+    static func moveButton(count: Int) -> String {
+        count == 1 ? "Move 1 repo" : "Move \(count) repos"
+    }
+
+    // A long list shows two names and a count, so the buttons stay in view.
+    static func shownCount(total: Int, expanded: Bool) -> Int {
+        expanded || total <= collapsedNames + 1 ? total : collapsedNames
+    }
+
+    static func more(_ count: Int) -> String {
+        "and \(count) more"
+    }
+
+    static func worktrees(_ count: Int) -> String? {
+        switch count {
+        case 0: return nil
+        case 1: return "and 1 worktree"
+        default: return "and \(count) worktrees"
+        }
+    }
+
+    private static func folderParts(_ folders: [String]) -> [Phrase.Part] {
+        let paths = folders.map { RepoPaths.normalized($0).abbreviatingHome }
+        return paths.enumerated().flatMap { index, path -> [Phrase.Part] in
+            let joiner: [Phrase.Part]
+            if index == 0 {
+                joiner = []
+            } else if index == paths.count - 1 {
+                joiner = [.text(" and ")]
+            } else {
+                joiner = [.text(", ")]
+            }
+            return joiner + [.code(path)]
+        }
     }
 }
 
@@ -328,6 +392,99 @@ struct BackToMainPane: View {
                     .padding(.bottom, 8)
             }
         }
+    }
+}
+
+// MARK: Moving repos
+
+struct MoveReposPane: View {
+    @EnvironmentObject private var model: AppModel
+    let org: String
+    @State private var showsAll: Bool
+
+    init(org: String, showsAll: Bool = false) {
+        self.org = org
+        _showsAll = State(initialValue: showsAll)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PaneHeader(title: MovePaneCopy.title, backTitle: "Back", back: .settings)
+            if let plan = model.pendingMove?.plan, plan.org == org {
+                content(plan)
+            } else {
+                PaneLead(Phrase(.text("There's nothing to move now.")))
+                    .padding(.bottom, 8)
+            }
+        }
+    }
+
+    @ViewBuilder private func content(_ plan: MovePlan) -> some View {
+        let shown = MovePaneCopy.shownCount(total: plan.moving.count, expanded: showsAll)
+        let busy = model.isSyncing || model.isActing
+        PaneLead(MovePaneCopy.lead(plan))
+        FittedScroll {
+            VStack(alignment: .leading, spacing: 0) {
+                if !plan.moving.isEmpty {
+                    SectionLabel(MovePaneCopy.movingTitle(plan)) {
+                        if shown < plan.moving.count {
+                            TextButton(title: MovePaneCopy.showAll) { showsAll = true }.padding(.trailing, -6)
+                        }
+                    }
+                    ForEach(plan.moving.prefix(shown)) { item in
+                        MoveRow(name: item.repo.name, detail: MovePaneCopy.worktrees(item.worktreesInside))
+                    }
+                    if shown < plan.moving.count {
+                        MoveRow(name: MovePaneCopy.more(plan.moving.count - shown), detail: nil, quiet: true)
+                    }
+                }
+                if !plan.staying.isEmpty {
+                    SectionLabel(MovePaneCopy.stayingTitle(plan))
+                    ForEach(Array(plan.staying.enumerated()), id: \.offset) { _, entry in
+                        MoveRow(name: entry.name, detail: entry.reason)
+                    }
+                }
+            }
+        }
+        PaneHint(Phrase(.text(MovePaneCopy.note)))
+        PaneButtons {
+            Button(MovePaneCopy.leave) { model.leaveRepos() }
+                .keyboardShortcut(plan.moving.isEmpty ? .defaultAction : nil)
+            if !plan.moving.isEmpty {
+                Button(MovePaneCopy.moveButton(count: plan.moving.count)) { model.moveRepos() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(busy)
+            }
+        }
+    }
+}
+
+private struct MoveRow: View {
+    let name: String
+    let detail: String?
+    var quiet = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(name)
+                .font(.system(size: 13))
+                .foregroundStyle(quiet ? .secondary : .primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .layoutPriority(1)
+            Spacer(minLength: 8)
+            if let detail {
+                Text(detail)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(detail)
+            }
+        }
+        .frame(minHeight: 18)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 3)
     }
 }
 

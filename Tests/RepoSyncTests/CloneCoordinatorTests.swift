@@ -275,6 +275,42 @@ final class CloneCoordinatorTests: XCTestCase {
         XCTAssertEqual(result.deleted, [path("gone")])
     }
 
+    func testARepoDeletedFromAFolderTheOrgLeftReposInIsReportedNotClonedIntoTheNewFolder() async {
+        var cloneCalls: [String] = []
+        let old = "/Users/someone/Old"
+        let coordinator = CloneCoordinator(
+            listRepos: { _ in [self.repo("gone"), self.repo("kept"), self.repo("new")] },
+            clone: { repo, _ in cloneCalls.append(repo.name); return .cloned }
+        )
+        let target = OrgFolder(owner: "test-org", folderPath: Self.code, enabled: true, leftIn: [old])
+
+        let result = await coordinator.run(
+            targets: [target],
+            disk: CloneDisk(entries: [Self.code: [], old: ["kept"]], repos: [local("kept", owner: "test-org", in: old)]),
+            known: [path("gone", in: old), path("kept", in: old)], excluded: []
+        ) { _, _ in }
+
+        XCTAssertEqual(cloneCalls, ["new"])
+        XCTAssertEqual(result.deleted, [path("gone", in: old)])
+    }
+
+    func testALeftFolderThatIsMissingReportsNoDeletions() async {
+        var cloneCalls: [String] = []
+        let old = "/Users/someone/Unplugged"
+        let coordinator = CloneCoordinator(
+            listRepos: { _ in [self.repo("gone")] },
+            clone: { repo, _ in cloneCalls.append(repo.name); return .cloned }
+        )
+        let target = OrgFolder(owner: "test-org", folderPath: Self.code, enabled: true, leftIn: [old])
+
+        let result = await coordinator.run(
+            targets: [target], disk: disk(), known: [path("gone", in: old)], excluded: []
+        ) { _, _ in }
+
+        XCTAssertEqual(result.deleted, [])
+        XCTAssertEqual(cloneCalls, [], "a known repo on a missing drive is never cloned a second time")
+    }
+
     private func transferRun(
         folder: String, entries: Set<String> = [], cached: [String: String] = [:],
         fullName: @escaping (String, String) async throws -> String

@@ -36,33 +36,10 @@ final class AppModel: ObservableObject {
 
     static let intervalChoices = [15, 30, 60, 120]
 
-    @Published var folderPath: String? {
-        didSet {
-            if let folderPath, !mode.allowsFolder(folderPath) {
-                log("Sandbox: refused \(folderPath), which is outside the sandbox folder")
-                self.folderPath = oldValue
-                return
-            }
-            defaults.set(folderPath, forKey: Key.folderPath)
-            if folderPath != oldValue { forgetKnownRepos() }
-            legacySettingsChanged()
-            if folderPath != oldValue { rebaseExclusions(from: oldValue, to: folderPath) }
-            settingsChanged()
-        }
-    }
-    @Published var filter: RepoFilter {
-        didSet { defaults.set(filter.rawValue, forKey: Key.filter); legacySettingsChanged(); settingsChanged() }
-    }
-    @Published var organizations: String {
-        didSet { defaults.set(organizations, forKey: Key.organizations); legacySettingsChanged(); settingsChanged() }
-    }
     @Published var intervalMinutes: Int {
         didSet { defaults.set(intervalMinutes, forKey: Key.intervalMinutes) }
     }
-    @Published var cloneOrgs: [String] {
-        didSet { defaults.set(cloneOrgs, forKey: Key.cloneOrgs); legacySettingsChanged() }
-    }
-    // Which folders exist; until the Settings UI edits it directly, it's re-derived whenever an old setting changes.
+    // The orgs and folders that sync. Older versions read only the first folder, so it's also written to the old key.
     @Published private(set) var sources: RepoSources {
         didSet {
             if !mode.allowsSources(sources) {
@@ -70,7 +47,16 @@ final class AppModel: ObservableObject {
                 sources = oldValue
                 return
             }
-            if !isPreview { SourcesStorage.save(sources, defaults: defaults) }
+            let previousFirst = Self.firstFolder(of: oldValue, lastFolder: lastFolder)
+            if let first = sources.folders.first { lastFolder = first }
+            guard !isPreview else { return }
+            SourcesStorage.save(sources, defaults: defaults)
+            if let lastFolder { defaults.set(lastFolder, forKey: Key.folderPath) }
+            if firstFolder != previousFirst {
+                SourcesStorage.saveExclusions(exclusions, firstFolder: firstFolder, defaults: defaults)
+                saveState()
+            }
+            settingsChanged()
         }
     }
     // Paths of excluded repos.
@@ -104,7 +90,13 @@ final class AppModel: ObservableObject {
     // Paths of repos seen in the clone folders, so one that disappears is reported instead of cloned again.
     @Published private(set) var knownPaths: Set<String>?
     @Published private(set) var pendingDeletionPaths: [String] = []
+    // True when every configured folder is missing; one missing folder only stops what lives in it.
     @Published private(set) var folderMissing = false
+    // Keys of configured folders that are missing.
+    @Published private(set) var missingFolders: Set<String> = []
+    // nil until gh lists your orgs.
+    @Published private(set) var memberships: Memberships?
+    @Published private(set) var pendingMove: PendingMove?
     // Why the latest sync couldn't look for new repos, for the onboarding cloning step.
     @Published private(set) var cloneProblem: String?
     @Published private(set) var availableUpdate: AvailableUpdate?
@@ -120,7 +112,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var actionResult: String?
     @Published private(set) var actionResultFailed = false
     @Published private(set) var actionHistory: [ActionRun] = []
-    @Published var pane: Pane = .main
+    @Published var pane: Pane = .main {
+        didSet {
+            if let pendingMove, pane != .moveRepos(org: pendingMove.plan.org) { self.pendingMove = nil }
+        }
+    }
 
     private let defaults: UserDefaults
     private var timer: Timer?
@@ -131,6 +127,8 @@ final class AppModel: ObservableObject {
     private var menuOpensSinceResult = 0
     private var isCheckingForUpdate = false
     private var resolvedOwners: [String: String] = [:]
+    // The first folder last configured, kept while nothing is ticked so names and the old keys still have a folder.
+    private var lastFolder: String?
     private let ghStatus: GhStatus
 
     private static let historyLimit = 500
@@ -192,25 +190,22 @@ final class AppModel: ObservableObject {
         historyURL = support.appendingPathComponent("history.json")
         actionHistoryStore = ActionHistoryStore(url: support.appendingPathComponent("actions.json"))
 
-        let saved = SourcesStorage.legacy(in: defaults)
         if let repos = folders.repos {
             try? fileManager.createDirectory(at: repos, withIntermediateDirectories: true)
         }
-        let legacy = LegacySettings(
-            folderPath: folders.repos?.path ?? saved.folderPath, filter: saved.filter, organizations: saved.organizations, cloneOrgs: saved.cloneOrgs
-        )
-        folderPath = legacy.folderPath
-        filter = legacy.filter
-        organizations = legacy.organizations
+        // Preview never reads the person's own settings, so its renders only show sample names.
+        let legacy = folders.repos.map { LegacySettings(folderPath: $0.path, filter: .allGitHub, organizations: "", cloneOrgs: []) }
+            ?? SourcesStorage.legacy(in: defaults)
         let storedInterval = defaults.integer(forKey: Key.intervalMinutes)
         intervalMinutes = Self.intervalChoices.contains(storedInterval) ? storedInterval : 60
-        cloneOrgs = legacy.cloneOrgs
         let stored = mode == .preview ? nil : SourcesStorage.load(defaults: defaults)
         let initialSources = stored ?? SourcesStorage.derived(from: legacy) ?? Self.noSources
         let sourcesRefused = !mode.allowsSources(initialSources)
         let startingSources = sourcesRefused ? Self.noSources : initialSources
+        let startingFolder = legacy.folderPath.flatMap { mode.allowsFolder($0) ? RepoPaths.normalized($0) : nil }
         sources = startingSources
-        exclusions = SourcesStorage.loadExclusions(defaults: defaults, firstFolder: Self.firstFolder(of: startingSources, folderPath: legacy.folderPath))
+        lastFolder = startingSources.folders.first ?? startingFolder
+        exclusions = SourcesStorage.loadExclusions(defaults: defaults, firstFolder: Self.firstFolder(of: startingSources, lastFolder: startingFolder))
 
         loadState()
         loadHistory()
@@ -259,13 +254,13 @@ final class AppModel: ObservableObject {
 
     // MARK: Derived
 
-    var folderURL: URL? { folderPath.map { URL(fileURLWithPath: $0) } }
+    var folderURL: URL? { firstFolder.map { URL(fileURLWithPath: $0) } }
 
-    var firstFolder: String? { Self.firstFolder(of: sources, folderPath: folderPath) }
+    var firstFolder: String? { Self.firstFolder(of: sources, lastFolder: lastFolder) }
 
-    // Falls back to the old repos folder while no row is ticked, so a name still has a folder to belong to.
-    private static func firstFolder(of sources: RepoSources, folderPath: String?) -> String? {
-        sources.folders.first ?? folderPath.map(RepoPaths.normalized)
+    // Falls back to the last configured folder while no row is ticked, so a name still has a folder to belong to.
+    private static func firstFolder(of sources: RepoSources, lastFolder: String?) -> String? {
+        sources.folders.first ?? lastFolder.map(RepoPaths.normalized)
     }
 
     private static let noSources = RepoSources(orgs: [], other: nil)
@@ -274,12 +269,8 @@ final class AppModel: ObservableObject {
         firstFolder.map { Set(RepoPaths.names(in: $0, of: exclusions)) } ?? []
     }
 
-    var organizationList: [String] {
-        OrganizationList.parse(organizations)
-    }
-
     var nextSync: Date? {
-        guard folderPath != nil else { return nil }
+        guard !sources.folders.isEmpty else { return nil }
         guard let lastSync else { return Date() }
         return lastSync.addingTimeInterval(TimeInterval(intervalMinutes * 60))
     }
@@ -315,17 +306,176 @@ final class AppModel: ObservableObject {
     // MARK: Actions
 
     func chooseFolder() {
+        if let path = pickFolder(message: "Choose the folder that holds your repos", startingAt: folderURL) { folderPath = path }
+    }
+
+    // Picking a folder in the open panel is the person granting it, so it may be read from then on.
+    func pickFolder(message: String, startingAt start: URL?) -> String? {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.prompt = "Choose"
-        panel.message = "Choose the folder that holds your repos"
-        if let folderURL { panel.directoryURL = folderURL }
+        panel.message = message
+        if let start { panel.directoryURL = start }
         NSApp.activate(ignoringOtherApps: true)
-        if panel.runModal() == .OK, let url = panel.url {
-            folderPath = url.path
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        guard mode.allowsFolder(url.path) else {
+            log("Sandbox: refused \(url.path), which is outside the sandbox folder")
+            return nil
         }
+        return url.path
+    }
+
+    // MARK: Organizations
+
+    var defaultFolder: String {
+        firstFolder ?? onboardingHome.appendingPathComponent(OnboardingModel.defaultFolderName, isDirectory: true).path
+    }
+
+    func loadMemberships() async {
+        guard setup?.isReady == true, let client = await githubClient() else { return }
+        do {
+            let listed = try await client.organizationsNamingHidden()
+            memberships = Memberships(logins: listed.logins, ssoHidden: listed.ssoHidden)
+        } catch GitHubError.unauthorized {
+            githubRejectedLogin()
+        } catch {
+            log("Couldn't list your GitHub organizations: \(error)")
+        }
+    }
+
+    func setTicked(_ row: OrgRow, _ ticked: Bool) {
+        sources = ticked ? OrganizationRows.ticking(row, in: sources) : OrganizationRows.unticking(row.owner, in: sources)
+    }
+
+    func cloneNewRepos(of owner: String) {
+        sources = OrganizationRows.cloningNewRepos(owner, in: sources)
+        requestSync()
+    }
+
+    func setOtherRepos(enabled: Bool, folder: String) {
+        sources = OrganizationRows.settingOther(enabled: enabled, folder: folder, in: sources)
+    }
+
+    // A ticked org with repos outside the new folder asks first; anything else changes right away.
+    func changeFolder(of owner: String, to folder: String) {
+        guard mode.allowsFolder(folder) else { return log("Sandbox: refused \(folder), which is outside the sandbox folder") }
+        guard OrganizationRows.needsMovePlan(owner: owner, to: folder, in: sources) else {
+            let left = sources.orgs.first { $0.id == owner.lowercased() }?.leftIn ?? []
+            sources = OrganizationRows.changingFolder(of: owner, to: folder, leftIn: left, in: sources)
+            return
+        }
+        let folders = sources.folders
+        let owners = resolvedOwners
+        Task {
+            let repos = await SyncEngine.scan(folders: folders, resolvedOwners: owners).filter {
+                $0.owner.caseInsensitiveCompare(owner) == .orderedSame
+            }
+            let plan = await Self.movePlan(org: owner, repos: repos, to: folder)
+            guard !plan.moving.isEmpty || !plan.staying.isEmpty else {
+                sources = OrganizationRows.changingFolder(of: owner, to: folder, leftIn: [], in: sources)
+                return
+            }
+            pendingMove = PendingMove(plan: plan, repos: repos)
+            pane = .moveRepos(org: owner)
+        }
+    }
+
+    private nonisolated static func movePlan(org: String, repos: [RepoRef], to folder: String) async -> MovePlan {
+        var blocked: [String: String] = [:]
+        var inside: [String: Int] = [:]
+        for repo in repos {
+            if let reason = await RepoMover.blocker(for: repo) { blocked[repo.url.path] = reason }
+            inside[repo.url.path] = await RepoMover.worktreesInside(repo)
+        }
+        return MovePlanner.plan(
+            org: org, repos: repos, to: folder, existingNames: folderEntries(in: URL(fileURLWithPath: folder, isDirectory: true)),
+            sameVolume: RepoMover.sameVolume, worktreesInside: inside, blocked: blocked
+        )
+    }
+
+    func leaveRepos() {
+        guard let move = pendingMove else { return }
+        pendingMove = nil
+        sources = OrganizationRows.changingFolder(
+            of: move.plan.org, to: move.plan.to, leftIn: MoveBookkeeping.foldersLeft(leaving: move.plan), in: sources
+        )
+        pane = .settings
+    }
+
+    func moveRepos() {
+        guard let move = pendingMove else { return }
+        pendingMove = nil
+        let items = move.plan.moving
+        let destination = URL(fileURLWithPath: move.plan.to, isDirectory: true)
+        runAction(total: items.count, moving: Set(items.map(\.repo.url.path))) { [self] in
+            var results: [MoveResult] = []
+            for item in items {
+                let outcome = await RepoMover.move(item, to: destination)
+                if case .failed(let reason) = outcome { log("Couldn't move \(item.repo.url.path): \(reason)") }
+                results.append(MoveResult(item: item, outcome: outcome))
+                advanceActionProgress(done: results.count, total: items.count)
+            }
+            adopt(MoveBookkeeping.applying(results, to: pathState))
+            sources = OrganizationRows.changingFolder(
+                of: move.plan.org, to: move.plan.to, leftIn: MoveBookkeeping.foldersLeft(after: results, plan: move.plan, repos: move.repos),
+                in: sources
+            )
+            saveState()
+            await refreshRepos()
+            // The gate holds this until the move ends.
+            syncNow(trigger: .manual)
+            let summary = MoveSummary.text(plan: move.plan, results: results)
+            return (summary.text, summary.failed)
+        }
+    }
+
+    private var pathState: MovePathState {
+        MovePathState(
+            statuses: statuses, knownPaths: knownPaths, pendingDeletionPaths: pendingDeletionPaths, exclusions: exclusions,
+            resolvedOwners: resolvedOwners
+        )
+    }
+
+    private func adopt(_ state: MovePathState) {
+        statuses = state.statuses
+        knownPaths = state.knownPaths
+        pendingDeletionPaths = state.pendingDeletionPaths
+        if state.exclusions != exclusions { exclusions = state.exclusions }
+        resolvedOwners = state.resolvedOwners
+    }
+
+    // MARK: Onboarding
+
+    // Onboarding still works in one folder and the old settings, so each of these edits the sources directly.
+    var folderPath: String? {
+        get { firstFolder }
+        set {
+            guard let newValue else { return }
+            guard mode.allowsFolder(newValue) else { return log("Sandbox: refused \(newValue), which is outside the sandbox folder") }
+            let old = firstFolder
+            sources = OnboardingSources.choosingFolder(newValue, from: old, in: sources)
+            guard let old, RepoPaths.key(old) != RepoPaths.key(newValue) else { return }
+            forgetKnownRepos()
+            let rebased = RepoPaths.rebased(exclusions, from: old, to: RepoPaths.normalized(newValue))
+            if rebased != exclusions { exclusions = rebased }
+        }
+    }
+
+    var filter: RepoFilter {
+        get { sources.other?.enabled == true ? .allGitHub : .organizations }
+        set { sources = OnboardingSources.syncingOtherRepos(newValue == .allGitHub, folder: firstFolder, in: sources) }
+    }
+
+    var organizations: String {
+        get { sources.orgs.filter(\.enabled).map(\.owner).joined(separator: ", ") }
+        set { sources = OnboardingSources.syncing(OrganizationList.parse(newValue), folder: firstFolder, in: sources) }
+    }
+
+    var cloneOrgs: [String] {
+        get { sources.cloneTargets().map(\.owner) }
+        set { sources = OnboardingSources.cloning(newValue, folder: firstFolder, in: sources) }
     }
 
     var onboardingDismissed: Bool {
@@ -426,17 +576,8 @@ final class AppModel: ObservableObject {
         knownPaths = knownPaths.map { Set(RepoPaths.removing(path, from: $0)) }
     }
 
-    private func legacySettingsChanged() {
-        let legacy = LegacySettings(folderPath: folderPath, filter: filter, organizations: organizations, cloneOrgs: cloneOrgs)
-        let derived = SourcesStorage.derived(from: legacy) ?? Self.noSources
-        if derived != sources { sources = derived }
-    }
-
-    // Old exclusions were names that followed the repos folder, so they move with it until Settings edits sources directly.
-    private func rebaseExclusions(from oldFolder: String?, to newFolder: String?) {
-        guard let oldFolder, let newFolder else { return }
-        let rebased = RepoPaths.rebased(exclusions, from: oldFolder, to: newFolder)
-        if rebased != exclusions { exclusions = rebased }
+    func usesHTTPS(owner: String) -> Bool {
+        repos.contains { $0.owner.caseInsensitiveCompare(owner) == .orderedSame && $0.usesHTTPS }
     }
 
     // MARK: git and gh
@@ -562,7 +703,7 @@ final class AppModel: ObservableObject {
     }
 
     func syncNow(trigger: SyncTrigger = .manual) {
-        guard mode.syncs, !isSyncing, folderURL != nil, actionGate.requestSync(isActing: isActing, trigger: trigger) else { return }
+        guard mode.syncs, !isSyncing, !sources.folders.isEmpty, actionGate.requestSync(isActing: isActing, trigger: trigger) else { return }
         isSyncing = true
         progress = (0, 0)
         Task {
@@ -589,7 +730,7 @@ final class AppModel: ObservableObject {
         switch await step.preflight() {
         case .folderMissing:
             folderMissing = true
-            log("Sync stopped: the repos folder \(folderPath ?? "") is missing")
+            log("Sync stopped: every repos folder is missing (\(sources.folders.joined(separator: ", ")))")
             stopRun(started: started, trigger: trigger, reason: StopReason.folderMissing)
             return
         case .checked(let report):
@@ -754,7 +895,7 @@ final class AppModel: ObservableObject {
         CloneStep(
             settings: { [unowned self] in
                 CloneStepSettings(
-                    folder: folderURL, orgs: syncedOrgs, targets: sources.cloneTargets(), known: knownPaths, exclusions: exclusions,
+                    folders: sources.folders, orgs: syncedOrgs, targets: sources.cloneTargets(), known: knownPaths, exclusions: exclusions,
                     pending: pendingDeletionPaths, resolvedOwners: resolvedOwners
                 )
             },
@@ -807,15 +948,18 @@ final class AppModel: ObservableObject {
     }
 
     private func refreshRepos() async {
-        guard let folderURL else {
+        let folders = sources.folders
+        guard !folders.isEmpty else {
             repos = []
             repoCount = 0
             live = []
             clearActionState()
+            missingFolders = []
             folderMissing = false
             return
         }
-        folderMissing = !CloneStep.directoryExists(folderURL)
+        missingFolders = Set(folders.filter { !CloneStep.directoryExists(URL(fileURLWithPath: $0)) }.map(RepoPaths.key))
+        folderMissing = missingFolders.count == Set(folders.map(RepoPaths.key)).count
         repos = await SyncEngine.discover(sources: sources, resolvedOwners: resolvedOwners, excluded: exclusions)
         repoCount = repos.count
         statuses = RepoStatuses.pruned(statuses, keeping: repos.filter { !$0.excluded })
@@ -1145,6 +1289,21 @@ final class AppModel: ObservableObject {
         showPreviewIdle()
         cloneActivity = CloneActivity()
         cloneProblem = problem
+    }
+
+    func showPreviewOrganizations(
+        _ sources: RepoSources, memberships: Memberships?, problems: [String: OrgProblem], repoCount: Int, missingFolders: [String] = []
+    ) {
+        self.sources = sources
+        self.memberships = memberships
+        orgProblems = problems
+        self.repoCount = repoCount
+        self.missingFolders = Set(missingFolders.map(RepoPaths.key))
+    }
+
+    func showPreviewMove(_ move: PendingMove) {
+        pendingMove = move
+        pane = .moveRepos(org: move.plan.org)
     }
 
     func showPreviewCloneActivity(_ activity: CloneActivity) {

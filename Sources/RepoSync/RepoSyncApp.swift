@@ -43,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         popover.animates = true
 
         PanelControl.close = { [weak self] in self?.popover.performClose(nil) }
+        PanelControl.show = { [weak self] in self?.showPanel() }
 
         updateIcon()
         iconUpdates = model.objectWillChange
@@ -65,6 +66,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.onboardingDismissed = true
             OnboardingWindow.show(model: model, start: step)
         }
+    }
+
+    private func showPanel() {
+        guard let button = statusItem.button, !popover.isShown else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     }
 
     @objc private func togglePanel() {
@@ -97,6 +104,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @MainActor
 enum PanelControl {
     static var close: () -> Void = {}
+    // Opens the panel on the pane it was showing.
+    static var show: () -> Void = {}
 }
 
 enum MenuBarIcon {

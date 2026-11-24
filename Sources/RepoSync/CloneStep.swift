@@ -7,7 +7,8 @@ enum Preflight: Equatable {
 }
 
 struct CloneStepSettings {
-    let folder: URL?
+    // Every configured folder; one that's missing only stops what lives in it.
+    let folders: [String]
     // Owners of the org rows that sync, each checked for access on its own.
     let orgs: [String]
     let targets: [OrgFolder]
@@ -47,7 +48,7 @@ struct CloneStep {
 
     func preflight() async -> Preflight {
         let current = settings()
-        guard let folder = current.folder, folderExists(folder) else { return .folderMissing }
+        guard current.folders.contains(where: { folderExists(Self.url($0)) }) else { return .folderMissing }
         let picks = OrgAccess.repoPerGroup(syncedRepos(), orgs: current.orgs)
         guard !picks.isEmpty else { return .nothingToCheck }
         var states: [Int: AccessState] = [:]
@@ -77,7 +78,8 @@ struct CloneStep {
         }
         guard !targets.isEmpty, let token = await readToken() else { return nil }
         var seen = Set<String>()
-        let folders = targets.map(\.folderPath).filter { seen.insert(RepoPaths.key($0)).inserted }
+        let leftFolders = targets.flatMap(\.leftIn).filter { folderExists(Self.url($0)) }
+        let folders = (targets.map(\.folderPath) + leftFolders).filter { seen.insert(RepoPaths.key($0)).inserted }
         let disk = CloneDisk(
             entries: Dictionary(uniqueKeysWithValues: folders.map { ($0, folderEntries(Self.url($0))) }),
             repos: await localRepos(),
@@ -103,7 +105,7 @@ struct CloneStep {
             return CloneRun(result: result, bookkeeping: nil)
         }
         let listedOwners = Set(result.listings.keys.map { $0.lowercased() })
-        let unlistedFolders = Set(initial.targets.filter { !listedOwners.contains($0.owner.lowercased()) }.map(\.folderPath))
+        let unlistedFolders = Set(initial.targets.filter { !listedOwners.contains($0.owner.lowercased()) }.flatMap { [$0.folderPath] + $0.leftIn })
         let bookkeeping = CloneBookkeeping.apply(
             result: result, present: disk.entryPaths(in: folders), known: current.known, exclusions: current.exclusions, pending: current.pending,
             unlistedFolders: unlistedFolders

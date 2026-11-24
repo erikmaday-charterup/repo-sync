@@ -280,7 +280,7 @@ private struct RunDetails: View {
             }
             if !run.failed.isEmpty {
                 PaneSectionLabel("Failed")
-                ForEach(run.failed, id: \.name) { repo in
+                ForEach(run.failed) { repo in
                     IssueRow(name: repo.name, detail: repo.reason, trailing: nil, color: .red)
                 }
             }
@@ -313,15 +313,25 @@ private struct IssueRow: View {
 
 struct SettingsPane: View {
     @EnvironmentObject private var model: AppModel
-    @State private var availableOrgs: [String] = []
+    var maxHeight: CGFloat = 500
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PaneHeader(title: "Settings", backTitle: "Back", back: .main)
-            FittedScroll(maxHeight: 500) { groups }
+            FittedScroll(maxHeight: maxHeight) { groups }
         }
         .padding(.bottom, 4)
-        .task(id: model.setup?.isReady) { await loadOrganizations() }
+        .task(id: model.setup?.isReady) { await model.loadMemberships() }
+    }
+
+    private var excludedPaths: [String] {
+        model.exclusions.sorted { first, second in
+            URL(fileURLWithPath: first).lastPathComponent.localizedCaseInsensitiveCompare(URL(fileURLWithPath: second).lastPathComponent) == .orderedAscending
+        }
+    }
+
+    private var orgRows: [OrgRow] {
+        OrganizationRows.rows(sources: model.sources, memberships: model.memberships, defaultFolder: model.defaultFolder)
     }
 
     private var groups: some View {
@@ -330,44 +340,18 @@ struct SettingsPane: View {
                 accountRows
             }
 
-            SettingsGroup(title: "Repos", footer: reposFooter) {
-                SettingsRow("Folder") {
-                    HStack(spacing: 6) {
-                        Text(model.folderPath?.abbreviatingHome ?? "None chosen")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(model.folderPath == nil ? .secondary : .primary)
-                            .lineLimit(1)
-                            .truncationMode(.head)
-                        Button(model.folderPath == nil ? "Choose" : "Change") { model.chooseFolder() }
-                            .controlSize(.small)
-                    }
+            SettingsGroup(
+                title: "Organizations",
+                footer: OrganizationRows.footer(repoCount: model.repoCount, folderCount: model.sources.folders.count)
+            ) {
+                ForEach(orgRows) { row in
+                    OrgSettingsRow(row: row, choices: OrganizationRows.folderChoices(in: model.sources, current: row.folderPath))
+                    RowDivider()
                 }
-                RowDivider()
-                SettingsRow("Sync") {
-                    Picker("Sync", selection: $model.filter) {
-                        ForEach(RepoFilter.allCases) { Text($0.title).tag($0) }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .controlSize(.small)
-                    .fixedSize()
-                }
-                RowDivider()
-                SettingsRow("Clone from") { cloneOrgsMenu }
+                OtherReposRow(other: model.sources.other, defaultFolder: model.defaultFolder)
                 RowDivider()
                 SettingsRow("Repos to clone") {
                     Button("Choose repos") { openOnboarding(at: .repos) }.controlSize(.small)
-                }
-                if model.filter == .organizations {
-                    RowDivider()
-                    SettingsRow("Organizations") {
-                        TextField("Organizations", text: $model.organizations, prompt: Text("your-org, another-org"))
-                            .labelsHidden()
-                            .textFieldStyle(.roundedBorder)
-                            .controlSize(.small)
-                            .font(.system(size: 11))
-                            .frame(width: 210)
-                    }
                 }
             }
 
@@ -404,19 +388,20 @@ struct SettingsPane: View {
                 }
             }
 
-            let excludedNames = model.excludedNames
+            let excluded = excludedPaths
             SettingsGroup(title: "Excluded repos", footer: "Excluded repos are never cloned or synced.") {
-                if excludedNames.isEmpty {
+                if excluded.isEmpty {
                     SettingsRow("None") { EmptyView() }
                 } else {
-                    ForEach(Array(excludedNames.sorted().enumerated()), id: \.element) { index, name in
+                    ForEach(Array(excluded.enumerated()), id: \.element) { index, path in
+                        let name = URL(fileURLWithPath: path).lastPathComponent
                         if index > 0 { RowDivider() }
                         SettingsRow(name, truncatesLabel: true) {
-                            Button { model.unexclude(name) } label: {
+                            Button { model.unexclude(path: path) } label: {
                                 Image(systemName: "minus.circle").foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
-                            .help("Include \(name) again")
+                            .help("Include \(path.abbreviatingHome) again")
                         }
                     }
                 }
@@ -449,54 +434,6 @@ struct SettingsPane: View {
         Button("Check again") { model.checkSetupAgain() }
             .controlSize(.small)
             .disabled(model.isCheckingSetup)
-    }
-
-    private var cloneOrgsMenu: some View {
-        Menu {
-            ForEach(menuOrgs, id: \.self) { org in
-                Toggle(org, isOn: Binding(get: { model.cloneOrgs.contains(org) }, set: { setCloneOrg(org, $0) }))
-            }
-            if menuOrgs.isEmpty { Text("No organizations") }
-        } label: {
-            Text(model.cloneOrgs.isEmpty ? "None" : model.cloneOrgs.joined(separator: ", "))
-                .lineLimit(1)
-                .truncationMode(.middle)
-        }
-        .menuStyle(.button)
-        .controlSize(.small)
-        .frame(maxWidth: 210, alignment: .trailing)
-    }
-
-    private var menuOrgs: [String] {
-        var orgs = model.cloneOrgs
-        for org in availableOrgs where !orgs.contains(org) { orgs.append(org) }
-        return orgs.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-    }
-
-    private func setCloneOrg(_ org: String, _ isOn: Bool) {
-        if isOn {
-            model.addCloneOrg(org)
-        } else {
-            model.cloneOrgs.removeAll { $0 == org }
-        }
-    }
-
-    private func loadOrganizations() async {
-        guard model.setup?.isReady == true, let client = await model.githubClient() else { return }
-        do {
-            let memberships = try await client.organizationsNamingHidden()
-            availableOrgs = memberships.logins + memberships.ssoHidden
-        } catch GitHubError.unauthorized {
-            model.githubRejectedLogin()
-        } catch {
-            model.log("Couldn't list your GitHub organizations: \(error)")
-        }
-    }
-
-    private var reposFooter: String {
-        guard model.folderPath != nil else { return "Choose the folder that holds your repos." }
-        let count = model.repoCount == 1 ? "1 repo matches." : "\(model.repoCount) repos match."
-        return model.filter == .organizations ? "\(count) Separate organizations with commas." : count
     }
 
     private func openOnboarding(at step: OnboardingStep) {
@@ -606,3 +543,179 @@ private struct SettingsRow<Control: View>: View {
         .padding(.horizontal, 10)
     }
 }
+
+// MARK: Organizations
+
+private struct OrgSettingsRow: View {
+    @EnvironmentObject private var model: AppModel
+    let row: OrgRow
+    let choices: [String]
+    @State private var showsSteps = false
+
+    var body: some View {
+        HStack(alignment: hasDetails ? .top : .center, spacing: 8) {
+            Toggle(row.owner, isOn: Binding(get: { row.enabled }, set: { model.setTicked(row, $0) }))
+                .toggleStyle(.checkbox)
+                .labelsHidden()
+                .padding(.top, hasDetails ? 1 : 0)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.owner)
+                    .font(.system(size: 12))
+                    .foregroundStyle(row.enabled ? .primary : .tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if let subtitle = row.subtitle { RowNote(text: subtitle, color: .secondary) }
+                if row.offersCloneNewRepos {
+                    TextButton(title: OrganizationRows.cloneNewRepos) { model.cloneNewRepos(of: row.owner) }.padding(.leading, -6)
+                }
+                problemNote
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            FolderMenu(current: row.folderPath, choices: choices, dimmed: !row.enabled, owner: row.owner) { folder in
+                model.changeFolder(of: row.owner, to: folder)
+            }
+            .padding(.top, hasDetails ? -1 : 0)
+        }
+        .frame(minHeight: 32)
+        .padding(.horizontal, 10)
+        .padding(.vertical, hasDetails ? 7 : 0)
+    }
+
+    private var hasDetails: Bool {
+        row.subtitle != nil || row.offersCloneNewRepos || showsSingleSignOn || accessGuidance != nil || folderIsMissing
+    }
+
+    private var showsSingleSignOn: Bool {
+        if case .ssoRequired = model.orgProblems[row.id] { return true }
+        return row.ssoHidden
+    }
+
+    private var folderIsMissing: Bool {
+        row.enabled && model.missingFolders.contains(RepoPaths.key(row.folderPath))
+    }
+
+    // Problems with git's own login get the same guidance the menu gives.
+    private var accessGuidance: AccessGuidance? {
+        let access: AccessState
+        switch model.orgProblems[row.id] {
+        case .accessRefused(let detail): access = .refused(detail: detail)
+        case .unreachable: access = .unreachable(detail: "")
+        case .ssoRequired, nil: return nil
+        }
+        return AccessGuidance.make(folderMissing: false, access: access, problem: model.setupProblem, overHTTPS: model.usesHTTPS(owner: row.owner))
+    }
+
+    @ViewBuilder private var problemNote: some View {
+        if folderIsMissing {
+            RowNote(text: OrganizationRows.missingFolder, color: .orange)
+        } else if showsSingleSignOn {
+            RowNote(text: OrganizationRows.ssoNote, color: .orange)
+            TextButton(title: OrganizationRows.howToFix) { howToFix() }.padding(.leading, -6)
+            if showsSteps {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(OrganizationRows.ssoSteps, id: \.self) { RowNote(text: $0, color: .secondary) }
+                }
+                .padding(.top, 2)
+            }
+        } else if let accessGuidance {
+            RowNote(text: accessGuidance.message, color: .orange)
+            if let command = accessGuidance.command { CopyableCommand(command: command).padding(.top, 2) }
+        }
+    }
+
+    // GitHub's approval link expires after an hour, so it's read when clicked.
+    private func howToFix() {
+        if case .ssoRequired(let url?) = model.orgProblems[row.id] {
+            NSWorkspace.shared.open(url)
+        } else {
+            showsSteps.toggle()
+        }
+    }
+}
+
+private struct OtherReposRow: View {
+    @EnvironmentObject private var model: AppModel
+    let other: OtherRepos?
+    let defaultFolder: String
+
+    var body: some View {
+        let folder = other?.folderPath ?? defaultFolder
+        let enabled = other?.enabled == true
+        let missing = enabled && model.missingFolders.contains(RepoPaths.key(folder))
+        HStack(alignment: enabled ? .top : .center, spacing: 8) {
+            Toggle(OrganizationRows.otherReposLabel, isOn: Binding(get: { enabled }, set: { model.setOtherRepos(enabled: $0, folder: folder) }))
+                .toggleStyle(.checkbox)
+                .labelsHidden()
+                .padding(.top, enabled ? 1 : 0)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(OrganizationRows.otherReposLabel)
+                    .font(.system(size: 12))
+                    .foregroundStyle(enabled ? .primary : .tertiary)
+                    .lineLimit(1)
+                if let subtitle = OrganizationRows.otherSubtitle(other) { RowNote(text: subtitle, color: .secondary) }
+                if missing { RowNote(text: OrganizationRows.missingFolder, color: .orange) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            FolderMenu(
+                current: folder, choices: OrganizationRows.folderChoices(in: model.sources, current: folder), dimmed: !enabled,
+                owner: OrganizationRows.otherReposLabel
+            ) { model.setOtherRepos(enabled: enabled, folder: $0) }
+            .padding(.top, enabled ? -1 : 0)
+        }
+        .frame(minHeight: 32)
+        .padding(.horizontal, 10)
+        .padding(.vertical, enabled ? 7 : 0)
+    }
+}
+
+private struct RowNote: View {
+    let text: String
+    let color: Color
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11))
+            .foregroundStyle(color)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct FolderMenu: View {
+    @EnvironmentObject private var model: AppModel
+    let current: String
+    let choices: [String]
+    let dimmed: Bool
+    let owner: String
+    let select: (String) -> Void
+
+    var body: some View {
+        Menu {
+            ForEach(choices, id: \.self) { folder in
+                Toggle(folder.abbreviatingHome, isOn: Binding(
+                    get: { RepoPaths.key(folder) == RepoPaths.key(current) },
+                    set: { if $0 { select(folder) } }
+                ))
+            }
+            Divider()
+            Button(OrganizationRows.chooseFolder) { choose() }
+        } label: {
+            Text(current.abbreviatingHome)
+                .font(.system(size: 11, design: .monospaced))
+                .lineLimit(1)
+                .truncationMode(.head)
+                .frame(maxWidth: 140)
+        }
+        .menuStyle(.button)
+        .controlSize(.small)
+        .fixedSize()
+        .opacity(dimmed ? 0.5 : 1)
+    }
+
+    // The open panel can close the menu, so it opens again on the pane that follows.
+    private func choose() {
+        let picked = model.pickFolder(message: "Choose the folder for \(owner)", startingAt: URL(fileURLWithPath: current, isDirectory: true))
+        if let picked { select(picked) }
+        PanelControl.show()
+    }
+}
+
