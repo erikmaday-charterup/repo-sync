@@ -122,6 +122,8 @@ enum WorktreeActions {
             || confirmed.worktree.head != fresh.worktree.head
             || confirmed.worktree.locked != fresh.worktree.locked
             || confirmed.changes != fresh.changes
+            || confirmed.ignoredCount != fresh.ignoredCount
+            || confirmed.firstIgnored != fresh.firstIgnored
     }
 
     // `git worktree prune` takes every prunable entry in a repo, so the entries are read again now and a repo with one on a drive that isn't connected is left alone.

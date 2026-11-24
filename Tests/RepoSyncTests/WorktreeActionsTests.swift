@@ -195,6 +195,21 @@ final class WorktreeActionsTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("new.txt"), encoding: .utf8), "new work")
     }
 
+    func testRemoveRefusesWhenAnIgnoredFileAppearedAfterTheConfirmation() async throws {
+        let (repo, folder) = try makeWorktree()
+        let exclude = repo.appendingPathComponent(".git/info/exclude")
+        try FileManager.default.createDirectory(at: exclude.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "*.env\n".write(to: exclude, atomically: true, encoding: .utf8)
+        let found = try await confirmed(repo, folder)
+        XCTAssertEqual(found.ignoredCount, 0)
+        try "SECRET=1".write(to: folder.appendingPathComponent("local.env"), atomically: true, encoding: .utf8)
+
+        let result = await WorktreeActions.remove(confirmed: found)
+
+        XCTAssertEqual(result, .changed)
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("local.env"), encoding: .utf8), "SECRET=1")
+    }
+
     func testRemoveRefusesWhenMoreFilesChangedThanTheConfirmationNamed() async throws {
         let (repo, folder) = try makeWorktree()
         try "one".write(to: folder.appendingPathComponent("one.txt"), atomically: true, encoding: .utf8)

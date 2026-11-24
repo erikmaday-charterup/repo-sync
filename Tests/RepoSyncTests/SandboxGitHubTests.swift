@@ -74,6 +74,7 @@ final class SandboxGitHubTests: XCTestCase {
         try "[url \"git@github.com:\"]\n\tinsteadOf = https://github.com/\n".write(to: personal, atomically: true, encoding: .utf8)
         var base = Git.environment
         base["GIT_CONFIG_GLOBAL"] = personal.path
+        base["GIT_SSH_COMMAND"] = "/usr/bin/false"
         let environment = SandboxGitHub.gitEnvironment(base, root: root)
         let destination = root.appendingPathComponent("clone-personal")
         let cloned = await Subprocess.run(
