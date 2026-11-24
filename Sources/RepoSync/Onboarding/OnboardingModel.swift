@@ -341,9 +341,9 @@ final class OnboardingModel: ObservableObject {
             do {
                 guard let self else { return }
                 if self.orgs.isEmpty {
-                    let orgs = try await client.organizations()
+                    let memberships = try await client.organizationsNamingHidden()
                     guard !Task.isCancelled else { return }
-                    self.orgs = orgs.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+                    self.orgs = (memberships.logins + memberships.ssoHidden).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
                 }
                 guard let org = self.preferredOrg() else {
                     self.reposState = .noOrganizations

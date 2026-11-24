@@ -31,7 +31,20 @@ final class SandboxGitHubTests: XCTestCase {
 
     func testOrganizationsAreTheOriginsFolders() async throws {
         let orgs = try await client().organizations()
-        XCTAssertEqual(orgs, ["org-a", "org-b"])
+        XCTAssertEqual(orgs.logins, ["org-a", "org-b"])
+        XCTAssertEqual(orgs.ssoHiddenIDs, [])
+    }
+
+    func testOrganizationLookupByIDNamesTheSandboxOrgsOnly() async throws {
+        let first = try await client().organization(id: 1)
+        let second = try await client().organization(id: 2)
+        XCTAssertEqual([first, second], ["org-a", "org-b"])
+        do {
+            _ = try await client().organization(id: 3)
+            XCTFail("expected notFound")
+        } catch {
+            XCTAssertEqual(error as? GitHubError, .notFound)
+        }
     }
 
     func testReposListTheBareReposWithGitHubCloneURLs() async throws {

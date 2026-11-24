@@ -3,11 +3,13 @@ import Foundation
 enum Preflight: Equatable {
     case folderMissing
     case nothingToCheck
-    case checked(AccessState)
+    case checked(AccessReport)
 }
 
 struct CloneStepSettings {
     let folder: URL?
+    // Owners of the org rows that sync, each checked for access on its own.
+    let orgs: [String]
     let targets: [OrgFolder]
     // Paths, like `exclusions` and `pending`.
     let known: Set<String>?
@@ -30,7 +32,9 @@ struct CloneStep {
     let folderEntries: (URL) -> Set<String>
     // Every repo in the configured folders, with the owner its origin names.
     let localRepos: () async -> [RepoRef]
-    let checkAccess: () async -> AccessState?
+    // The repos a sync would pull.
+    let syncedRepos: () -> [RepoRef]
+    let checkAccess: (RepoRef) async -> AccessState
     let readToken: () async -> String?
     let loginRejected: () -> Void
     let makeCoordinator: (_ token: String) -> CloneCoordinator
@@ -42,15 +46,31 @@ struct CloneStep {
     }
 
     func preflight() async -> Preflight {
-        guard let folder = settings().folder, folderExists(folder) else { return .folderMissing }
-        guard let state = await checkAccess() else { return .nothingToCheck }
-        return .checked(state)
+        let current = settings()
+        guard let folder = current.folder, folderExists(folder) else { return .folderMissing }
+        let picks = OrgAccess.repoPerGroup(syncedRepos(), orgs: current.orgs)
+        guard !picks.isEmpty else { return .nothingToCheck }
+        var states: [Int: AccessState] = [:]
+        await withTaskGroup(of: (Int, AccessState).self) { group in
+            for (index, pick) in picks.enumerated() { group.addTask { (index, await checkAccess(pick.repo)) } }
+            for await (index, state) in group { states[index] = state }
+        }
+        let checks = picks.enumerated().map { index, pick in
+            AccessCheck(group: pick.group, repo: pick.repo, state: states[index] ?? .unknown)
+        }
+        return .checked(AccessReport(orgs: Set(current.orgs.map { $0.lowercased() }), checks: checks))
     }
 
-    func cloneNewRepos(onStart: () -> Void = {}, progress: @escaping (Int, Int) -> Void = { _, _ in }) async -> CloneRun? {
+    func cloneNewRepos(
+        access: AccessReport? = nil, onStart: () -> Void = {}, progress: @escaping (Int, Int) -> Void = { _, _ in }
+    ) async -> CloneRun? {
         let initial = settings()
-        // A missing folder was moved or unmounted, so its org neither clones nor counts its repos as deleted.
+        // A failed access check or a missing folder skips the org, so it neither clones nor counts its repos as deleted.
         let targets = initial.targets.filter { target in
+            if access?.blocks(org: target.owner) == true {
+                log("Didn't clone for \(target.owner): its access check failed")
+                return false
+            }
             let exists = folderExists(Self.url(target.folderPath))
             if !exists { log("Didn't clone for \(target.owner): its folder \(target.folderPath) is missing") }
             return exists

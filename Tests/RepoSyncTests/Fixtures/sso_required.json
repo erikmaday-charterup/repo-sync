@@ -1,0 +1,4 @@
+{
+  "message": "Resource protected by organization SAML enforcement. You must grant your Personal Access token access to this organization.",
+  "documentation_url": "https://docs.github.com/rest/authentication/authenticating-to-the-rest-api"
+}

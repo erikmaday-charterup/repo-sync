@@ -65,7 +65,11 @@ enum SandboxGitHub {
         case 1 where parts[0] == "user":
             return json(["login": login])
         case 3 where parts == ["user", "memberships", "orgs"]:
-            return json(orgs(in: root).map { ["organization": ["login": $0]] })
+            return json(orgs(in: root).enumerated().map { ["organization": ["login": $0.element, "id": organizationID(at: $0.offset)]] })
+        case 2 where parts[0] == "organizations":
+            let all = orgs(in: root)
+            guard let id = Int(parts[1]), let index = all.indices.first(where: { organizationID(at: $0) == id }) else { return notFound }
+            return json(["login": all[index], "id": id])
         case 3 where parts[0] == "orgs" && parts[2] == "repos":
             guard orgs(in: root).contains(parts[1]) else { return notFound }
             return json(repos(org: parts[1], root: root))
@@ -78,6 +82,10 @@ enum SandboxGitHub {
     }
 
     private static var notFound: (status: Int, body: Data) { (404, Data("{}".utf8)) }
+
+    private static func organizationID(at index: Int) -> Int {
+        index + 1
+    }
 
     private static func json(_ object: Any) -> (status: Int, body: Data) {
         guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return (500, Data()) }

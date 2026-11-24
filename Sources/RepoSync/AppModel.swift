@@ -91,6 +91,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var access: AccessState = .unknown
     @Published private(set) var accessChecked: Date?
     @Published private(set) var isCheckingAccess = false
+    // Keyed by lowercased owner.
+    @Published private(set) var orgProblems: [String: OrgProblem] = [:]
     @Published private(set) var history: [SyncRun] = []
     @Published private(set) var isCloning = false
     @Published private(set) var cloneActivity = CloneActivity()
@@ -373,9 +375,8 @@ final class AppModel: ObservableObject {
         isCheckingAccess = true
         Task {
             switch await makeCloneStep().preflight() {
-            case .checked(let state):
-                access = state
-                accessChecked = Date()
+            case .checked(let report):
+                adopt(report)
             case .folderMissing:
                 folderMissing = true
             case .nothingToCheck:
@@ -583,6 +584,7 @@ final class AppModel: ObservableObject {
             return
         }
         let step = makeCloneStep()
+        var accessReport: AccessReport?
 
         switch await step.preflight() {
         case .folderMissing:
@@ -590,13 +592,13 @@ final class AppModel: ObservableObject {
             log("Sync stopped: the repos folder \(folderPath ?? "") is missing")
             stopRun(started: started, trigger: trigger, reason: StopReason.folderMissing)
             return
-        case .checked(let state):
-            access = state
-            accessChecked = Date()
-            guard state.isWorking else {
+        case .checked(let report):
+            adopt(report)
+            accessReport = report
+            guard !report.allFailed else {
                 log("Sync stopped before pulling: \(accessDescription)")
                 let reason: String
-                if case .unreachable = state { reason = StopReason.unreachable } else { reason = StopReason.accessFailed }
+                if case .unreachable = report.overall { reason = StopReason.unreachable } else { reason = StopReason.accessFailed }
                 stopRun(started: started, trigger: trigger, reason: reason)
                 return
             }
@@ -605,7 +607,7 @@ final class AppModel: ObservableObject {
         }
 
         let hadNothingToSync = repos.allSatisfy(\.excluded)
-        let cloneRun = await step.cloneNewRepos(onStart: {
+        let cloneRun = await step.cloneNewRepos(access: accessReport, onStart: {
             isCloning = true
             progress = (0, 0)
         }, progress: { [weak self] done, total in
@@ -618,6 +620,7 @@ final class AppModel: ObservableObject {
         } else if !sources.cloneTargets().isEmpty, let problem = setupProblem {
             cloneProblem = problem.failedTitle
         }
+        orgProblems = OrgAccess.updated(previous: orgProblems, orgs: syncedOrgs, access: accessReport, listing: cloneRun?.result)
         if let cloneRun { await followTransfers(cloneRun.result.resolvedOwners) }
         let cloned = cloneRun?.result.cloned ?? []
         let cloneFailures = cloneRun?.result.failed ?? []
@@ -629,10 +632,15 @@ final class AppModel: ObservableObject {
             }
         }
 
-        let targets = repos.filter { !$0.excluded }
+        // Repos of an org whose access check failed would fail the same way, so they keep their last status.
+        let blocked = repos.filter { !$0.excluded && accessReport?.blocks($0) == true }
+        let blockedPaths = Set(blocked.map { RepoPaths.key($0.url.path) })
+        let held = statuses.filter { blockedPaths.contains(RepoPaths.key($0.path)) }
+        if !blocked.isEmpty { log("Didn't pull \(blocked.count) repos whose access check failed") }
+        let targets = repos.filter { !$0.excluded && !blockedPaths.contains(RepoPaths.key($0.url.path)) }
         guard !targets.isEmpty else {
             lastSync = started
-            statuses = []
+            statuses = held
             if !cloned.isEmpty || !cloneFailures.isEmpty {
                 record(SyncRun(
                     started: started, duration: Date().timeIntervalSince(started), trigger: trigger,
@@ -684,7 +692,7 @@ final class AppModel: ObservableObject {
             }
         }
 
-        statuses = results.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        statuses = (results + held).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         lastSync = started
         record(SyncRun(
             started: started,
@@ -713,6 +721,17 @@ final class AppModel: ObservableObject {
         saveState()
     }
 
+    private func adopt(_ report: AccessReport) {
+        access = report.overall
+        accessChecked = Date()
+        accessCheckedOverHTTPS = report.guidingCheck?.repo.usesHTTPS ?? true
+        orgProblems = OrgAccess.updated(previous: orgProblems, orgs: syncedOrgs, access: report, listing: nil)
+    }
+
+    private var syncedOrgs: [String] {
+        sources.orgs.filter(\.enabled).map(\.owner)
+    }
+
     private func apply(_ cloneRun: CloneRun) {
         if cloneRun.result.tokenRevoked {
             cloneProblem = StopReason.loginRejected
@@ -735,18 +754,15 @@ final class AppModel: ObservableObject {
         CloneStep(
             settings: { [unowned self] in
                 CloneStepSettings(
-                    folder: folderURL, targets: sources.cloneTargets(), known: knownPaths, exclusions: exclusions, pending: pendingDeletionPaths,
-                    resolvedOwners: resolvedOwners
+                    folder: folderURL, orgs: syncedOrgs, targets: sources.cloneTargets(), known: knownPaths, exclusions: exclusions,
+                    pending: pendingDeletionPaths, resolvedOwners: resolvedOwners
                 )
             },
             folderExists: CloneStep.directoryExists,
             folderEntries: Self.folderEntries,
             localRepos: { [unowned self] in await SyncEngine.scan(folders: sources.folders) },
-            checkAccess: { [unowned self] in
-                guard let repo = repos.first(where: { !$0.excluded }) else { return nil }
-                accessCheckedOverHTTPS = repo.usesHTTPS
-                return await SyncEngine.checkAccess(using: repo)
-            },
+            syncedRepos: { [unowned self] in repos.filter { !$0.excluded } },
+            checkAccess: { await SyncEngine.checkAccess(using: $0) },
             readToken: { [unowned self] in await ghStatus.token() },
             loginRejected: { [unowned self] in githubRejectedLogin() },
             makeCoordinator: { [unowned self] token in

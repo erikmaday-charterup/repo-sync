@@ -10,6 +10,8 @@ struct CloneStepResult {
     let listed: Bool
     var listingFailed = false
     var listings: [String: [GitHubRepo]] = [:]
+    // Why an org's listing failed, keyed by lowercased owner.
+    var listingProblems: [String: OrgProblem] = [:]
     // Owners of transferred repos found while planning, keyed by path.
     var resolvedOwners: [String: String] = [:]
 }
@@ -34,6 +36,7 @@ struct CloneCoordinator {
         var listed: [(target: OrgFolder, repos: [GitHubRepo])] = []
         var listings: [String: [GitHubRepo]] = [:]
         var failed: [FailedRepo] = []
+        var listingProblems: [String: OrgProblem] = [:]
         for target in targets {
             do {
                 let listing = try await listRepos(target.owner)
@@ -43,6 +46,7 @@ struct CloneCoordinator {
                 return CloneStepResult(cloned: [], failed: [], deleted: [], tokenRevoked: true, listed: false)
             } catch {
                 failed.append(FailedRepo(name: target.owner, reason: "Couldn't list repos: \(describe(error))"))
+                listingProblems[target.owner.lowercased()] = OrgAccess.problem(listing: error, description: describe(error))
             }
         }
 
@@ -87,6 +91,7 @@ struct CloneCoordinator {
             listed: !listed.isEmpty,
             listingFailed: listingFailures > 0,
             listings: listings,
+            listingProblems: listingProblems,
             resolvedOwners: resolved
         )
     }
@@ -96,6 +101,7 @@ struct CloneCoordinator {
         switch github {
         case .unauthorized: return "GitHub refused the sign-in"
         case .notFound: return "GitHub doesn't know this organization"
+        case .ssoRequired: return "gh's login isn't approved for this organization's single sign-on"
         case .http(let status): return "GitHub answered \(status)"
         case .malformed: return "GitHub sent something unexpected"
         }

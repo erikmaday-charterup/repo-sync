@@ -16,9 +16,11 @@ private final class StepHarness {
     var entriesByFolder: [URL: Set<String>] = [:]
     var localRepos: [RepoRef] = []
 
-    var hasRepoToCheck = true
-    var accessResults: [AccessState] = [.working]
-    var accessChecks = 0
+    var orgs = ["test-org"]
+    var syncedRepos = [RepoRef(name: "here", url: codeFolder.appendingPathComponent("here"), owner: "test-org", folder: codeFolder.path)]
+    var accessByOwner: [String: AccessState] = [:]
+    var checkedRepos: [String] = []
+    var accessChecks: Int { checkedRepos.count }
 
     var token: String? = "gho_from_gh"
     var tokenReads = 0
@@ -27,6 +29,7 @@ private final class StepHarness {
 
     var orgRepos: [GitHubRepo] = []
     var listError: GitHubError?
+    var listErrors: [String: GitHubError] = [:]
     var whileListing: () -> Void = {}
     var listedOrgs: [String] = []
     var cloned: [String] = []
@@ -36,15 +39,17 @@ private final class StepHarness {
     var step: CloneStep {
         CloneStep(
             settings: { [unowned self] in
-                CloneStepSettings(folder: folder, targets: targets, known: known, exclusions: exclusions, pending: pending, resolvedOwners: [:])
+                CloneStepSettings(
+                    folder: folder, orgs: orgs, targets: targets, known: known, exclusions: exclusions, pending: pending, resolvedOwners: [:]
+                )
             },
             folderExists: { [unowned self] in existingFolders.contains($0) },
             folderEntries: { [unowned self] in entriesByFolder[$0] ?? entries },
             localRepos: { [unowned self] in localRepos },
-            checkAccess: { [unowned self] in
-                guard hasRepoToCheck else { return nil }
-                accessChecks += 1
-                return accessResults.count > 1 ? accessResults.removeFirst() : accessResults[0]
+            syncedRepos: { [unowned self] in syncedRepos },
+            checkAccess: { [unowned self] repo in
+                checkedRepos.append(repo.name)
+                return accessByOwner[repo.owner] ?? .working
             },
             readToken: { [unowned self] in
                 tokenReads += 1
@@ -57,7 +62,7 @@ private final class StepHarness {
                     listRepos: { org in
                         self.listedOrgs.append(org)
                         self.whileListing()
-                        if let error = self.listError { throw error }
+                        if let error = self.listError ?? self.listErrors[org] { throw error }
                         return self.orgRepos.filter { $0.owner.caseInsensitiveCompare(org) == .orderedSame }
                     },
                     clone: { repo, folder in
@@ -77,6 +82,32 @@ private final class StepHarness {
 
     func path(_ name: String, in folder: URL = codeFolder) -> String {
         folder.appendingPathComponent(name).path
+    }
+
+    func local(_ name: String, owner: String, in folder: URL = codeFolder) -> RepoRef {
+        RepoRef(name: name, url: folder.appendingPathComponent(name), owner: owner, folder: folder.path)
+    }
+
+    func useTwoOrgs() {
+        orgs = ["eng", "revops"]
+        targets = [
+            OrgFolder(owner: "eng", folderPath: StepHarness.codeFolder.path, enabled: true),
+            OrgFolder(owner: "revops", folderPath: StepHarness.otherFolder.path, enabled: true)
+        ]
+        existingFolders = [StepHarness.codeFolder, StepHarness.otherFolder]
+        entriesByFolder = [StepHarness.codeFolder: ["api"], StepHarness.otherFolder: ["ops"]]
+        syncedRepos = [local("api", owner: "eng"), local("ops", owner: "revops", in: StepHarness.otherFolder)]
+        localRepos = syncedRepos
+        orgRepos = [repo("api", owner: "eng"), repo("web", owner: "eng"), repo("ops", owner: "revops"), repo("crm", owner: "revops")]
+    }
+
+    func report() async throws -> AccessReport {
+        let preflight = await step.preflight()
+        guard case .checked(let report) = preflight else {
+            XCTFail("expected a checked preflight, got \(preflight)")
+            throw CancellationError()
+        }
+        return report
     }
 }
 
@@ -112,7 +143,7 @@ final class CloneStepTests: XCTestCase {
     }
 
     func testFolderWithNoReposHasNothingToCheck() async {
-        harness.hasRepoToCheck = false
+        harness.syncedRepos = []
 
         let preflight = await harness.step.preflight()
 
@@ -121,30 +152,158 @@ final class CloneStepTests: XCTestCase {
 
     // MARK: Access
 
-    func testWorkingAccessIsReported() async {
-        let preflight = await harness.step.preflight()
+    func testWorkingAccessIsReported() async throws {
+        let report = try await harness.report()
 
-        XCTAssertEqual(preflight, .checked(.working))
+        XCTAssertEqual(report.overall, .working)
         XCTAssertEqual(harness.tokenReads, 0)
     }
 
-    func testRefusedAccessIsReportedAsIsWithoutTouchingGitsLogin() async {
-        harness.accessResults = [.refused(detail: "Authentication failed"), .working]
+    func testRefusedAccessIsReportedAsIsWithoutTouchingGitsLogin() async throws {
+        harness.accessByOwner = ["test-org": .refused(detail: "Authentication failed")]
 
-        let preflight = await harness.step.preflight()
+        let report = try await harness.report()
 
-        XCTAssertEqual(preflight, .checked(.refused(detail: "Authentication failed")))
+        XCTAssertEqual(report.overall, .refused(detail: "Authentication failed"))
+        XCTAssertTrue(report.allFailed)
         XCTAssertEqual(harness.accessChecks, 1)
         XCTAssertEqual(harness.tokenReads, 0)
         XCTAssertEqual(harness.loginRejections, 0)
     }
 
-    func testUnreachableGitHubIsReportedAsIs() async {
-        harness.accessResults = [.unreachable(detail: "Could not resolve host")]
+    func testUnreachableGitHubIsReportedAsIs() async throws {
+        harness.accessByOwner = ["test-org": .unreachable(detail: "Could not resolve host")]
 
-        let preflight = await harness.step.preflight()
+        let report = try await harness.report()
 
-        XCTAssertEqual(preflight, .checked(.unreachable(detail: "Could not resolve host")))
+        XCTAssertEqual(report.overall, .unreachable(detail: "Could not resolve host"))
+    }
+
+    // MARK: Access per org
+
+    func testAccessIsCheckedOncePerOrgWithOneOfItsRepos() async throws {
+        harness.useTwoOrgs()
+        harness.syncedRepos = [
+            harness.local("api", owner: "eng"), harness.local("web", owner: "ENG"),
+            harness.local("ops", owner: "revops", in: StepHarness.otherFolder)
+        ]
+
+        _ = try await harness.report()
+
+        XCTAssertEqual(harness.checkedRepos.sorted(), ["api", "ops"])
+    }
+
+    func testOneOrgRefusedAndOneWorkingClonesTheWorkingOrgAndRecordsOnlyTheRefusedOne() async throws {
+        harness.useTwoOrgs()
+        harness.accessByOwner = ["eng": .refused(detail: "Permission denied")]
+
+        let report = try await harness.report()
+        let cloneRun = await harness.step.cloneNewRepos(access: report)
+        let run = try XCTUnwrap(cloneRun)
+        let problems = OrgAccess.updated(previous: [:], orgs: harness.orgs, access: report, listing: run.result)
+
+        XCTAssertEqual(report.overall, .working)
+        XCTAssertFalse(report.allFailed)
+        XCTAssertTrue(report.blocks(harness.local("api", owner: "eng")))
+        XCTAssertFalse(report.blocks(harness.local("ops", owner: "revops", in: StepHarness.otherFolder)))
+        XCTAssertEqual(harness.listedOrgs, ["revops"])
+        XCTAssertEqual(harness.cloned, ["crm"])
+        XCTAssertEqual(problems, ["eng": .accessRefused("Permission denied")])
+        XCTAssertEqual(run.bookkeeping?.pendingDeletionPaths, [])
+    }
+
+    func testEveryOrgFailingReportsTheFirstProblem() async throws {
+        harness.useTwoOrgs()
+        harness.accessByOwner = ["eng": .unreachable(detail: "Could not resolve host"), "revops": .refused(detail: "Permission denied")]
+
+        let report = try await harness.report()
+
+        XCTAssertTrue(report.allFailed)
+        XCTAssertEqual(report.overall, .unreachable(detail: "Could not resolve host"))
+        XCTAssertEqual(report.problems, ["eng": .unreachable, "revops": .accessRefused("Permission denied")])
+    }
+
+    func testAnOrgsProblemClearsWhenItNextWorks() async throws {
+        harness.useTwoOrgs()
+
+        let report = try await harness.report()
+        let previous: [String: OrgProblem] = ["eng": .accessRefused("Permission denied"), "revops": .unreachable]
+
+        XCTAssertEqual(OrgAccess.updated(previous: previous, orgs: harness.orgs, access: report, listing: nil), [:])
+    }
+
+    func testProblemsOfOrgsThisRunLearnedNothingAboutAreKeptAndOrgsNoLongerSyncedAreDropped() async throws {
+        harness.syncedRepos = []
+        let previous: [String: OrgProblem] = ["test-org": .unreachable, "gone-org": .unreachable]
+
+        let problems = OrgAccess.updated(previous: previous, orgs: ["Test-Org"], access: nil, listing: nil)
+
+        XCTAssertEqual(problems, ["test-org": .unreachable])
+    }
+
+    func testAnOrgWithNoRepoHereLetsItsListingStandIn() async throws {
+        harness.useTwoOrgs()
+        harness.syncedRepos = [harness.local("api", owner: "eng")]
+        harness.listErrors = ["revops": .notFound]
+
+        let report = try await harness.report()
+        let cloneRun = await harness.step.cloneNewRepos(access: report)
+        let run = try XCTUnwrap(cloneRun)
+
+        XCTAssertEqual(harness.checkedRepos, ["api"])
+        let problems = OrgAccess.updated(previous: [:], orgs: harness.orgs, access: report, listing: run.result)
+        XCTAssertEqual(problems, ["revops": .accessRefused("GitHub doesn't know this organization")])
+
+        harness.listErrors = [:]
+        let nextRun = await harness.step.cloneNewRepos(access: report)
+        let next = try XCTUnwrap(nextRun)
+        XCTAssertEqual(OrgAccess.updated(previous: problems, orgs: harness.orgs, access: report, listing: next.result), [:])
+    }
+
+    func testListingHiddenBySingleSignOnRecordsItAndReportsNoDeletions() async throws {
+        let approval = URL(string: "https://github.com/orgs/revops/sso?authorization_request=EXAMPLE")
+        harness.useTwoOrgs()
+        harness.known = [harness.path("ops", in: StepHarness.otherFolder), harness.path("old", in: StepHarness.otherFolder)]
+        harness.listErrors = ["revops": .ssoRequired(approvalURL: approval)]
+
+        let report = try await harness.report()
+        let cloneRun = await harness.step.cloneNewRepos(access: report)
+        let run = try XCTUnwrap(cloneRun)
+        let problems = OrgAccess.updated(previous: [:], orgs: harness.orgs, access: report, listing: run.result)
+
+        XCTAssertEqual(problems, ["revops": .ssoRequired(approval)])
+        XCTAssertEqual(harness.cloned, ["web"])
+        XCTAssertEqual(run.bookkeeping?.pendingDeletionPaths, [])
+        XCTAssertFalse(report.blocks(harness.local("ops", owner: "revops", in: StepHarness.otherFolder)))
+    }
+
+    func testAWorkingGitCheckKeepsASingleSignOnProblemUntilTheListingIsTriedAgain() async throws {
+        let approval = URL(string: "https://github.com/orgs/test-org/sso?authorization_request=EXAMPLE")
+        let previous: [String: OrgProblem] = ["test-org": .ssoRequired(approval)]
+
+        let report = try await harness.report()
+        XCTAssertEqual(OrgAccess.updated(previous: previous, orgs: harness.orgs, access: report, listing: nil), previous)
+
+        harness.orgRepos = [harness.repo("here")]
+        let cloneRun = await harness.step.cloneNewRepos(access: report)
+        let run = try XCTUnwrap(cloneRun)
+        XCTAssertEqual(OrgAccess.updated(previous: previous, orgs: harness.orgs, access: report, listing: run.result), [:])
+    }
+
+    func testReposOutsideEveryOrgRowAreCheckedTogetherAndNeverRecordedAsAnOrg() async throws {
+        harness.syncedRepos = [
+            harness.local("here", owner: "test-org"),
+            harness.local("dotfiles", owner: "someone"), harness.local("notes", owner: "someone-else")
+        ]
+        harness.accessByOwner = ["someone": .refused(detail: "Permission denied")]
+
+        let report = try await harness.report()
+
+        XCTAssertEqual(harness.checkedRepos.sorted(), ["dotfiles", "here"])
+        XCTAssertEqual(report.overall, .working)
+        XCTAssertEqual(report.problems, [:])
+        XCTAssertTrue(report.blocks(harness.local("notes", owner: "someone-else")))
+        XCTAssertFalse(report.blocks(harness.local("here", owner: "Test-Org")))
     }
 
     // MARK: Cloning and bookkeeping

@@ -484,7 +484,8 @@ struct SettingsPane: View {
     private func loadOrganizations() async {
         guard model.setup?.isReady == true, let client = await model.githubClient() else { return }
         do {
-            availableOrgs = try await client.organizations()
+            let memberships = try await client.organizationsNamingHidden()
+            availableOrgs = memberships.logins + memberships.ssoHidden
         } catch GitHubError.unauthorized {
             model.githubRejectedLogin()
         } catch {

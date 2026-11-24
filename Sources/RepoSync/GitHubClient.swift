@@ -55,8 +55,32 @@ struct Release: Equatable {
 enum GitHubError: Error, Equatable {
     case unauthorized
     case notFound
+    // A 403 for an org whose single sign-on hasn't approved gh's token; the URL approves it.
+    case ssoRequired(approvalURL: URL?)
     case http(Int)
     case malformed
+}
+
+// Reads GitHub's `X-GitHub-SSO` header, whose shapes are documented but were never captured from a real org.
+enum SingleSignOn {
+    static let header = "X-GitHub-SSO"
+    private static let urlMarker = "url="
+    private static let organizationsMarker = "organizations="
+    private static let approvalScheme = "https"
+
+    static func approvalURL(in value: String) -> URL? {
+        guard let marker = value.range(of: urlMarker, options: .caseInsensitive) else { return nil }
+        let text = value[marker.upperBound...].prefix { !$0.isWhitespace && $0 != ";" && $0 != "," }
+        guard let url = URL(string: String(text)), url.scheme?.lowercased() == approvalScheme, url.host != nil else { return nil }
+        return url
+    }
+
+    static func hiddenOrganizationIDs(in value: String?) -> [Int] {
+        guard let value, let marker = value.range(of: organizationsMarker, options: .caseInsensitive) else { return [] }
+        return value[marker.upperBound...].prefix { $0 != ";" }
+            .split(separator: ",")
+            .compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+    }
 }
 
 struct GitHubClient {
@@ -75,14 +99,34 @@ struct GitHubClient {
 
     func user() async throws -> GitHubUser {
         let (data, _) = try await send(apiRequest(path: "/user"))
-        let wire: UserWire = try Self.decode(data)
+        let wire: LoginWire = try Self.decode(data)
         return GitHubUser(login: wire.login)
     }
 
-    func organizations() async throws -> [String] {
-        let (data, _) = try await send(apiRequest(path: "/user/memberships/orgs?state=active"))
+    // Orgs that enforce single sign-on against this token are left out of the listing and only named by id.
+    func organizations() async throws -> (logins: [String], ssoHiddenIDs: [Int]) {
+        let (data, response) = try await send(apiRequest(path: "/user/memberships/orgs?state=active"))
         let memberships: [MembershipWire] = try Self.decode(data)
-        return memberships.map(\.organization.login)
+        let hidden = SingleSignOn.hiddenOrganizationIDs(in: response.value(forHTTPHeaderField: SingleSignOn.header))
+        return (memberships.map(\.organization.login), hidden)
+    }
+
+    func organization(id: Int) async throws -> String {
+        let (data, _) = try await send(apiRequest(path: "/organizations/\(id)"))
+        let wire: LoginWire = try Self.decode(data)
+        return wire.login
+    }
+
+    // A hidden org that can't be named is left out.
+    func organizationsNamingHidden() async throws -> (logins: [String], ssoHidden: [String]) {
+        let memberships = try await organizations()
+        var hidden: [String] = []
+        for id in memberships.ssoHiddenIDs {
+            guard let login = try? await organization(id: id) else { continue }
+            let known = (memberships.logins + hidden).contains { $0.caseInsensitiveCompare(login) == .orderedSame }
+            if !known { hidden.append(login) }
+        }
+        return (memberships.logins, hidden)
     }
 
     func repos(org: String) async throws -> [GitHubRepo] {
@@ -135,6 +179,9 @@ struct GitHubClient {
         switch response.statusCode {
         case 200..<300: return (data, response)
         case 401: throw GitHubError.unauthorized
+        case 403:
+            guard let sso = response.value(forHTTPHeaderField: SingleSignOn.header) else { throw GitHubError.http(403) }
+            throw GitHubError.ssoRequired(approvalURL: SingleSignOn.approvalURL(in: sso))
         case 404: throw GitHubError.notFound
         default: throw GitHubError.http(response.statusCode)
         }
@@ -160,7 +207,7 @@ struct GitHubClient {
     }
 }
 
-private struct UserWire: Decodable {
+private struct LoginWire: Decodable {
     let login: String
 }
 

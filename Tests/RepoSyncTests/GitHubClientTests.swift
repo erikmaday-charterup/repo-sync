@@ -37,6 +37,7 @@ private final class StubTransport {
 
 final class GitHubClientTests: XCTestCase {
     private let reposURL = "https://api.github.com/orgs/test-org/repos?per_page=100&type=all"
+    private let membershipsURL = "https://api.github.com/user/memberships/orgs?state=active"
     private let reposPage2URL = "https://api.github.com/organizations/1/repos?per_page=100&type=all&page=2"
 
     private var stub: StubTransport!
@@ -75,9 +76,69 @@ final class GitHubClientTests: XCTestCase {
     }
 
     func testOrganizationsReadsMembershipLogins() async throws {
-        try stub.stub("https://api.github.com/user/memberships/orgs?state=active", fixture: "memberships")
+        try stub.stub(membershipsURL, fixture: "memberships")
         let organizations = try await client().organizations()
-        XCTAssertEqual(organizations, ["example-org", "another-org"])
+        XCTAssertEqual(organizations.logins, ["example-org", "another-org"])
+        XCTAssertEqual(organizations.ssoHiddenIDs, [])
+    }
+
+    // MARK: Single sign-on
+
+    func testMembershipsWithPartialResultsReportTheOrgsSingleSignOnHid() async throws {
+        // Documented shape (GitHub REST docs, "Personal access tokens and SAML SSO"), not captured.
+        try stub.stub(membershipsURL, fixture: "memberships_partial", headers: ["X-GitHub-SSO": "partial-results; organizations=21955855,20582480"])
+        let organizations = try await client().organizations()
+        XCTAssertEqual(organizations.logins, ["example-org"])
+        XCTAssertEqual(organizations.ssoHiddenIDs, [21955855, 20582480])
+    }
+
+    func testOrganizationByIDReturnsItsLogin() async throws {
+        try stub.stub("https://api.github.com/organizations/21955855", fixture: "organization")
+        let login = try await client().organization(id: 21955855)
+        XCTAssertEqual(login, "other-org")
+    }
+
+    func testHiddenOrgsAreNamedAndOnesThatCantBeNamedAreSkipped() async throws {
+        // Documented shape (GitHub REST docs, "Personal access tokens and SAML SSO"), not captured.
+        try stub.stub(membershipsURL, fixture: "memberships_partial", headers: ["X-GitHub-SSO": "partial-results; organizations=21955855,20582480"])
+        try stub.stub("https://api.github.com/organizations/21955855", fixture: "organization")
+        stub.stub("https://api.github.com/organizations/20582480", body: Data("{}".utf8), status: 404)
+
+        let organizations = try await client().organizationsNamingHidden()
+
+        XCTAssertEqual(organizations.logins, ["example-org"])
+        XCTAssertEqual(organizations.ssoHidden, ["other-org"])
+    }
+
+    func test403WithTheSingleSignOnHeaderNeedsApprovalAtItsURL() async throws {
+        // Documented shape (GitHub REST docs, "Personal access tokens and SAML SSO"), not captured.
+        let header = "required; url=https://github.com/orgs/example-org/sso?authorization_request=EXAMPLE"
+        try stub.stub(reposURL, fixture: "sso_required", status: 403, headers: ["X-GitHub-SSO": header])
+        await assertThrows(.ssoRequired(approvalURL: URL(string: "https://github.com/orgs/example-org/sso?authorization_request=EXAMPLE"))) {
+            _ = try await self.client().repos(org: "test-org")
+        }
+    }
+
+    func testTheApprovalURLIsReadWhereverItSitsInTheHeader() async throws {
+        // Documented shape (GitHub REST docs, "Personal access tokens and SAML SSO"), not captured.
+        let header = "url=https://github.com/orgs/other-org/sso?authorization_request=OTHER; required"
+        try stub.stub(reposURL, fixture: "sso_required", status: 403, headers: ["X-GitHub-SSO": header])
+        await assertThrows(.ssoRequired(approvalURL: URL(string: "https://github.com/orgs/other-org/sso?authorization_request=OTHER"))) {
+            _ = try await self.client().repos(org: "test-org")
+        }
+    }
+
+    func test403WithTheHeaderButNoUsableURLStillNeedsSingleSignOn() async throws {
+        // Documented shape (GitHub REST docs, "Personal access tokens and SAML SSO"), not captured.
+        for header in ["required", "required; url=", "required; url=http://example.com/sso", "required; url=not a url"] {
+            try stub.stub(reposURL, fixture: "sso_required", status: 403, headers: ["X-GitHub-SSO": header])
+            await assertThrows(.ssoRequired(approvalURL: nil)) { _ = try await self.client().repos(org: "test-org") }
+        }
+    }
+
+    func test403WithoutTheHeaderIsNotSingleSignOn() async throws {
+        stub.stub(reposURL, body: Data(#"{"message":"Forbidden"}"#.utf8), status: 403)
+        await assertThrows(.http(403)) { _ = try await self.client().repos(org: "test-org") }
     }
 
     func testReposFollowsPagination() async throws {
@@ -188,6 +249,17 @@ final class GitHubClientTests: XCTestCase {
         try stub.stub("https://api.github.com/user", fixture: "user")
         _ = try await client(token: nil).user()
         XCTAssertNil(stub.requests.first?.value(forHTTPHeaderField: "Authorization"))
+    }
+
+    private func assertThrows(
+        _ expected: GitHubError, _ call: () async throws -> Void, file: StaticString = #filePath, line: UInt = #line
+    ) async {
+        do {
+            try await call()
+            XCTFail("expected \(expected)", file: file, line: line)
+        } catch {
+            XCTAssertEqual(error as? GitHubError, expected, file: file, line: line)
+        }
     }
 
     private func assertUnauthorized(_ call: () async throws -> Void, file: StaticString = #filePath, line: UInt = #line) async {
