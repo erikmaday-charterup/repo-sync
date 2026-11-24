@@ -444,36 +444,49 @@ enum Headless {
 
     @MainActor
     private static func renderOnboarding(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
-        let onboarding = OnboardingModel(
-            settings: model, start: .welcome, checkSetup: { readySetup }, requestGitInstall: {}, makeClient: { nil }, sleep: { _ in }
-        )
-        onboarding.folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Code")
-        onboarding.showRepos(org: "example-org", choices: sampleRepoChoices())
-        let steps = OnboardingStep.allCases
-
-        func render(_ name: String, _ step: OnboardingStep, setup: SetupReport? = readySetup, installingGit: Bool = false,
-                    folder: FolderStatus = .new) {
-            onboarding.loadPreview(step: step, setup: setup, installingGit: installingGit, folderStatus: folder,
-                                   history: Array(steps.prefix(step.rawValue)))
+        let sample = OnboardingSample()
+        func onboardingModel(_ start: OnboardingStep) -> OnboardingModel {
+            OnboardingModel(settings: model, start: start, checkSetup: { readySetup }, requestGitInstall: {}, makeClient: { nil }, sleep: { _ in })
+        }
+        func render(_ name: String, _ onboarding: OnboardingModel, _ step: OnboardingStep, flow: OnboardingFlow = .newInstall,
+                    setup: SetupReport? = readySetup, installingGit: Bool = false) {
+            onboarding.loadPreview(step: step, flow: flow, setup: setup, installingGit: installingGit,
+                                   history: Array(flow.steps.prefix { $0 != step }))
             snapshot(OnboardingView().environmentObject(onboarding).environmentObject(model), appearance: appearance,
                      to: outDir.appendingPathComponent("onboarding-\(name)-\(suffix).png"))
         }
 
-        render("1-welcome", .welcome)
-        render("2-checklist", .checklist)
-        render("2-checklist-checking", .checklist, setup: nil)
-        render("2-checklist-git-missing", .checklist, setup: SetupReport())
-        render("2-checklist-git-installing", .checklist, setup: SetupReport(), installingGit: true)
-        render("2-checklist-gh-missing", .checklist, setup: SetupReport(gitVersion: "2.54", gitInstalled: true))
-        render("2-checklist-gh-signed-out", .checklist, setup: SetupReport(gitVersion: "2.54", gitInstalled: true, ghInstalled: true))
-        render("2-checklist-git-login", .checklist,
+        let onboarding = onboardingModel(.welcome)
+        render("1-welcome", onboarding, .welcome)
+        render("2-checklist", onboarding, .checklist)
+        render("2-checklist-checking", onboarding, .checklist, setup: nil)
+        render("2-checklist-git-missing", onboarding, .checklist, setup: SetupReport())
+        render("2-checklist-git-installing", onboarding, .checklist, setup: SetupReport(), installingGit: true)
+        render("2-checklist-gh-missing", onboarding, .checklist, setup: SetupReport(gitVersion: "2.54", gitInstalled: true))
+        render("2-checklist-gh-signed-out", onboarding, .checklist, setup: SetupReport(gitVersion: "2.54", gitInstalled: true, ghInstalled: true))
+        render("2-checklist-git-login", onboarding, .checklist,
                setup: SetupReport(gitVersion: "2.54", gitInstalled: true, ghInstalled: true, ghSignedIn: true))
-        render("3-folder", .folder)
-        render("3-folder-existing", .folder, folder: .repos(37))
-        render("4-repos", .repos)
-        onboarding.showRepos(org: "example-labs", choices: sampleRepoChoices())
-        onboarding.showRepos(org: "example-org", choices: sampleRepoChoices())
-        render("4-repos-orgs", .repos)
+
+        onboarding.showPreview(memberships: sample.memberships, draft: NewInstall.draft(memberships: sample.memberships, folder: sample.folder("Code")))
+        render("3-folder", onboarding, .folder)
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft)
+        render("3-folder-picked", onboarding, .folder)
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, orgRepos: sample.arrival)
+        render("4-repos", onboarding, .repos)
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, orgRepos: sample.choosing)
+        render("4-repos-choosing", onboarding, .repos)
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, orgRepos: sample.choosing.map { org in
+            var collapsed = org
+            collapsed.expanded = false
+            return collapsed
+        })
+        render("4-repos-choosing-collapsed", onboarding, .repos)
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, orgRepos: sample.oneOrg)
+        render("4-repos-one-org", onboarding, .repos)
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, orgRepos: sample.loading)
+        render("4-repos-loading", onboarding, .repos)
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, orgRepos: sample.singleSignOn)
+        render("4-repos-sso", onboarding, .repos)
 
         var activity = CloneActivity()
         activity.begin(total: 74)
@@ -481,11 +494,149 @@ enum Headless {
         for name in sampleRepoNames.prefix(21) { activity.finished(name, outcome: .cloned) }
         model.showPreviewCloneActivity(activity)
         model.showPreviewProgress(done: 21, total: 74, cloning: true)
-        render("5-cloning", .cloning)
+        render("5-cloning", onboarding, .cloning)
         model.showPreviewCloneProblem(AppModel.StopReason.accessFailed)
-        render("5-cloning-stopped", .cloning)
+        render("5-cloning-stopped", onboarding, .cloning)
         model.showPreviewCloneProblem(nil)
-        render("6-done", .done)
+        render("6-done", onboarding, .done)
+
+        let sources = model.sources
+        let memberships = model.memberships
+        model.showPreviewOrganizations(sample.migrated, memberships: sample.memberships, problems: [:], repoCount: 86)
+        let whatsNew = onboardingModel(.whatsNew)
+        whatsNew.showPreview(memberships: sample.memberships, draft: sample.whatsNewDraft, localRepos: sample.localRepos,
+                             repoCounts: ["acme-infrastructure": 14, "acme-sales": 31])
+        render("whats-new", whatsNew, .whatsNew, flow: .whatsNew)
+        model.showPreviewOrganizations(sample.migratedWithoutCloning, memberships: sample.hiddenMemberships, problems: [:], repoCount: 86)
+        whatsNew.showPreview(
+            memberships: sample.hiddenMemberships,
+            draft: WhatsNew.draft(sources: sample.migratedWithoutCloning, memberships: sample.hiddenMemberships, defaultFolder: sample.folder("Code")),
+            localRepos: sample.localRepos, repoCounts: ["acme-sales": 31]
+        )
+        render("whats-new-not-cloning", whatsNew, .whatsNew, flow: .whatsNew)
+        whatsNew.showPreview(memberships: sample.memberships, moves: [sample.smallMove])
+        render("whats-new-move", whatsNew, .move, flow: .whatsNew)
+        whatsNew.showPreview(memberships: sample.memberships, moves: [sample.longMove])
+        render("whats-new-move-long", whatsNew, .move, flow: .whatsNew)
+        model.showPreviewOrganizations(sources, memberships: memberships, problems: [:], repoCount: 86)
+    }
+
+    // Generic names only, like the other samples.
+    private struct OnboardingSample {
+        private let home = FileManager.default.homeDirectoryForCurrentUser
+
+        func folder(_ relative: String) -> String {
+            home.appendingPathComponent(relative).path
+        }
+
+        let memberships = Memberships(logins: ["acme-engineering", "acme-infrastructure", "acme-sales"], ssoHidden: [])
+        let hiddenMemberships = Memberships(logins: ["acme-engineering", "acme-sales"], ssoHidden: ["acme-research"])
+
+        var pickedDraft: RepoSources {
+            let draft = NewInstall.draft(memberships: memberships, folder: folder("Code"))
+            let ticked = ["acme-engineering", "acme-infrastructure", "acme-sales"].reduce(draft) { OrgDraft.ticking($1, true, in: $0) }
+            return OrgDraft.choosingFolder(folder("Code/infra"), for: "acme-infrastructure", in: ticked)
+        }
+
+        var migrated: RepoSources {
+            RepoSources(orgs: [OrgFolder(owner: "acme-engineering", folderPath: folder("Code"), enabled: true)], other: nil)
+        }
+
+        var migratedWithoutCloning: RepoSources {
+            RepoSources(orgs: [OrgFolder(owner: "acme-engineering", folderPath: folder("Code"), enabled: true, clones: false)], other: nil)
+        }
+
+        var whatsNewDraft: RepoSources {
+            let draft = WhatsNew.draft(sources: migrated, memberships: memberships, defaultFolder: folder("Code"))
+            return OrgDraft.choosingFolder(folder("Code/infra"), for: "acme-infrastructure", in: OrgDraft.ticking("acme-infrastructure", true, in: draft))
+        }
+
+        var localRepos: [RepoRef] {
+            let engineering = (1...86).map { String(format: "service-%02d", $0) }.map { repo($0, owner: "acme-engineering") }
+            return engineering + [repo("terraform-modules", owner: "acme-infrastructure"), repo("shared-ci", owner: "acme-infrastructure")]
+        }
+
+        private func repo(_ name: String, owner: String) -> RepoRef {
+            RepoRef(name: name, url: URL(fileURLWithPath: folder("Code/\(name)"), isDirectory: true), owner: owner, folder: folder("Code"))
+        }
+
+        private func move(_ names: [String], staying: [(name: String, reason: String)]) -> MovePlan {
+            let moving = names.enumerated().map { index, name in
+                MoveItem(repo: repo(name, owner: "acme-infrastructure"), worktreesInside: index == 0 ? 1 : 0)
+            }
+            return MovePlan(org: "acme-infrastructure", from: [folder("Code")], to: folder("Code/infra"), moving: moving, staying: staying)
+        }
+
+        var smallMove: MovePlan {
+            move(["terraform-modules"], staying: [(name: "shared-ci", reason: MovePlanner.nameTaken(in: folder("Code/infra")))])
+        }
+
+        var longMove: MovePlan {
+            move(["terraform-modules", "vpc-config", "dns-records", "k8s-manifests", "monitoring", "alerting", "ci-runners"],
+                 staying: [(name: "shared-ci", reason: MovePlanner.nameTaken(in: folder("Code/infra")))])
+        }
+
+        private func org(_ name: String, _ names: [String], folder relative: String = "Code", here: Set<String> = [], archived: Set<String> = [],
+                         unticked: Set<String> = [], state: ReposLoadState = .loaded, expanded: Bool = false) -> OrgRepos {
+            let repos = names.enumerated().map { index, repo in
+                GitHubRepo(
+                    name: repo, cloneURL: URL(string: "https://github.com/\(name)/\(repo).git")!,
+                    sizeKB: [131, 47_100, 207_000, 131, 4_200, 131][index % 6], archived: archived.contains(repo), owner: name
+                )
+            }
+            let choices = OnboardingModel.choices(for: repos, present: here, excluded: unticked, known: nil)
+            return OrgRepos(org: name, folder: folder(relative), state: state, choices: state == .loaded ? choices : [], expanded: expanded)
+        }
+
+        private var engineeringNames: [String] {
+            ["admin-portal", "api", "billing-service", "checkout-service", "docs-site", "driver-app", "mobile-app", "notifications",
+             "pricing-engine"] + (1...77).map { String(format: "service-%02d", $0) }
+        }
+
+        private let infrastructureNames = ["shared-ci", "terraform-modules", "vpc-config", "dns-records", "k8s-manifests", "legacy-ansible",
+                                           "monitoring", "alerting", "ci-runners", "secrets-sync", "backup-jobs", "edge-proxy", "status-page"]
+
+        private var salesNames: [String] {
+            ["crm-sync", "lead-scoring", "quote-tool"] + (1...28).map { String(format: "sales-%02d", $0) }
+        }
+
+        var arrival: [OrgRepos] {
+            [
+                org("acme-engineering", engineeringNames, here: ["api", "docs-site"], expanded: true),
+                org("acme-infrastructure", infrastructureNames, folder: "Code/infra", here: ["shared-ci"], archived: ["legacy-ansible"]),
+                org("acme-sales", salesNames)
+            ]
+        }
+
+        var choosing: [OrgRepos] {
+            [
+                org("acme-engineering", engineeringNames, here: ["api", "docs-site"], unticked: ["driver-app", "mobile-app"]),
+                org("acme-infrastructure", infrastructureNames, folder: "Code/infra", here: ["shared-ci"], archived: ["legacy-ansible"],
+                    unticked: ["vpc-config", "dns-records", "alerting", "ci-runners"], expanded: true),
+                org("acme-sales", [], state: .failed(OnboardingModel.reposUnreachable))
+            ]
+        }
+
+        var oneOrg: [OrgRepos] {
+            [org("acme-infrastructure", Array(infrastructureNames.prefix(7)), folder: "Code/infra", here: ["shared-ci"],
+                 archived: ["legacy-ansible"], unticked: ["vpc-config", "dns-records"], expanded: true)]
+        }
+
+        var loading: [OrgRepos] {
+            [
+                org("acme-engineering", engineeringNames, here: ["api", "docs-site"]),
+                org("acme-infrastructure", [], state: .loading),
+                org("acme-sales", [], state: .loading)
+            ]
+        }
+
+        var singleSignOn: [OrgRepos] {
+            [
+                org("acme-engineering", engineeringNames, here: ["api", "docs-site"]),
+                org("acme-research", [], state: .ssoRequired(nil)),
+                org("acme-sales", salesNames)
+            ]
+        }
     }
 
     private static let readySetup = SetupReport(gitVersion: "2.54", gitInstalled: true, ghInstalled: true, ghSignedIn: true, gitUsesLogin: true)
@@ -497,21 +648,6 @@ enum Headless {
         "marketplace", "notifications", "operator-portal", "payments", "pricing", "quote-engine", "reporting",
         "route-planner", "shuttle-mcp", "shuttle-mcp-tools", "shuttle-realtime", "support-tools", "trip-scheduler"
     ]
-
-    private static func sampleRepoChoices() -> [RepoChoice] {
-        let archived: Set<String> = ["api-legacy", "old-website", "php-admin", "quote-engine-v1"]
-        let alreadyHere: Set<String> = ["orders-ci", "orders-quotes"]
-        let generated = (1...44).map { String(format: "service-%02d", $0) }
-        let names = sampleRepoNames + Array(archived) + generated
-        let repos = names.enumerated().map { index, name in
-            GitHubRepo(
-                name: name, cloneURL: URL(string: "https://github.com/example-org/\(name).git")!,
-                sizeKB: [98_000, 12_400, 41_000, 3_200, 26_000, 7_800][index % 6], archived: archived.contains(name),
-                owner: "example-org"
-            )
-        }
-        return OnboardingModel.choices(for: repos, present: alreadyHere, excluded: [], known: nil)
-    }
 
     private static func sampleHistory() -> [SyncRun] {
         let now = Date()

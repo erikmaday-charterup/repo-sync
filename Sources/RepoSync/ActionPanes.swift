@@ -759,10 +759,12 @@ private struct PaneHint: View {
     }
 }
 
-private struct PhraseText: View {
+struct PhraseText: View {
     let phrase: Phrase
 
-    var body: some View {
+    var body: some View { text }
+
+    var text: Text {
         phrase.parts.reduce(Text("")) { text, part in
             switch part {
             case .text(let value): return text + Text(value)

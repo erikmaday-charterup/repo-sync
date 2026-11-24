@@ -36,7 +36,7 @@ private struct MainPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if model.folderPath == nil {
+            if !model.hasSources {
                 ChooseFolderPrompt()
             } else {
                 AccessBanner()
@@ -671,7 +671,7 @@ private struct Footer: View {
                     model.installUpdate()
                 }
             }
-            if model.folderPath != nil && model.repoCount > 0 {
+            if model.hasSources && model.repoCount > 0 {
                 FooterItem(title: "All repos", shortcut: "\(model.repoCount)") {
                     PanelControl.close()
                     ReposWindow.show(model: model)

@@ -7,6 +7,7 @@ private enum Layout {
     static let horizontalPadding: CGFloat = 40
     static let boxCornerRadius: CGFloat = 10
     static let visibleCloneRows = 5
+    static let orgListHeight: CGFloat = 180
 }
 
 struct OnboardingView: View {
@@ -14,7 +15,7 @@ struct OnboardingView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            StepDots(current: onboarding.step)
+            StepDots(steps: onboarding.flow.steps, current: onboarding.step)
                 .padding(.top, 4)
                 .padding(.bottom, 22)
             stepContent
@@ -33,6 +34,8 @@ struct OnboardingView: View {
         case .welcome: WelcomeStep()
         case .checklist: ChecklistStep()
         case .folder: FolderStep()
+        case .whatsNew: WhatsNewStep()
+        case .move: MoveStep()
         case .repos: ReposStep()
         case .cloning: CloningStep()
         case .done: DoneStep()
@@ -43,18 +46,20 @@ struct OnboardingView: View {
 // MARK: Shared pieces
 
 private struct StepDots: View {
+    let steps: [OnboardingStep]
     let current: OnboardingStep
 
     var body: some View {
+        let index = steps.firstIndex(of: current) ?? 0
         HStack(spacing: 7) {
-            ForEach(OnboardingStep.allCases, id: \.self) { step in
+            ForEach(Array(steps.enumerated()), id: \.offset) { offset, _ in
                 Circle()
-                    .fill(step.rawValue <= current.rawValue ? Color.accentColor : Color.primary.opacity(0.15))
+                    .fill(offset <= index ? Color.accentColor : Color.primary.opacity(0.15))
                     .frame(width: 6, height: 6)
             }
         }
         .accessibilityElement()
-        .accessibilityLabel("Step \(current.rawValue + 1) of \(OnboardingStep.allCases.count)")
+        .accessibilityLabel("Step \(index + 1) of \(steps.count)")
     }
 }
 
@@ -240,44 +245,247 @@ private struct FolderStep: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            StepTitle("Where should your repos live?")
-            StepBody("Repo Sync clones into this folder and watches every repo inside it.")
-            Box {
-                HStack(spacing: 12) {
-                    Image(systemName: "folder").font(.system(size: 20)).foregroundStyle(.secondary).frame(width: 24)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(onboarding.folder.path.abbreviatingHome)
-                            .font(.system(size: 13, design: .monospaced))
-                            .lineLimit(1)
-                            .truncationMode(.head)
-                        Text(onboarding.folderStatus.description).font(.system(size: 12)).foregroundStyle(.secondary)
+            StepTitle(NewInstall.title)
+            StepBody(NewInstall.body)
+            OrgsContent {
+                OrgCard {
+                    ForEach(onboarding.draft.orgs) { org in
+                        OrgChoiceRow(
+                            label: org.owner, folder: org.folderPath, enabled: org.enabled, subtitle: nil,
+                            ssoHidden: onboarding.memberships?.hides(org.owner) == true,
+                            toggle: { onboarding.setTicked(org.owner, $0) }, choose: { onboarding.setFolder($0, for: org.owner) }
+                        )
+                        RowDivider()
                     }
-                    Spacer(minLength: 8)
-                    Button("Change") { chooseFolder() }
+                    otherRow
                 }
             }
-            .padding(.top, 6)
             if let error = onboarding.folderError {
                 Text(error).font(.system(size: 12)).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             }
-            StepBody("Already have repos somewhere? Pick that folder. Repo Sync leaves existing repos alone and only clones what's missing.", size: 12)
-                .padding(.top, 2)
         }
     }
 
-    private func chooseFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Choose"
-        panel.message = "Choose the folder for your repos"
-        let existing = onboarding.folderStatus == .new ? onboarding.folder.deletingLastPathComponent() : onboarding.folder
-        panel.directoryURL = existing
-        if panel.runModal() == .OK, let url = panel.url {
-            onboarding.folder = url
+    @ViewBuilder private var otherRow: some View {
+        let other = onboarding.draft.other
+        let folder = other?.folderPath ?? onboarding.draft.orgs.first?.folderPath ?? ""
+        OrgChoiceRow(
+            label: OrganizationRows.otherReposLabel, folder: folder, enabled: other?.enabled == true,
+            subtitle: OrganizationRows.otherSubtitle(other), ssoHidden: false,
+            toggle: { onboarding.setOtherRepos(enabled: $0, folder: folder) },
+            choose: { onboarding.setOtherRepos(enabled: other?.enabled == true, folder: $0) }
+        )
+    }
+}
+
+private struct WhatsNewStep: View {
+    @EnvironmentObject private var onboarding: OnboardingModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            StepTitle(WhatsNew.title)
+            StepBody(WhatsNew.body(organizations: onboarding.memberships?.all.count ?? 0))
+            OrgsContent {
+                OrgCard {
+                    ForEach(Array(onboarding.whatsNewRows.enumerated()), id: \.element.id) { index, row in
+                        if index > 0 { RowDivider() }
+                        OrgChoiceRow(
+                            label: row.owner, folder: row.folderPath, enabled: row.enabled, subtitle: row.subtitle, ssoHidden: row.ssoHidden,
+                            toggle: { onboarding.setTicked(row.owner, $0) }, choose: { onboarding.setFolder($0, for: row.owner) }
+                        )
+                    }
+                }
+                Text(WhatsNew.smallPrint).font(.system(size: 12)).foregroundStyle(.secondary)
+            }
         }
+    }
+}
+
+private struct OrgsContent<Content: View>: View {
+    @EnvironmentObject private var onboarding: OnboardingModel
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        switch onboarding.orgsState {
+        case .loaded:
+            content
+        case .loading:
+            Placeholder {
+                ProgressView().controlSize(.small)
+                Text(ChooseRepos.loading).font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+        case .failed(let message):
+            Placeholder {
+                Text(message).font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Button(ChooseRepos.tryAgain) { onboarding.reloadOrgs() }.controlSize(.small)
+            }
+        case .ssoRequired:
+            EmptyView()
+        }
+    }
+}
+
+private struct Placeholder<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(spacing: 10) { content }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(RoundedRectangle(cornerRadius: Layout.boxCornerRadius).fill(Color.primary.opacity(0.045)))
+            .padding(.top, 6)
+    }
+}
+
+private struct OrgCard<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        FittedScroll(maxHeight: Layout.orgListHeight) {
+            VStack(spacing: 0) { content }.padding(.vertical, 4)
+        }
+        .background(RoundedRectangle(cornerRadius: Layout.boxCornerRadius).fill(Color.primary.opacity(0.045)))
+        .clipShape(RoundedRectangle(cornerRadius: Layout.boxCornerRadius))
+        .padding(.top, 2)
+    }
+}
+
+private struct RowDivider: View {
+    var body: some View {
+        Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 0.5).padding(.horizontal, 12)
+    }
+}
+
+private struct OrgChoiceRow: View {
+    @EnvironmentObject private var onboarding: OnboardingModel
+    let label: String
+    let folder: String
+    let enabled: Bool
+    let subtitle: String?
+    let ssoHidden: Bool
+    let toggle: (Bool) -> Void
+    let choose: (String) -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Toggle(label, isOn: Binding(get: { enabled }, set: toggle))
+                .toggleStyle(.checkbox)
+                .labelsHidden()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
+                if let subtitle {
+                    Text(subtitle).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                if ssoHidden { SingleSignOnHelp(url: nil) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            FolderMenu(
+                current: folder, choices: OrganizationRows.folderChoices(in: onboarding.draft, current: folder), dimmed: false, owner: label,
+                reopensPanel: false, select: choose
+            )
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+    }
+}
+
+private struct SingleSignOnHelp: View {
+    let url: URL?
+    @State private var showsSteps = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(OrganizationRows.ssoNote).font(.system(size: 11.5)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            TextButton(title: OrganizationRows.howToFix) {
+                if let url { NSWorkspace.shared.open(url) } else { showsSteps.toggle() }
+            }
+            .padding(.leading, -6)
+            if showsSteps {
+                ForEach(OrganizationRows.ssoSteps, id: \.self) { step in
+                    Text(step).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    if step == OrganizationRows.ssoSteps[2] { CopyableCommand(command: OrganizationRows.ssoCommand).padding(.vertical, 2) }
+                }
+            }
+        }
+    }
+}
+
+private struct MoveStep: View {
+    @EnvironmentObject private var onboarding: OnboardingModel
+    @EnvironmentObject private var model: AppModel
+    @State private var showsAll = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            StepTitle(MovePaneCopy.title)
+            if let plan = onboarding.currentMove {
+                StepBody(text: PhraseText(phrase: MovePaneCopy.lead(plan)).text)
+                list(plan)
+                if onboarding.isMoving {
+                    Text(ActionPaneCopy.moving(done: model.actionProgress.done, total: model.actionProgress.total))
+                        .font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
+                } else if !plan.moving.isEmpty {
+                    Text(MovePaneCopy.note).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .onChange(of: onboarding.currentMove?.org) { _ in showsAll = false }
+    }
+
+    private func list(_ plan: MovePlan) -> some View {
+        let shown = MovePaneCopy.shownCount(total: plan.moving.count, expanded: showsAll)
+        return OrgCard {
+            if !plan.moving.isEmpty {
+                MoveSection(title: MovePaneCopy.movingTitle(plan)) {
+                    if shown < plan.moving.count { TextButton(title: MovePaneCopy.showAll) { showsAll = true } }
+                }
+                ForEach(plan.moving.prefix(shown)) { item in
+                    MoveStepRow(name: item.repo.name, detail: MovePaneCopy.worktrees(item.worktreesInside))
+                }
+                if shown < plan.moving.count {
+                    MoveStepRow(name: MovePaneCopy.more(plan.moving.count - shown), detail: nil, quiet: true)
+                }
+            }
+            if !plan.staying.isEmpty {
+                MoveSection(title: MovePaneCopy.stayingTitle(plan)) { EmptyView() }
+                ForEach(Array(plan.staying.enumerated()), id: \.offset) { _, entry in
+                    MoveStepRow(name: entry.name, detail: entry.reason)
+                }
+            }
+        }
+    }
+}
+
+private struct MoveSection<Trailing: View>: View {
+    let title: String
+    @ViewBuilder let trailing: Trailing
+
+    var body: some View {
+        HStack {
+            Text(title).font(.system(size: 12)).foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            trailing
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 6)
+        .padding(.bottom, 2)
+    }
+}
+
+private struct MoveStepRow: View {
+    let name: String
+    let detail: String?
+    var quiet = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(name).font(.system(size: 13)).foregroundStyle(quiet ? .secondary : .primary).lineLimit(1).truncationMode(.middle).layoutPriority(1)
+            Spacer(minLength: 8)
+            if let detail {
+                Text(detail).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).help(detail)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 3)
     }
 }
 
@@ -286,71 +494,174 @@ private struct ReposStep: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            StepTitle("Choose repos")
-            switch onboarding.reposState {
-            case .loaded:
-                intro
+            StepTitle(ChooseRepos.title)
+            if onboarding.orgRepos.isEmpty {
+                Placeholder {
+                    Text(onboarding.memberships?.all.isEmpty == true ? ChooseRepos.noOrganizations : ChooseRepos.nothingTicked)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+            } else {
+                StepBody(ChooseRepos.intro)
                 HStack(spacing: 14) {
-                    Text(summary).font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
+                    Text(ChooseRepos.summary(onboarding.orgRepos)).font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
                     Spacer()
                     Button("Select all") { onboarding.selectAll() }.buttonStyle(LinkButtonStyle())
                     Button("Select none") { onboarding.selectNone() }.buttonStyle(LinkButtonStyle())
                 }
                 .padding(.top, 2)
-                RepoList()
-            case .loading:
-                placeholder {
-                    ProgressView().controlSize(.small)
-                    Text("Loading repos from GitHub").font(.system(size: 12)).foregroundStyle(.secondary)
-                }
-            case .noOrganizations:
-                placeholder {
-                    Text("Your GitHub account isn't in any organizations, so there's nothing to clone.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-            case .failed(let message):
-                placeholder {
-                    Text(message).font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    Button("Try again") { onboarding.reloadRepos() }.controlSize(.small)
-                }
+                OrgReposList()
             }
         }
     }
+}
 
-    @ViewBuilder private var intro: some View {
-        let rest = "Untick anything you don't want; you can change this later in Settings."
-        if onboarding.orgs.count > 1 {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    Text("From").font(.system(size: 13)).foregroundStyle(.secondary)
-                    Picker("Organization", selection: Binding(get: { onboarding.selectedOrg ?? "" }, set: { onboarding.selectOrg($0) })) {
-                        ForEach(onboarding.orgs, id: \.self) { Text($0).tag($0) }
+private struct OrgReposList: View {
+    @EnvironmentObject private var onboarding: OnboardingModel
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(Array(onboarding.orgRepos.enumerated()), id: \.element.id) { index, org in
+                    if index > 0 { Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 0.5) }
+                    OrgReposRow(org: org)
+                    if org.expanded && org.state == .loaded {
+                        ForEach(org.choices) { choice in
+                            RepoChoiceRow(org: org.org, choice: choice)
+                        }
                     }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .fixedSize()
                 }
-                StepBody(rest)
             }
-        } else {
-            let org = Text(onboarding.selectedOrg ?? "").fontWeight(.medium).foregroundColor(.primary)
-            StepBody(text: Text("From \(org). \(rest)"))
+            .padding(.vertical, 4)
+        }
+        .frame(maxHeight: .infinity)
+        .background(RoundedRectangle(cornerRadius: Layout.boxCornerRadius).fill(Color.primary.opacity(0.045)))
+        .clipShape(RoundedRectangle(cornerRadius: Layout.boxCornerRadius))
+    }
+}
+
+private struct OrgReposRow: View {
+    @EnvironmentObject private var onboarding: OnboardingModel
+    let org: OrgRepos
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(org.expanded ? 90 : 0))
+                    .frame(width: 12)
+                TriStateCheckbox(selection: org.selection, enabled: canTick, label: org.org) { onboarding.toggleOrg(org.org) }
+                    .fixedSize()
+                Text(org.org).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 8)
+                trailing
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { onboarding.setExpanded(org.org, !org.expanded) }
+            if case .ssoRequired(let url) = org.state {
+                SingleSignOnHelp(url: url).padding(.leading, 48)
+            }
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 12)
+        .padding(.vertical, 6)
+    }
+
+    private var canTick: Bool {
+        org.state == .loaded && org.choices.contains(where: \.isSelectable)
+    }
+
+    @ViewBuilder private var trailing: some View {
+        switch org.state {
+        case .loading:
+            HStack(spacing: 5) {
+                ProgressView().controlSize(.mini)
+                Text(ChooseRepos.loading).font(.system(size: 11.5)).foregroundStyle(.secondary)
+            }
+        case .loaded:
+            Text(ChooseRepos.meta(org) ?? "").font(.system(size: 11.5)).foregroundStyle(.secondary).monospacedDigit()
+        case .failed:
+            HStack(spacing: 0) {
+                Text(ChooseRepos.failed).font(.system(size: 11.5)).foregroundStyle(.orange)
+                TextButton(title: ChooseRepos.tryAgain) { onboarding.retry(org.org) }
+            }
+        case .ssoRequired:
+            TextButton(title: ChooseRepos.tryAgain) { onboarding.retry(org.org) }
         }
     }
+}
 
-    private func placeholder<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(spacing: 10) { content() }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(RoundedRectangle(cornerRadius: Layout.boxCornerRadius).fill(Color.primary.opacity(0.045)))
-            .padding(.top, 6)
+private struct RepoChoiceRow: View {
+    @EnvironmentObject private var onboarding: OnboardingModel
+    let org: String
+    let choice: RepoChoice
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Toggle(choice.repo.name, isOn: Binding(get: { choice.selected }, set: { onboarding.setSelected($0, repo: choice.repo.name, in: org) }))
+                .toggleStyle(.checkbox)
+                .labelsHidden()
+                .disabled(!choice.isSelectable)
+            Text(choice.repo.name)
+                .font(.system(size: 12.5))
+                .foregroundStyle(choice.isSelectable ? .primary : .tertiary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 8)
+            Text(ChooseRepos.trailing(choice))
+                .font(.system(size: 11.5))
+                .foregroundStyle(choice.isSelectable && !choice.alreadyHere ? .secondary : .tertiary)
+                .monospacedDigit()
+        }
+        .padding(.leading, 40)
+        .padding(.trailing, 12)
+        .padding(.vertical, 3)
+        .contentShape(Rectangle())
+        .onTapGesture { if choice.isSelectable { onboarding.setSelected(!choice.selected, repo: choice.repo.name, in: org) } }
+    }
+}
+
+// A checkbox that can show a dash for some ticked, which SwiftUI's checkbox can't on macOS 13.
+private struct TriStateCheckbox: NSViewRepresentable {
+    let selection: OrgSelection
+    let enabled: Bool
+    let label: String
+    let action: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(action: action)
     }
 
-    private var summary: String {
-        let counts = "\(onboarding.selectedCount) of \(onboarding.repoChoices.count) selected"
-        guard onboarding.selectedSize > 0 else { return counts }
-        return "\(counts), about \(RepoSize.text(kilobytes: onboarding.selectedSize))"
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(checkboxWithTitle: "", target: context.coordinator, action: #selector(Coordinator.clicked))
+        button.allowsMixedState = true
+        button.setAccessibilityLabel(label)
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        context.coordinator.action = action
+        switch selection {
+        case .all: button.state = .on
+        case .some: button.state = .mixed
+        case .none: button.state = .off
+        }
+        button.isEnabled = enabled
+    }
+
+    final class Coordinator: NSObject {
+        var action: () -> Void
+
+        init(action: @escaping () -> Void) {
+            self.action = action
+        }
+
+        @objc func clicked() {
+            action()
+        }
     }
 }
 
@@ -361,42 +672,6 @@ private struct LinkButtonStyle: ButtonStyle {
             .foregroundStyle(Color.accentColor)
             .opacity(configuration.isPressed ? 0.6 : 1)
             .contentShape(Rectangle())
-    }
-}
-
-private struct RepoList: View {
-    @EnvironmentObject private var onboarding: OnboardingModel
-
-    var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                ForEach($onboarding.repoChoices) { $choice in
-                    HStack(spacing: 8) {
-                        Toggle(choice.repo.name, isOn: $choice.selected)
-                            .toggleStyle(.checkbox)
-                            .labelsHidden()
-                        Text(choice.repo.name).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
-                        Spacer(minLength: 8)
-                        Text(trailing(choice)).font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 4)
-                    .contentShape(Rectangle())
-                    .onTapGesture { if choice.isSelectable { choice.selected.toggle() } }
-                    .disabled(!choice.isSelectable)
-                }
-            }
-            .padding(.vertical, 6)
-        }
-        .frame(maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: Layout.boxCornerRadius).fill(Color.primary.opacity(0.045)))
-        .clipShape(RoundedRectangle(cornerRadius: Layout.boxCornerRadius))
-    }
-
-    private func trailing(_ choice: RepoChoice) -> String {
-        if choice.alreadyHere { return "Already here" }
-        if choice.repo.archived { return "Archived" }
-        return RepoSize.text(kilobytes: choice.repo.sizeKB)
     }
 }
 
@@ -572,19 +847,31 @@ private struct ActionBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            if onboarding.canGoBack {
-                Button("Back") { onboarding.back() }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .font(.system(size: 13))
-                    .keyboardShortcut(.cancelAction)
-            }
+            leading
             Spacer()
             primary
         }
         .controlSize(.large)
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
+    }
+
+    @ViewBuilder private var leading: some View {
+        switch onboarding.step {
+        case .whatsNew:
+            QuietButton(WhatsNew.notNow) {
+                onboarding.notNow()
+                OnboardingWindow.close()
+            }
+        case .move:
+            if onboarding.currentMove?.moving.isEmpty == false {
+                QuietButton(MovePaneCopy.leave) { onboarding.leaveMove() }.disabled(onboarding.isMoving)
+            }
+        default:
+            if onboarding.canGoBack {
+                QuietButton("Back") { onboarding.back() }.keyboardShortcut(.cancelAction)
+            }
+        }
     }
 
     @ViewBuilder private var primary: some View {
@@ -598,14 +885,29 @@ private struct ActionBar: View {
         case .checklist:
             PrimaryButton("Continue", enabled: onboarding.isSetupReady) { onboarding.next() }
         case .folder:
-            PrimaryButton("Continue") { onboarding.confirmFolder() }
+            PrimaryButton("Continue", enabled: onboarding.canContinueFolder) { onboarding.confirmFolder() }
+        case .whatsNew:
+            PrimaryButton("Continue", enabled: onboarding.orgsState == .loaded && !onboarding.isPlanningMoves) { onboarding.continueWhatsNew() }
+        case .move:
+            if let plan = onboarding.currentMove, !plan.moving.isEmpty {
+                PrimaryButton(MovePaneCopy.moveButton(count: plan.moving.count), enabled: !moveBusy) { onboarding.confirmMove() }
+            } else {
+                PrimaryButton(MovePaneCopy.leave) { onboarding.leaveMove() }
+            }
         case .repos:
-            PrimaryButton(reposTitle, enabled: reposReady) { onboarding.finishRepos() }
+            PrimaryButton(ChooseRepos.buttonTitle(cloneCount: onboarding.cloneCount), enabled: onboarding.canFinishRepos) {
+                onboarding.finishRepos()
+            }
         case .cloning:
             PrimaryButton("Continue", enabled: !model.isSyncing) { onboarding.next() }
         case .done:
             PrimaryButton("Finish") { OnboardingWindow.close() }
         }
+    }
+
+    // Moving waits for a running sync, as it does in Settings.
+    private var moveBusy: Bool {
+        onboarding.isMoving || model.isSyncing || model.isActing
     }
 
     // A sandbox build lives outside Applications on purpose and must never replace the installed app.
@@ -624,17 +926,22 @@ private struct ActionBar: View {
             onboarding.next()
         }
     }
+}
 
-    private var reposReady: Bool {
-        onboarding.reposState == .loaded || onboarding.reposState == .noOrganizations
+private struct QuietButton: View {
+    let title: String
+    let action: () -> Void
+
+    init(_ title: String, action: @escaping () -> Void) {
+        self.title = title
+        self.action = action
     }
 
-    private var reposTitle: String {
-        switch onboarding.cloneCount {
-        case 0: return "Continue"
-        case 1: return "Clone 1 repo"
-        case let count: return "Clone \(count) repos"
-        }
+    var body: some View {
+        Button(title, action: action)
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .font(.system(size: 13))
     }
 }
 
@@ -673,7 +980,7 @@ enum OnboardingWindow {
         }
         let onboarding = OnboardingModel.live(
             settings: model,
-            start: OnboardingModel.resolvedStart(start, setupReady: model.setup?.isReady == true, folderConfigured: model.folderPath != nil)
+            start: OnboardingModel.resolvedStart(start, setupReady: model.setup?.isReady == true, folderConfigured: model.hasSources)
         )
         let hosting = NSHostingController(rootView: OnboardingView().environmentObject(onboarding).environmentObject(model))
         // Letting the window follow SwiftUI's preferred size loops inside AppKit's constraint pass and crashes
@@ -700,7 +1007,7 @@ enum OnboardingWindow {
     }
 
     fileprivate static func windowWillClose() {
-        onboarding?.close()
+        onboarding?.windowClosed()
         onboarding = nil
     }
 

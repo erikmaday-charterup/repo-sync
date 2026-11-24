@@ -115,6 +115,21 @@ final class OrganizationRowsTests: XCTestCase {
         XCTAssertNil(OrganizationRows.otherSubtitle(nil))
     }
 
+    // MARK: Leaving repos where they are
+
+    func testLeavingReposKeepsTheirFoldersSyncingForTheOrg() {
+        let sources = RepoSources(
+            orgs: [OrgFolder(owner: "web-org", folderPath: infra, enabled: true, leftIn: [personal])],
+            other: OtherRepos(enabled: true, folderPath: code)
+        )
+
+        let kept = OrganizationRows.keepingLeft([code + "/", infra, personal], of: "Web-Org", in: sources)
+
+        XCTAssertEqual(kept.orgs[0].leftIn, [personal, code])
+        XCTAssertEqual(kept.folders, [infra, code, personal])
+        XCTAssertEqual(OrganizationRows.keepingLeft([code], of: "unknown-org", in: sources), sources)
+    }
+
     // MARK: Ticking
 
     func testTickingAnUntickedRowSyncsAndClonesIt() throws {

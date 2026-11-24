@@ -16,6 +16,15 @@ enum SourcesStorage {
         defaults.set(data, forKey: AppModel.Key.repoSources)
     }
 
+    // Older versions read only the first folder and the names excluded in it; exclusions are nil when the first folder didn't change.
+    static func save(_ sources: RepoSources, lastFolder: String?, exclusions: Set<String>?, defaults: UserDefaults) {
+        save(sources, defaults: defaults)
+        if let lastFolder { defaults.set(lastFolder, forKey: AppModel.Key.folderPath) }
+        if let exclusions {
+            saveExclusions(exclusions, firstFolder: sources.folders.first ?? lastFolder.map(RepoPaths.normalized), defaults: defaults)
+        }
+    }
+
     static func derived(from legacy: LegacySettings) -> RepoSources? {
         SourcesMigration.migrate(legacy).map(normalized)
     }

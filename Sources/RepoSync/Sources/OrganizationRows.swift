@@ -193,6 +193,16 @@ enum OrganizationRows {
         }
     }
 
+    // Folders still holding an org's repos keep syncing for it; an org that isn't saved has nothing to keep.
+    static func keepingLeft(_ folders: [String], of owner: String, in sources: RepoSources) -> RepoSources {
+        updating(owner, in: sources) { org in
+            var kept = org
+            var seen = Set([RepoPaths.key(org.folderPath)] + org.leftIn.map(RepoPaths.key))
+            kept.leftIn = org.leftIn + folders.map(RepoPaths.normalized).filter { seen.insert(RepoPaths.key($0)).inserted }
+            return kept
+        }
+    }
+
     // The repos stay on disk; they just stop syncing.
     static func removing(_ owner: String, in sources: RepoSources) -> RepoSources {
         RepoSources(orgs: sources.orgs.filter { $0.id != owner.lowercased() }, other: sources.other)

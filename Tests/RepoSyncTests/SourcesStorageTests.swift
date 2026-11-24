@@ -98,6 +98,39 @@ final class SourcesStorageTests: XCTestCase {
         XCTAssertEqual(defaults.stringArray(forKey: "pathExclusions"), ["/Users/me/Code/api", "/Users/me/Code/web", "/Volumes/Work/docs"])
         XCTAssertEqual(defaults.stringArray(forKey: "exclusions"), ["api", "web"])
     }
+
+    func testSavingWhatOnboardingChoseStillWritesTheOldKeysForDowngrades() {
+        setOldKeys(folder: "/Users/me/Old")
+        let chosen = RepoSources(
+            orgs: [
+                OrgFolder(owner: "web", folderPath: "/Users/me/Code", enabled: true),
+                OrgFolder(owner: "infra", folderPath: "/Users/me/Code/infra", enabled: true)
+            ],
+            other: nil
+        )
+
+        SourcesStorage.save(
+            chosen, lastFolder: "/Users/me/Code", exclusions: ["/Users/me/Code/skip", "/Users/me/Code/infra/vpc"], defaults: defaults
+        )
+
+        XCTAssertEqual(SourcesStorage.load(defaults: defaults), chosen)
+        XCTAssertEqual(defaults.string(forKey: "folderPath"), "/Users/me/Code")
+        XCTAssertEqual(defaults.stringArray(forKey: "exclusions"), ["skip"])
+        XCTAssertEqual(defaults.stringArray(forKey: "pathExclusions"), ["/Users/me/Code/infra/vpc", "/Users/me/Code/skip"])
+        XCTAssertEqual(defaults.string(forKey: "repoFilter"), "organizations")
+        XCTAssertEqual(defaults.string(forKey: "organizations"), "eng, infra")
+        XCTAssertEqual(defaults.stringArray(forKey: "cloneOrgs"), ["eng"])
+    }
+
+    func testExclusionsAreLeftAloneWhenTheFirstFolderDidntChange() {
+        defaults.set(["kept"], forKey: "exclusions")
+
+        SourcesStorage.save(RepoSources(orgs: [], other: OtherRepos(enabled: true, folderPath: "/Users/me/Code")),
+                            lastFolder: "/Users/me/Code", exclusions: nil, defaults: defaults)
+
+        XCTAssertEqual(defaults.string(forKey: "folderPath"), "/Users/me/Code")
+        XCTAssertEqual(defaults.stringArray(forKey: "exclusions"), ["kept"])
+    }
 }
 
 final class RepoPathsTests: XCTestCase {
@@ -113,12 +146,6 @@ final class RepoPathsTests: XCTestCase {
 
     func testKeysIgnoreCaseAndSpelling() {
         XCTAssertEqual(RepoPaths.key("/Users/me/Code/API/"), RepoPaths.key("/Users/me/./Code/api"))
-    }
-
-    func testRebasingMovesOnlyPathsInTheOldFolder() {
-        let rebased = RepoPaths.rebased(["/Users/me/Code/api", "/Volumes/Work/docs"], from: "/Users/me/Code", to: "/Users/me/Repos")
-
-        XCTAssertEqual(rebased, ["/Users/me/Repos/api", "/Volumes/Work/docs"])
     }
 }
 

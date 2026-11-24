@@ -687,12 +687,13 @@ private struct RowNote: View {
     }
 }
 
-private struct FolderMenu: View {
+struct FolderMenu: View {
     @EnvironmentObject private var model: AppModel
     let current: String
     let choices: [String]
     let dimmed: Bool
     let owner: String
+    var reopensPanel = true
     let select: (String) -> Void
 
     var body: some View {
@@ -722,7 +723,7 @@ private struct FolderMenu: View {
     private func choose() {
         let picked = model.pickFolder(message: "Choose the folder for \(owner)", startingAt: URL(fileURLWithPath: current, isDirectory: true))
         if let picked { select(picked) }
-        PanelControl.show()
+        if reopensPanel { PanelControl.show() }
     }
 }
 

@@ -47,8 +47,4 @@ enum RepoPaths {
         }
         return result
     }
-
-    static func rebased(_ paths: Set<String>, from oldFolder: String, to newFolder: String) -> Set<String> {
-        Set(paths.map { path in name(of: path, in: oldFolder).map { self.path(of: $0, in: newFolder) } ?? path })
-    }
 }

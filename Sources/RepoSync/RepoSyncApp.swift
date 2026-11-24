@@ -53,18 +53,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showOnboardingIfNeeded()
     }
 
-    // Someone with no folder sees onboarding until they finish it; existing users are shown a failing checklist once.
+    // Nothing set up opens onboarding; otherwise a failing checklist shows once, then What's new once gh lists two or more orgs.
     private func showOnboardingIfNeeded() {
-        guard model.folderPath != nil else {
+        guard model.hasSources else {
             OnboardingWindow.show(model: model, start: .welcome)
             return
         }
-        guard !model.onboardingDismissed else { return }
         Task {
             let report = await model.checkSetup()
-            guard let step = OnboardingModel.initialStep(folderConfigured: true, setupReady: report.isReady) else { return }
-            model.onboardingDismissed = true
-            OnboardingWindow.show(model: model, start: step)
+            if !model.onboardingDismissed, let step = OnboardingModel.initialStep(folderConfigured: true, setupReady: report.isReady) {
+                model.onboardingDismissed = true
+                OnboardingWindow.show(model: model, start: step)
+                return
+            }
+            guard report.isReady, !model.whatsNewShown else { return }
+            await model.loadMemberships()
+            guard WhatsNew.shouldShow(shown: model.whatsNewShown, hasSources: model.hasSources, memberships: model.memberships?.all) else { return }
+            OnboardingWindow.show(model: model, start: .whatsNew)
         }
     }
 

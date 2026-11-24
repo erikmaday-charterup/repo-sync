@@ -1,10 +1,24 @@
 import Foundation
 
 enum OnboardingStep: Int, CaseIterable {
-    case welcome, checklist, folder, repos, cloning, done
+    case welcome, checklist, folder, whatsNew, move, repos, cloning, done
 }
 
-struct RepoChoice: Identifiable {
+enum OnboardingFlow: Equatable {
+    case newInstall
+    case existing
+    case whatsNew
+
+    var steps: [OnboardingStep] {
+        switch self {
+        case .newInstall: return [.welcome, .checklist, .folder, .repos, .cloning, .done]
+        case .existing: return [.checklist, .repos, .cloning, .done]
+        case .whatsNew: return [.whatsNew, .move, .repos, .cloning, .done]
+        }
+    }
+}
+
+struct RepoChoice: Identifiable, Equatable {
     let repo: GitHubRepo
     var selected: Bool
     let alreadyHere: Bool
@@ -16,102 +30,68 @@ struct RepoChoice: Identifiable {
 
 @MainActor
 protocol OnboardingSettings: AnyObject {
-    var folderPath: String? { get set }
-    var filter: RepoFilter { get set }
-    var organizations: String { get set }
-    var cloneOrgs: [String] { get set }
-    var excludedNames: Set<String> { get }
-    var knownRepos: Set<String>? { get }
+    var sources: RepoSources { get set }
+    var hasSources: Bool { get }
+    var defaultFolder: String { get }
+    var exclusions: Set<String> { get }
+    var knownPaths: Set<String>? { get }
     var setup: SetupReport? { get }
-    func exclude(_ name: String)
-    func unexclude(_ name: String)
+    var memberships: Memberships? { get }
+    var whatsNewShown: Bool { get set }
+    func exclude(path: String)
+    func unexclude(path: String)
     func requestSync()
+    func scanRepos() async -> [RepoRef]
+    func movePlan(for owner: String, to folder: String) async -> MovePlan
+    func setFolder(of owner: String, to folder: String)
+    func leave(_ plan: MovePlan)
+    func move(_ plan: MovePlan) -> Task<Void, Never>?
 }
 
 extension AppModel: OnboardingSettings {}
 
-extension OnboardingSettings {
-    // Repos someone chose to clone should also sync, so a sync filter limited to some organizations grows to include the org.
-    func addCloneOrg(_ org: String) {
-        if !cloneOrgs.contains(org) { cloneOrgs.append(org) }
-        if filter == .organizations { organizations = OrganizationList.adding(org, to: organizations) }
-    }
-}
-
 enum OrganizationList {
     private static let separator: Character = ","
-    private static let joiner = ", "
 
     static func parse(_ text: String) -> [String] {
         text.split(separator: separator).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-    }
-
-    // GitHub org names are case-insensitive, so "Org" already covers "org".
-    static func adding(_ org: String, to text: String) -> String {
-        let orgs = parse(text)
-        guard !orgs.contains(where: { $0.caseInsensitiveCompare(org) == .orderedSame }) else { return text }
-        return (orgs + [org]).joined(separator: joiner)
-    }
-}
-
-enum FolderStatus: Equatable, CustomStringConvertible {
-    case new
-    case empty
-    case repos(Int)
-
-    static func of(_ folder: URL) -> FolderStatus {
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue else { return .new }
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        let repos = names.filter { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).appendingPathComponent(".git").path) }
-        return repos.isEmpty ? .empty : .repos(repos.count)
-    }
-
-    var description: String {
-        switch self {
-        case .new: return "New folder. Nothing cloned here yet."
-        case .empty: return "Nothing cloned here yet."
-        case .repos(1): return "Found 1 repo already here."
-        case .repos(let count): return "Found \(count) repos already here."
-        }
     }
 }
 
 enum ReposLoadState: Equatable {
     case loading
     case loaded
-    case noOrganizations
     case failed(String)
+    case ssoRequired(URL?)
 }
 
 @MainActor
 final class OnboardingModel: ObservableObject {
-    private enum Message {
-        static let unreachable = "Couldn't load repos from GitHub. Check your connection and try again."
-    }
-
+    nonisolated static let reposUnreachable = "Couldn't load repos from GitHub. Check your connection and try again."
+    nonisolated static let orgsUnreachable = "Couldn't load your organizations from GitHub. Check your connection and try again."
     static let defaultFolderName = "Code"
     static let checklistPollSeconds = 3
 
     @Published private(set) var step: OnboardingStep
-    @Published var folder: URL { didSet { folderStatus = FolderStatus.of(folder); folderError = nil } }
-    @Published private(set) var folderStatus: FolderStatus
-    @Published private(set) var folderError: String?
-    @Published private(set) var orgs: [String] = []
-    // Orgs whose single sign-on hides their repos from gh's login, so they're never picked first.
-    private var ssoHiddenOrgs: Set<String> = []
-    @Published private(set) var selectedOrg: String?
-    @Published var repoChoices: [RepoChoice] = [] {
-        didSet {
-            for index in repoChoices.indices where repoChoices[index].selected && !repoChoices[index].isSelectable {
-                repoChoices[index].selected = false
-            }
-        }
-    }
-    @Published private(set) var reposState: ReposLoadState = .loading
+    @Published private(set) var flow: OnboardingFlow
     // nil until the first check finishes.
     @Published private(set) var setup: SetupReport?
     @Published private(set) var isInstallingGit = false
+
+    // The org rows of the folder and What's new steps, which change the settings only at Continue.
+    @Published private(set) var orgsState: ReposLoadState = .loading
+    @Published private(set) var memberships: Memberships?
+    @Published private(set) var draft = RepoSources(orgs: [], other: nil)
+    @Published private(set) var folderError: String?
+    @Published private(set) var localRepos: [RepoRef] = []
+    // Keyed by lowercased owner.
+    @Published private(set) var repoCounts: [String: Int] = [:]
+    @Published private(set) var isPlanningMoves = false
+
+    @Published private(set) var pendingMoves: [MovePlan] = []
+    @Published private(set) var isMoving = false
+
+    @Published private(set) var orgRepos: [OrgRepos] = []
 
     let firstStep: OnboardingStep
     private let settings: OnboardingSettings
@@ -119,10 +99,17 @@ final class OnboardingModel: ObservableObject {
     private let requestGitInstall: () -> Void
     private let makeClient: () async -> GitHubClient?
     private let sleep: (Int) async -> Void
-    private let isNewInstall: Bool
+    private let homeFolder: String
     private var history: [OnboardingStep] = []
+    // What's new picks the orgs whose repos are chosen; nil means every ticked org.
+    private var choosing: [String]?
+    private var targets: [String: OrgFolder] = [:]
     private var checklistTask: Task<Void, Never>?
+    private var orgsTask: Task<Void, Never>?
+    private var countTasks: [Task<Void, Never>] = []
+    private var movesTask: Task<Void, Never>?
     private var reposTask: Task<Void, Never>?
+    private var orgTasks: [String: Task<Void, Never>] = [:]
 
     init(
         settings: OnboardingSettings,
@@ -140,11 +127,12 @@ final class OnboardingModel: ObservableObject {
         self.sleep = sleep
         step = start
         firstStep = start
-        isNewInstall = settings.folderPath == nil
-        let initialFolder = settings.folderPath.map { URL(fileURLWithPath: $0) }
-            ?? homeDirectory.appendingPathComponent(Self.defaultFolderName, isDirectory: true)
-        folder = initialFolder
-        folderStatus = FolderStatus.of(initialFolder)
+        if start == .whatsNew {
+            flow = .whatsNew
+        } else {
+            flow = settings.hasSources ? .existing : .newInstall
+        }
+        homeFolder = homeDirectory.appendingPathComponent(Self.defaultFolderName, isDirectory: true).path
         setup = settings.setup
     }
 
@@ -189,9 +177,18 @@ final class OnboardingModel: ObservableObject {
 
     var canGoBack: Bool { !history.isEmpty && step != .cloning }
 
-    var selectedSize: Int { repoChoices.filter(\.selected).reduce(0) { $0 + $1.repo.sizeKB } }
-    var selectedCount: Int { repoChoices.filter(\.selected).count }
-    var cloneCount: Int { repoChoices.filter { $0.selected && $0.isSelectable && !$0.alreadyHere }.count }
+    var canContinueFolder: Bool { orgsState == .loaded && NewInstall.canContinue(draft) }
+
+    var whatsNewRows: [WhatsNewRow] {
+        guard let memberships else { return [] }
+        return WhatsNew.rows(draft: draft, saved: settings.sources, memberships: memberships, local: localRepos, repoCounts: repoCounts)
+    }
+
+    var currentMove: MovePlan? { pendingMoves.first }
+
+    var cloneCount: Int { orgRepos.filter { $0.state == .loaded }.reduce(0) { $0 + $1.cloneCount } }
+
+    var canFinishRepos: Bool { step == .repos && !orgRepos.contains { $0.state == .loading } }
 
     // MARK: Navigation
 
@@ -200,7 +197,7 @@ final class OnboardingModel: ObservableObject {
     }
 
     func next() {
-        guard step != .checklist || isSetupReady, let following = OnboardingStep(rawValue: step.rawValue + 1) else { return }
+        guard step != .checklist || isSetupReady, let following = followingStep else { return }
         history.append(step)
         move(to: following)
     }
@@ -212,7 +209,22 @@ final class OnboardingModel: ObservableObject {
 
     func close() {
         checklistTask?.cancel()
-        reposTask?.cancel()
+        orgsTask?.cancel()
+        movesTask?.cancel()
+        cancelCounts()
+        cancelRepos()
+    }
+
+    // Closing the window during What's new counts as Not now, so it's shown once.
+    func windowClosed() {
+        if step == .whatsNew { settings.whatsNewShown = true }
+        close()
+    }
+
+    private var followingStep: OnboardingStep? {
+        let steps = flow.steps
+        guard let index = steps.firstIndex(of: step), steps.indices.contains(index + 1) else { return nil }
+        return steps[index + 1]
     }
 
     private func move(to newStep: OnboardingStep) {
@@ -224,17 +236,20 @@ final class OnboardingModel: ObservableObject {
     private func enter(_ step: OnboardingStep) {
         switch step {
         case .checklist: startChecking()
-        case .folder: folderStatus = FolderStatus.of(folder)
+        case .folder, .whatsNew: loadOrgs()
         case .repos: loadRepos()
-        case .welcome, .cloning, .done: break
+        case .welcome, .move, .cloning, .done: break
         }
     }
 
     private func leave(_ step: OnboardingStep) {
         switch step {
         case .checklist: checklistTask?.cancel()
-        case .repos: reposTask?.cancel()
-        case .welcome, .folder, .cloning, .done: break
+        case .folder, .whatsNew:
+            orgsTask?.cancel()
+            cancelCounts()
+        case .repos: cancelRepos()
+        case .welcome, .move, .cloning, .done: break
         }
     }
 
@@ -264,124 +279,334 @@ final class OnboardingModel: ObservableObject {
         }
     }
 
-    // MARK: Folder
+    // MARK: Organizations
 
-    func confirmFolder() {
-        do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        } catch {
-            folderError = "Couldn't create this folder: \(error.localizedDescription)"
+    func setTicked(_ owner: String, _ ticked: Bool) {
+        draft = OrgDraft.ticking(owner, ticked, in: draft)
+    }
+
+    func setFolder(_ folder: String, for owner: String) {
+        draft = OrgDraft.choosingFolder(folder, for: owner, in: draft)
+    }
+
+    func setOtherRepos(enabled: Bool, folder: String) {
+        draft = OrganizationRows.settingOther(enabled: enabled, folder: folder, in: draft)
+    }
+
+    func reloadOrgs() {
+        orgsState = .loading
+        loadOrgs(force: true)
+    }
+
+    // Coming back to the step keeps what was picked; What's new uses the listing that decided to show it.
+    private func loadOrgs(force: Bool = false) {
+        guard force || orgsState != .loaded else { return }
+        if flow == .whatsNew, let known = settings.memberships {
+            showOrgs(known)
             return
         }
-        if settings.folderPath != folder.path { settings.folderPath = folder.path }
-        next()
-    }
-
-    // MARK: Repos
-
-    func selectOrg(_ org: String) {
-        guard org != selectedOrg else { return }
-        selectedOrg = org
-        loadRepos()
-    }
-
-    func selectAll() {
-        for index in repoChoices.indices where repoChoices[index].isSelectable { repoChoices[index].selected = true }
-    }
-
-    func selectNone() {
-        for index in repoChoices.indices { repoChoices[index].selected = false }
-    }
-
-    func reloadRepos() {
-        loadRepos()
-    }
-
-    func showRepos(org: String, choices: [RepoChoice]) {
-        if !orgs.contains(org) { orgs.append(org) }
-        selectedOrg = org
-        repoChoices = choices
-        reposState = .loaded
-    }
-
-    func finishRepos() {
-        if reposState == .noOrganizations {
-            history.append(step)
-            move(to: .done)
-            return
-        }
-        guard reposState == .loaded, let org = selectedOrg else { return }
-        for choice in repoChoices where choice.isSelectable {
-            let name = choice.repo.name
-            if !choice.selected {
-                if !settings.excludedNames.containsRepo(name) { settings.exclude(name) }
-            } else if settings.excludedNames.containsRepo(name) || (!choice.alreadyHere && settings.knownRepos?.containsRepo(name) == true) {
-                settings.unexclude(name)
-            }
-        }
-        settings.addCloneOrg(org)
-        if isNewInstall {
-            settings.filter = .organizations
-            settings.organizations = org
-        }
-        let cloning = cloneCount > 0
-        settings.requestSync()
-        history.append(step)
-        move(to: cloning ? .cloning : .done)
-    }
-
-    private func loadRepos() {
-        reposTask?.cancel()
-        reposState = .loading
-        let folder = folder
-        reposTask = Task { [weak self] in
+        orgsTask?.cancel()
+        orgsState = .loading
+        orgsTask = Task { [weak self] in
             guard let client = await self?.makeClient() else {
                 guard let self, !Task.isCancelled else { return }
                 self.loginRejected()
                 return
             }
             do {
-                guard let self else { return }
-                if self.orgs.isEmpty {
-                    let memberships = try await client.organizationsNamingHidden()
-                    guard !Task.isCancelled else { return }
-                    self.orgs = (memberships.logins + memberships.ssoHidden).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-                    self.ssoHiddenOrgs = Set(memberships.ssoHidden)
-                }
-                guard let org = self.preferredOrg() else {
-                    self.reposState = .noOrganizations
-                    return
-                }
-                self.selectedOrg = org
-                let repos = try await client.repos(org: org)
-                guard !Task.isCancelled else { return }
-                self.repoChoices = Self.choices(
-                    for: repos,
-                    present: AppModel.folderEntries(in: folder),
-                    excluded: self.settings.excludedNames,
-                    known: self.settings.knownRepos
-                )
-                self.reposState = .loaded
+                let listed = try await client.organizationsNamingHidden()
+                guard let self, !Task.isCancelled else { return }
+                self.showOrgs(Memberships(logins: listed.logins, ssoHidden: listed.ssoHidden))
             } catch GitHubError.unauthorized {
                 guard let self, !Task.isCancelled else { return }
                 self.loginRejected()
             } catch {
                 guard let self, !Task.isCancelled else { return }
-                self.reposState = .failed(Message.unreachable)
+                self.orgsState = .failed(Self.orgsUnreachable)
             }
         }
     }
 
-    private func preferredOrg() -> String? {
-        if let selectedOrg, orgs.contains(selectedOrg) { return selectedOrg }
-        return settings.cloneOrgs.first(where: orgs.contains) ?? orgs.first { !ssoHiddenOrgs.contains($0) } ?? orgs.first
+    private func showOrgs(_ memberships: Memberships) {
+        self.memberships = memberships
+        if flow == .whatsNew {
+            draft = WhatsNew.draft(sources: settings.sources, memberships: memberships, defaultFolder: settings.defaultFolder)
+            orgsState = .loaded
+            loadCounts(memberships)
+        } else {
+            draft = NewInstall.draft(memberships: memberships, folder: homeFolder)
+            orgsState = .loaded
+        }
+    }
+
+    // Only the configured folders are read; GitHub is asked only about orgs that don't sync yet.
+    private func loadCounts(_ memberships: Memberships) {
+        cancelCounts()
+        let owners = WhatsNew.ownersToCount(draft: draft, saved: settings.sources, memberships: memberships)
+        countTasks = [Task { [weak self] in
+            guard let self else { return }
+            let repos = await self.settings.scanRepos()
+            guard !Task.isCancelled else { return }
+            self.localRepos = repos
+        }]
+        guard !owners.isEmpty else { return }
+        countTasks.append(Task { [weak self] in
+            guard let client = await self?.makeClient(), let self, !Task.isCancelled else { return }
+            for owner in owners {
+                self.countTasks.append(Task { [weak self] in
+                    guard let count = try? await client.repos(org: owner).count, let self, !Task.isCancelled else { return }
+                    self.repoCounts[owner.lowercased()] = count
+                })
+            }
+        })
+    }
+
+    private func cancelCounts() {
+        countTasks.forEach { $0.cancel() }
+        countTasks = []
+    }
+
+    // MARK: Folder
+
+    func confirmFolder() {
+        guard step == .folder, canContinueFolder else { return }
+        for folder in NewInstall.committing(draft).folders {
+            do {
+                try FileManager.default.createDirectory(at: URL(fileURLWithPath: folder, isDirectory: true), withIntermediateDirectories: true)
+            } catch {
+                folderError = "Couldn't create \(folder.abbreviatingHome): \(error.localizedDescription)"
+                return
+            }
+        }
+        folderError = nil
+        next()
+    }
+
+    // MARK: What's new
+
+    func notNow() {
+        settings.whatsNewShown = true
+        close()
+    }
+
+    func continueWhatsNew() {
+        guard step == .whatsNew, orgsState == .loaded, !isPlanningMoves, let memberships else { return }
+        settings.whatsNewShown = true
+        let commit = WhatsNew.committing(draft: draft, saved: settings.sources, memberships: memberships)
+        settings.sources = commit.sources
+        choosing = commit.choosing
+        history.removeAll()
+        isPlanningMoves = true
+        movesTask = Task { [weak self] in
+            guard let self else { return }
+            var plans: [MovePlan] = []
+            for target in commit.folders {
+                if target.checksMoves {
+                    let plan = await self.settings.movePlan(for: target.owner, to: target.folder)
+                    if !plan.moving.isEmpty || !plan.staying.isEmpty {
+                        plans.append(plan)
+                        continue
+                    }
+                }
+                if target.changesFolder { self.settings.setFolder(of: target.owner, to: target.folder) }
+            }
+            self.isPlanningMoves = false
+            self.pendingMoves = plans
+            self.move(to: plans.isEmpty ? self.afterMoves : .move)
+        }
+    }
+
+    private var afterMoves: OnboardingStep {
+        choosing?.isEmpty == false ? .repos : .done
+    }
+
+    // MARK: Move
+
+    func leaveMove() {
+        guard step == .move, !isMoving, let plan = currentMove else { return }
+        settings.leave(plan)
+        finishedMove()
+    }
+
+    func confirmMove() {
+        guard step == .move, !isMoving, let plan = currentMove, let moving = settings.move(plan) else { return }
+        isMoving = true
+        movesTask = Task { [weak self] in
+            await moving.value
+            guard let self else { return }
+            self.isMoving = false
+            self.finishedMove()
+        }
+    }
+
+    private func finishedMove() {
+        pendingMoves = Array(pendingMoves.dropFirst())
+        if pendingMoves.isEmpty { move(to: afterMoves) }
+    }
+
+    // MARK: Repos
+
+    func toggleOrg(_ org: String) {
+        update(org) { $0.state == .loaded ? $0.toggled() : $0 }
+    }
+
+    func setExpanded(_ org: String, _ expanded: Bool) {
+        update(org) { repos in
+            var changed = repos
+            changed.expanded = expanded
+            return changed
+        }
+    }
+
+    func setSelected(_ selected: Bool, repo: String, in org: String) {
+        update(org) { $0.setting(repo, selected: selected) }
+    }
+
+    func selectAll() {
+        orgRepos = orgRepos.map { $0.selecting(true) }
+    }
+
+    func selectNone() {
+        orgRepos = orgRepos.map { $0.selecting(false) }
+    }
+
+    func retry(_ org: String) {
+        guard let target = targets[org.lowercased()] else { return }
+        reposTask = Task { [weak self] in
+            guard let client = await self?.makeClient() else {
+                guard let self, !Task.isCancelled else { return }
+                self.loginRejected()
+                return
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.load(target, client: client)
+        }
+    }
+
+    func finishRepos() {
+        guard canFinishRepos else { return }
+        if flow == .newInstall { settings.sources = NewInstall.committing(draft) }
+        for org in orgRepos where org.state == .loaded { applyChoices(org) }
+        let cloning = cloneCount > 0
+        if !orgRepos.isEmpty {
+            settings.sources = orgRepos.reduce(settings.sources) { OrganizationRows.cloningNewRepos($1.org, in: $0) }
+            settings.requestSync()
+        }
+        history.append(step)
+        move(to: cloning ? .cloning : .done)
+    }
+
+    private func applyChoices(_ org: OrgRepos) {
+        for choice in org.choices where choice.isSelectable {
+            let path = RepoPaths.path(of: choice.repo.name, in: org.folder)
+            let excluded = RepoPaths.contains(settings.exclusions, path)
+            if !choice.selected {
+                if !excluded { settings.exclude(path: path) }
+            } else if excluded || (!choice.alreadyHere && settings.knownPaths.map { RepoPaths.contains($0, path) } == true) {
+                settings.unexclude(path: path)
+            }
+        }
+    }
+
+    private func reposTargets() -> [OrgFolder] {
+        if let choosing {
+            let ids = Set(choosing.map { $0.lowercased() })
+            return settings.sources.orgs.filter { ids.contains($0.id) }
+        }
+        if flow == .newInstall { return draft.orgs.filter(\.enabled) }
+        let memberships = settings.memberships
+        return settings.sources.orgs.filter { $0.enabled && memberships?.contains($0.owner) != false }
+    }
+
+    private func loadRepos() {
+        cancelRepos()
+        let list = reposTargets()
+        targets = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        orgRepos = list.enumerated().map { index, target in
+            OrgRepos(org: target.owner, folder: target.folderPath, state: .loading, choices: [], expanded: index == 0)
+        }
+        guard !list.isEmpty else { return }
+        reposTask = Task { [weak self] in
+            guard let client = await self?.makeClient() else {
+                guard let self, !Task.isCancelled else { return }
+                self.loginRejected()
+                return
+            }
+            guard let self, !Task.isCancelled else { return }
+            for target in list { self.load(target, client: client) }
+        }
+    }
+
+    // Each org loads on its own, so one that fails or is slow leaves the others usable.
+    private func load(_ target: OrgFolder, client: GitHubClient) {
+        let id = target.id
+        orgTasks[id]?.cancel()
+        setState(.loading, of: id)
+        orgTasks[id] = Task { [weak self] in
+            do {
+                let repos = try await client.repos(org: target.owner)
+                guard let self, !Task.isCancelled else { return }
+                let choices = self.choices(for: repos, in: target)
+                self.update(id) { org in
+                    var loaded = org
+                    loaded.choices = choices
+                    loaded.state = .loaded
+                    return loaded
+                }
+            } catch GitHubError.unauthorized {
+                guard let self, !Task.isCancelled else { return }
+                self.loginRejected()
+            } catch GitHubError.ssoRequired(let url) {
+                guard let self, !Task.isCancelled else { return }
+                self.setState(.ssoRequired(url), of: id)
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                let hidden = (self.memberships ?? self.settings.memberships)?.hides(target.owner) == true
+                self.setState(hidden ? .ssoRequired(nil) : .failed(Self.reposUnreachable), of: id)
+            }
+        }
+    }
+
+    // Repos in the org's folder, or left in an older one, are already here and never cloned again.
+    private func choices(for repos: [GitHubRepo], in target: OrgFolder) -> [RepoChoice] {
+        let present = ([target.folderPath] + target.leftIn).reduce(into: Set<String>()) { names, folder in
+            names.formUnion(AppModel.folderEntries(in: URL(fileURLWithPath: folder, isDirectory: true)))
+        }
+        return Self.choices(
+            for: repos,
+            present: present,
+            excluded: Set(RepoPaths.names(in: target.folderPath, of: settings.exclusions)),
+            known: settings.knownPaths.map { Set(RepoPaths.names(in: target.folderPath, of: $0)) }
+        )
+    }
+
+    private func setState(_ state: ReposLoadState, of id: String) {
+        update(id) { org in
+            var changed = org
+            changed.state = state
+            return changed
+        }
+    }
+
+    private func update(_ org: String, _ change: (OrgRepos) -> OrgRepos) {
+        let id = org.lowercased()
+        orgRepos = orgRepos.map { $0.id == id ? change($0) : $0 }
+    }
+
+    private func cancelRepos() {
+        reposTask?.cancel()
+        orgTasks.values.forEach { $0.cancel() }
+        orgTasks = [:]
     }
 
     // No token from gh, or GitHub refused it, so go back to the checklist that says what to run.
     private func loginRejected() {
         setup = (setup ?? .ready).rejectingGitHubLogin()
-        orgs = []
-        selectedOrg = nil
+        if flow == .whatsNew { flow = .existing }
+        if flow == .newInstall {
+            orgsState = .loading
+            memberships = nil
+        }
         history.removeAll { $0.rawValue >= OnboardingStep.checklist.rawValue }
         move(to: .checklist)
     }
@@ -389,16 +614,27 @@ final class OnboardingModel: ObservableObject {
     // MARK: Preview
 
     func loadPreview(
-        step: OnboardingStep,
-        setup: SetupReport? = .ready,
-        installingGit: Bool = false,
-        folderStatus: FolderStatus? = nil,
-        history: [OnboardingStep] = []
+        step: OnboardingStep, flow: OnboardingFlow? = nil, setup: SetupReport? = .ready, installingGit: Bool = false, history: [OnboardingStep] = []
     ) {
         self.step = step
+        if let flow { self.flow = flow }
         self.setup = setup
         isInstallingGit = installingGit
-        if let folderStatus { self.folderStatus = folderStatus }
         self.history = history
+    }
+
+    func showPreview(
+        memberships: Memberships? = nil, draft: RepoSources? = nil, localRepos: [RepoRef] = [], repoCounts: [String: Int] = [:],
+        orgRepos: [OrgRepos] = [], moves: [MovePlan] = []
+    ) {
+        if let memberships {
+            self.memberships = memberships
+            orgsState = .loaded
+        }
+        if let draft { self.draft = draft }
+        self.localRepos = localRepos
+        self.repoCounts = repoCounts
+        self.orgRepos = orgRepos
+        pendingMoves = moves
     }
 }
