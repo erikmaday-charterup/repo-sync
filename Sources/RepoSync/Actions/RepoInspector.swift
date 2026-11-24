@@ -122,26 +122,26 @@ enum RepoInspector {
         }
     }
 
+    // Only a path the default branch tracks and the index doesn't can be overwritten by the switch, so nothing else is listed.
     private static func untrackedCollisions(in repo: URL, defaultBranch: String) async -> (paths: [String], failure: String?) {
-        var untracked = Set<String>()
-        for flags in [["--exclude-standard"], ["--ignored", "--exclude-standard"]] {
-            let result = await Git.run(["ls-files", "--others"] + flags + ["-z"], in: repo, timeout: 30)
-            guard result.ok else { return ([], failureMessage(result)) }
-            untracked.formUnion(result.stdout.components(separatedBy: "\0").filter { !$0.isEmpty })
-        }
-        guard !untracked.isEmpty else { return ([], nil) }
-        var inDefault = Set<String>()
+        var missingFromIndex = Set<String>()
         var lastFailure: String?
         var anyRead = false
         for ref in ["origin/\(defaultBranch)", defaultBranch] {
-            let tree = await Git.run(["ls-tree", "-r", "--name-only", "-z", ref], in: repo, timeout: 30)
-            if tree.ok {
+            let diff = await Git.run(["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=D", "-z", ref, "--"], in: repo, timeout: 30)
+            if diff.ok {
                 anyRead = true
-                inDefault.formUnion(tree.stdout.components(separatedBy: "\0").filter { !$0.isEmpty })
+                missingFromIndex.formUnion(diff.stdout.components(separatedBy: "\0").filter { !$0.isEmpty })
             } else {
-                lastFailure = failureMessage(tree)
+                lastFailure = failureMessage(diff)
             }
         }
-        return (untracked.intersection(inDefault).sorted(), anyRead ? nil : lastFailure)
+        let onDisk = missingFromIndex.filter { isFileOrLink(repo.appendingPathComponent($0)) }
+        return (onDisk.sorted(), anyRead ? nil : lastFailure)
+    }
+
+    private static func isFileOrLink(_ url: URL) -> Bool {
+        guard let type = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType else { return false }
+        return type != .typeDirectory
     }
 }

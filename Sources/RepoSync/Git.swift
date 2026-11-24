@@ -25,6 +25,8 @@ enum Git {
         env["SSH_ASKPASS"] = "/usr/bin/true"
         env["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes -o ConnectTimeout=15"
         env["LC_ALL"] = "C"
+        // A background status must not hold index.lock while a sync, an action or the person's own git command needs it.
+        env["GIT_OPTIONAL_LOCKS"] = "0"
         return env
     }()
 

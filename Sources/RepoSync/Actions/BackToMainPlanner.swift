@@ -53,6 +53,11 @@ enum BackToMainPlanner {
         return .ready
     }
 
+    // Only a main checkout off its default branch can be in the plan, so repos on it are never inspected.
+    static func inspectionPaths(_ live: [RepoLive]) -> Set<String> {
+        Set(live.filter { $0.branch != $0.defaultBranch }.map(\.path))
+    }
+
     static func plan(_ checkouts: [(name: String, checkout: RepoCheckout)], excluded: Set<String>) -> BackToMainPlan {
         var ready: [BackToMainItem] = []
         var needsChoice: [BackToMainItem] = []

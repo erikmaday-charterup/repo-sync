@@ -38,4 +38,11 @@ final class ActionGateTests: XCTestCase {
         XCTAssertTrue(gate.actionFinished())
         XCTAssertFalse(gate.actionFinished())
     }
+
+    func testBackgroundRefreshWaitsForARunningAction() {
+        let gate = ActionGate()
+
+        XCTAssertFalse(gate.allowsBackgroundRefresh(isActing: true))
+        XCTAssertTrue(gate.allowsBackgroundRefresh(isActing: false))
+    }
 }

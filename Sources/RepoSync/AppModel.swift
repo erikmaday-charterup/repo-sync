@@ -315,7 +315,7 @@ final class AppModel: ObservableObject {
     }
 
     func refreshLive() {
-        guard !isPreview else { return }
+        guard !isPreview, actionGate.allowsBackgroundRefresh(isActing: isActing) else { return }
         Task { await loadLive() }
     }
 
@@ -744,7 +744,7 @@ final class AppModel: ObservableObject {
             )
         }
 
-        backToMainPlan = await inspectedPlan()
+        backToMainPlan = await inspectedPlan(paths: BackToMainPlanner.inspectionPaths(results))
     }
 
     private func clearActionState() {
@@ -754,8 +754,8 @@ final class AppModel: ObservableObject {
         backToMainPlan = nil
     }
 
-    private func inspectedPlan(only path: String? = nil) async -> BackToMainPlan {
-        let targets = repos.filter { !$0.excluded && (path == nil || $0.url.path == path) }
+    private func inspectedPlan(paths: Set<String>) async -> BackToMainPlan {
+        let targets = repos.filter { !$0.excluded && paths.contains($0.url.path) }
         let checkouts = await concurrentMap(targets, limit: Self.inspectionConcurrency) { repo -> (name: String, checkout: RepoCheckout) in
             (repo.name, await RepoInspector.inspect(repo.url))
         }
@@ -772,7 +772,7 @@ final class AppModel: ObservableObject {
         guard !isActing else { return }
         guard !isSyncing else { return endWithoutAction(ActionSummary.waitingForSync) }
         Task {
-            let plan = await inspectedPlan(only: path)
+            let plan = await inspectedPlan(paths: [path])
             if let item = plan.ready.first {
                 startBackToMain([(item, false)], skipped: [])
             } else if let item = plan.needsChoice.first {
@@ -795,7 +795,7 @@ final class AppModel: ObservableObject {
         guard !isActing else { return }
         guard !isSyncing else { return endWithoutAction(ActionSummary.waitingForSync) }
         Task {
-            let plan = await inspectedPlan()
+            let plan = await inspectedPlan(paths: Set(repos.map(\.url.path)))
             let entries = plan.ready.map { ($0, false) } + plan.needsChoice.filter { stashing.contains($0.path) }.map { ($0, true) }
             let skipped = plan.needsChoice.filter { !stashing.contains($0.path) }.map(\.name)
             startBackToMain(entries, skipped: skipped)

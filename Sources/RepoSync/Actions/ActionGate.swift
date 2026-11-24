@@ -17,6 +17,11 @@ struct ActionGate {
         return true
     }
 
+    // A background refresh reads every repo, so it waits for the action, which refreshes when it ends.
+    func allowsBackgroundRefresh(isActing: Bool) -> Bool {
+        !isActing
+    }
+
     // Returns true when a sync was requested during the action that just finished.
     mutating func actionFinished() -> Bool {
         defer { syncDeferred = false }

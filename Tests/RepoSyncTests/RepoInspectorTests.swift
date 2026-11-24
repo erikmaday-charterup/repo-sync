@@ -218,4 +218,55 @@ final class RepoInspectorTests: XCTestCase {
         XCTAssertTrue(changed.submoduleChanged)
         XCTAssertEqual(changed.changedFiles, [ChangedFile(status: "M", path: "libs/dep")])
     }
+
+    func testStagedNewFileTheDefaultBranchTracksIsAChangeNotACollision() async throws {
+        let repo = try cloneWithFile("staged")
+        try sandbox.git(["switch", "-q", "-c", "feature"], in: repo)
+        try sandbox.git(["switch", "-q", "main"], in: repo)
+        try "shared\n".write(to: repo.appendingPathComponent("shared.txt"), atomically: true, encoding: .utf8)
+        try sandbox.git(["add", "shared.txt"], in: repo)
+        try sandbox.git(["commit", "-q", "-m", "shared"], in: repo)
+        try sandbox.git(["switch", "-q", "feature"], in: repo)
+        try "mine\n".write(to: repo.appendingPathComponent("shared.txt"), atomically: true, encoding: .utf8)
+        try sandbox.git(["add", "shared.txt"], in: repo)
+
+        let checkout = await RepoInspector.inspect(repo)
+
+        XCTAssertEqual(checkout.untrackedCollisions, [])
+        XCTAssertEqual(checkout.changedFiles, [ChangedFile(status: "A", path: "shared.txt")])
+    }
+
+    func testCollisionWithAFileOnlyOriginsDefaultBranchTracks() async throws {
+        let repo = try cloneWithFile("origin-only")
+        try sandbox.git(["switch", "-q", "-c", "feature"], in: repo)
+        let seed = sandbox.root.appendingPathComponent("seeds/origin-only")
+        try sandbox.git(["pull", "-q", "origin", "main"], in: seed)
+        try "upstream\n".write(to: seed.appendingPathComponent("added.txt"), atomically: true, encoding: .utf8)
+        try sandbox.git(["add", "added.txt"], in: seed)
+        try sandbox.git(["commit", "-q", "-m", "added upstream"], in: seed)
+        try sandbox.git(["push", "-q", "origin", "main"], in: seed)
+        try sandbox.git(["fetch", "-q", "origin"], in: repo)
+        try "mine\n".write(to: repo.appendingPathComponent("added.txt"), atomically: true, encoding: .utf8)
+
+        let checkout = await RepoInspector.inspect(repo)
+
+        XCTAssertEqual(checkout.untrackedCollisions, ["added.txt"])
+    }
+
+    func testIgnoredFolderTheDefaultBranchDoesNotTrackIsNoCollision() async throws {
+        let repo = try cloneWithFile("build-output")
+        try "build/\n".write(to: repo.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+        try sandbox.git(["add", ".gitignore"], in: repo)
+        try sandbox.git(["commit", "-q", "-m", "ignore build"], in: repo)
+        try sandbox.git(["switch", "-q", "-c", "feature"], in: repo)
+        let build = repo.appendingPathComponent("build")
+        try FileManager.default.createDirectory(at: build, withIntermediateDirectories: true)
+        try "x".write(to: build.appendingPathComponent("out.o"), atomically: true, encoding: .utf8)
+
+        let checkout = await RepoInspector.inspect(repo)
+
+        XCTAssertEqual(checkout.untrackedCollisions, [])
+        XCTAssertNil(checkout.inspectionError)
+        XCTAssertEqual(BackToMainPlanner.status(of: checkout), .ready)
+    }
 }

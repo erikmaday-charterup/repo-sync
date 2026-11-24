@@ -192,4 +192,15 @@ final class BackToMainPlannerTests: XCTestCase {
         let back = BackToMainItem(name: "a", path: "/a", branch: "main", defaultBranch: "main", status: .onDefault)
         XCTAssertEqual(plan.replacing(back).eligibleCount, 0)
     }
+
+    func testOnlyReposOffTheirDefaultBranchAreInspected() {
+        let live = [
+            RepoLive(name: "on-main", path: "/on-main", branch: "main", defaultBranch: "main", worktrees: []),
+            RepoLive(name: "worktree-only", path: "/worktree-only", branch: "master", defaultBranch: "master",
+                     worktrees: [Worktree(path: "/worktree-only-fix", branch: "fix")]),
+            RepoLive(name: "feature", path: "/feature", branch: "feature", defaultBranch: "main", worktrees: []),
+            RepoLive(name: "detached", path: "/detached", branch: "detached", defaultBranch: "main", worktrees: [])
+        ]
+        XCTAssertEqual(BackToMainPlanner.inspectionPaths(live), ["/feature", "/detached"])
+    }
 }
