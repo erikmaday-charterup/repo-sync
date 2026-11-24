@@ -27,6 +27,18 @@ final class SourcesMigrationTests: XCTestCase {
         XCTAssertNil(sources?.other)
     }
 
+    func testOnlyOrgsThatClonedBeforeKeepCloning() {
+        let sources = SourcesMigration.migrate(legacy(filter: .organizations, organizations: "eng, erikmaday", cloneOrgs: ["Eng", "infra"]))
+        XCTAssertEqual(sources?.orgs.map(\.clones), [true, true, false])
+    }
+
+    func testAnOrgOnlyInTheOrganizationsFieldSyncsButNeverClones() {
+        let sources = SourcesMigration.migrate(legacy(filter: .organizations, organizations: "eng"))
+        XCTAssertEqual(sources?.orgs, [OrgFolder(owner: "eng", folderPath: folder, enabled: true, clones: false)])
+        XCTAssertEqual(sources?.cloneTargets(), [])
+        XCTAssertTrue(sources?.syncs(owner: "eng", inFolder: folder) ?? false)
+    }
+
     func testSomeOrgsEmptyField() {
         let sources = SourcesMigration.migrate(legacy(filter: .organizations))
         XCTAssertEqual(sources?.orgs, [])

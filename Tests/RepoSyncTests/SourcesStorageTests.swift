@@ -63,6 +63,12 @@ final class SourcesStorageTests: XCTestCase {
         XCTAssertEqual(SourcesStorage.load(defaults: defaults)?.folders, ["/Users/me/Code"])
     }
 
+    func testNormalizingKeepsTheCloneFlag() {
+        let sources = RepoSources(orgs: [OrgFolder(owner: "eng", folderPath: "/Users/me/Code/", enabled: true, clones: false)], other: nil)
+
+        XCTAssertEqual(SourcesStorage.normalized(sources).orgs.map(\.clones), [false])
+    }
+
     func testMigrationNormalizesTheOldFolder() {
         setOldKeys(folder: "/Users/me/Code/")
 

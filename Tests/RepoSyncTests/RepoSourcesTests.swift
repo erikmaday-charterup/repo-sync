@@ -6,7 +6,8 @@ final class RepoSourcesTests: XCTestCase {
         orgs: [
             OrgFolder(owner: "Eng", folderPath: "/a", enabled: true),
             OrgFolder(owner: "infra", folderPath: "/b", enabled: false),
-            OrgFolder(owner: "data", folderPath: "/a", enabled: true)
+            OrgFolder(owner: "data", folderPath: "/a", enabled: true),
+            OrgFolder(owner: "erikmaday", folderPath: "/a", enabled: true, clones: false)
         ],
         other: OtherRepos(enabled: true, folderPath: "/c")
     )
@@ -33,8 +34,26 @@ final class RepoSourcesTests: XCTestCase {
         XCTAssertEqual(sources.folders, ["/a", "/c"])
     }
 
-    func testCloneTargetsAreEnabledOrgsOnly() {
+    func testCloneTargetsAreEnabledOrgsThatClone() {
         XCTAssertEqual(sources.cloneTargets().map(\.owner), ["Eng", "data"])
+    }
+
+    func testAnOrgThatDoesNotCloneStillSyncs() {
+        XCTAssertTrue(sources.syncs(owner: "erikmaday", inFolder: "/a"))
+    }
+
+    func testRowsStoredWithoutTheCloneFlagStillLoadAndClone() throws {
+        let stored = Data(#"{"orgs":[{"owner":"eng","folderPath":"/a","enabled":true}]}"#.utf8)
+
+        let decoded = try JSONDecoder().decode(RepoSources.self, from: stored)
+
+        XCTAssertEqual(decoded.orgs, [OrgFolder(owner: "eng", folderPath: "/a", enabled: true, clones: true)])
+    }
+
+    func testTheCloneFlagSurvivesARoundTrip() throws {
+        let data = try JSONEncoder().encode(sources)
+
+        XCTAssertEqual(try JSONDecoder().decode(RepoSources.self, from: data).orgs.map(\.clones), [true, true, true, false])
     }
 
     func testFoldersStayOutOfCodableKeys() throws {

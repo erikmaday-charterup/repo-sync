@@ -22,7 +22,9 @@ enum SourcesStorage {
 
     static func normalized(_ sources: RepoSources) -> RepoSources {
         RepoSources(
-            orgs: sources.orgs.map { OrgFolder(owner: $0.owner, folderPath: RepoPaths.normalized($0.folderPath), enabled: $0.enabled) },
+            orgs: sources.orgs.map {
+                OrgFolder(owner: $0.owner, folderPath: RepoPaths.normalized($0.folderPath), enabled: $0.enabled, clones: $0.clones)
+            },
             other: sources.other.map { OtherRepos(enabled: $0.enabled, folderPath: RepoPaths.normalized($0.folderPath)) }
         )
     }

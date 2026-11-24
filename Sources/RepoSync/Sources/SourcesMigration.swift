@@ -16,7 +16,10 @@ enum SourcesMigration {
             owners.append(owner)
         }
         return RepoSources(
-            orgs: owners.map { OrgFolder(owner: $0, folderPath: folder, enabled: true) },
+            orgs: owners.map { owner in
+                let cloned = legacy.cloneOrgs.contains { $0.caseInsensitiveCompare(owner) == .orderedSame }
+                return OrgFolder(owner: owner, folderPath: folder, enabled: true, clones: cloned)
+            },
             other: legacy.filter == .allGitHub ? OtherRepos(enabled: true, folderPath: folder) : nil
         )
     }
