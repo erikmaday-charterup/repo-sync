@@ -60,7 +60,7 @@ final class OwnerResolverTests: XCTestCase {
             asked.append([owner, name])
             return "acme-infrastructure/deploy-tools"
         }
-        XCTAssertEqual(resolved, [repo.url.path: moved])
+        XCTAssertEqual(resolved, [RepoPaths.key(repo.url.path): moved])
         XCTAssertEqual(asked, [[old, "deploy-tools"]])
     }
 
@@ -71,7 +71,7 @@ final class OwnerResolverTests: XCTestCase {
             if name == "bad" { throw GitHubError.notFound }
             return "\(self.moved)/\(name)"
         }
-        XCTAssertEqual(resolved, [good.url.path: moved])
+        XCTAssertEqual(resolved, [RepoPaths.key(good.url.path): moved])
     }
 
     func testAMalformedFullNameLeavesTheRepoOut() async {
@@ -82,5 +82,37 @@ final class OwnerResolverTests: XCTestCase {
     func testMergeKeepsCachedEntriesAndTakesNewOnes() {
         let merged = OwnerResolver.merge(cached: ["/a": "one", "/b": "two"], resolved: ["/b": "three", "/c": "four"])
         XCTAssertEqual(merged, ["/a": "one", "/b": "three", "/c": "four"])
+    }
+
+    func testMergeCollapsesPathsThatDifferInCaseOrTrailingSlash() {
+        let merged = OwnerResolver.merge(cached: ["/CODE/x": "old"], resolved: ["/Code/x/": "new"])
+        XCTAssertEqual(merged, ["/code/x": "new"])
+    }
+
+    func testACachedPathStaysSettledWhileTheListingMatchesIt() {
+        let repo = local("x", owner: old)
+        let found = OwnerResolver.candidates(local: [repo], listings: [moved: [listed("x", owner: moved)]], cached: [repo.url.path: moved])
+        XCTAssertEqual(found, [])
+    }
+
+    func testACachedRepoNowListedUnderAnotherOwnerIsACandidateAgain() {
+        let repo = local("x", owner: old)
+        let found = OwnerResolver.candidates(local: [repo], listings: ["third": [listed("x", owner: "third")]], cached: [repo.url.path: moved])
+        XCTAssertEqual(found, [repo])
+    }
+
+    func testACachedRepoTransferredBackToItsOriginOwnerIsACandidateAgain() {
+        let repo = local("x", owner: old)
+        let found = OwnerResolver.candidates(local: [repo], listings: [old: [listed("x", owner: old)]], cached: [repo.url.path: moved])
+        XCTAssertEqual(found, [repo])
+    }
+
+    func testOneFoldersCacheEntryNeverSettlesTheSameNamedRepoInAnotherFolder() {
+        let code = local("x", owner: old, in: "/Code")
+        let work = local("x", owner: old, in: "/Work")
+        let found = OwnerResolver.candidates(
+            local: [code, work], listings: [moved: [listed("x", owner: moved)]], cached: [code.url.path: moved]
+        )
+        XCTAssertEqual(found, [work])
     }
 }

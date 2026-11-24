@@ -722,6 +722,7 @@ final class AppModel: ObservableObject {
     }
 
     private func followTransfers(listings: [String: [GitHubRepo]]) async {
+        guard listings.values.contains(where: { !$0.isEmpty }) else { return }
         let local = await SyncEngine.scan(folders: sources.folders)
         let candidates = OwnerResolver.candidates(local: local, listings: listings, cached: resolvedOwners)
         guard !candidates.isEmpty, let client = await githubClient() else { return }
