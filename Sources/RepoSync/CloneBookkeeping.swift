@@ -5,22 +5,29 @@ struct CloneBookkeeping: Equatable {
     let pendingDeletionPaths: [String]
 
     // Everything here is a path. `known`, `exclusions` and `pending` are the current values, so choices made while the run was in flight win over the plan.
+    // `unlistedFolders` are the folders of orgs skipped or unlisted this run, whose pending deletions nothing re-checked.
     static func apply(
         result: CloneStepResult,
         present: Set<String>,
         known: Set<String>?,
         exclusions: Set<String>,
-        pending: [String]
+        pending: [String],
+        unlistedFolders: Set<String> = []
     ) -> CloneBookkeeping {
         let stillPending = result.deleted.filter { path in
             known.map { RepoPaths.contains($0, path) } == true && !RepoPaths.contains(exclusions, path)
+        }
+        let unlistedKeys = Set(unlistedFolders.map(RepoPaths.key))
+        let unchecked = pending.filter { path in
+            unlistedKeys.contains(RepoPaths.key(RepoPaths.folder(of: path)))
+                && !RepoPaths.contains(present, path) && !RepoPaths.contains(exclusions, path)
         }
         let updatedKnown = result.listed || known != nil
             ? RepoPaths.union(RepoPaths.union(known ?? [], present), result.clonedPaths)
             : known
         return CloneBookkeeping(
             knownPaths: updatedKnown,
-            pendingDeletionPaths: result.listed ? stillPending.sorted() : pending
+            pendingDeletionPaths: result.listed ? RepoPaths.union(stillPending, unchecked).sorted() : pending
         )
     }
 }

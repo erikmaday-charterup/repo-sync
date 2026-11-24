@@ -147,7 +147,7 @@ struct ReposView: View {
     private var rows: [RepoTableRow] {
         let excluded = model.excludedNames
         return model.live.map { repo in
-            let status = model.status(for: repo.name)
+            let status = model.status(at: repo.path)
             let (text, rank, mark) = excluded.containsRepo(repo.name) ? ("Excluded", 0, nil) : describe(status?.outcome)
             return RepoTableRow(
                 name: repo.name,

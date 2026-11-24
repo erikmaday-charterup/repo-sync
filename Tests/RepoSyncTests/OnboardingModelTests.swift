@@ -24,6 +24,7 @@ private final class FakeSettings: OnboardingSettings {
 
 private final class FixtureTransport {
     private var responses: [String: (status: Int, body: Data)] = [:]
+    var headers: [String: [String: String]] = [:]
     private(set) var requests: [String] = []
 
     func respond(_ url: String, fixture: String, status: Int = 200) throws {
@@ -44,7 +45,7 @@ private final class FixtureTransport {
             let key = request.url?.absoluteString ?? ""
             requests.append(key)
             guard let response = responses[key] else { throw URLError(.notConnectedToInternet) }
-            return (response.body, HTTPURLResponse(url: request.url!, statusCode: response.status, httpVersion: nil, headerFields: nil)!)
+            return (response.body, HTTPURLResponse(url: request.url!, statusCode: response.status, httpVersion: nil, headerFields: headers[key])!)
         }
     }
 }
@@ -532,6 +533,24 @@ final class OnboardingModelTests: XCTestCase {
         XCTAssertEqual(model.repoChoices.map(\.repo.name), ["alpha", "beta", "legacy"])
         XCTAssertEqual(model.repoChoices.map(\.alreadyHere), [true, false, false])
         XCTAssertEqual(model.repoChoices.map(\.selected), [true, true, false])
+    }
+
+    func testAnOrgHiddenBySingleSignOnIsListedButNotPickedFirst() async throws {
+        let http = FixtureTransport()
+        // Documented shape (GitHub REST docs, "Personal access tokens and SAML SSO"), not captured.
+        try http.respond(membershipsURL, fixture: "memberships_partial")
+        http.headers[membershipsURL] = ["X-GitHub-SSO": "partial-results; organizations=21955855"]
+        http.respond("https://api.github.com/organizations/21955855", body: #"{"login":"another-org","id":21955855}"#)
+        try http.respond("https://api.github.com/orgs/example-org/repos?per_page=100&type=all", fixture: "repos_page2")
+        settings.folderPath = directory.appendingPathComponent("Code").path
+        let model = makeNetworkedModel(start: .repos, http: http)
+
+        model.begin()
+        await waitUntil { model.reposState != .loading }
+
+        XCTAssertEqual(model.orgs, ["another-org", "example-org"])
+        XCTAssertEqual(model.selectedOrg, "example-org")
+        XCTAssertEqual(model.reposState, .loaded)
     }
 
     func testNoOrganizationsLetsYouFinishWithoutCloning() async throws {

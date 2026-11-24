@@ -29,7 +29,7 @@ struct RepoStatus: Codable, Identifiable {
     var outcome: RepoOutcome
     var lastPulled: Date?
 
-    var id: String { name }
+    var id: String { path }
 }
 
 enum AccessState: Codable, Equatable {

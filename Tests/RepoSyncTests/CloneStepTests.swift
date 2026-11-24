@@ -290,6 +290,23 @@ final class CloneStepTests: XCTestCase {
         XCTAssertEqual(OrgAccess.updated(previous: previous, orgs: harness.orgs, access: report, listing: run.result), [:])
     }
 
+    func testABlockedOrgKeepsItsPendingDeletions() async throws {
+        let gone = harness.path("gone", in: StepHarness.otherFolder)
+        for listError in [nil, GitHubError.ssoRequired(approvalURL: nil)] {
+            harness.useTwoOrgs()
+            harness.known = [harness.path("api"), harness.path("old"), gone]
+            harness.pending = [harness.path("old"), gone]
+            harness.accessByOwner = listError == nil ? ["revops": .refused(detail: "Permission denied")] : [:]
+            harness.listErrors = listError.map { ["revops": $0] } ?? [:]
+
+            let report = try await harness.report()
+            let cloneRun = await harness.step.cloneNewRepos(access: report)
+            let run = try XCTUnwrap(cloneRun)
+
+            XCTAssertEqual(run.bookkeeping?.pendingDeletionPaths, [gone], "\(String(describing: listError))")
+        }
+    }
+
     func testReposOutsideEveryOrgRowAreCheckedTogetherAndNeverRecordedAsAnOrg() async throws {
         harness.syncedRepos = [
             harness.local("here", owner: "test-org"),

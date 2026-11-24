@@ -109,6 +109,26 @@ final class CloneBookkeepingTests: XCTestCase {
         XCTAssertEqual(update.knownPaths, paths("foo", "bar"))
     }
 
+    func testPendingDeletionsOfAnOrgNothingListedThisRunAreKept() {
+        let update = CloneBookkeeping.apply(
+            result: result(deleted: paths("gone")), present: paths("here"), known: paths("gone", "here").union(["/work/revops/old", "/work/revops/back", "/work/revops/dismissed"]),
+            exclusions: ["/work/revops/dismissed"],
+            pending: [path("stale"), "/work/revops/old", "/work/revops/back", "/work/revops/dismissed", "/work/other/old"],
+            unlistedFolders: ["/work/revops"]
+        )
+
+        XCTAssertEqual(update.pendingDeletionPaths, [path("gone"), "/work/revops/back", "/work/revops/old"])
+    }
+
+    func testAPendingDeletionThatCameBackIsNoLongerKept() {
+        let update = CloneBookkeeping.apply(
+            result: result(), present: ["/work/revops/back"], known: ["/work/revops/back"], exclusions: [],
+            pending: ["/work/revops/back"], unlistedFolders: ["/work/REVOPS/"]
+        )
+
+        XCTAssertEqual(update.pendingDeletionPaths, [])
+    }
+
     func testKnownPathsInOtherFoldersAreKept() {
         let update = CloneBookkeeping.apply(
             result: result(clonedPaths: ["/work/revops/ops"]), present: paths("here"), known: ["/work/eng/api"], exclusions: [], pending: []

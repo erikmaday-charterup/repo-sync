@@ -102,8 +102,11 @@ struct CloneStep {
             log("A repos folder changed or went missing while cloning, so deleted repos weren't checked")
             return CloneRun(result: result, bookkeeping: nil)
         }
+        let listedOwners = Set(result.listings.keys.map { $0.lowercased() })
+        let unlistedFolders = Set(initial.targets.filter { !listedOwners.contains($0.owner.lowercased()) }.map(\.folderPath))
         let bookkeeping = CloneBookkeeping.apply(
-            result: result, present: disk.entryPaths(in: folders), known: current.known, exclusions: current.exclusions, pending: current.pending
+            result: result, present: disk.entryPaths(in: folders), known: current.known, exclusions: current.exclusions, pending: current.pending,
+            unlistedFolders: unlistedFolders
         )
         return CloneRun(result: result, bookkeeping: bookkeeping)
     }

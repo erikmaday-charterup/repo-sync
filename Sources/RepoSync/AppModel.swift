@@ -308,8 +308,8 @@ final class AppModel: ObservableObject {
         return statuses.contains { if case .failed = $0.outcome { return true } else { return false } }
     }
 
-    func status(for name: String) -> RepoStatus? {
-        statuses.first { $0.name == name }
+    func status(at path: String) -> RepoStatus? {
+        RepoStatuses.status(at: path, in: statuses)
     }
 
     // MARK: Actions
@@ -652,7 +652,7 @@ final class AppModel: ObservableObject {
         }
 
         progress = (0, targets.count)
-        let previous = Dictionary(uniqueKeysWithValues: statuses.map { ($0.name, $0) })
+        let previous = RepoStatuses.byPath(statuses)
         var results: [RepoStatus] = []
         var run = SyncRun(started: started, duration: 0, trigger: trigger, repoCount: targets.count)
 
@@ -683,7 +683,7 @@ final class AppModel: ObservableObject {
                     name: repo.name,
                     path: repo.url.path,
                     outcome: outcome,
-                    lastPulled: pulledNow ? Date() : previous[repo.name]?.lastPulled
+                    lastPulled: pulledNow ? Date() : previous[RepoPaths.key(repo.url.path)]?.lastPulled
                 ))
                 progress.done += 1
                 if let next = pending.next() {
@@ -692,7 +692,7 @@ final class AppModel: ObservableObject {
             }
         }
 
-        statuses = (results + held).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        statuses = RepoStatuses.sorted(results + held)
         lastSync = started
         record(SyncRun(
             started: started,
@@ -818,8 +818,7 @@ final class AppModel: ObservableObject {
         folderMissing = !CloneStep.directoryExists(folderURL)
         repos = await SyncEngine.discover(sources: sources, resolvedOwners: resolvedOwners, excluded: exclusions)
         repoCount = repos.count
-        let names = Set(repos.filter { !$0.excluded }.map(\.name))
-        statuses.removeAll { !names.contains($0.name) }
+        statuses = RepoStatuses.pruned(statuses, keeping: repos.filter { !$0.excluded })
         await loadLive()
     }
 

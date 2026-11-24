@@ -98,6 +98,8 @@ final class OnboardingModel: ObservableObject {
     @Published private(set) var folderStatus: FolderStatus
     @Published private(set) var folderError: String?
     @Published private(set) var orgs: [String] = []
+    // Orgs whose single sign-on hides their repos from gh's login, so they're never picked first.
+    private var ssoHiddenOrgs: Set<String> = []
     @Published private(set) var selectedOrg: String?
     @Published var repoChoices: [RepoChoice] = [] {
         didSet {
@@ -344,6 +346,7 @@ final class OnboardingModel: ObservableObject {
                     let memberships = try await client.organizationsNamingHidden()
                     guard !Task.isCancelled else { return }
                     self.orgs = (memberships.logins + memberships.ssoHidden).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+                    self.ssoHiddenOrgs = Set(memberships.ssoHidden)
                 }
                 guard let org = self.preferredOrg() else {
                     self.reposState = .noOrganizations
@@ -371,7 +374,7 @@ final class OnboardingModel: ObservableObject {
 
     private func preferredOrg() -> String? {
         if let selectedOrg, orgs.contains(selectedOrg) { return selectedOrg }
-        return settings.cloneOrgs.first(where: orgs.contains) ?? orgs.first
+        return settings.cloneOrgs.first(where: orgs.contains) ?? orgs.first { !ssoHiddenOrgs.contains($0) } ?? orgs.first
     }
 
     // No token from gh, or GitHub refused it, so go back to the checklist that says what to run.
