@@ -1,0 +1,46 @@
+import XCTest
+@testable import RepoSync
+
+final class RepoSourcesTests: XCTestCase {
+    private let sources = RepoSources(
+        orgs: [
+            OrgFolder(owner: "Eng", folderPath: "/a", enabled: true),
+            OrgFolder(owner: "infra", folderPath: "/b", enabled: false),
+            OrgFolder(owner: "data", folderPath: "/a", enabled: true)
+        ],
+        other: OtherRepos(enabled: true, folderPath: "/c")
+    )
+
+    func testEnabledOrgSyncsInAnyConfiguredFolder() {
+        XCTAssertTrue(sources.syncs(owner: "eng", inFolder: "/a"))
+        XCTAssertTrue(sources.syncs(owner: "eng", inFolder: "/c"))
+    }
+
+    func testDisabledOrgDoesNotSync() {
+        XCTAssertFalse(sources.syncs(owner: "INFRA", inFolder: "/b"))
+        XCTAssertFalse(sources.syncs(owner: "infra", inFolder: "/c"))
+    }
+
+    func testUnknownOwnerSyncsOnlyInEnabledOtherFolder() {
+        XCTAssertTrue(sources.syncs(owner: "stranger", inFolder: "/c"))
+        XCTAssertFalse(sources.syncs(owner: "stranger", inFolder: "/a"))
+        let off = RepoSources(orgs: sources.orgs, other: OtherRepos(enabled: false, folderPath: "/c"))
+        XCTAssertFalse(off.syncs(owner: "stranger", inFolder: "/c"))
+        XCTAssertFalse(RepoSources(orgs: [], other: nil).syncs(owner: "stranger", inFolder: "/c"))
+    }
+
+    func testFoldersAreDistinctEnabledOrgFoldersThenOther() {
+        XCTAssertEqual(sources.folders, ["/a", "/c"])
+    }
+
+    func testCloneTargetsAreEnabledOrgsOnly() {
+        XCTAssertEqual(sources.cloneTargets().map(\.owner), ["Eng", "data"])
+    }
+
+    func testFoldersStayOutOfCodableKeys() throws {
+        let data = try JSONEncoder().encode(sources)
+        let keys = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any]).keys
+        XCTAssertEqual(Set(keys), ["orgs", "other"])
+        XCTAssertEqual(try JSONDecoder().decode(RepoSources.self, from: data), sources)
+    }
+}
