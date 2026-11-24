@@ -36,7 +36,7 @@ private final class StepHarness {
     var step: CloneStep {
         CloneStep(
             settings: { [unowned self] in
-                CloneStepSettings(folder: folder, targets: targets, known: known, exclusions: exclusions, pending: pending)
+                CloneStepSettings(folder: folder, targets: targets, known: known, exclusions: exclusions, pending: pending, resolvedOwners: [:])
             },
             folderExists: { [unowned self] in existingFolders.contains($0) },
             folderEntries: { [unowned self] in entriesByFolder[$0] ?? entries },
@@ -287,5 +287,6 @@ final class CloneStepTests: XCTestCase {
         XCTAssertEqual(harness.listedOrgs, ["eng"])
         XCTAssertEqual(harness.cloned, ["api"])
         XCTAssertEqual(run.bookkeeping?.pendingDeletionPaths, [])
+        XCTAssertEqual(run.bookkeeping?.knownPaths?.contains(harness.path("ops", in: StepHarness.otherFolder)), true)
     }
 }

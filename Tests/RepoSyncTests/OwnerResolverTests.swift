@@ -115,4 +115,19 @@ final class OwnerResolverTests: XCTestCase {
         )
         XCTAssertEqual(found, [work])
     }
+
+    func testReposWithCachedOwnersAppliedGiveTheSameCandidatesAsRawReposWithTheCache() {
+        let raw = [local("deploy-tools", owner: old), local("api", owner: old), local("ops", owner: old, in: "/Ops")]
+        let cached = ["/Code/deploy-tools": moved, "/Ops/ops": "acme-sales"]
+        let listings = [
+            moved: [listed("deploy-tools", owner: moved), listed("api", owner: moved)],
+            "acme-sales": [listed("ops", owner: "acme-sales")]
+        ]
+
+        let fromCache = OwnerResolver.candidates(local: raw, listings: listings, cached: cached)
+        let applied = OwnerResolver.candidates(local: SyncEngine.applying(cached, to: raw), listings: listings, cached: [:])
+
+        XCTAssertEqual(fromCache.map(\.url.path), ["/Code/api"])
+        XCTAssertEqual(applied.map(\.url.path), fromCache.map(\.url.path))
+    }
 }

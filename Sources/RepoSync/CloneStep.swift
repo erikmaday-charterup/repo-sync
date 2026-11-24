@@ -13,6 +13,7 @@ struct CloneStepSettings {
     let known: Set<String>?
     let exclusions: Set<String>
     let pending: [String]
+    let resolvedOwners: [String: String]
 }
 
 struct CloneRun {
@@ -27,7 +28,7 @@ struct CloneStep {
     let settings: () -> CloneStepSettings
     let folderExists: (URL) -> Bool
     let folderEntries: (URL) -> Set<String>
-    // Every repo in the configured folders, with its resolved owner.
+    // Every repo in the configured folders, with the owner its origin names.
     let localRepos: () async -> [RepoRef]
     let checkAccess: () async -> AccessState?
     let readToken: () async -> String?
@@ -59,7 +60,8 @@ struct CloneStep {
         let folders = targets.map(\.folderPath).filter { seen.insert(RepoPaths.key($0)).inserted }
         let disk = CloneDisk(
             entries: Dictionary(uniqueKeysWithValues: folders.map { ($0, folderEntries(Self.url($0))) }),
-            repos: await localRepos()
+            repos: await localRepos(),
+            resolvedOwners: initial.resolvedOwners
         )
 
         onStart()

@@ -44,18 +44,29 @@ enum ClonePlanner {
     }
 }
 
-// What was on disk before cloning: the entry names of each clone folder, and every repo in the configured folders with its owner.
+// What was on disk before cloning: the entry names of each clone folder, and every repo in the configured folders with the owner its origin names.
 struct CloneDisk: Equatable {
     private let entriesByFolder: [String: Set<String>]
     let repos: [RepoRef]
+    // Owners of transferred repos, keyed by path.
+    let resolvedOwners: [String: String]
 
-    init(entries: [String: Set<String>], repos: [RepoRef]) {
-        self.init(entriesByFolder: Dictionary(entries.map { (RepoPaths.key($0.key), $0.value) }, uniquingKeysWith: { $0.union($1) }), repos: repos)
+    init(entries: [String: Set<String>], repos: [RepoRef], resolvedOwners: [String: String] = [:]) {
+        self.init(
+            entriesByFolder: Dictionary(entries.map { (RepoPaths.key($0.key), $0.value) }, uniquingKeysWith: { $0.union($1) }),
+            repos: repos,
+            resolvedOwners: resolvedOwners
+        )
     }
 
-    private init(entriesByFolder: [String: Set<String>], repos: [RepoRef]) {
+    private init(entriesByFolder: [String: Set<String>], repos: [RepoRef], resolvedOwners: [String: String]) {
         self.entriesByFolder = entriesByFolder
         self.repos = repos
+        self.resolvedOwners = resolvedOwners
+    }
+
+    var ownedRepos: [RepoRef] {
+        SyncEngine.applying(resolvedOwners, to: repos)
     }
 
     func entries(in folder: String) -> Set<String> {
@@ -63,15 +74,7 @@ struct CloneDisk: Equatable {
     }
 
     func resolving(_ owners: [String: String]) -> CloneDisk {
-        guard !owners.isEmpty else { return self }
-        let byKey = Dictionary(owners.map { (RepoPaths.key($0.key), $0.value) }, uniquingKeysWith: { _, new in new })
-        let resolved = repos.map { repo in
-            RepoRef(
-                name: repo.name, url: repo.url, owner: byKey[RepoPaths.key(repo.url.path)] ?? repo.owner, folder: repo.folder,
-                excluded: repo.excluded, usesHTTPS: repo.usesHTTPS
-            )
-        }
-        return CloneDisk(entriesByFolder: entriesByFolder, repos: resolved)
+        CloneDisk(entriesByFolder: entriesByFolder, repos: repos, resolvedOwners: OwnerResolver.merge(cached: resolvedOwners, resolved: owners))
     }
 
     func entryPaths<Folders: Sequence>(in folders: Folders) -> Set<String> where Folders.Element == String {
@@ -95,9 +98,12 @@ struct FolderClonePlan: Equatable {
 
 extension ClonePlanner {
     // Orgs are planned in order, so when two share a folder the earlier one gets a name and the later one reports the clash.
+    // `unconfirmed` names are repos that may have been transferred, so no org clones them until their owner is known.
     static func plan(
-        listings: [(target: OrgFolder, repos: [GitHubRepo])], disk: CloneDisk, known: Set<String>?, excluded: Set<String>
+        listings: [(target: OrgFolder, repos: [GitHubRepo])], disk: CloneDisk, known: Set<String>?, excluded: Set<String>,
+        unconfirmed: Set<String> = []
     ) -> FolderClonePlan {
+        let owned = disk.ownedRepos
         var claimed: [String: [String: String]] = [:]
         var jobs: [CloneJob] = []
         var deleted = Set<String>()
@@ -105,17 +111,17 @@ extension ClonePlanner {
         for (target, repos) in listings {
             let folder = target.folderPath
             let folderKey = RepoPaths.key(folder)
-            let reposHere = disk.repos.filter { RepoPaths.key($0.folder) == folderKey }
+            let reposHere = owned.filter { RepoPaths.key($0.folder) == folderKey }
             let ownedKeys = RepoName.keys(reposHere.map(\.name))
             // An entry that isn't a GitHub repo can't be another org's, so it quietly keeps the name as before.
             let unowned = disk.entries(in: folder).filter { !ownedKeys.contains(RepoName.key($0)) }
-            let orgsRepos = disk.repos.filter { $0.owner.caseInsensitiveCompare(target.owner) == .orderedSame }.map(\.name)
+            let orgsRepos = owned.filter { $0.owner.caseInsensitiveCompare(target.owner) == .orderedSame }.map(\.name)
             let occupiedBy = Dictionary(reposHere.map { ($0.name, $0.owner) }, uniquingKeysWith: { first, _ in first })
                 .merging(claimed[folderKey] ?? [:]) { current, _ in current }
 
             let orgPlan = plan(
                 orgRepos: repos,
-                present: Set(orgsRepos).union(unowned),
+                present: Set(orgsRepos).union(unowned).union(unconfirmed),
                 occupiedBy: occupiedBy,
                 known: known.map { Set(RepoPaths.names(in: folder, of: $0)) },
                 excluded: Set(RepoPaths.names(in: folder, of: excluded))

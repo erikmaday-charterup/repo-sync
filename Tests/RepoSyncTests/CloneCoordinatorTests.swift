@@ -275,34 +275,64 @@ final class CloneCoordinatorTests: XCTestCase {
         XCTAssertEqual(result.deleted, [path("gone")])
     }
 
-    func testTransferredRepoIsResolvedBeforePlanningSoItIsNeitherClonedAgainNorAClash() async {
-        var cloneCalls: [String] = []
-        var resolverSaw: [String] = []
-        let moved = "/work/eng/deploy"
+    private func transferRun(
+        folder: String, entries: Set<String> = [], cached: [String: String] = [:],
+        fullName: @escaping (String, String) async throws -> String
+    ) async -> (result: CloneStepResult, cloned: [String]) {
+        var cloned: [String] = []
         let coordinator = CloneCoordinator(
             listRepos: { org in [self.repo("deploy", owner: org), self.repo("\(org)-new", owner: org)] },
-            clone: { repo, _ in cloneCalls.append(repo.name); return .cloned },
-            resolveOwners: { local, listings in
-                resolverSaw = local.map(\.url.path) + listings.keys.sorted()
-                return [moved: "infra"]
-            }
+            clone: { repo, _ in cloned.append(repo.name); return .cloned },
+            fullName: fullName
         )
-
-        let ownFolder = await coordinator.run(
-            targets: [target("infra", folder: "/work/infra")],
-            disk: CloneDisk(entries: ["/work/infra": []], repos: [local("deploy", owner: "eng", in: "/work/eng")]),
+        let result = await coordinator.run(
+            targets: [target("infra", folder: folder)],
+            disk: CloneDisk(entries: [folder: entries], repos: [local("deploy", owner: "eng", in: "/work/eng")], resolvedOwners: cached),
             known: nil, excluded: []
         ) { _, _ in }
-        let sharedFolder = await coordinator.run(
-            targets: [target("infra", folder: "/work/eng")],
-            disk: CloneDisk(entries: ["/work/eng": ["deploy"]], repos: [local("deploy", owner: "eng", in: "/work/eng")]),
-            known: nil, excluded: []
-        ) { _, _ in }
+        return (result, cloned)
+    }
 
-        XCTAssertEqual(resolverSaw, [moved, "infra"])
-        XCTAssertEqual(cloneCalls, ["infra-new", "infra-new"])
-        XCTAssertEqual(ownFolder.failed, [])
-        XCTAssertEqual(sharedFolder.failed, [])
-        XCTAssertEqual(ownFolder.resolvedOwners, [moved: "infra"])
+    func testTransferredRepoIsResolvedBeforePlanningSoItIsNeitherClonedAgainNorAClash() async {
+        let ownFolder = await transferRun(folder: "/work/infra") { _, name in "infra/\(name)" }
+        let sharedFolder = await transferRun(folder: "/work/eng", entries: ["deploy"]) { _, name in "infra/\(name)" }
+
+        XCTAssertEqual(ownFolder.cloned, ["infra-new"])
+        XCTAssertEqual(sharedFolder.cloned, ["infra-new"])
+        XCTAssertEqual(ownFolder.result.failed, [])
+        XCTAssertEqual(sharedFolder.result.failed, [])
+        XCTAssertEqual(ownFolder.result.resolvedOwners, ["/work/eng/deploy": "infra"])
+    }
+
+    func testAFailedTransferLookupNeverClonesTheRepoASecondTime() async {
+        let ownFolder = await transferRun(folder: "/work/infra") { _, _ in throw GitHubError.http(403) }
+        let sharedFolder = await transferRun(folder: "/work/eng", entries: ["deploy"]) { _, _ in throw GitHubError.http(503) }
+
+        XCTAssertEqual(ownFolder.cloned, ["infra-new"])
+        XCTAssertEqual(sharedFolder.cloned, ["infra-new"])
+        XCTAssertEqual(ownFolder.result.failed, [])
+        XCTAssertEqual(sharedFolder.result.failed, [])
+        XCTAssertEqual(ownFolder.result.resolvedOwners, [:])
+    }
+
+    func testTheTransferLookupAsksForTheOwnerInOriginNotTheCachedOne() async {
+        var lookups: [String] = []
+        _ = await transferRun(folder: "/work/infra", cached: ["/work/eng/deploy": "data"]) { owner, name in
+            lookups.append("\(owner)/\(name)")
+            return "infra/\(name)"
+        }
+
+        XCTAssertEqual(lookups, ["eng/deploy"])
+    }
+
+    func testACachedOwnerCountsWithoutALookup() async {
+        var lookups = 0
+        let run = await transferRun(folder: "/work/infra", cached: ["/work/eng/deploy": "infra"]) { _, name in
+            lookups += 1
+            return "infra/\(name)"
+        }
+
+        XCTAssertEqual(lookups, 0)
+        XCTAssertEqual(run.cloned, ["infra-new"])
     }
 }

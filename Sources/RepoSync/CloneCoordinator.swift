@@ -19,8 +19,8 @@ struct CloneCoordinator {
 
     let listRepos: (String) async throws -> [GitHubRepo]
     let clone: (GitHubRepo, URL) async -> CloneOutcome
-    // Given the repos on disk and the listings, returns the real owners of transferred repos by path.
-    var resolveOwners: (_ local: [RepoRef], _ listings: [String: [GitHubRepo]]) async -> [String: String] = { _, _ in [:] }
+    // Looks up a repo's current `owner/name` through GitHub's redirect; without it, transfers aren't checked.
+    var fullName: ((_ owner: String, _ name: String) async throws -> String)?
 
     // `known` and `excluded` are paths; each org clones into its own folder.
     @MainActor
@@ -47,8 +47,14 @@ struct CloneCoordinator {
         }
 
         let listingFailures = failed.count
-        let resolved = listed.isEmpty ? [:] : await resolveOwners(disk.repos, listings)
-        let plan = ClonePlanner.plan(listings: listed, disk: disk.resolving(resolved), known: known, excluded: excluded)
+        let candidates = listed.isEmpty || fullName == nil
+            ? [] : OwnerResolver.candidates(local: disk.repos, listings: listings, cached: disk.resolvedOwners)
+        var resolved: [String: String] = [:]
+        if let fullName, !candidates.isEmpty { resolved = await OwnerResolver.resolve(candidates, lookup: fullName) }
+        let unconfirmed = candidates.filter { resolved[RepoPaths.key($0.url.path)] == nil }.map(\.name)
+        let plan = ClonePlanner.plan(
+            listings: listed, disk: disk.resolving(resolved), known: known, excluded: excluded, unconfirmed: Set(unconfirmed)
+        )
         failed += plan.clashes
         let total = plan.jobs.count
         var cloned: [CloneJob] = []

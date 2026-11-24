@@ -44,11 +44,16 @@ enum SyncEngine {
 
     // Every repo in the folders with its real owner: the resolved one when a transfer was followed, else the one its origin names.
     static func scan(folders: [String], resolvedOwners: [String: String]) async -> [RepoRef] {
+        applying(resolvedOwners, to: await scan(folders: folders))
+    }
+
+    static func applying(_ resolvedOwners: [String: String], to repos: [RepoRef]) -> [RepoRef] {
+        guard !resolvedOwners.isEmpty else { return repos }
         let ownerByKey = Dictionary(resolvedOwners.map { (RepoPaths.key($0.key), $0.value) }, uniquingKeysWith: { first, _ in first })
-        return await scan(folders: folders).map { repo in
+        return repos.map { repo in
             RepoRef(
                 name: repo.name, url: repo.url, owner: ownerByKey[RepoPaths.key(repo.url.path)] ?? repo.owner, folder: repo.folder,
-                usesHTTPS: repo.usesHTTPS
+                excluded: repo.excluded, usesHTTPS: repo.usesHTTPS
             )
         }
     }

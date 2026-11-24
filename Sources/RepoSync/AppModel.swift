@@ -735,12 +735,13 @@ final class AppModel: ObservableObject {
         CloneStep(
             settings: { [unowned self] in
                 CloneStepSettings(
-                    folder: folderURL, targets: sources.cloneTargets(), known: knownPaths, exclusions: exclusions, pending: pendingDeletionPaths
+                    folder: folderURL, targets: sources.cloneTargets(), known: knownPaths, exclusions: exclusions, pending: pendingDeletionPaths,
+                    resolvedOwners: resolvedOwners
                 )
             },
             folderExists: CloneStep.directoryExists,
             folderEntries: Self.folderEntries,
-            localRepos: { [unowned self] in await SyncEngine.scan(folders: sources.folders, resolvedOwners: resolvedOwners) },
+            localRepos: { [unowned self] in await SyncEngine.scan(folders: sources.folders) },
             checkAccess: { [unowned self] in
                 guard let repo = repos.first(where: { !$0.excluded }) else { return nil }
                 accessCheckedOverHTTPS = repo.usesHTTPS
@@ -758,12 +759,7 @@ final class AppModel: ObservableObject {
                         self?.cloneFinished(repo.name, outcome: outcome)
                         return outcome
                     },
-                    // The local repos already carry the cached owners, so only unresolved mismatches are looked up.
-                    resolveOwners: { local, listings in
-                        let candidates = OwnerResolver.candidates(local: local, listings: listings, cached: [:])
-                        guard !candidates.isEmpty else { return [:] }
-                        return await OwnerResolver.resolve(candidates) { owner, name in try await client.fullName(owner: owner, name: name) }
-                    }
+                    fullName: { owner, name in try await client.fullName(owner: owner, name: name) }
                 )
             },
             log: { [unowned self] in log($0) }
