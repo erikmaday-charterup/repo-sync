@@ -6,20 +6,19 @@ final class DowngradeTests: XCTestCase {
     private let code = "/Users/me/Code"
     private let infraFolder = "/Users/me/Code/infra"
     private let work = "/Users/me/Work"
-    private var suiteName = ""
-    private var defaults: UserDefaults!
+    private var suite: TestDefaults!
+    private var defaults: UserDefaults { suite.defaults }
 
     override func setUp() {
         super.setUp()
-        suiteName = "DowngradeTests.\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suiteName)
+        suite = TestDefaults("DowngradeTests")
         defaults.set(code, forKey: "folderPath")
         defaults.set(["acme-engineering", "acme-infrastructure"], forKey: "cloneOrgs")
     }
 
     override func tearDown() {
-        defaults.removePersistentDomain(forName: suiteName)
-        defaults = nil
+        suite.remove()
+        suite = nil
         super.tearDown()
     }
 
@@ -41,11 +40,11 @@ final class DowngradeTests: XCTestCase {
 
     // What 1.0.1 would plan after reading the old keys and state.json this version wrote.
     private func planAfterDowngrade(
-        sources: RepoSources, state: MovePathState, disk: [String: Set<String>], github: [String: [String]]
+        sources: RepoSources, state: MovePathState, disk: [String: Set<String>], github: [String: [String]], synced: [String] = []
     ) throws -> LegacyClonePlan {
         let legacy = LegacyMirror.of(
             sources: sources, lastFolder: nil, exclusions: state.exclusions, knownPaths: state.knownPaths,
-            pendingDeletionPaths: state.pendingDeletionPaths
+            pendingDeletionPaths: state.pendingDeletionPaths, syncedPaths: synced
         )
         SourcesStorage.save(sources, legacy: legacy, exclusions: nil, defaults: defaults)
         SourcesStorage.saveExclusions(state.exclusions, defaults: defaults)
@@ -174,6 +173,34 @@ final class DowngradeTests: XCTestCase {
         XCTAssertEqual(plan.deleted, [])
     }
 
+    func testACloningOrgsRepoKeptInTheOtherReposFolderIsNotClonedIntoTheFirstFolder() throws {
+        defaults.set(["acme-engineering"], forKey: "cloneOrgs")
+        let sources = RepoSources(orgs: [org("acme-engineering", code)], other: OtherRepos(enabled: true, folderPath: work))
+
+        let plan = try planAfterDowngrade(
+            sources: sources, state: state(known: [code + "/api"]), disk: [code: ["api"], work: ["tools", "dotfiles"]],
+            github: ["acme-engineering": ["api", "tools"]], synced: [code + "/api", work + "/tools", work + "/dotfiles"]
+        )
+
+        XCTAssertEqual(defaults.stringArray(forKey: "cloneOrgs"), ["acme-engineering"])
+        XCTAssertEqual(plan.toClone, [])
+        XCTAssertEqual(plan.deleted, ["tools"])
+    }
+
+    func testACloningOrgsRepoKeptInTheFolderOfAnOrgThatOnlySyncsIsNotClonedIntoTheFirstFolder() throws {
+        defaults.set(["acme-engineering"], forKey: "cloneOrgs")
+        let sources = RepoSources(orgs: [org("acme-engineering", code), org("acme-sales", work, clones: false)], other: nil)
+
+        let plan = try planAfterDowngrade(
+            sources: sources, state: state(known: [code + "/api"]), disk: [code: ["api"], work: ["tools", "crm"]],
+            github: ["acme-engineering": ["api", "tools"]], synced: [code + "/api", work + "/tools", work + "/crm"]
+        )
+
+        XCTAssertEqual(defaults.stringArray(forKey: "cloneOrgs"), ["acme-engineering"])
+        XCTAssertEqual(plan.toClone, [])
+        XCTAssertEqual(plan.deleted, ["tools"])
+    }
+
     func testAfterARoundTripThroughTheOlderVersionAGoneRepoInASecondFolderIsAskedAboutNotCloned() throws {
         let json = """
         {"statuses":[],"access":{"working":{}},"knownRepos":["api","vpc","dns"],"pendingDeletions":[]}
@@ -211,29 +238,42 @@ final class LegacyMirrorTests: XCTestCase {
 
         let legacy = LegacyMirror.of(
             sources: sources, lastFolder: nil, exclusions: [code + "/skip", work + "/vpn"], knownPaths: [code + "/api", work + "/vpc"],
-            pendingDeletionPaths: [code + "/gone", work + "/dns"]
+            pendingDeletionPaths: [code + "/gone", work + "/dns"], syncedPaths: [work + "/tools", code + "/api"]
         )
 
         XCTAssertEqual(legacy.folderPath, code)
         XCTAssertEqual(legacy.cloneOrgs, ["acme-engineering"])
         XCTAssertEqual(legacy.exclusions, ["skip", "vpn"])
-        XCTAssertEqual(legacy.knownRepos, ["api", "vpc"])
+        XCTAssertEqual(legacy.knownRepos, ["api", "vpc", "tools"])
         XCTAssertEqual(legacy.pendingDeletions, ["gone"])
     }
 
     func testWithNothingTickedTheLastFolderStaysAndNoOrgClones() {
         let sources = RepoSources(orgs: [OrgFolder(owner: "acme-engineering", folderPath: code, enabled: false)], other: nil)
 
-        let legacy = LegacyMirror.of(sources: sources, lastFolder: code, exclusions: [], knownPaths: nil, pendingDeletionPaths: [])
+        let legacy = LegacyMirror.of(
+            sources: sources, lastFolder: code, exclusions: [], knownPaths: nil, pendingDeletionPaths: [], syncedPaths: [code + "/api"]
+        )
 
         XCTAssertEqual(legacy.folderPath, code)
         XCTAssertEqual(legacy.cloneOrgs, [])
         XCTAssertNil(legacy.knownRepos)
     }
 
+    func testSyncedReposAloneDontMakeAnythingKnownBeforeTheFirstListing() {
+        let sources = RepoSources(orgs: [], other: OtherRepos(enabled: true, folderPath: code))
+
+        let legacy = LegacyMirror.of(
+            sources: sources, lastFolder: nil, exclusions: [], knownPaths: nil, pendingDeletionPaths: [], syncedPaths: [code + "/api"]
+        )
+
+        XCTAssertNil(legacy.knownRepos)
+        XCTAssertEqual(legacy.cloneOrgs, [])
+    }
+
     func testNothingEverConfiguredHasNoFolder() {
         let legacy = LegacyMirror.of(
-            sources: RepoSources(orgs: [], other: nil), lastFolder: nil, exclusions: [], knownPaths: nil, pendingDeletionPaths: []
+            sources: RepoSources(orgs: [], other: nil), lastFolder: nil, exclusions: [], knownPaths: nil, pendingDeletionPaths: [], syncedPaths: []
         )
 
         XCTAssertNil(legacy.folderPath)

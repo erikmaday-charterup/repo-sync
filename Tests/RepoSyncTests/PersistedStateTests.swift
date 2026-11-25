@@ -7,7 +7,7 @@ final class PersistedStateTests: XCTestCase {
     private func legacy(known: Set<String>?, pending: [String]) -> LegacyMirror {
         LegacyMirror.of(
             sources: RepoSources(orgs: [], other: OtherRepos(enabled: true, folderPath: folder)), lastFolder: nil, exclusions: [],
-            knownPaths: known, pendingDeletionPaths: pending
+            knownPaths: known, pendingDeletionPaths: pending, syncedPaths: []
         )
     }
 

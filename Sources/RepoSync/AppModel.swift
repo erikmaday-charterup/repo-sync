@@ -265,7 +265,8 @@ final class AppModel: ObservableObject {
 
     private var legacyMirror: LegacyMirror {
         LegacyMirror.of(
-            sources: sources, lastFolder: lastFolder, exclusions: exclusions, knownPaths: knownPaths, pendingDeletionPaths: pendingDeletionPaths
+            sources: sources, lastFolder: lastFolder, exclusions: exclusions, knownPaths: knownPaths, pendingDeletionPaths: pendingDeletionPaths,
+            syncedPaths: statuses.map(\.path) + repos.map(\.url.path)
         )
     }
 

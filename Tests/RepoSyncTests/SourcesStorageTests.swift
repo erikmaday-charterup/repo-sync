@@ -2,18 +2,17 @@ import XCTest
 @testable import RepoSync
 
 final class SourcesStorageTests: XCTestCase {
-    private var suiteName = ""
-    private var defaults: UserDefaults!
+    private var suite: TestDefaults!
+    private var defaults: UserDefaults { suite.defaults }
 
     override func setUp() {
         super.setUp()
-        suiteName = "SourcesStorageTests.\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suiteName)
+        suite = TestDefaults("SourcesStorageTests")
     }
 
     override func tearDown() {
-        defaults.removePersistentDomain(forName: suiteName)
-        defaults = nil
+        suite.remove()
+        suite = nil
         super.tearDown()
     }
 
@@ -98,7 +97,7 @@ final class SourcesStorageTests: XCTestCase {
     }
 
     private func legacy(of sources: RepoSources, lastFolder: String? = nil) -> LegacyMirror {
-        LegacyMirror.of(sources: sources, lastFolder: lastFolder, exclusions: [], knownPaths: nil, pendingDeletionPaths: [])
+        LegacyMirror.of(sources: sources, lastFolder: lastFolder, exclusions: [], knownPaths: nil, pendingDeletionPaths: [], syncedPaths: [])
     }
 
     func testSavingWhatOnboardingChoseWritesTheOldKeysForDowngrades() {

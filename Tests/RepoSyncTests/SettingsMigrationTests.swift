@@ -2,20 +2,18 @@ import XCTest
 @testable import RepoSync
 
 final class SettingsMigrationTests: XCTestCase {
-    private var domains: [String] = []
+    private var suites: [TestDefaults] = []
 
     override func tearDown() {
-        for domain in domains { UserDefaults.standard.removePersistentDomain(forName: domain) }
-        domains = []
+        suites.forEach { $0.remove() }
+        suites = []
         super.tearDown()
     }
 
     private func makeSuite(_ label: String) -> (defaults: UserDefaults, domain: String) {
-        let domain = "reposync.tests.\(label).\(UUID().uuidString)"
-        domains.append(domain)
-        let defaults = UserDefaults(suiteName: domain)!
-        defaults.removePersistentDomain(forName: domain)
-        return (defaults, domain)
+        let suite = TestDefaults("reposync.tests.\(label)")
+        suites.append(suite)
+        return (suite.defaults, suite.name)
     }
 
     private func seedLegacy(_ legacy: UserDefaults) {
