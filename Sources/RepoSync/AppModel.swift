@@ -444,23 +444,29 @@ final class AppModel: ObservableObject {
     func leave(_ plan: MovePlan) {
         setFolder(of: plan.org, to: plan.to)
         sources = OrganizationRows.keepingLeft(plan.from, of: plan.org, in: sources)
+        saveState()
     }
 
     // nil when the move couldn't start, like while a sync runs.
     @discardableResult
     func move(_ plan: MovePlan) -> Task<Void, Never>? {
-        let items = plan.moving
+        let total = plan.moving.count
         let destination = URL(fileURLWithPath: plan.to, isDirectory: true)
-        return runAction(total: items.count, moving: Set(items.map(\.repo.url.path))) { [self] in
-            var results: [MoveResult] = []
-            for item in items {
-                let outcome = await RepoMover.move(item, to: destination)
-                if case .failed(let reason) = outcome { log("Couldn't move \(item.repo.url.path): \(reason)") }
-                results.append(MoveResult(item: item, outcome: outcome))
-                advanceActionProgress(done: results.count, total: items.count)
-            }
-            adopt(MoveBookkeeping.applying(results, to: pathState))
-            leave(plan)
+        return runAction(total: total, moving: Set(plan.moving.map(\.repo.url.path))) { [self] in
+            var done = 0
+            let results = await MoveRunner.run(
+                plan,
+                commitIntent: { leave(plan) },
+                move: { await RepoMover.move($0, to: destination) },
+                record: { result in
+                    if case .failed(let reason) = result.outcome { log("Couldn't move \(result.item.repo.url.path): \(reason)") }
+                    adopt(MoveBookkeeping.applying([result], to: pathState))
+                    saveState()
+                    done += 1
+                    advanceActionProgress(done: done, total: total)
+                }
+            )
+            saveState()
             await refreshRepos()
             // The gate holds this until the move ends.
             syncNow(trigger: .manual)

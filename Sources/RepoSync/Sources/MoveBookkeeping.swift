@@ -45,6 +45,23 @@ enum MoveBookkeeping {
     }
 }
 
+enum MoveRunner {
+    // Quitting partway must leave every repo in a configured folder, so the folders are settled before the first rename and each result is recorded as it lands.
+    @MainActor
+    static func run(
+        _ plan: MovePlan, commitIntent: () -> Void, move: (MoveItem) async -> MoveOutcome, record: (MoveResult) -> Void
+    ) async -> [MoveResult] {
+        commitIntent()
+        var results: [MoveResult] = []
+        for item in plan.moving {
+            let result = MoveResult(item: item, outcome: await move(item))
+            record(result)
+            results.append(result)
+        }
+        return results
+    }
+}
+
 enum MoveSummary {
     private static let namedLimit = 3
 
