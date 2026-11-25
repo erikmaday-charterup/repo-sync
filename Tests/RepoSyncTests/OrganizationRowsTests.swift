@@ -260,6 +260,28 @@ final class OrganizationRowsTests: XCTestCase {
         XCTAssertEqual(OrganizationRows.foldersUsed(byOthersThan: "eng-org", in: withLeft), [infra, "/old", personal])
     }
 
+    // MARK: Missing left folders
+
+    func testARowSaysWhichOfItsLeftFoldersAreMissing() {
+        let sources = RepoSources(
+            orgs: [
+                OrgFolder(owner: "eng-org", folderPath: infra, enabled: true, leftIn: [code, personal]),
+                OrgFolder(owner: "data-org", folderPath: infra, enabled: false, leftIn: [code])
+            ],
+            other: nil
+        )
+        let missing = Set([code + "/", infra].map(RepoPaths.key))
+
+        XCTAssertEqual(OrganizationRows.missingLeftFolders(of: "Eng-Org", in: sources, missing: missing), [code])
+        XCTAssertEqual(OrganizationRows.missingLeftFolders(of: "data-org", in: sources, missing: missing), [])
+        XCTAssertEqual(OrganizationRows.missingLeftFolders(of: "eng-org", in: sources, missing: []), [])
+        XCTAssertEqual(
+            OrganizationRows.leftFolderMissing("/Volumes/Archive/Code"),
+            "Some of this organization's repos were left in /Volumes/Archive/Code, which is missing."
+        )
+        XCTAssertEqual(OrganizationRows.forgetFolder, "Forget this folder")
+    }
+
     // MARK: Removing
 
     func testOnlyOwnersThatArentYourOrgsCanBeRemoved() throws {

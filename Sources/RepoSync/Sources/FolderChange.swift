@@ -78,4 +78,38 @@ enum LeftFolders {
         let left = sources.orgs.filter { RepoPaths.key($0.folderPath) == folderKey }.flatMap(\.leftIn)
         return [path] + left.map { RepoPaths.path(of: name, in: $0) }
     }
+
+    // What was known in the forgotten folder becomes known-but-gone in the org's own folder, so the next sync asks about it and never clones.
+    static func forgetting(
+        _ folder: String, of owner: String, in sources: RepoSources, state: MovePathState
+    ) -> (sources: RepoSources, state: MovePathState) {
+        let key = RepoPaths.key(folder)
+        guard let org = sources.orgs.first(where: { $0.id == owner.lowercased() }),
+              org.leftIn.contains(where: { RepoPaths.key($0) == key }) else { return (sources, state) }
+        let orgs = sources.orgs.map { other -> OrgFolder in
+            guard other.id == org.id else { return other }
+            var kept = other
+            kept.leftIn = other.leftIn.filter { RepoPaths.key($0) != key }
+            return kept
+        }
+        let rebased = { (path: String) -> String? in
+            RepoPaths.name(of: path, in: folder).map { RepoPaths.path(of: $0, in: org.folderPath) }
+        }
+        // A folder another row uses keeps its own record, as it does when an org's folder changes.
+        let shared = OrganizationRows.foldersUsed(byOthersThan: owner, in: sources).contains { RepoPaths.key($0) == key }
+        var seen = Set<String>()
+        let pending = state.pendingDeletionPaths.map { shared ? $0 : rebased($0) ?? $0 }.filter { seen.insert(RepoPaths.key($0)).inserted }
+        return (
+            RepoSources(orgs: orgs, other: sources.other),
+            MovePathState(
+                statuses: state.statuses,
+                knownPaths: state.knownPaths.map { known in
+                    RepoPaths.union(shared ? known : known.filter { rebased($0) == nil }, known.compactMap(rebased))
+                },
+                pendingDeletionPaths: pending,
+                exclusions: RepoPaths.union(state.exclusions, state.exclusions.compactMap(rebased)),
+                resolvedOwners: state.resolvedOwners
+            )
+        )
+    }
 }

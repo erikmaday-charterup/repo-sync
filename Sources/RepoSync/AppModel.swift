@@ -296,13 +296,19 @@ final class AppModel: ObservableObject {
         if folderMissing || setupProblem == .git { return true }
         if case .refused = access { return true }
         if case .unreachable = access { return true }
-        if !troubledOrgs.isEmpty || !missingFolders.isEmpty { return true }
+        if !troubledOrgs.isEmpty || !missingFolderPaths.isEmpty { return true }
         return statuses.contains { if case .failed = $0.outcome { return true } else { return false } }
     }
 
     var troubledOrgs: [String] { OrgAccess.troubledOrgs(orgProblems, in: sources) }
 
-    var missingFolderPaths: [String] { sources.folders.filter { missingFolders.contains(RepoPaths.key($0)) } }
+    // Missing folders a row can choose again; the icon, the menu notice and the history line all read this one list.
+    var missingFolderPaths: [String] { sources.missingRowFolders(missingFolders) }
+
+    var notPulledRows: [NotPulledRow] {
+        let owners = Dictionary(repos.map { (RepoPaths.key($0.url.path), $0.owner) }, uniquingKeysWith: { first, _ in first })
+        return NotPulled.rows(statuses, owners: owners, orgs: syncedOrgs)
+    }
 
     // Every repo the menu lists, deleted ones included, so a repeated name reads the same in every section.
     var folderHints: FolderHints {
@@ -407,6 +413,14 @@ final class AppModel: ObservableObject {
         return CloneStep.directoryExists(url) ? folderEntries(in: url) : nil
     }
 
+    func forgetLeftFolder(_ folder: String, of owner: String) {
+        let forgotten = LeftFolders.forgetting(folder, of: owner, in: sources, state: pathState)
+        adopt(forgotten.state)
+        sources = forgotten.sources
+        saveState()
+        requestSync()
+    }
+
     func removeOrg(_ owner: String) {
         sources = OrganizationRows.removing(owner, in: sources)
     }
@@ -464,8 +478,8 @@ final class AppModel: ObservableObject {
                 }
             )
             saveState()
-            await refreshRepos()
-            // The gate holds this until the move ends.
+            // The gate holds both until the move ends: the repos are scanned again where they are now, then synced.
+            _ = actionGate.requestDiscovery(isActing: true)
             syncNow(trigger: .manual)
             let summary = MoveSummary.text(plan: plan, results: results)
             return (summary.text, summary.failed)
@@ -951,7 +965,7 @@ final class AppModel: ObservableObject {
         discoveryTask?.cancel()
         discoveryTask = Task {
             try? await Task.sleep(nanoseconds: 400_000_000)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, actionGate.requestDiscovery(isActing: isActing) else { return }
             await refreshRepos()
         }
     }
@@ -1227,7 +1241,7 @@ final class AppModel: ObservableObject {
             actionResultFailed = failed
             menuOpensSinceResult = 0
             if pane == .backToMainAll { pane = .main }
-            await loadLive()
+            if actionGate.takeDeferredDiscovery() { await refreshRepos() } else { await loadLive() }
             movingPaths = []
             isActing = false
             if let trigger = actionGate.actionFinished() { syncNow(trigger: trigger) }
@@ -1301,9 +1315,10 @@ final class AppModel: ObservableObject {
         actionResultFailed = resultFailed
     }
 
-    func showPreviewStatuses(_ statuses: [RepoStatus], pendingDeletionPaths: [String] = []) {
+    func showPreviewStatuses(_ statuses: [RepoStatus], pendingDeletionPaths: [String] = [], repos: [RepoRef] = []) {
         self.statuses = statuses
         self.pendingDeletionPaths = pendingDeletionPaths
+        self.repos = repos
     }
 
     func showPreviewAccess(_ state: AccessState, folderMissing: Bool = false) {

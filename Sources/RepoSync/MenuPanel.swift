@@ -271,7 +271,7 @@ private struct RepoLists: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        let attention = model.needsAttention
+        let attention = model.notPulledRows
         let offDefault = model.offDefault
         let deleted = model.pendingDeletionPaths
         let stashes = model.stashes
@@ -291,7 +291,12 @@ private struct RepoLists: View {
 
         if !attention.isEmpty {
             SectionLabel("Not pulled")
-            ForEach(attention) { AttentionRow(status: $0, folderHint: hints.hint(for: $0.path)) }
+            ForEach(attention) { row in
+                switch row {
+                case .repo(let status): AttentionRow(status: status, folderHint: hints.hint(for: status.path))
+                case .org(let owner, let count, let reason): BlockedOrgRow(owner: owner, count: count, reason: reason)
+                }
+            }
         }
 
         if !offDefault.isEmpty {
@@ -442,6 +447,26 @@ private struct ResultLine: View {
 struct FailureMark: View {
     var body: some View {
         Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(.orange)
+    }
+}
+
+// One line for an org whose repos all failed its access check; the Repos window still lists each repo.
+private struct BlockedOrgRow: View {
+    let owner: String
+    let count: Int
+    let reason: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 8) {
+                Circle().fill(Color.red).frame(width: 6, height: 6)
+                RepoLabel.text(owner, hint: NotPulled.count(count)).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
+            }
+            Text(reason).font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, 14).lineLimit(2)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

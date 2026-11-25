@@ -94,14 +94,14 @@ enum Headless {
         model.pane = .settings
         render("settings-organizations", SettingsPane(maxHeight: 1400))
         model.showPreviewOrganizations(
-            sample.sources, memberships: sample.memberships,
+            sample.withALeftFolder, memberships: sample.memberships,
             problems: ["acme-infrastructure": .ssoRequired(nil), "acme-sales": .accessRefused("Authentication failed")],
-            repoCount: 117, missingFolders: [sample.folder("Desktop/Code")],
+            repoCount: 117, missingFolders: [sample.folder("Desktop/Code"), sample.folder("Work")],
             exclusions: [sample.folder("Code/docs"), sample.folder("Code/infra/docs"), sample.folder("Code/legacy-api")]
         )
         render("settings-organizations-problems", SettingsPane(maxHeight: 1400))
         let statuses = model.statuses
-        model.showPreviewStatuses(sample.blockedStatuses)
+        model.showPreviewStatuses(sample.blockedStatuses, repos: sample.blockedRepos)
         model.pane = .main
         render("main-organizations-problems", MenuPanel())
         model.showPreviewStatuses(statuses)
@@ -152,18 +152,38 @@ enum Headless {
             RepoSources(orgs: [], other: OtherRepos(enabled: true, folderPath: folder("Code")))
         }
 
+        var withALeftFolder: RepoSources {
+            let orgs = sources.orgs.map { org -> OrgFolder in
+                var changed = org
+                if org.owner == "acme-engineering" { changed.leftIn = [folder("Work")] }
+                return changed
+            }
+            return RepoSources(orgs: orgs, other: sources.other)
+        }
+
         let memberships = Memberships(
             logins: ["acme-engineering", "acme-infrastructure", "acme-sales", "acme-data", "acme-design"], ssoHidden: ["acme-research"]
         )
 
         let problems: [String: OrgProblem] = ["acme-infrastructure": .ssoRequired(nil)]
 
+        private var blockedNames: [String] {
+            ["crm-sync", "lead-scoring", "quote-tool"] + (1...11).map { String(format: "sales-%02d", $0) }
+        }
+
         var blockedStatuses: [RepoStatus] {
-            ["crm-sync", "lead-scoring", "quote-tool"].map { name in
+            blockedNames.map { name in
                 RepoStatus(
                     name: name, path: folder("Code/\(name)"), outcome: .failed(reason: OrgAccess.refusedReason),
                     lastPulled: Date().addingTimeInterval(-26 * 3600)
                 )
+            } + [RepoStatus(name: "pricing-engine", path: folder("Code/pricing-engine"),
+                            outcome: .skipped(reason: "Uncommitted changes on main", behind: 3), lastPulled: nil)]
+        }
+
+        var blockedRepos: [RepoRef] {
+            blockedNames.map { name in
+                RepoRef(name: name, url: URL(fileURLWithPath: folder("Code/\(name)"), isDirectory: true), owner: "acme-sales", folder: folder("Code"))
             }
         }
 

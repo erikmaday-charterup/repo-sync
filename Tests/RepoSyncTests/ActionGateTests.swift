@@ -63,4 +63,20 @@ final class ActionGateTests: XCTestCase {
         XCTAssertFalse(gate.allowsBackgroundRefresh(isActing: true))
         XCTAssertTrue(gate.allowsBackgroundRefresh(isActing: false))
     }
+
+    func testDiscoveryRequestedWhileActingWaitsForTheActionToEnd() {
+        var gate = ActionGate()
+
+        XCTAssertFalse(gate.requestDiscovery(isActing: true))
+        XCTAssertFalse(gate.requestDiscovery(isActing: true))
+        XCTAssertTrue(gate.takeDeferredDiscovery())
+        XCTAssertFalse(gate.takeDeferredDiscovery())
+    }
+
+    func testDiscoveryRequestedWhileIdleRunsNow() {
+        var gate = ActionGate()
+
+        XCTAssertTrue(gate.requestDiscovery(isActing: false))
+        XCTAssertFalse(gate.takeDeferredDiscovery())
+    }
 }

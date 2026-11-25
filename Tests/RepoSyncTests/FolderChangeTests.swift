@@ -168,4 +168,63 @@ final class FolderChangeTests: XCTestCase {
 
         XCTAssertEqual(LeftFolders.remembered(with: code + "/api", in: sources), [code + "/api"])
     }
+
+    // MARK: Forgetting a left folder
+
+    private func leftSources(shared: Bool = false) -> RepoSources {
+        RepoSources(
+            orgs: [OrgFolder(owner: "infra-org", folderPath: infra, enabled: true, leftIn: [unplugged, code])],
+            other: shared ? OtherRepos(enabled: true, folderPath: unplugged) : nil
+        )
+    }
+
+    private var leftState: MovePathState {
+        state(
+            known: [infra + "/vpc", unplugged + "/deploy", unplugged + "/dns", code + "/web"],
+            pending: [unplugged + "/dns", code + "/gone"], exclusions: [unplugged + "/secrets", code + "/skip"]
+        )
+    }
+
+    func testForgettingALeftFolderMakesItsReposKnownButGoneInTheOrgsOwnFolder() {
+        let forgotten = LeftFolders.forgetting(unplugged + "/", of: "Infra-Org", in: leftSources(), state: leftState)
+
+        XCTAssertEqual(forgotten.sources.orgs[0].leftIn, [code])
+        XCTAssertEqual(forgotten.state.knownPaths, [infra + "/vpc", infra + "/deploy", infra + "/dns", code + "/web"])
+        XCTAssertEqual(forgotten.state.pendingDeletionPaths, [infra + "/dns", code + "/gone"])
+        XCTAssertEqual(forgotten.state.exclusions, [unplugged + "/secrets", infra + "/secrets", code + "/skip"])
+    }
+
+    func testAfterForgettingTheNextSyncAsksAboutThoseReposAndClonesNothing() {
+        let forgotten = LeftFolders.forgetting(unplugged, of: "infra-org", in: leftSources(), state: leftState)
+        let disk = CloneDisk(
+            entries: [infra: ["vpc"], code: ["web"]],
+            repos: [repo("vpc", owner: "infra-org", in: infra), repo("web", owner: "infra-org", in: code)]
+        )
+        let listing = [(target: forgotten.sources.orgs[0], repos: [gh("vpc"), gh("deploy"), gh("dns"), gh("secrets"), gh("web")])]
+
+        let plan = ClonePlanner.plan(listings: listing, disk: disk, known: forgotten.state.knownPaths, excluded: forgotten.state.exclusions)
+
+        XCTAssertEqual(plan.jobs, [])
+        XCTAssertEqual(plan.deleted, [infra + "/deploy", infra + "/dns"])
+    }
+
+    func testForgettingAFolderAnotherRowStillUsesKeepsThatRowsRecords() {
+        let forgotten = LeftFolders.forgetting(unplugged, of: "infra-org", in: leftSources(shared: true), state: leftState)
+
+        XCTAssertEqual(forgotten.sources.orgs[0].leftIn, [code])
+        XCTAssertEqual(forgotten.sources.other, OtherRepos(enabled: true, folderPath: unplugged))
+        XCTAssertEqual(
+            forgotten.state.knownPaths,
+            [infra + "/vpc", unplugged + "/deploy", unplugged + "/dns", infra + "/deploy", infra + "/dns", code + "/web"]
+        )
+        XCTAssertEqual(forgotten.state.pendingDeletionPaths, [unplugged + "/dns", code + "/gone"])
+    }
+
+    func testForgettingAFolderTheOrgNeverLeftChangesNothing() {
+        let forgotten = LeftFolders.forgetting("/Users/someone/Elsewhere", of: "infra-org", in: leftSources(), state: leftState)
+
+        XCTAssertEqual(forgotten.sources, leftSources())
+        XCTAssertEqual(forgotten.state.knownPaths, leftState.knownPaths)
+        XCTAssertEqual(forgotten.state.exclusions, leftState.exclusions)
+    }
 }

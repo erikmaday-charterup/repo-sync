@@ -79,6 +79,7 @@ enum OrganizationRows {
     static let ssoCommand = "gh auth refresh -h github.com"
     static let remove = "Remove"
     static let missingFolder = "This folder is missing."
+    static let forgetFolder = "Forget this folder"
     static let accessRefused = "GitHub refused access to this organization, so its repos weren't pulled."
     static let unreachable = "Couldn't reach GitHub for this organization, so its repos weren't pulled."
     static let usesGhLogin = "This makes git use gh's login:"
@@ -221,6 +222,16 @@ enum OrganizationRows {
         let repos = repoCount == 1 ? "1 repo" : "\(repoCount) repos"
         let folders = folderCount == 1 ? "1 folder" : "\(folderCount) folders"
         return "\(repos) in \(folders)."
+    }
+
+    static func leftFolderMissing(_ folder: String) -> String {
+        "Some of this organization's repos were left in \(RepoPaths.normalized(folder).abbreviatingHome), which is missing."
+    }
+
+    // `missing` holds folder keys; only a ticked org's left folders are ever checked.
+    static func missingLeftFolders(of owner: String, in sources: RepoSources, missing: Set<String>) -> [String] {
+        guard let org = sources.orgs.first(where: { $0.id == owner.lowercased() }), org.enabled else { return [] }
+        return org.leftIn.filter { missing.contains(RepoPaths.key($0)) && RepoPaths.key($0) != RepoPaths.key(org.folderPath) }
     }
 
     // A row speaks for its own org; the menu's wording is about everything.

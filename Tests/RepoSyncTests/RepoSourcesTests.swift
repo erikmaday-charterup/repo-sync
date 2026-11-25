@@ -89,4 +89,25 @@ final class RepoSourcesTests: XCTestCase {
 
         XCTAssertEqual(try JSONDecoder().decode(RepoSources.self, from: JSONEncoder().encode(original)), original)
     }
+
+    func testOnlyAMissingFolderThatIsARowsOwnFolderCountsAsMissing() {
+        let sources = RepoSources(
+            orgs: [
+                OrgFolder(owner: "acme-engineering", folderPath: "/a", enabled: true, leftIn: ["/old", "/gone"]),
+                OrgFolder(owner: "acme-infrastructure", folderPath: "/b/", enabled: true),
+                OrgFolder(owner: "acme-sales", folderPath: "/unticked", enabled: false)
+            ],
+            other: OtherRepos(enabled: true, folderPath: "/c")
+        )
+        let missing = Set(["/gone", "/B", "/c", "/unticked"].map(RepoPaths.key))
+
+        XCTAssertEqual(sources.missingRowFolders(missing), ["/b/", "/c"])
+        XCTAssertEqual(sources.missingRowFolders(Set(["/gone", "/old"].map(RepoPaths.key))), [])
+    }
+
+    func testAFolderTheOtherReposRowDoesntUseAnyMoreIsntMissing() {
+        let sources = RepoSources(orgs: [], other: OtherRepos(enabled: false, folderPath: "/c"))
+
+        XCTAssertEqual(sources.missingRowFolders([RepoPaths.key("/c")]), [])
+    }
 }

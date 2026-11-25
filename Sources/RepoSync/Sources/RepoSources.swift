@@ -52,6 +52,18 @@ struct RepoSources: Codable, Equatable {
         return other.enabled && RepoPaths.key(other.folderPath) == RepoPaths.key(folder)
     }
 
+    // The folders a row shows and can change: each ticked org's own folder and the ticked other-repos folder.
+    var rowFolders: [String] {
+        var seen = Set<String>()
+        let paths = orgs.filter(\.enabled).map(\.folderPath) + (other.flatMap { $0.enabled ? [$0.folderPath] : nil } ?? [])
+        return paths.filter { seen.insert(RepoPaths.key($0)).inserted }
+    }
+
+    // `missing` holds folder keys. A missing left folder isn't here: no row can choose it again, so its org's row offers to forget it.
+    func missingRowFolders(_ missing: Set<String>) -> [String] {
+        rowFolders.filter { missing.contains(RepoPaths.key($0)) }
+    }
+
     func cloneTargets() -> [OrgFolder] {
         orgs.filter { $0.enabled && $0.clones }
     }

@@ -2,6 +2,7 @@ import Foundation
 
 struct ActionGate {
     private var deferredSync: SyncTrigger?
+    private var deferredDiscovery = false
 
     // Returns true when the action should start now.
     mutating func requestAction(isSyncing: Bool) -> Bool {
@@ -26,5 +27,17 @@ struct ActionGate {
     mutating func actionFinished() -> SyncTrigger? {
         defer { deferredSync = nil }
         return deferredSync
+    }
+
+    // A discovery reads every repo too, so one asked for during an action runs when the action ends.
+    mutating func requestDiscovery(isActing: Bool) -> Bool {
+        if isActing { deferredDiscovery = true }
+        return !isActing
+    }
+
+    // Returns true when a discovery was held back during the action that just finished.
+    mutating func takeDeferredDiscovery() -> Bool {
+        defer { deferredDiscovery = false }
+        return deferredDiscovery
     }
 }

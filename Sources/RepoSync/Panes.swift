@@ -578,6 +578,10 @@ private struct OrgSettingsRow: View {
                     TextButton(title: OrganizationRows.remove) { model.removeOrg(row.owner) }.padding(.leading, -6)
                 }
                 problemNote
+                ForEach(missingLeftFolders, id: \.self) { folder in
+                    RowNote(text: OrganizationRows.leftFolderMissing(folder), color: .secondary)
+                    TextButton(title: OrganizationRows.forgetFolder) { model.forgetLeftFolder(folder, of: row.owner) }.padding(.leading, -6)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             FolderMenu(current: row.folderPath, choices: choices, dimmed: !row.enabled, owner: row.owner) { folder in
@@ -596,6 +600,11 @@ private struct OrgSettingsRow: View {
 
     private var hasDetails: Bool {
         row.subtitle != nil || row.offersCloneNewRepos || row.removable || showsSingleSignOn || accessNote != nil || folderIsMissing
+            || !missingLeftFolders.isEmpty
+    }
+
+    private var missingLeftFolders: [String] {
+        OrganizationRows.missingLeftFolders(of: row.owner, in: model.sources, missing: model.missingFolders)
     }
 
     private func tick(_ ticked: Bool) {
