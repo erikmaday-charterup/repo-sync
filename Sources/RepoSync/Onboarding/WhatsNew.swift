@@ -37,7 +37,11 @@ enum WhatsNew {
     // nil memberships means the listing failed, so it waits for a launch where it works.
     static func shouldShow(shown: Bool, hasSources: Bool, memberships: [String]?) -> Bool {
         guard !shown, hasSources, let memberships else { return false }
-        return Set(memberships.map { $0.lowercased() }).count >= minimumOrganizations
+        return hasSeveral(memberships)
+    }
+
+    static func hasSeveral(_ memberships: [String]) -> Bool {
+        Set(memberships.map { $0.lowercased() }).count >= minimumOrganizations
     }
 
     static func draft(sources: RepoSources, memberships: Memberships, defaultFolder: String) -> RepoSources {

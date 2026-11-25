@@ -202,9 +202,9 @@ private struct AccessBanner: View {
             }
         }
         // When everything stopped, the line above already says so.
-        if guidance?.syncStopped != true {
-            ForEach(notices, id: \.self) { notice in
-                BannerBox(stopped: true) {
+        if guidance?.syncStopped != true, !notices.isEmpty {
+            BannerBox(stopped: true) {
+                ForEach(notices, id: \.self) { notice in
                     Text(notice).font(.system(size: 12)).foregroundStyle(Color.red).fixedSize(horizontal: false, vertical: true)
                 }
             }

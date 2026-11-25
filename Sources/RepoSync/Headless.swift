@@ -115,6 +115,10 @@ enum Headless {
         render("move-repos-few", MoveReposPane(org: sample.smallMove.plan.org))
         model.showPreviewMove(sample.nothingMoves)
         render("move-repos-none", MoveReposPane(org: sample.nothingMoves.plan.org))
+        model.showPreviewMove(sample.smallMove)
+        model.showPreviewProgress(done: 39, total: 78)
+        render("move-repos-syncing", MoveReposPane(org: sample.smallMove.plan.org))
+        model.showPreviewIdle()
 
         let results = sample.move.plan.moving.map { MoveResult(item: $0, outcome: .moved(newPath: sample.folder("Code/infra/\($0.repo.name)"))) }
         showMenuSample(model, result: MoveSummary.text(plan: sample.move.plan, results: results).text)
@@ -649,6 +653,9 @@ enum Headless {
         render("whats-new-move", whatsNew, .move, flow: .whatsNew)
         whatsNew.showPreview(memberships: sample.memberships, moves: [sample.longMove])
         render("whats-new-move-long", whatsNew, .move, flow: .whatsNew)
+        model.showPreviewProgress(done: 39, total: 78)
+        render("whats-new-move-syncing", whatsNew, .move, flow: .whatsNew)
+        model.showPreviewIdle()
         model.showPreviewOrganizations(sources, memberships: memberships, problems: [:], repoCount: 86)
     }
 
@@ -731,7 +738,7 @@ enum Headless {
 
         var arrival: [OrgRepos] {
             [
-                org("acme-engineering", engineeringNames, here: ["api", "docs-site"], expanded: true),
+                org("acme-engineering", engineeringNames, here: ["api", "docs-site"]),
                 org("acme-infrastructure", infrastructureNames, folder: "Code/infra", here: ["shared-ci"], archived: ["legacy-ansible"]),
                 org("acme-sales", salesNames)
             ]

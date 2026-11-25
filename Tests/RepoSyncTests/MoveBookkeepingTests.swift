@@ -124,6 +124,8 @@ final class MoveBookkeepingTests: XCTestCase {
         XCTAssertEqual(MovePaneCopy.stayingTitle(plan), "Staying in ~/Code")
         XCTAssertEqual(MovePaneCopy.moveButton(count: 13), "Move 13 repos")
         XCTAssertEqual(MovePaneCopy.moveButton(count: 1), "Move 1 repo")
+        XCTAssertEqual(MovePaneCopy.hint(isSyncing: true), "A sync is running. You can move these when it finishes.")
+        XCTAssertEqual(MovePaneCopy.hint(isSyncing: false), MovePaneCopy.note)
     }
 
     func testWhenNothingCanMoveTheLeadSaysSoInsteadOfAsking() {

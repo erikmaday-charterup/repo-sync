@@ -62,6 +62,15 @@ enum ChooseRepos {
     static let alreadyHere = "Already here"
     static let archived = "Archived"
 
+    // With several orgs every row starts collapsed, so each org and its count shows without scrolling.
+    static func startsExpanded(organizations: Int) -> Bool {
+        organizations == 1
+    }
+
+    static func disclosureLabel(org: String, expanded: Bool) -> String {
+        "\(expanded ? "Hide" : "Show") \(org)'s repos"
+    }
+
     static func summary(_ orgs: [OrgRepos]) -> String {
         let loaded = orgs.filter { $0.state == .loaded }
         let selected = loaded.reduce(0) { $0 + $1.selectedCount }

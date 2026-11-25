@@ -289,7 +289,7 @@ final class OnboardingModelTests: XCTestCase {
         model.close()
     }
 
-    func testANewInstallNeverSeesWhatsNewAfterPickingItsOrgs() async {
+    func testANewInstallThatChoseAmongSeveralOrgsNeverSeesWhatsNew() async {
         let model = await newInstallModel(["eng", "web"])
         model.setTicked("eng", true)
         XCTAssertFalse(settings.whatsNewShown)
@@ -298,6 +298,18 @@ final class OnboardingModelTests: XCTestCase {
 
         XCTAssertTrue(settings.whatsNewShown)
         XCTAssertFalse(WhatsNew.shouldShow(shown: settings.whatsNewShown, hasSources: true, memberships: ["eng", "web"]))
+        model.close()
+    }
+
+    func testANewInstallInOneOrgSeesWhatsNewOnceItJoinsASecond() async {
+        let model = await newInstallModel(["eng"])
+
+        model.confirmFolder()
+
+        XCTAssertEqual(model.step, .repos)
+        XCTAssertFalse(settings.whatsNewShown)
+        XCTAssertFalse(WhatsNew.shouldShow(shown: settings.whatsNewShown, hasSources: true, memberships: ["eng"]))
+        XCTAssertTrue(WhatsNew.shouldShow(shown: settings.whatsNewShown, hasSources: true, memberships: ["eng", "web"]))
         model.close()
     }
 
@@ -331,14 +343,14 @@ final class OnboardingModelTests: XCTestCase {
         if failing != "web" { http.respond(reposURL("web"), body: reposBody("web", ["site", "cms"])) }
     }
 
-    func testEveryTickedOrgIsListedInOrderWithOnlyTheFirstExpandedAndEverythingTicked() async throws {
+    func testEveryTickedOrgIsListedInOrderCollapsedWithEverythingTicked() async throws {
         let http = FixtureTransport()
         stubThreeOrgs(http)
 
         let model = await chooseReposModel(ticking: ["data", "eng", "web"], http: http)
 
         XCTAssertEqual(model.orgRepos.map(\.org), ["data", "eng", "web"])
-        XCTAssertEqual(model.orgRepos.map(\.expanded), [true, false, false])
+        XCTAssertEqual(model.orgRepos.map(\.expanded), [false, false, false])
         XCTAssertEqual(model.orgRepos.map(\.selection), [.all, .all, .all])
         XCTAssertEqual(try org("eng", in: model).choices.map(\.selected), [true, true, false])
         XCTAssertEqual(model.cloneCount, 6)
@@ -360,7 +372,7 @@ final class OnboardingModelTests: XCTestCase {
         XCTAssertEqual(try org("eng", in: model).selection, .none)
 
         model.setExpanded("web", true)
-        XCTAssertEqual(model.orgRepos.map(\.expanded), [true, false, true])
+        XCTAssertEqual(model.orgRepos.map(\.expanded), [false, false, true])
         model.selectNone()
         XCTAssertEqual(model.cloneCount, 0)
         model.selectAll()

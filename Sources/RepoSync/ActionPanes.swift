@@ -131,6 +131,7 @@ enum MovePaneCopy {
     static let leave = "Leave them"
     static let showAll = "Show all"
     static let note = "Close editors, terminals and Claude sessions open in these repos first. They'll lose track of the folder."
+    static let waitingForSync = "A sync is running. You can move these when it finishes."
     private static let collapsedNames = 2
 
     static func lead(_ plan: MovePlan) -> Phrase {
@@ -145,6 +146,11 @@ enum MovePaneCopy {
         let start: Phrase.Part = count == 1 ? .text("1 \(plan.org) repo is in ") : .text("\(count) \(plan.org) repos are in ")
         let ask = count == 1 ? ". Move it to " : ". Move them to "
         return Phrase(parts: [start] + folderParts(plan.from) + [.text(ask), .code(to), .text("?")])
+    }
+
+    // The move button is off while a sync runs, so the line by it says why.
+    static func hint(isSyncing: Bool) -> String {
+        isSyncing ? waitingForSync : note
     }
 
     static func movingTitle(_ plan: MovePlan) -> String {
@@ -456,7 +462,7 @@ struct MoveReposPane: View {
                 }
             }
         }
-        if !plan.moving.isEmpty { PaneHint(Phrase(.text(MovePaneCopy.note))) }
+        if !plan.moving.isEmpty { PaneHint(Phrase(.text(MovePaneCopy.hint(isSyncing: model.isSyncing)))) }
         PaneButtons {
             Button(MovePaneCopy.leave) { model.leaveRepos() }
                 .keyboardShortcut(plan.moving.isEmpty ? .defaultAction : nil)

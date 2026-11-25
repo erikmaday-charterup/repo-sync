@@ -382,8 +382,8 @@ final class OnboardingModel: ObservableObject {
             }
         }
         folderError = nil
-        // Someone who just picked from the org list never needs What's new.
-        settings.whatsNewShown = true
+        // Someone who just picked among several orgs never needs What's new; with one org it waits until they join a second.
+        if WhatsNew.hasSeveral(memberships?.all ?? []) { settings.whatsNewShown = true }
         next()
     }
 
@@ -531,8 +531,11 @@ final class OnboardingModel: ObservableObject {
         cancelRepos()
         let list = reposTargets()
         targets = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        orgRepos = list.enumerated().map { index, target in
-            OrgRepos(org: target.owner, folder: target.folderPath, state: .loading, choices: [], expanded: index == 0)
+        orgRepos = list.map { target in
+            OrgRepos(
+                org: target.owner, folder: target.folderPath, state: .loading, choices: [],
+                expanded: ChooseRepos.startsExpanded(organizations: list.count)
+            )
         }
         guard !list.isEmpty else { return }
         reposTask = Task { [weak self] in

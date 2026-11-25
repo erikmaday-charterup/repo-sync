@@ -424,7 +424,8 @@ private struct MoveStep: View {
                     Text(ActionPaneCopy.moving(done: model.actionProgress.done, total: model.actionProgress.total))
                         .font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
                 } else if !plan.moving.isEmpty {
-                    Text(MovePaneCopy.note).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(MovePaneCopy.hint(isSyncing: model.isSyncing))
+                        .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -548,19 +549,21 @@ private struct OrgReposRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .rotationEffect(.degrees(org.expanded ? 90 : 0))
-                    .frame(width: 12)
+                DisclosureButton(expanded: org.expanded, label: ChooseRepos.disclosureLabel(org: org.org, expanded: org.expanded)) {
+                    onboarding.setExpanded(org.org, !org.expanded)
+                }
+                .fixedSize()
                 TriStateCheckbox(selection: org.selection, enabled: canTick, label: org.org) { onboarding.toggleOrg(org.org) }
                     .fixedSize()
-                Text(org.org).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 8)
-                trailing
+                // Clicking the rest of the row opens it too; the two controls keep their own clicks.
+                HStack(spacing: 8) {
+                    Text(org.org).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 8)
+                    trailing
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { onboarding.setExpanded(org.org, !org.expanded) }
             }
-            .contentShape(Rectangle())
-            .onTapGesture { onboarding.setExpanded(org.org, !org.expanded) }
             if case .ssoRequired(let url) = org.state {
                 SingleSignOnHelp(url: url).padding(.leading, 48)
             }
@@ -662,6 +665,50 @@ private struct TriStateCheckbox: NSViewRepresentable {
         @objc func clicked() {
             action()
         }
+    }
+}
+
+// A real button, so the keyboard and VoiceOver can open an org; Return presses it too instead of the window's default button.
+private struct DisclosureButton: NSViewRepresentable {
+    let expanded: Bool
+    let label: String
+    let action: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(action: action)
+    }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = ReturnPressingButton(title: "", target: context.coordinator, action: #selector(Coordinator.clicked))
+        button.bezelStyle = .disclosure
+        button.setButtonType(.pushOnPushOff)
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        context.coordinator.action = action
+        button.state = expanded ? .on : .off
+        button.setAccessibilityLabel(label)
+    }
+
+    final class Coordinator: NSObject {
+        var action: () -> Void
+
+        init(action: @escaping () -> Void) {
+            self.action = action
+        }
+
+        @objc func clicked() {
+            action()
+        }
+    }
+}
+
+private final class ReturnPressingButton: NSButton {
+    private static let returnKeys: Set<UInt16> = [36, 76]
+
+    override func keyDown(with event: NSEvent) {
+        if Self.returnKeys.contains(event.keyCode) { performClick(nil) } else { super.keyDown(with: event) }
     }
 }
 

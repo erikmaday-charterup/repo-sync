@@ -574,6 +574,9 @@ private struct OrgSettingsRow: View {
                 if row.offersCloneNewRepos {
                     TextButton(title: OrganizationRows.cloneNewRepos) { chooseRepos() }.padding(.leading, -6)
                 }
+                if row.removable {
+                    TextButton(title: OrganizationRows.remove) { model.removeOrg(row.owner) }.padding(.leading, -6)
+                }
                 problemNote
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -592,7 +595,7 @@ private struct OrgSettingsRow: View {
     }
 
     private var hasDetails: Bool {
-        row.subtitle != nil || row.offersCloneNewRepos || showsSingleSignOn || accessNote != nil || folderIsMissing
+        row.subtitle != nil || row.offersCloneNewRepos || row.removable || showsSingleSignOn || accessNote != nil || folderIsMissing
     }
 
     private func tick(_ ticked: Bool) {

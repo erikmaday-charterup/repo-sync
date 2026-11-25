@@ -295,6 +295,8 @@ final class WhatsNewTests: XCTestCase {
     func testOrgRowsSayWhileTheyLoadOrFail() {
         XCTAssertEqual(ChooseRepos.meta(org("eng", [], state: .loading)), "Loading…")
         XCTAssertNil(ChooseRepos.meta(org("eng", [], state: .failed("nope"))))
+        XCTAssertEqual(ChooseRepos.disclosureLabel(org: "acme-engineering", expanded: false), "Show acme-engineering's repos")
+        XCTAssertEqual(ChooseRepos.disclosureLabel(org: "acme-engineering", expanded: true), "Hide acme-engineering's repos")
         XCTAssertEqual(ChooseRepos.failed, "Couldn't load these repos")
         XCTAssertEqual(ChooseRepos.tryAgain, "Try again")
     }
