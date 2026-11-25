@@ -1,8 +1,8 @@
 # Repo Sync
 
-A menu bar app that keeps the main branch current in every GitHub repo inside a folder.
+A menu bar app that keeps the main branch current in every GitHub repo in the folders you choose.
 
-On a schedule (hourly by default) it fetches each repo and fast-forwards its default branch when that's safe. It never touches your feature branches, never stashes, and never merges. If the default branch has uncommitted changes or local commits, it skips that repo and tells you why.
+On a schedule (hourly by default) it fetches each repo and fast-forwards its default branch when that's safe. A sync never touches your feature branches, never stashes, and never merges. If the default branch has uncommitted changes or local commits, it skips that repo and tells you why.
 
 ## Get the app
 
@@ -20,10 +20,36 @@ The first time you open it, Repo Sync walks you through setup:
 
 - Offers to move the app into your Applications folder.
 - Checks your Mac for git and GitHub's `gh` tool, signed in to GitHub, and shows what to run for anything missing (see GitHub access below).
-- Asks which folder your repos live in (`~/Code` by default).
-- Lists the repos in your GitHub organizations so you can tick the ones you want. Any you don't have yet are cloned for you.
+- Lists your GitHub organizations so you can tick the ones to sync and pick a folder for each (`~/Code` by default). They can all share one folder.
+- Lists the repos in the organizations you ticked so you can untick any you don't want. The rest are cloned for you.
 
-From then on it keeps the default branch current on a schedule. It never deletes a repo folder, never clones over a folder that already exists, and never touches a branch other than the default branch.
+From then on it keeps the default branch current on a schedule. It never deletes a repo folder, never clones over a folder that already exists, and a sync never touches a branch other than the default branch.
+
+## Organizations and folders
+
+Settings has one row per organization, with a checkbox and a folder.
+
+- A ticked organization's repos sync. Several organizations can share a folder.
+- Ticking an organization only syncs the repos already on your Mac. Cloning starts once you've looked through its repos in Choose repos and pressed the button. After that, new repos are cloned into its folder.
+- **Other GitHub repos** keeps repos outside those organizations pulled in one folder, like personal repos and forks. They are never cloned.
+- Changing an organization's folder offers to move its repos there. Nothing moves until you confirm, and it only moves repos on the same drive. Repos that can't move stay where they are and keep syncing.
+- If GitHub hides an organization's repos behind single sign-on, or refuses git's login for it, its row says so and what to do. The menu and Sync history show it too.
+
+### Updating from an older version
+
+The update keeps everything as it was until you choose: the same repos sync from the same folder and nothing moves. If you're in two or more organizations, Repo Sync shows the new choice once. Nothing changes until you press Continue, and Not now leaves it for Settings.
+
+## Back to main
+
+The menu lists every repo that's off its default branch. **Back to main** switches a repo's folder back to the default branch and pulls it, one repo at a time or all of them at once.
+
+If a repo has uncommitted changes, Repo Sync asks before doing anything. You can stash them and move back, or leave the repo on its branch. It never stashes unless you say so.
+
+Changes it stashed are listed under **Stashed** in the menu. **Restore** switches back to the branch and puts them back. If the branch has moved on or is gone, it restores them on a new branch from the commit you stashed on. You can also delete a stash you no longer need.
+
+## Worktrees
+
+A linked worktree is shown under its repo, never as a repo of its own. The Worktrees tab in the All repos window lists them with their changes and last commit. From there you can open one in Terminal, remove one you're done with (its branch stays in the repo), and clear entries whose folders are gone. When a repo moves to another folder, the worktrees inside it go along and git's links to the others are repaired.
 
 ## Build from source
 
@@ -59,3 +85,14 @@ Repo Sync never changes your git or gh setup; it only tells you what to run. Bac
 ```
 
 The log is at `~/Library/Logs/RepoSync.log`.
+
+## Trying changes safely
+
+Running a build you're working on would use your real settings and repos. The sandbox gives it a throwaway folder, its own settings and a stand-in GitHub instead.
+
+```bash
+scripts/make-sandbox.sh ~/RepoSyncSandbox
+scripts/build-app.sh --no-install && open -n ".build/Repo Sync.app" --args --sandbox ~/RepoSyncSandbox
+```
+
+`make-sandbox.sh` builds three organizations and a `Code` folder with a repo for each back to main, stash and worktree case. `--empty` leaves the folder empty so you can walk through setup, and `--legacy` seeds settings from 1.0.1 so you can try the update. A sandbox run never reads your settings, never reaches GitHub and never touches the installed app.
