@@ -294,8 +294,13 @@ final class AppModel: ObservableObject {
         if folderMissing || setupProblem == .git { return true }
         if case .refused = access { return true }
         if case .unreachable = access { return true }
+        if !troubledOrgs.isEmpty || !missingFolders.isEmpty { return true }
         return statuses.contains { if case .failed = $0.outcome { return true } else { return false } }
     }
+
+    var troubledOrgs: [String] { OrgAccess.troubledOrgs(orgProblems, in: sources) }
+
+    var missingFolderPaths: [String] { sources.folders.filter { missingFolders.contains(RepoPaths.key($0)) } }
 
     // Every repo the menu lists, deleted ones included, so a repeated name reads the same in every section.
     var folderHints: FolderHints {
@@ -773,19 +778,21 @@ final class AppModel: ObservableObject {
             }
         }
 
-        // Repos of an org whose access check failed would fail the same way, so they keep their last status.
-        let blocked = repos.filter { !$0.excluded && accessReport?.blocks($0) == true }
-        let blockedPaths = Set(blocked.map { RepoPaths.key($0.url.path) })
-        let held = statuses.filter { blockedPaths.contains(RepoPaths.key($0.path)) }
-        if !blocked.isEmpty { log("Didn't pull \(blocked.count) repos whose access check failed") }
-        let targets = repos.filter { !$0.excluded && !blockedPaths.contains(RepoPaths.key($0.url.path)) }
+        let syncable = repos.filter { !$0.excluded }
+        let blocked = accessReport.map { OrgAccess.blocked(syncable, by: $0, orgs: syncedOrgs, previous: statuses) } ?? BlockedRepos()
+        let blockedPaths = Set(blocked.statuses.map { RepoPaths.key($0.path) })
+        for check in accessReport?.checks ?? [] where !check.state.isWorking {
+            log("Didn't pull \(check.group ?? "the repos outside every organization"): \(Self.describe(check.state))")
+        }
+        let otherFailures = cloneFailures + blocked.failures + OrgAccess.missingFolderFailures(missingFolderPaths)
+        let targets = syncable.filter { !blockedPaths.contains(RepoPaths.key($0.url.path)) }
         guard !targets.isEmpty else {
             lastSync = started
-            statuses = held
-            if !cloned.isEmpty || !cloneFailures.isEmpty {
+            statuses = RepoStatuses.sorted(blocked.statuses)
+            if !cloned.isEmpty || !otherFailures.isEmpty {
                 record(SyncRun(
                     started: started, duration: Date().timeIntervalSince(started), trigger: trigger,
-                    repoCount: 0, failed: cloneFailures, cloned: cloned, clonedPaths: clonedPaths
+                    repoCount: 0, failed: otherFailures.sorted { $0.name < $1.name }, cloned: cloned, clonedPaths: clonedPaths
                 ))
             }
             saveState()
@@ -833,7 +840,7 @@ final class AppModel: ObservableObject {
             }
         }
 
-        statuses = RepoStatuses.sorted(results + held)
+        statuses = RepoStatuses.sorted(results + blocked.statuses)
         lastSync = started
         record(SyncRun(
             started: started,
@@ -842,7 +849,7 @@ final class AppModel: ObservableObject {
             repoCount: targets.count,
             pulled: run.pulled.sorted { $0.name < $1.name },
             skipped: run.skipped.sorted { $0.name < $1.name },
-            failed: (run.failed + cloneFailures).sorted { $0.name < $1.name },
+            failed: (run.failed + otherFailures).sorted { $0.name < $1.name },
             cloned: cloned,
             clonedPaths: clonedPaths
         ))
@@ -1223,8 +1230,10 @@ final class AppModel: ObservableObject {
 
     // MARK: Persistence and logging
 
-    var accessDescription: String {
-        switch access {
+    var accessDescription: String { Self.describe(access) }
+
+    private static func describe(_ state: AccessState) -> String {
+        switch state {
         case .unknown: return "Not checked yet"
         case .working: return "Working"
         case .refused(let detail): return "GitHub refused access (\(detail))"

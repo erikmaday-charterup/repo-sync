@@ -159,9 +159,10 @@ struct SyncRun: Codable, Identifiable {
         return parts.isEmpty ? "No changes" : parts.joined(separator: ", ")
     }
 
-    // A run is worth listing when something happened that the previous run didn't already show.
+    // A run is worth listing when something happened that the previous run didn't already show, so a failure that lasts is listed once.
     func isNotable(after previous: SyncRun?) -> Bool {
-        if stopped != nil || !cloned.isEmpty || !pulled.isEmpty || !failed.isEmpty { return true }
+        if stopped != nil || !cloned.isEmpty || !pulled.isEmpty { return true }
+        if Set(failed.map(\.id)) != Set(previous?.failed.map(\.id) ?? []) { return true }
         return Set(skipped.map(\.key)) != Set(previous?.skipped.map(\.key) ?? [])
     }
 }

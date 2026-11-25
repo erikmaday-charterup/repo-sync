@@ -77,6 +77,9 @@ enum OrganizationRows {
     static let ssoCommand = "gh auth refresh -h github.com"
     static let remove = "Remove"
     static let missingFolder = "This folder is missing."
+    static let accessRefused = "GitHub refused access to this organization, so its repos weren't pulled."
+    static let unreachable = "Couldn't reach GitHub for this organization, so its repos weren't pulled."
+    static let usesGhLogin = "This makes git use gh's login:"
     static let chooseFolder = "Choose folder…"
 
     static func rows(sources: RepoSources, memberships: Memberships?, defaultFolder: String) -> [OrgRow] {
@@ -211,6 +214,20 @@ enum OrganizationRows {
         let repos = repoCount == 1 ? "1 repo" : "\(repoCount) repos"
         let folders = folderCount == 1 ? "1 folder" : "\(folderCount) folders"
         return "\(repos) in \(folders)."
+    }
+
+    // A row speaks for its own org; the menu's wording is about everything.
+    static func accessNote(_ problem: OrgProblem?, overHTTPS: Bool, setupProblem: SetupItem?) -> (message: String, command: String?)? {
+        switch problem {
+        case .ssoRequired, nil:
+            return nil
+        case .unreachable:
+            return (unreachable, nil)
+        case .accessRefused:
+            // A login git saved earlier can outlive the GitHub token behind it; a setup problem has its own fix at the top of Settings.
+            guard overHTTPS, setupProblem == nil else { return (accessRefused, nil) }
+            return ("\(accessRefused) \(usesGhLogin)", SetupItem.gitLogin.command)
+        }
     }
 
     private static func updating(_ owner: String, in sources: RepoSources, _ change: (OrgFolder) -> OrgFolder) -> RepoSources {

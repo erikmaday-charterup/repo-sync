@@ -110,3 +110,53 @@ enum OrgAccess {
         return result
     }
 }
+
+// What a failed access check keeps from being pulled: a failed status per repo and one line per org for the run.
+struct BlockedRepos: Equatable {
+    var statuses: [RepoStatus] = []
+    var failures: [FailedRepo] = []
+}
+
+extension OrgAccess {
+    static let refusedReason = "GitHub refused access"
+    static let unreachableReason = "Couldn't reach GitHub"
+    static let missingFolderReason = "This folder is missing, so its repos weren't pulled"
+
+    static func reason(for state: AccessState) -> String? {
+        switch state {
+        case .working: return nil
+        case .refused: return refusedReason
+        case .unreachable, .unknown: return unreachableReason
+        }
+    }
+
+    // Repos behind a failed check would fail the same way, so they aren't pulled; each says why and keeps when it was last pulled.
+    static func blocked(_ repos: [RepoRef], by report: AccessReport, orgs: [String], previous: [RepoStatus]) -> BlockedRepos {
+        let last = RepoStatuses.byPath(previous)
+        let stopped = repos.filter(report.blocks)
+        return report.checks.reduce(BlockedRepos()) { result, check in
+            let held = stopped.filter { group(of: $0.owner, orgs: report.orgs) == check.group }
+            guard let reason = reason(for: check.state), !held.isEmpty else { return result }
+            let owner = check.group.map { key in orgs.first { $0.lowercased() == key } ?? key }
+            let statuses = held.map { repo in
+                RepoStatus(
+                    name: repo.name, path: repo.url.path, outcome: .failed(reason: reason),
+                    lastPulled: last[RepoPaths.key(repo.url.path)]?.lastPulled
+                )
+            }
+            let failure = FailedRepo(
+                name: owner ?? OrganizationRows.otherReposLabel, reason: "\(reason), so \(owner == nil ? "they" : "its repos") weren't pulled"
+            )
+            return BlockedRepos(statuses: result.statuses + statuses, failures: result.failures + [failure])
+        }
+    }
+
+    // Owners of ticked orgs with a problem, spelled as in the settings.
+    static func troubledOrgs(_ problems: [String: OrgProblem], in sources: RepoSources) -> [String] {
+        sources.orgs.filter { $0.enabled && problems[$0.id] != nil }.map(\.owner)
+    }
+
+    static func missingFolderFailures(_ folders: [String]) -> [FailedRepo] {
+        folders.map { FailedRepo(name: RepoPaths.normalized($0).abbreviatingHome, reason: missingFolderReason) }
+    }
+}

@@ -592,7 +592,7 @@ private struct OrgSettingsRow: View {
     }
 
     private var hasDetails: Bool {
-        row.subtitle != nil || row.offersCloneNewRepos || showsSingleSignOn || accessGuidance != nil || folderIsMissing
+        row.subtitle != nil || row.offersCloneNewRepos || showsSingleSignOn || accessNote != nil || folderIsMissing
     }
 
     private var showsSingleSignOn: Bool {
@@ -604,15 +604,10 @@ private struct OrgSettingsRow: View {
         row.enabled && model.missingFolders.contains(RepoPaths.key(row.folderPath))
     }
 
-    // Problems with git's own login get the same guidance the menu gives.
-    private var accessGuidance: AccessGuidance? {
-        let access: AccessState
-        switch model.orgProblems[row.id] {
-        case .accessRefused(let detail): access = .refused(detail: detail)
-        case .unreachable: access = .unreachable(detail: "")
-        case .ssoRequired, nil: return nil
-        }
-        return AccessGuidance.make(folderMissing: false, access: access, problem: model.setupProblem, overHTTPS: model.usesHTTPS(owner: row.owner))
+    private var accessNote: (message: String, command: String?)? {
+        OrganizationRows.accessNote(
+            model.orgProblems[row.id], overHTTPS: model.usesHTTPS(owner: row.owner), setupProblem: model.setupProblem
+        )
     }
 
     @ViewBuilder private var problemNote: some View {
@@ -630,9 +625,9 @@ private struct OrgSettingsRow: View {
                 }
                 .padding(.top, 2)
             }
-        } else if let accessGuidance {
-            RowNote(text: accessGuidance.message, color: .orange)
-            if let command = accessGuidance.command { CopyableCommand(command: command).padding(.top, 2) }
+        } else if let accessNote {
+            RowNote(text: accessNote.message, color: .orange)
+            if let command = accessNote.command { CopyableCommand(command: command).padding(.top, 2) }
         }
     }
 

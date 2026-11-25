@@ -100,6 +100,58 @@ final class HistoryTests: XCTestCase {
         XCTAssertFalse(run(skipped: ["docs"]).isNotable(after: run(skipped: ["docs"])))
     }
 
+    private func failing(_ failures: [FailedRepo]) -> SyncRun {
+        SyncRun(started: Date(timeIntervalSince1970: 1_700_000_000), duration: 5, trigger: .schedule, repoCount: 3, failed: failures)
+    }
+
+    func testTheSameFailuresAsTheRunBeforeAreNotNotable() {
+        let clash = FailedRepo(name: ".github", reason: ".github from acme-sales wasn't cloned")
+        let pull = FailedRepo(name: "api", reason: "Timed out", path: "/Code/api")
+
+        XCTAssertFalse(failing([clash, pull]).isNotable(after: failing([pull, clash])))
+        XCTAssertTrue(failing([clash]).isNotable(after: nil))
+    }
+
+    func testANewFailureIsNotable() {
+        let clash = FailedRepo(name: ".github", reason: ".github from acme-sales wasn't cloned")
+        let pull = FailedRepo(name: "api", reason: "Timed out", path: "/Code/api")
+
+        XCTAssertTrue(failing([clash, pull]).isNotable(after: failing([clash])))
+        XCTAssertTrue(failing([clash]).isNotable(after: run()))
+    }
+
+    func testAClearedFailureIsNotable() {
+        let clash = FailedRepo(name: ".github", reason: ".github from acme-sales wasn't cloned")
+        let pull = FailedRepo(name: "api", reason: "Timed out", path: "/Code/api")
+
+        XCTAssertTrue(failing([clash]).isNotable(after: failing([clash, pull])))
+        XCTAssertTrue(failing([]).isNotable(after: failing([clash])))
+    }
+
+    func testAFailureWithADifferentReasonOrFolderIsNotable() {
+        XCTAssertTrue(
+            failing([FailedRepo(name: "api", reason: "Timed out", path: "/Code/api")])
+                .isNotable(after: failing([FailedRepo(name: "api", reason: "GitHub refused access", path: "/Code/api")]))
+        )
+        XCTAssertTrue(
+            failing([FailedRepo(name: "api", reason: "Timed out", path: "/Code/infra/api")])
+                .isNotable(after: failing([FailedRepo(name: "api", reason: "Timed out", path: "/Code/api")]))
+        )
+    }
+
+    func testAHourlyRepeatedFailureIsListedOnceInADay() {
+        let clash = FailedRepo(name: ".github", reason: ".github from acme-sales wasn't cloned")
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let runs = (0..<4).reversed().map { hour in
+            SyncRun(started: start.addingTimeInterval(TimeInterval(hour * 3600)), duration: 5, trigger: .schedule, repoCount: 3, failed: [clash])
+        }
+
+        let days = HistoryDay.group(sync: runs, actions: [], title: { _ in "Today" })
+
+        XCTAssertEqual(days.map(\.notable.count), [1])
+        XCTAssertEqual(days.map(\.quiet), [3])
+    }
+
     func testSameNamedFailuresInTwoFoldersHaveDifferentIDs() {
         XCTAssertNotEqual(
             FailedRepo(name: "docs", reason: "Timed out", path: "/Code/docs").id,

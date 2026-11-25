@@ -192,4 +192,19 @@ struct AccessGuidance: Equatable {
             return AccessGuidance(message: problem.panelMessage(syncStopped: false), command: problem.command, offersSetup: true, syncStopped: false)
         }
     }
+
+    // One line each for the menu when only part of what's configured isn't syncing; the rows in Settings say why.
+    static func notices(troubledOrgs: [String], missingFolders: [String]) -> [String] {
+        var lines: [String] = []
+        if let org = troubledOrgs.first {
+            let who = troubledOrgs.count == 1 ? org : "\(troubledOrgs.count) organizations"
+            lines.append("There's a problem with \(who). See Settings.")
+        }
+        if let folder = missingFolders.first {
+            lines.append(missingFolders.count == 1
+                ? "\(RepoPaths.normalized(folder).abbreviatingHome) is missing, so its repos aren't syncing. Choose it again in Settings."
+                : "\(missingFolders.count) repos folders are missing, so their repos aren't syncing. Choose them again in Settings.")
+        }
+        return lines
+    }
 }

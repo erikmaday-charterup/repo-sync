@@ -100,6 +100,13 @@ enum Headless {
             exclusions: [sample.folder("Code/docs"), sample.folder("Code/infra/docs"), sample.folder("Code/legacy-api")]
         )
         render("settings-organizations-problems", SettingsPane(maxHeight: 1400))
+        let statuses = model.statuses
+        model.showPreviewStatuses(sample.blockedStatuses)
+        model.pane = .main
+        render("main-organizations-problems", MenuPanel())
+        model.showPreviewStatuses(statuses)
+        model.showPreviewOrganizations(sample.sources, memberships: sample.memberships, problems: [:], repoCount: 117)
+        model.pane = .settings
 
         model.showPreviewMove(sample.move)
         render("move-repos", MoveReposPane(org: sample.move.plan.org))
@@ -146,6 +153,15 @@ enum Headless {
         )
 
         let problems: [String: OrgProblem] = ["acme-infrastructure": .ssoRequired(nil)]
+
+        var blockedStatuses: [RepoStatus] {
+            ["crm-sync", "lead-scoring", "quote-tool"].map { name in
+                RepoStatus(
+                    name: name, path: folder("Code/\(name)"), outcome: .failed(reason: OrgAccess.refusedReason),
+                    lastPulled: Date().addingTimeInterval(-26 * 3600)
+                )
+            }
+        }
 
         private func item(_ name: String, worktrees: Int = 0) -> MoveItem {
             let path = folder("Code/\(name)")

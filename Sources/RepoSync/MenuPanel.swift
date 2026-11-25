@@ -184,7 +184,7 @@ private struct AccessBanner: View {
 
     var body: some View {
         if let guidance {
-            VStack(alignment: .leading, spacing: 7) {
+            BannerBox(stopped: guidance.syncStopped) {
                 Text(guidance.message)
                     .font(.system(size: 12))
                     .foregroundStyle(guidance.syncStopped ? Color.red : Color.primary)
@@ -200,12 +200,14 @@ private struct AccessBanner: View {
                     }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 8).fill(guidance.syncStopped ? Color.red.opacity(0.08) : Color.primary.opacity(0.045)))
-            .padding(.horizontal, 10)
-            .padding(.bottom, 8)
+        }
+        // When everything stopped, the line above already says so.
+        if guidance?.syncStopped != true {
+            ForEach(notices, id: \.self) { notice in
+                BannerBox(stopped: true) {
+                    Text(notice).font(.system(size: 12)).foregroundStyle(Color.red).fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
     }
 
@@ -213,6 +215,25 @@ private struct AccessBanner: View {
         AccessGuidance.make(
             folderMissing: model.folderMissing, access: model.access, problem: model.setupProblem, overHTTPS: model.accessCheckedOverHTTPS
         )
+    }
+
+    private var notices: [String] {
+        AccessGuidance.notices(troubledOrgs: model.troubledOrgs, missingFolders: model.missingFolderPaths)
+    }
+}
+
+private struct BannerBox<Content: View>: View {
+    let stopped: Bool
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) { content }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 8).fill(stopped ? Color.red.opacity(0.08) : Color.primary.opacity(0.045)))
+            .padding(.horizontal, 10)
+            .padding(.bottom, 8)
     }
 }
 
