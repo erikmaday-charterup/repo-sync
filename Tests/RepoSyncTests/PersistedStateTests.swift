@@ -1,32 +1,15 @@
 import XCTest
 @testable import RepoSync
 
-// How 1.0.1 decodes state.json, kept here so a new state file is checked against the decoder an older version runs.
-private struct LegacyPersistedState: Decodable {
-    var lastSync: Date?
-    var statuses: [RepoStatus]
-    var access: AccessState
-    var accessChecked: Date?
-    var knownRepos: Set<String>?
-    var pendingDeletions: [String] = []
-
-    private enum CodingKeys: String, CodingKey {
-        case lastSync, statuses, access, accessChecked, knownRepos, pendingDeletions
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        lastSync = try container.decodeIfPresent(Date.self, forKey: .lastSync)
-        statuses = try container.decode([RepoStatus].self, forKey: .statuses)
-        access = try container.decode(AccessState.self, forKey: .access)
-        accessChecked = try container.decodeIfPresent(Date.self, forKey: .accessChecked)
-        knownRepos = try container.decodeIfPresent(Set<String>.self, forKey: .knownRepos)
-        pendingDeletions = try container.decodeIfPresent([String].self, forKey: .pendingDeletions) ?? []
-    }
-}
-
 final class PersistedStateTests: XCTestCase {
     private let folder = "/Users/me/Code"
+
+    private func legacy(known: Set<String>?, pending: [String]) -> LegacyMirror {
+        LegacyMirror.of(
+            sources: RepoSources(orgs: [], other: OtherRepos(enabled: true, folderPath: folder)), lastFolder: nil, exclusions: [],
+            knownPaths: known, pendingDeletionPaths: pending
+        )
+    }
 
     func testOldStateWithoutCloneFieldsDecodes() throws {
         let json = """
@@ -54,17 +37,18 @@ final class PersistedStateTests: XCTestCase {
         XCTAssertEqual(decoded.pendingDeletions, ["b"])
     }
 
-    func testSavingWritesNameFieldsAlongsidePathFields() throws {
+    func testSavingWritesTheNamesOfEveryFoldersReposAlongsideThePaths() throws {
+        let known: Set<String> = ["/Users/me/Code/api", "/Users/me/Code/web", "/Users/me/Ops/ops"]
+        let pending = ["/Users/me/Code/web", "/Users/me/Ops/gone"]
         let state = PersistedState.saving(
             lastSync: nil, statuses: [], access: .working, accessChecked: nil,
-            knownPaths: ["/Users/me/Code/api", "/Users/me/Code/web", "/Users/me/Ops/ops"],
-            pendingDeletionPaths: ["/Users/me/Code/web", "/Users/me/Ops/gone"], firstFolder: folder,
+            knownPaths: known, pendingDeletionPaths: pending, legacy: legacy(known: known, pending: pending),
             resolvedOwners: ["/Users/me/Code/api": "infra"]
         )
 
         let decoded = try JSONDecoder().decode(PersistedState.self, from: JSONEncoder().encode(state))
 
-        XCTAssertEqual(decoded.knownRepos, ["api", "web"])
+        XCTAssertEqual(decoded.knownRepos, ["api", "web", "ops"])
         XCTAssertEqual(decoded.pendingDeletions, ["web"])
         XCTAssertEqual(decoded.knownPaths, ["/Users/me/Code/api", "/Users/me/Code/web", "/Users/me/Ops/ops"])
         XCTAssertEqual(decoded.pendingDeletionPaths, ["/Users/me/Code/web", "/Users/me/Ops/gone"])
@@ -77,7 +61,8 @@ final class PersistedStateTests: XCTestCase {
             lastSync: pulled,
             statuses: [RepoStatus(name: "api", path: "/Users/me/Code/api", outcome: .pulled(commits: 2), lastPulled: pulled)],
             access: .working, accessChecked: pulled,
-            knownPaths: ["/Users/me/Code/api", "/Users/me/Code/gone"], pendingDeletionPaths: ["/Users/me/Code/gone"], firstFolder: folder,
+            knownPaths: ["/Users/me/Code/api", "/Users/me/Code/gone"], pendingDeletionPaths: ["/Users/me/Code/gone"],
+            legacy: legacy(known: ["/Users/me/Code/api", "/Users/me/Code/gone"], pending: ["/Users/me/Code/gone"]),
             resolvedOwners: ["/Users/me/Code/api": "infra"]
         )
 
@@ -101,29 +86,29 @@ final class PersistedStateTests: XCTestCase {
         """
 
         let state = try JSONDecoder().decode(PersistedState.self, from: Data(json.utf8))
-        let records = state.cloneRecords(firstFolder: folder)
+        let records = state.cloneRecords(folders: [folder])
 
         XCTAssertEqual(records.known, ["/Users/me/Code/api", "/Users/me/Ops/ops"])
         XCTAssertEqual(records.pending, ["/Users/me/Ops/gone"])
     }
 
-    func testKnownReposFallBackToNamesInTheFirstFolderWhenAnOlderVersionDroppedThePaths() throws {
+    func testKnownReposFallBackToNamesInEveryFolderWhenAnOlderVersionDroppedThePaths() throws {
         let json = """
         {"statuses":[],"access":{"working":{}},"knownRepos":["api","gone"],"pendingDeletions":["gone"]}
         """
 
         let state = try JSONDecoder().decode(PersistedState.self, from: Data(json.utf8))
-        let records = state.cloneRecords(firstFolder: folder)
+        let records = state.cloneRecords(folders: [folder, "/Users/me/Ops"])
 
-        XCTAssertEqual(records.known, ["/Users/me/Code/api", "/Users/me/Code/gone"])
+        XCTAssertEqual(records.known, ["/Users/me/Code/api", "/Users/me/Code/gone", "/Users/me/Ops/api", "/Users/me/Ops/gone"])
         XCTAssertEqual(records.pending, ["/Users/me/Code/gone"])
     }
 
     func testNothingKnownStaysNothingKnown() throws {
         let state = try JSONDecoder().decode(PersistedState.self, from: Data(#"{"statuses":[],"access":{"working":{}}}"#.utf8))
 
-        XCTAssertNil(state.cloneRecords(firstFolder: folder).known)
-        XCTAssertNil(state.cloneRecords(firstFolder: nil).known)
+        XCTAssertNil(state.cloneRecords(folders: [folder]).known)
+        XCTAssertNil(state.cloneRecords(folders: []).known)
     }
 
     func testStatusesStillDecodeInOldShape() throws {

@@ -16,13 +16,14 @@ enum SourcesStorage {
         defaults.set(data, forKey: AppModel.Key.repoSources)
     }
 
-    // Older versions read only the first folder and the names excluded in it; exclusions are nil when the first folder didn't change.
-    static func save(_ sources: RepoSources, lastFolder: String?, exclusions: Set<String>?, defaults: UserDefaults) {
+    // Older versions read one folder and the orgs that clone into it; exclusions are nil when the first folder didn't change.
+    static func save(_ sources: RepoSources, legacy: LegacyMirror, exclusions: Set<String>?, defaults: UserDefaults) {
         save(sources, defaults: defaults)
-        if let lastFolder { defaults.set(lastFolder, forKey: AppModel.Key.folderPath) }
-        if let exclusions {
-            saveExclusions(exclusions, firstFolder: sources.folders.first ?? lastFolder.map(RepoPaths.normalized), defaults: defaults)
+        if let folder = legacy.folderPath {
+            defaults.set(folder, forKey: AppModel.Key.folderPath)
+            defaults.set(legacy.cloneOrgs, forKey: AppModel.Key.cloneOrgs)
         }
+        if let exclusions { saveExclusions(exclusions, defaults: defaults) }
     }
 
     static func derived(from legacy: LegacySettings) -> RepoSources? {
@@ -57,9 +58,9 @@ enum SourcesStorage {
         return Set((defaults.stringArray(forKey: AppModel.Key.exclusions) ?? []).map { RepoPaths.path(of: $0, in: firstFolder) })
     }
 
-    static func saveExclusions(_ paths: Set<String>, firstFolder: String?, defaults: UserDefaults) {
+    // An older version excludes by name, so it gets the name of every excluded path.
+    static func saveExclusions(_ paths: Set<String>, defaults: UserDefaults) {
         defaults.set(paths.sorted(), forKey: AppModel.Key.pathExclusions)
-        guard let firstFolder else { return }
-        defaults.set(RepoPaths.names(in: firstFolder, of: paths).sorted(), forKey: AppModel.Key.exclusions)
+        defaults.set(LegacyMirror.names(of: paths), forKey: AppModel.Key.exclusions)
     }
 }

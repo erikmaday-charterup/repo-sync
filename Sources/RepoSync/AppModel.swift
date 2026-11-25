@@ -39,7 +39,7 @@ final class AppModel: ObservableObject {
     @Published var intervalMinutes: Int {
         didSet { defaults.set(intervalMinutes, forKey: Key.intervalMinutes) }
     }
-    // The orgs and folders that sync. Older versions read only the first folder, so it's also written to the old key.
+    // The orgs and folders that sync. Older versions read one folder and its cloning orgs, so those are also written to the old keys.
     @Published var sources: RepoSources {
         didSet {
             if !mode.allowsSources(sources) {
@@ -51,7 +51,7 @@ final class AppModel: ObservableObject {
             if let first = sources.folders.first { lastFolder = first }
             guard !isPreview else { return }
             let firstChanged = firstFolder != previousFirst
-            SourcesStorage.save(sources, lastFolder: lastFolder, exclusions: firstChanged ? exclusions : nil, defaults: defaults)
+            SourcesStorage.save(sources, legacy: legacyMirror, exclusions: firstChanged ? exclusions : nil, defaults: defaults)
             if firstChanged { saveState() }
             settingsChanged()
         }
@@ -59,7 +59,7 @@ final class AppModel: ObservableObject {
     // Paths of excluded repos.
     @Published private(set) var exclusions: Set<String> {
         didSet {
-            if !isPreview { SourcesStorage.saveExclusions(exclusions, firstFolder: firstFolder, defaults: defaults) }
+            if !isPreview { SourcesStorage.saveExclusions(exclusions, defaults: defaults) }
             settingsChanged()
         }
     }
@@ -260,6 +260,17 @@ final class AppModel: ObservableObject {
     }
 
     private static let noSources = RepoSources(orgs: [], other: nil)
+
+    private var legacyMirror: LegacyMirror {
+        LegacyMirror.of(
+            sources: sources, lastFolder: lastFolder, exclusions: exclusions, knownPaths: knownPaths, pendingDeletionPaths: pendingDeletionPaths
+        )
+    }
+
+    // The folders a name from an older version's state file may belong to.
+    private var recordFolders: [String] {
+        sources.folders.isEmpty ? [firstFolder].compactMap { $0 } : sources.folders
+    }
 
     var nextSync: Date? {
         guard !sources.folders.isEmpty else { return nil }
@@ -1332,7 +1343,7 @@ final class AppModel: ObservableObject {
               let state = try? JSONDecoder().decode(PersistedState.self, from: data) else { return }
         statuses = state.statuses
         access = state.access
-        pendingDeletionPaths = state.cloneRecords(firstFolder: firstFolder).pending
+        pendingDeletionPaths = state.cloneRecords(folders: recordFolders).pending
     }
 
     private func loadState() {
@@ -1342,7 +1353,7 @@ final class AppModel: ObservableObject {
         statuses = state.statuses
         access = state.access
         accessChecked = state.accessChecked
-        let records = state.cloneRecords(firstFolder: firstFolder)
+        let records = state.cloneRecords(folders: recordFolders)
         knownPaths = records.known
         pendingDeletionPaths = records.pending
         resolvedOwners = state.resolvedOwners
@@ -1351,7 +1362,7 @@ final class AppModel: ObservableObject {
     private func saveState() {
         let state = PersistedState.saving(
             lastSync: lastSync, statuses: statuses, access: access, accessChecked: accessChecked,
-            knownPaths: knownPaths, pendingDeletionPaths: pendingDeletionPaths, firstFolder: firstFolder, resolvedOwners: resolvedOwners
+            knownPaths: knownPaths, pendingDeletionPaths: pendingDeletionPaths, legacy: legacyMirror, resolvedOwners: resolvedOwners
         )
         if let data = try? JSONEncoder().encode(state) {
             try? data.write(to: stateURL, options: .atomic)

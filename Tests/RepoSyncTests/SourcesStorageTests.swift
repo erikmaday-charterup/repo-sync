@@ -90,16 +90,18 @@ final class SourcesStorageTests: XCTestCase {
         XCTAssertEqual(SourcesStorage.loadExclusions(defaults: defaults, firstFolder: "/Users/me/Code"), ["/Volumes/Work/api"])
     }
 
-    func testSavingExclusionsWritesPathsAndNamesInTheFirstFolder() {
-        SourcesStorage.saveExclusions(
-            ["/Users/me/Code/web", "/Users/me/Code/api", "/Volumes/Work/docs"], firstFolder: "/Users/me/Code", defaults: defaults
-        )
+    func testSavingExclusionsWritesPathsAndTheNameOfEveryPath() {
+        SourcesStorage.saveExclusions(["/Users/me/Code/web", "/Users/me/Code/api", "/Volumes/Work/docs"], defaults: defaults)
 
         XCTAssertEqual(defaults.stringArray(forKey: "pathExclusions"), ["/Users/me/Code/api", "/Users/me/Code/web", "/Volumes/Work/docs"])
-        XCTAssertEqual(defaults.stringArray(forKey: "exclusions"), ["api", "web"])
+        XCTAssertEqual(defaults.stringArray(forKey: "exclusions"), ["api", "docs", "web"])
     }
 
-    func testSavingWhatOnboardingChoseStillWritesTheOldKeysForDowngrades() {
+    private func legacy(of sources: RepoSources, lastFolder: String? = nil) -> LegacyMirror {
+        LegacyMirror.of(sources: sources, lastFolder: lastFolder, exclusions: [], knownPaths: nil, pendingDeletionPaths: [])
+    }
+
+    func testSavingWhatOnboardingChoseWritesTheOldKeysForDowngrades() {
         setOldKeys(folder: "/Users/me/Old")
         let chosen = RepoSources(
             orgs: [
@@ -110,26 +112,36 @@ final class SourcesStorageTests: XCTestCase {
         )
 
         SourcesStorage.save(
-            chosen, lastFolder: "/Users/me/Code", exclusions: ["/Users/me/Code/skip", "/Users/me/Code/infra/vpc"], defaults: defaults
+            chosen, legacy: legacy(of: chosen), exclusions: ["/Users/me/Code/skip", "/Users/me/Code/infra/vpc"], defaults: defaults
         )
 
         XCTAssertEqual(SourcesStorage.load(defaults: defaults), chosen)
         XCTAssertEqual(defaults.string(forKey: "folderPath"), "/Users/me/Code")
-        XCTAssertEqual(defaults.stringArray(forKey: "exclusions"), ["skip"])
+        XCTAssertEqual(defaults.stringArray(forKey: "exclusions"), ["skip", "vpc"])
         XCTAssertEqual(defaults.stringArray(forKey: "pathExclusions"), ["/Users/me/Code/infra/vpc", "/Users/me/Code/skip"])
         XCTAssertEqual(defaults.string(forKey: "repoFilter"), "organizations")
         XCTAssertEqual(defaults.string(forKey: "organizations"), "eng, infra")
-        XCTAssertEqual(defaults.stringArray(forKey: "cloneOrgs"), ["eng"])
+        XCTAssertEqual(defaults.stringArray(forKey: "cloneOrgs"), ["web"])
     }
 
     func testExclusionsAreLeftAloneWhenTheFirstFolderDidntChange() {
         defaults.set(["kept"], forKey: "exclusions")
+        let sources = RepoSources(orgs: [], other: OtherRepos(enabled: true, folderPath: "/Users/me/Code"))
 
-        SourcesStorage.save(RepoSources(orgs: [], other: OtherRepos(enabled: true, folderPath: "/Users/me/Code")),
-                            lastFolder: "/Users/me/Code", exclusions: nil, defaults: defaults)
+        SourcesStorage.save(sources, legacy: legacy(of: sources), exclusions: nil, defaults: defaults)
 
         XCTAssertEqual(defaults.string(forKey: "folderPath"), "/Users/me/Code")
         XCTAssertEqual(defaults.stringArray(forKey: "exclusions"), ["kept"])
+    }
+
+    func testTheOldKeysAreLeftAloneWhileNoFolderWasEverConfigured() {
+        defaults.set(["eng"], forKey: "cloneOrgs")
+        let sources = RepoSources(orgs: [], other: nil)
+
+        SourcesStorage.save(sources, legacy: legacy(of: sources), exclusions: nil, defaults: defaults)
+
+        XCTAssertNil(defaults.string(forKey: "folderPath"))
+        XCTAssertEqual(defaults.stringArray(forKey: "cloneOrgs"), ["eng"])
     }
 }
 

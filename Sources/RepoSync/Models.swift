@@ -209,28 +209,28 @@ extension PersistedState {
         case lastSync, statuses, access, accessChecked, knownRepos, pendingDeletions, knownPaths, pendingDeletionPaths, resolvedOwners
     }
 
-    // An older version decides what not to re-clone from the name fields, so they're always written for repos in the first folder.
+    // An older version decides what not to re-clone from the name fields, so they're always written.
     static func saving(
         lastSync: Date?, statuses: [RepoStatus], access: AccessState, accessChecked: Date?,
-        knownPaths: Set<String>?, pendingDeletionPaths: [String], firstFolder: String?, resolvedOwners: [String: String]
+        knownPaths: Set<String>?, pendingDeletionPaths: [String], legacy: LegacyMirror, resolvedOwners: [String: String]
     ) -> PersistedState {
         PersistedState(
             lastSync: lastSync, statuses: statuses, access: access, accessChecked: accessChecked,
-            knownRepos: firstFolder.flatMap { folder in knownPaths.map { Set(RepoPaths.names(in: folder, of: $0)) } },
-            pendingDeletions: firstFolder.map { RepoPaths.names(in: $0, of: pendingDeletionPaths) } ?? [],
+            knownRepos: legacy.knownRepos,
+            pendingDeletions: legacy.pendingDeletions,
             knownPaths: knownPaths,
             pendingDeletionPaths: pendingDeletionPaths,
             resolvedOwners: resolvedOwners
         )
     }
 
-    // An older version rewrites the file without the path fields, so their absence means the names are the latest.
-    func cloneRecords(firstFolder: String?) -> (known: Set<String>?, pending: [String]) {
+    // An older version rewrites the file without the path fields, so the names are the latest; a name may be any folder's, and a known repo that's gone is asked about, never cloned.
+    func cloneRecords(folders: [String]) -> (known: Set<String>?, pending: [String]) {
         if let knownPaths { return (knownPaths, pendingDeletionPaths) }
-        guard let firstFolder else { return (nil, []) }
+        guard let first = folders.first else { return (nil, []) }
         return (
-            knownRepos.map { Set($0.map { RepoPaths.path(of: $0, in: firstFolder) }) },
-            pendingDeletions.map { RepoPaths.path(of: $0, in: firstFolder) }
+            knownRepos.map { names in Set(folders.flatMap { folder in names.map { RepoPaths.path(of: $0, in: folder) } }) },
+            pendingDeletions.map { RepoPaths.path(of: $0, in: first) }
         )
     }
 
