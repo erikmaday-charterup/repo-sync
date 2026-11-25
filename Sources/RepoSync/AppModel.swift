@@ -119,6 +119,8 @@ final class AppModel: ObservableObject {
     private var timer: Timer?
     private var discoveryTask: Task<Void, Never>?
     private var repos: [RepoRef] = []
+    // The folders `repos` were last scanned from.
+    private var scannedFolders: [String] = []
     private var followUpSync = FollowUpSync()
     private var actionGate = ActionGate()
     private var menuOpensSinceResult = 0
@@ -583,8 +585,10 @@ final class AppModel: ObservableObject {
     }
 
     private func forgetDeletion(_ path: String) {
-        pendingDeletionPaths = RepoPaths.removing(path, from: pendingDeletionPaths)
-        knownPaths = knownPaths.map { Set(RepoPaths.removing(path, from: $0)) }
+        for remembered in LeftFolders.remembered(with: path, in: sources) {
+            pendingDeletionPaths = RepoPaths.removing(remembered, from: pendingDeletionPaths)
+            knownPaths = knownPaths.map { Set(RepoPaths.removing(remembered, from: $0)) }
+        }
     }
 
     func usesHTTPS(owner: String) -> Bool {
@@ -714,6 +718,7 @@ final class AppModel: ObservableObject {
         Task {
             await runSync(trigger: trigger)
             isSyncing = false
+            pruneLeftFolders()
             if followUpSync.finishSync() { syncNow() }
         }
     }
@@ -920,9 +925,10 @@ final class AppModel: ObservableObject {
                 return CloneCoordinator(
                     listRepos: { try await client.repos(org: $0) },
                     clone: { [weak self] repo, folder in
-                        self?.cloneStarted(repo.name)
+                        let path = RepoPaths.path(of: repo.name, in: folder.path)
+                        self?.cloneActivity.started(path)
                         let outcome = await Cloner.clone(repo, into: folder)
-                        self?.cloneFinished(repo.name, outcome: outcome)
+                        self?.cloneActivity.finished(path, outcome: outcome)
                         return outcome
                     },
                     fullName: { owner, name in try await client.fullName(owner: owner, name: name) }
@@ -930,14 +936,6 @@ final class AppModel: ObservableObject {
             },
             log: { [unowned self] in log($0) }
         )
-    }
-
-    private func cloneStarted(_ name: String) {
-        cloneActivity.started(name)
-    }
-
-    private func cloneFinished(_ name: String, outcome: CloneOutcome) {
-        cloneActivity.finished(name, outcome: outcome)
     }
 
     nonisolated static func folderEntries(in folder: URL) -> Set<String> {
@@ -964,6 +962,7 @@ final class AppModel: ObservableObject {
         let folders = scanned.folders
         guard !folders.isEmpty else {
             repos = []
+            scannedFolders = []
             repoCount = 0
             live = []
             clearActionState()
@@ -974,14 +973,20 @@ final class AppModel: ObservableObject {
         missingFolders = Set(folders.filter { !CloneStep.directoryExists(URL(fileURLWithPath: $0)) }.map(RepoPaths.key))
         folderMissing = missingFolders.count == Set(folders.map(RepoPaths.key)).count
         repos = await SyncEngine.discover(sources: scanned, resolvedOwners: resolvedOwners, excluded: exclusions)
-        let pruned = LeftFolders.pruned(
-            sources, scanned: folders, repos: repos, knownPaths: knownPaths, pendingDeletionPaths: pendingDeletionPaths,
-            exists: { FileManager.default.fileExists(atPath: $0) }, readable: { CloneStep.directoryExists(URL(fileURLWithPath: $0)) }
-        )
-        if pruned != sources { sources = pruned }
+        scannedFolders = folders
+        pruneLeftFolders()
         repoCount = repos.count
         statuses = RepoStatuses.pruned(statuses, keeping: repos.filter { !$0.excluded })
         await loadLive()
+    }
+
+    private func pruneLeftFolders() {
+        let pruned = LeftFolders.pruned(
+            sources, scanned: scannedFolders, repos: repos, knownPaths: knownPaths, pendingDeletionPaths: pendingDeletionPaths,
+            busy: isSyncing || isActing,
+            exists: { FileManager.default.fileExists(atPath: $0) }, readable: { CloneStep.directoryExists(URL(fileURLWithPath: $0)) }
+        )
+        if pruned != sources { sources = pruned }
     }
 
     private func loadLive() async {

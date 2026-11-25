@@ -47,10 +47,12 @@ enum FolderChange {
 
 enum LeftFolders {
     // Drops a left folder `repos` were scanned from once it holds none of the org's repos, gone known repos or pending deletions; others stay.
+    // Clones in flight land in the folder they started for, so nothing is dropped while a sync or a move is `busy`.
     static func pruned(
-        _ sources: RepoSources, scanned: [String], repos: [RepoRef], knownPaths: Set<String>?, pendingDeletionPaths: [String],
+        _ sources: RepoSources, scanned: [String], repos: [RepoRef], knownPaths: Set<String>?, pendingDeletionPaths: [String], busy: Bool,
         exists: (String) -> Bool, readable: (String) -> Bool
     ) -> RepoSources {
+        guard !busy else { return sources }
         let scannedKeys = Set(scanned.map(RepoPaths.key))
         let orgs = sources.orgs.map { org -> OrgFolder in
             guard org.enabled, !org.leftIn.isEmpty else { return org }
@@ -67,5 +69,13 @@ enum LeftFolders {
             return pruned
         }
         return RepoSources(orgs: orgs, other: sources.other)
+    }
+
+    // A gone repo can also be remembered under a folder its org left, which would bring its prompt straight back.
+    static func remembered(with path: String, in sources: RepoSources) -> [String] {
+        let folderKey = RepoPaths.key(RepoPaths.folder(of: path))
+        let name = URL(fileURLWithPath: RepoPaths.normalized(path)).lastPathComponent
+        let left = sources.orgs.filter { RepoPaths.key($0.folderPath) == folderKey }.flatMap(\.leftIn)
+        return [path] + left.map { RepoPaths.path(of: name, in: $0) }
     }
 }

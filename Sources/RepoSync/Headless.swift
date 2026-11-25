@@ -625,8 +625,8 @@ enum Headless {
 
         var activity = CloneActivity()
         activity.begin(total: 74)
-        for name in sampleRepoNames.prefix(25) { activity.started(name) }
-        for name in sampleRepoNames.prefix(21) { activity.finished(name, outcome: .cloned) }
+        for name in sampleRepoNames.prefix(25) { activity.started(sample.folder("Code/\(name)")) }
+        for name in sampleRepoNames.prefix(21) { activity.finished(sample.folder("Code/\(name)"), outcome: .cloned) }
         model.showPreviewCloneActivity(activity)
         model.showPreviewProgress(done: 21, total: 74, cloning: true)
         render("5-cloning", onboarding, .cloning)

@@ -1028,14 +1028,15 @@ final class CloneActivityTests: XCTestCase {
     func testTracksCurrentAndFinishedClones() {
         var activity = CloneActivity()
         activity.begin(total: 3)
-        activity.started("a")
-        activity.started("b")
+        activity.started("/Code/a")
+        activity.started("/Code/b")
         XCTAssertEqual(activity.current, "b")
-        activity.finished("b", outcome: .cloned)
+        activity.finished("/Code/b", outcome: .cloned)
         XCTAssertEqual(activity.current, "a")
-        activity.finished("a", outcome: .failed("nope"))
+        activity.finished("/Code/a", outcome: .failed("nope"))
         XCTAssertNil(activity.current)
         XCTAssertEqual(activity.items.map(\.state), [.failed, .cloned])
+        XCTAssertEqual(activity.items.map(\.name), ["a", "b"])
         XCTAssertEqual(activity.finishedCount, 2)
         XCTAssertEqual(activity.failedCount, 1)
     }
@@ -1043,10 +1044,24 @@ final class CloneActivityTests: XCTestCase {
     func testBeginningAgainForgetsTheLastBatch() {
         var activity = CloneActivity()
         activity.begin(total: 1)
-        activity.started("a")
-        activity.finished("a", outcome: .cloned)
+        activity.started("/Code/a")
+        activity.finished("/Code/a", outcome: .cloned)
         activity.begin(total: 2)
         XCTAssertEqual(activity.items, [])
         XCTAssertEqual(activity.total, 2)
+    }
+
+    func testTwoOrgsCloningARepoWithOneNameBothFinish() {
+        var activity = CloneActivity()
+        activity.begin(total: 2)
+        activity.started("/Code/.github")
+        activity.started("/Code/infra/.github")
+        activity.finished("/Code/.github", outcome: .cloned)
+        activity.finished("/Code/infra/.github", outcome: .failed("nope"))
+
+        XCTAssertNil(activity.current)
+        XCTAssertEqual(activity.items.map(\.state), [.cloned, .failed])
+        XCTAssertEqual(activity.finishedCount, 2)
+        XCTAssertEqual(Set(activity.items.map(\.id)).count, 2)
     }
 }

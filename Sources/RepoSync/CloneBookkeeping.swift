@@ -56,10 +56,13 @@ struct CloneActivity: Equatable {
         case cloning, cloned, failed
     }
 
+    // Two orgs can clone a repo with one name in the same run, so items are told apart by path.
     struct Item: Equatable, Identifiable {
-        let name: String
+        let path: String
         var state: State
-        var id: String { name }
+
+        var id: String { path }
+        var name: String { URL(fileURLWithPath: path).lastPathComponent }
     }
 
     private(set) var total = 0
@@ -74,12 +77,12 @@ struct CloneActivity: Equatable {
         items = []
     }
 
-    mutating func started(_ name: String) {
-        items.append(Item(name: name, state: .cloning))
+    mutating func started(_ path: String) {
+        items.append(Item(path: path, state: .cloning))
     }
 
-    mutating func finished(_ name: String, outcome: CloneOutcome) {
-        guard let index = items.firstIndex(where: { $0.name == name }) else { return }
+    mutating func finished(_ path: String, outcome: CloneOutcome) {
+        guard let index = items.firstIndex(where: { $0.path == path }) else { return }
         if case .failed = outcome { items[index].state = .failed } else { items[index].state = .cloned }
     }
 }

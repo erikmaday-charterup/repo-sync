@@ -89,13 +89,13 @@ final class FolderChangeTests: XCTestCase {
 
     private func pruned(
         repos: [RepoRef] = [], known: Set<String>? = nil, pending: [String] = [], existing: Set<String> = [], readable: Set<String>? = nil,
-        enabled: Bool = true, scanned: [String]? = nil
+        enabled: Bool = true, scanned: [String]? = nil, busy: Bool = false
     ) -> [String] {
         let sources = RepoSources(
             orgs: [OrgFolder(owner: "infra-org", folderPath: infra, enabled: enabled, leftIn: [code, unplugged])], other: nil
         )
         let result = LeftFolders.pruned(
-            sources, scanned: scanned ?? [infra, code, unplugged], repos: repos, knownPaths: known, pendingDeletionPaths: pending,
+            sources, scanned: scanned ?? [infra, code, unplugged], repos: repos, knownPaths: known, pendingDeletionPaths: pending, busy: busy,
             exists: { existing.contains($0) }, readable: { (readable ?? [code]).contains($0) }
         )
         return result.orgs[0].leftIn
@@ -118,5 +118,54 @@ final class FolderChangeTests: XCTestCase {
 
     func testAnUntickedOrgKeepsItsLeftFoldersForWhenItsTickedAgain() {
         XCTAssertEqual(pruned(enabled: false), [code, unplugged])
+    }
+
+    func testNothingIsDroppedWhileASyncOrAMoveRunsSoClonesInFlightKeepTheirFolder() {
+        XCTAssertEqual(pruned(), [unplugged])
+        XCTAssertEqual(pruned(busy: true), [code, unplugged])
+    }
+
+    // MARK: Clone it again
+
+    private func gh(_ name: String) -> GitHubRepo {
+        GitHubRepo(name: name, cloneURL: URL(string: "https://github.com/infra-org/\(name).git")!, sizeKB: 1, archived: false, owner: "infra-org")
+    }
+
+    func testCloneItAgainWorksTheFirstTimeAfterAFolderChangeThatLeftASharedFolder() {
+        let before = RepoSources(orgs: [OrgFolder(owner: "infra-org", folderPath: code, enabled: true)], other: OtherRepos(enabled: true, folderPath: code))
+        let carried = FolderChange.carrying(
+            from: OrganizationRows.oldFolders(of: "infra-org", in: before), to: infra,
+            state: MovePathState(
+                statuses: [], knownPaths: [code + "/deploy", code + "/gone"], pendingDeletionPaths: [code + "/gone"], exclusions: [],
+                resolvedOwners: [:]
+            ),
+            entries: { $0 == self.code ? ["deploy"] : [] }, sharedFolders: OrganizationRows.foldersUsed(byOthersThan: "infra-org", in: before)
+        )
+        let sources = OrganizationRows.changingFolder(of: "infra-org", to: infra, in: before)
+        let disk = CloneDisk(entries: [infra: [], code: ["deploy"]], repos: [repo("deploy", owner: "infra-org", in: code)])
+        let listing = [(target: sources.orgs[0], repos: [gh("deploy"), gh("gone")])]
+        let asked = ClonePlanner.plan(listings: listing, disk: disk, known: carried.knownPaths, excluded: [])
+        XCTAssertEqual(asked.jobs, [])
+        XCTAssertEqual(asked.deleted, [infra + "/gone"])
+
+        let forgotten = LeftFolders.remembered(with: infra + "/gone", in: sources)
+        let known = forgotten.reduce(carried.knownPaths ?? []) { Set(RepoPaths.removing($1, from: $0)) }
+        let next = ClonePlanner.plan(listings: listing, disk: disk, known: known, excluded: [])
+
+        XCTAssertEqual(forgotten, [infra + "/gone", code + "/gone"])
+        XCTAssertEqual(next.deleted, [])
+        XCTAssertEqual(next.jobs.map(\.path), [infra + "/gone"])
+    }
+
+    func testForgettingARepoLeavesOtherOrgsFoldersAlone() {
+        let sources = RepoSources(
+            orgs: [
+                OrgFolder(owner: "eng-org", folderPath: code, enabled: true),
+                OrgFolder(owner: "infra-org", folderPath: infra, enabled: true, leftIn: [code])
+            ],
+            other: nil
+        )
+
+        XCTAssertEqual(LeftFolders.remembered(with: code + "/api", in: sources), [code + "/api"])
     }
 }
