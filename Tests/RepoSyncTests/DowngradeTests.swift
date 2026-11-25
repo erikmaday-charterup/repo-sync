@@ -204,7 +204,7 @@ final class LegacyMirrorTests: XCTestCase {
                 OrgFolder(owner: "acme-engineering", folderPath: code + "/", enabled: true),
                 OrgFolder(owner: "acme-sales", folderPath: code, enabled: true, clones: false),
                 OrgFolder(owner: "acme-infrastructure", folderPath: work, enabled: true),
-                OrgFolder(owner: "acme-design", folderPath: code, enabled: false)
+                OrgFolder(owner: "jdoe", folderPath: code, enabled: false)
             ],
             other: nil
         )

@@ -21,14 +21,14 @@ final class SourcesMigrationTests: XCTestCase {
     }
 
     func testSomeOrgsMergesFieldAndCloneOrgs() {
-        let sources = SourcesMigration.migrate(legacy(filter: .organizations, organizations: "eng, erikmaday", cloneOrgs: ["Eng", "infra"]))
-        XCTAssertEqual(sources?.orgs.map(\.owner), ["Eng", "infra", "erikmaday"])
+        let sources = SourcesMigration.migrate(legacy(filter: .organizations, organizations: "eng, jdoe", cloneOrgs: ["Eng", "infra"]))
+        XCTAssertEqual(sources?.orgs.map(\.owner), ["Eng", "infra", "jdoe"])
         XCTAssertTrue(sources?.orgs.allSatisfy { $0.enabled && $0.folderPath == folder } ?? false)
         XCTAssertNil(sources?.other)
     }
 
     func testOnlyOrgsThatClonedBeforeKeepCloning() {
-        let sources = SourcesMigration.migrate(legacy(filter: .organizations, organizations: "eng, erikmaday", cloneOrgs: ["Eng", "infra"]))
+        let sources = SourcesMigration.migrate(legacy(filter: .organizations, organizations: "eng, jdoe", cloneOrgs: ["Eng", "infra"]))
         XCTAssertEqual(sources?.orgs.map(\.clones), [true, true, false])
     }
 

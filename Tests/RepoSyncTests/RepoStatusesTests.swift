@@ -20,7 +20,7 @@ final class RepoStatusesTests: XCTestCase {
 
         XCTAssertEqual(byPath[RepoPaths.key("\(eng)/docs")]?.lastPulled, Date(timeIntervalSince1970: 1))
         XCTAssertEqual(byPath[RepoPaths.key("\(revops)/docs")]?.lastPulled, Date(timeIntervalSince1970: 2))
-        XCTAssertEqual(RepoStatuses.status(at: "\(revops.uppercased())/DOCS", in: statuses)?.lastPulled, Date(timeIntervalSince1970: 2))
+        XCTAssertEqual(byPath[RepoPaths.key("\(revops.uppercased())/DOCS")]?.lastPulled, Date(timeIntervalSince1970: 2))
     }
 
     func testStatusesSavedTwiceForOnePathDoNotTrap() {

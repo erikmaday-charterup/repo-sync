@@ -11,7 +11,7 @@ enum Headless {
         let outDir = URL(fileURLWithPath: args[flag + 1])
         let model = AppModel(mode: .preview)
         DisplayHome.path = sampleHome.path
-        model.showPreviewSetup(readySetup, login: "erikmaday")
+        model.showPreviewSetup(readySetup, login: "jdoe")
         if args.indices.contains(flag + 2) {
             model.loadPreviewState(from: URL(fileURLWithPath: args[flag + 2]))
             model.loadPreviewHistory(sampleHistory())
@@ -71,7 +71,7 @@ enum Headless {
         model.showPreviewAccess(access)
         model.showPreviewSetup(SetupReport(gitVersion: "2.54", gitInstalled: true), login: nil)
         render("main-gh-missing")
-        model.showPreviewSetup(readySetup, login: "erikmaday")
+        model.showPreviewSetup(readySetup, login: "jdoe")
         model.showPreviewAccess(access, folderMissing: true)
         render("main-folder-missing")
         model.showPreviewAccess(access)

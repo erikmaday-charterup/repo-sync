@@ -7,7 +7,7 @@ final class RepoSourcesTests: XCTestCase {
             OrgFolder(owner: "Eng", folderPath: "/a", enabled: true),
             OrgFolder(owner: "infra", folderPath: "/b", enabled: false),
             OrgFolder(owner: "data", folderPath: "/a", enabled: true),
-            OrgFolder(owner: "erikmaday", folderPath: "/a", enabled: true, clones: false)
+            OrgFolder(owner: "jdoe", folderPath: "/a", enabled: true, clones: false)
         ],
         other: OtherRepos(enabled: true, folderPath: "/c")
     )
@@ -39,7 +39,7 @@ final class RepoSourcesTests: XCTestCase {
     }
 
     func testAnOrgThatDoesNotCloneStillSyncs() {
-        XCTAssertTrue(sources.syncs(owner: "erikmaday", inFolder: "/a"))
+        XCTAssertTrue(sources.syncs(owner: "jdoe", inFolder: "/a"))
     }
 
     func testRowsStoredWithoutTheCloneFlagStillLoadAndClone() throws {

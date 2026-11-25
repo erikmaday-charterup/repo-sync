@@ -238,7 +238,8 @@ final class CloneStepTests: XCTestCase {
 
         XCTAssertTrue(report.allFailed)
         XCTAssertEqual(report.overall, .unreachable(detail: "Could not resolve host"))
-        XCTAssertEqual(report.problems, ["eng": .unreachable, "revops": .accessRefused("Permission denied")])
+        XCTAssertEqual(report.checks.map(\.group), ["eng", "revops"])
+        XCTAssertEqual(report.checks.map { OrgAccess.problem(for: $0.state) }, [.unreachable, .accessRefused("Permission denied")])
     }
 
     func testAnOrgsProblemClearsWhenItNextWorks() async throws {
@@ -336,7 +337,7 @@ final class CloneStepTests: XCTestCase {
 
         XCTAssertEqual(harness.checkedRepos.sorted(), ["dotfiles", "here"])
         XCTAssertEqual(report.overall, .working)
-        XCTAssertEqual(report.problems, [:])
+        XCTAssertEqual(report.checks.filter { $0.group != nil }.compactMap { OrgAccess.problem(for: $0.state) }, [])
         XCTAssertTrue(report.blocks(harness.local("notes", owner: "someone-else")))
         XCTAssertFalse(report.blocks(harness.local("here", owner: "Test-Org")))
     }

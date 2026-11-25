@@ -24,15 +24,6 @@ struct AccessReport: Equatable {
 
     var guidingCheck: AccessCheck? { checks.first { $0.state.isWorking } ?? checks.first }
 
-    var problems: [String: OrgProblem] {
-        var result: [String: OrgProblem] = [:]
-        for check in checks {
-            guard let group = check.group, let problem = OrgAccess.problem(for: check.state) else { continue }
-            result[group] = problem
-        }
-        return result
-    }
-
     func blocks(_ repo: RepoRef) -> Bool {
         let group = OrgAccess.group(of: repo.owner, orgs: orgs)
         return checks.first { $0.group == group }.map { !$0.state.isWorking } ?? false

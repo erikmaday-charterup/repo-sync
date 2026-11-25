@@ -68,18 +68,10 @@ struct RepoLive: Identifiable {
     var isOffDefault: Bool { branch != defaultBranch || !worktrees.isEmpty }
 }
 
-enum RepoFilter: String, CaseIterable, Identifiable {
+// Only read from the old settings when they're migrated.
+enum RepoFilter: String {
     case allGitHub
     case organizations
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .allGitHub: return "All GitHub repos"
-        case .organizations: return "Only some organizations"
-        }
-    }
 }
 
 struct Commit: Codable, Hashable {

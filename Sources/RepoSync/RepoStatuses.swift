@@ -6,10 +6,6 @@ enum RepoStatuses {
         Dictionary(statuses.map { (RepoPaths.key($0.path), $0) }, uniquingKeysWith: { first, _ in first })
     }
 
-    static func status(at path: String, in statuses: [RepoStatus]) -> RepoStatus? {
-        byPath(statuses)[RepoPaths.key(path)]
-    }
-
     static func pruned(_ statuses: [RepoStatus], keeping repos: [RepoRef]) -> [RepoStatus] {
         let kept = Set(repos.map { RepoPaths.key($0.url.path) })
         return statuses.filter { kept.contains(RepoPaths.key($0.path)) }
