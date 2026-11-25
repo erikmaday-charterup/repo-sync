@@ -22,8 +22,9 @@ struct OrgRow: Equatable, Identifiable {
     let clones: Bool
     // false for an org you belong to that isn't in the settings yet.
     let isSaved: Bool
-    // Only known once your memberships are listed.
+    // Both false until your memberships are listed.
     let notMember: Bool
+    let isMember: Bool
     let ssoHidden: Bool
 
     var id: String { owner.lowercased() }
@@ -34,7 +35,8 @@ struct OrgRow: Equatable, Identifiable {
         return clones ? nil : OrganizationRows.notCloningSubtitle
     }
 
-    var offersCloneNewRepos: Bool { enabled && !clones && !notMember }
+    // A login that isn't an org can't be listed, so cloning is only offered once it's known to be one of yours.
+    var offersCloneNewRepos: Bool { enabled && !clones && isMember }
 
     var removable: Bool { isSaved && notMember }
 }
@@ -86,7 +88,8 @@ enum OrganizationRows {
         let saved = sources.orgs.map { org in
             OrgRow(
                 owner: org.owner, folderPath: org.folderPath, enabled: org.enabled, clones: org.clones, isSaved: true,
-                notMember: memberships.map { !$0.contains(org.owner) } ?? false, ssoHidden: memberships?.hides(org.owner) ?? false
+                notMember: memberships.map { !$0.contains(org.owner) } ?? false, isMember: memberships?.contains(org.owner) ?? false,
+                ssoHidden: memberships?.hides(org.owner) ?? false
             )
         }
         guard let memberships else { return saved }
@@ -97,7 +100,7 @@ enum OrganizationRows {
             .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
             .map { owner in
                 OrgRow(
-                    owner: owner, folderPath: folder, enabled: false, clones: true, isSaved: false, notMember: false,
+                    owner: owner, folderPath: folder, enabled: false, clones: false, isSaved: false, notMember: false, isMember: true,
                     ssoHidden: memberships.hides(owner)
                 )
             }
@@ -126,20 +129,24 @@ enum OrganizationRows {
         return (sources.folders + [current]).map(RepoPaths.normalized).filter { seen.insert(RepoPaths.key($0)).inserted }
     }
 
+    // Ticking only syncs what's already there; cloning starts once the org's repos were shown and chosen.
     static func ticking(_ row: OrgRow, in sources: RepoSources) -> RepoSources {
-        let clones = row.notMember ? row.clones : true
         guard row.isSaved else {
             return RepoSources(
-                orgs: sources.orgs + [OrgFolder(owner: row.owner, folderPath: row.folderPath, enabled: true, clones: clones)],
+                orgs: sources.orgs + [OrgFolder(owner: row.owner, folderPath: row.folderPath, enabled: true, clones: false)],
                 other: sources.other
             )
         }
         return updating(row.owner, in: sources) { org in
             var ticked = org
             ticked.enabled = true
-            ticked.clones = clones
+            ticked.clones = false
             return ticked
         }
+    }
+
+    static func choosesReposWhenTicked(_ row: OrgRow) -> Bool {
+        row.isMember
     }
 
     static func unticking(_ owner: String, in sources: RepoSources) -> RepoSources {

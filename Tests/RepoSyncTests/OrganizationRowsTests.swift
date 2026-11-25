@@ -84,6 +84,14 @@ final class OrganizationRowsTests: XCTestCase {
         XCTAssertFalse(rows.contains { $0.notMember })
     }
 
+    func testCloningIsntOfferedUntilMembershipsAreKnown() throws {
+        let unknown = OrganizationRows.rows(sources: sources, memberships: nil, defaultFolder: personal)
+
+        XCTAssertEqual(try row("sales-org", in: unknown).subtitle, "Repos already here keep syncing. New repos aren't cloned.")
+        XCTAssertFalse(unknown.contains(where: \.offersCloneNewRepos))
+        XCTAssertTrue(try row("sales-org", in: rows()).offersCloneNewRepos)
+    }
+
     // MARK: Subtitles
 
     func testOwnersThatArentYourOrgsSayReposKeepSyncingAndNothingIsCloned() throws {
@@ -132,17 +140,44 @@ final class OrganizationRowsTests: XCTestCase {
 
     // MARK: Ticking
 
-    func testTickingAnUntickedRowSyncsAndClonesIt() throws {
+    func testTickingARowSyncsWhatsThereWithoutCloning() throws {
         let updated = OrganizationRows.ticking(try row("data-org", in: rows()), in: sources)
 
-        XCTAssertEqual(updated.orgs[2], OrgFolder(owner: "data-org", folderPath: code, enabled: true, clones: true))
+        XCTAssertEqual(updated.orgs[2], OrgFolder(owner: "data-org", folderPath: code, enabled: true, clones: false))
     }
 
-    func testTickingAnOrgYouBelongToAddsItOnItsShownFolder() throws {
+    func testTickingAnOrgYouBelongToAddsItOnItsShownFolderWithoutCloning() throws {
         let updated = OrganizationRows.ticking(try row("web-org", in: rows()), in: sources)
 
-        XCTAssertEqual(updated.orgs.last, OrgFolder(owner: "web-org", folderPath: code, enabled: true, clones: true))
+        XCTAssertEqual(updated.orgs.last, OrgFolder(owner: "web-org", folderPath: code, enabled: true, clones: false))
         XCTAssertEqual(updated.orgs.count, sources.orgs.count + 1)
+    }
+
+    func testTickingAnOrgThatClonedBeforeItWasUntickedHoldsItsCloning() throws {
+        let unticked = OrganizationRows.unticking("infra-org", in: sources)
+
+        let updated = OrganizationRows.ticking(try row("infra-org", in: rows(unticked)), in: unticked)
+
+        XCTAssertEqual(updated.orgs[1], OrgFolder(owner: "infra-org", folderPath: infra, enabled: true, clones: false))
+    }
+
+    func testTickingNeverTurnsCloningOnBeforeMembershipsAreKnown() throws {
+        let unticked = OrganizationRows.unticking("infra-org", in: sources)
+        let rows = OrganizationRows.rows(sources: unticked, memberships: nil, defaultFolder: personal)
+
+        let updated = OrganizationRows.ticking(try row("infra-org", in: rows), in: unticked)
+
+        XCTAssertEqual(updated.cloneTargets().map(\.owner), ["eng-org"])
+        XCTAssertFalse(rows.contains(where: OrganizationRows.choosesReposWhenTicked))
+    }
+
+    func testTickingOneOfYourOrgsChoosesItsReposNext() throws {
+        let rows = rows()
+
+        XCTAssertTrue(OrganizationRows.choosesReposWhenTicked(try row("web-org", in: rows)))
+        XCTAssertTrue(OrganizationRows.choosesReposWhenTicked(try row("data-org", in: rows)))
+        XCTAssertTrue(OrganizationRows.choosesReposWhenTicked(try row("hidden-org", in: rows)))
+        XCTAssertFalse(OrganizationRows.choosesReposWhenTicked(try row("someone", in: rows)))
     }
 
     func testTickingAnOwnerThatIsntYourOrgNeverStartsCloning() throws {

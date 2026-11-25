@@ -560,7 +560,7 @@ private struct OrgSettingsRow: View {
 
     var body: some View {
         HStack(alignment: hasDetails ? .top : .center, spacing: 8) {
-            Toggle(row.owner, isOn: Binding(get: { row.enabled }, set: { model.setTicked(row, $0) }))
+            Toggle(row.owner, isOn: Binding(get: { row.enabled }, set: { tick($0) }))
                 .toggleStyle(.checkbox)
                 .labelsHidden()
                 .padding(.top, hasDetails ? 1 : 0)
@@ -572,7 +572,7 @@ private struct OrgSettingsRow: View {
                     .truncationMode(.middle)
                 if let subtitle = row.subtitle { RowNote(text: subtitle, color: .secondary) }
                 if row.offersCloneNewRepos {
-                    TextButton(title: OrganizationRows.cloneNewRepos) { model.cloneNewRepos(of: row.owner) }.padding(.leading, -6)
+                    TextButton(title: OrganizationRows.cloneNewRepos) { chooseRepos() }.padding(.leading, -6)
                 }
                 problemNote
             }
@@ -593,6 +593,17 @@ private struct OrgSettingsRow: View {
 
     private var hasDetails: Bool {
         row.subtitle != nil || row.offersCloneNewRepos || showsSingleSignOn || accessNote != nil || folderIsMissing
+    }
+
+    private func tick(_ ticked: Bool) {
+        model.setTicked(row, ticked)
+        if ticked && OrganizationRows.choosesReposWhenTicked(row) { chooseRepos() }
+    }
+
+    // Cloning starts for this org only when the Choose repos step finishes, so closing the window clones nothing.
+    private func chooseRepos() {
+        PanelControl.close()
+        OnboardingWindow.show(model: model, start: .repos, choosing: [row.owner])
     }
 
     private var showsSingleSignOn: Bool {

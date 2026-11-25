@@ -972,7 +972,8 @@ enum OnboardingWindow {
     private static var onboarding: OnboardingModel?
     private static let delegate = OnboardingWindowDelegate()
 
-    static func show(model: AppModel, start: OnboardingStep) {
+    // `choosing` limits the Choose repos step to those orgs, which start cloning when it finishes.
+    static func show(model: AppModel, start: OnboardingStep, choosing: [String]? = nil) {
         if let window, window.isVisible, onboarding != nil {
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
@@ -980,7 +981,8 @@ enum OnboardingWindow {
         }
         let onboarding = OnboardingModel.live(
             settings: model,
-            start: OnboardingModel.resolvedStart(start, setupReady: model.setup?.isReady == true, folderConfigured: model.hasSources)
+            start: OnboardingModel.resolvedStart(start, setupReady: model.setup?.isReady == true, folderConfigured: model.hasSources),
+            choosing: choosing
         )
         let hosting = NSHostingController(rootView: OnboardingView().environmentObject(onboarding).environmentObject(model))
         // Letting the window follow SwiftUI's preferred size loops inside AppKit's constraint pass and crashes

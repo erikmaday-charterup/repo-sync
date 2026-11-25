@@ -355,11 +355,6 @@ final class AppModel: ObservableObject {
         sources = ticked ? OrganizationRows.ticking(row, in: sources) : OrganizationRows.unticking(row.owner, in: sources)
     }
 
-    func cloneNewRepos(of owner: String) {
-        sources = OrganizationRows.cloningNewRepos(owner, in: sources)
-        requestSync()
-    }
-
     func setOtherRepos(enabled: Bool, folder: String) {
         sources = OrganizationRows.settingOther(enabled: enabled, folder: folder, in: sources)
     }

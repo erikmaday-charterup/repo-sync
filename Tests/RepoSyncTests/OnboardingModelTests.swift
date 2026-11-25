@@ -121,12 +121,13 @@ final class OnboardingModelTests: XCTestCase {
     }
 
     private func makeNetworkedModel(
-        start: OnboardingStep, http: FixtureTransport, token: String? = "gho_from_gh", checkSetup: SetupReport = .ready
+        start: OnboardingStep, http: FixtureTransport, token: String? = "gho_from_gh", checkSetup: SetupReport = .ready, choosing: [String]? = nil
     ) -> OnboardingModel {
         let transport = http.transport
         return OnboardingModel(
             settings: settings,
             start: start,
+            choosing: choosing,
             checkSetup: { checkSetup },
             requestGitInstall: {},
             makeClient: { token.map { GitHubClient(token: $0, transport: transport) } },
@@ -521,6 +522,71 @@ final class OnboardingModelTests: XCTestCase {
         XCTAssertEqual(settings.knownPaths, [code + "/here"])
         XCTAssertEqual(settings.sources.orgs.map(\.clones), [true, true, true])
         XCTAssertEqual(settings.sources.orgs.map(\.enabled), [true, true, false])
+    }
+
+    // MARK: Choosing one org's repos from Settings
+
+    private func settingsWithANewlyTickedOrg() {
+        settings.sources = RepoSources(
+            orgs: [
+                OrgFolder(owner: "eng", folderPath: code, enabled: true),
+                OrgFolder(owner: "data", folderPath: code, enabled: true, clones: false),
+                OrgFolder(owner: "web", folderPath: infra, enabled: true, clones: false)
+            ],
+            other: nil
+        )
+    }
+
+    func testChoosingOneOrgsReposFromSettingsShowsOnlyThatOrgAndStartsItCloningWhenFinished() async throws {
+        settingsWithANewlyTickedOrg()
+        let http = FixtureTransport()
+        stubThreeOrgs(http)
+        let model = makeNetworkedModel(start: .repos, http: http, choosing: ["Web"])
+
+        model.begin()
+        await waitUntil { !model.orgRepos.contains { $0.state == .loading } }
+        XCTAssertEqual(model.orgRepos.map(\.org), ["web"])
+        XCTAssertEqual(model.orgRepos.map(\.expanded), [true])
+        XCTAssertEqual(settings.sources.orgs.map(\.clones), [true, false, false])
+        model.setSelected(false, repo: "cms", in: "web")
+        model.finishRepos()
+
+        XCTAssertEqual(settings.sources.orgs.map(\.clones), [true, false, true])
+        XCTAssertEqual(settings.exclusions, [infra + "/cms"])
+        XCTAssertEqual(settings.syncRequests, 1)
+        XCTAssertEqual(model.step, .cloning)
+        XCTAssertFalse(http.requests.contains(reposURL("eng")))
+        XCTAssertFalse(http.requests.contains(reposURL("data")))
+    }
+
+    func testClosingTheWindowBeforeFinishingLeavesTheOrgSyncingWithoutCloning() async {
+        settingsWithANewlyTickedOrg()
+        let http = FixtureTransport()
+        stubThreeOrgs(http)
+        let model = makeNetworkedModel(start: .repos, http: http, choosing: ["web"])
+
+        model.begin()
+        await waitUntil { !model.orgRepos.contains { $0.state == .loading } }
+        model.windowClosed()
+
+        XCTAssertEqual(settings.sources.orgs.map(\.clones), [true, false, false])
+        XCTAssertEqual(settings.sources.orgs.map(\.enabled), [true, true, true])
+        XCTAssertEqual(settings.exclusions, [])
+        XCTAssertEqual(settings.syncRequests, 0)
+    }
+
+    func testAnOrgChosenFromSettingsWhoseReposDidntLoadStaysWithoutCloning() async {
+        settingsWithANewlyTickedOrg()
+        let http = FixtureTransport()
+        stubThreeOrgs(http, failing: "web")
+        let model = makeNetworkedModel(start: .repos, http: http, choosing: ["web"])
+
+        model.begin()
+        await waitUntil { !model.orgRepos.contains { $0.state == .loading } }
+        model.finishRepos()
+
+        XCTAssertEqual(settings.sources.orgs.map(\.clones), [true, false, false])
+        XCTAssertEqual(model.step, .done)
     }
 
     func testFinishingWaitsWhileAnOrgIsStillLoading() {

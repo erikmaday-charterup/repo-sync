@@ -101,7 +101,7 @@ final class OnboardingModel: ObservableObject {
     private let sleep: (Int) async -> Void
     private let homeFolder: String
     private var history: [OnboardingStep] = []
-    // What's new picks the orgs whose repos are chosen; nil means every ticked org.
+    // What's new and a Settings row pick the orgs whose repos are chosen; nil means every ticked org.
     private var choosing: [String]?
     private var targets: [String: OrgFolder] = [:]
     private var checklistTask: Task<Void, Never>?
@@ -114,6 +114,7 @@ final class OnboardingModel: ObservableObject {
     init(
         settings: OnboardingSettings,
         start: OnboardingStep,
+        choosing: [String]? = nil,
         checkSetup: @escaping () async -> SetupReport,
         requestGitInstall: @escaping () -> Void,
         makeClient: @escaping () async -> GitHubClient?,
@@ -125,6 +126,7 @@ final class OnboardingModel: ObservableObject {
         self.requestGitInstall = requestGitInstall
         self.makeClient = makeClient
         self.sleep = sleep
+        self.choosing = choosing
         step = start
         firstStep = start
         if start == .whatsNew {
@@ -136,10 +138,11 @@ final class OnboardingModel: ObservableObject {
         setup = settings.setup
     }
 
-    static func live(settings: AppModel, start: OnboardingStep) -> OnboardingModel {
+    static func live(settings: AppModel, start: OnboardingStep, choosing: [String]? = nil) -> OnboardingModel {
         OnboardingModel(
             settings: settings,
             start: start,
+            choosing: choosing,
             checkSetup: { await settings.checkSetup(probingGitLogin: true) },
             requestGitInstall: GitInstall.requestInstall,
             makeClient: { await settings.githubClient() },
@@ -493,7 +496,7 @@ final class OnboardingModel: ObservableObject {
         for org in orgRepos where org.state == .loaded { applyChoices(org) }
         let cloning = cloneCount > 0
         if !orgRepos.isEmpty {
-            // An org whose repos weren't shown keeps syncing without cloning; Settings' "Clone new repos" turns it on.
+            // An org whose repos weren't shown keeps syncing without cloning; Settings' "Clone new repos" brings it back here.
             let loaded = orgRepos.filter { $0.state == .loaded }
             settings.sources = loaded.reduce(settings.sources) { OrganizationRows.cloningNewRepos($1.org, in: $0) }
             settings.requestSync()
