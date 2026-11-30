@@ -348,7 +348,7 @@ struct SettingsPane: View {
 
             SettingsGroup(
                 title: "Organizations",
-                footer: OrganizationRows.footer(repoCount: model.repoCount, folderCount: model.sources.folders.count)
+                footer: OrganizationRows.footer(repoCount: model.repoCount, folderCount: model.sources.distinctFolderCount)
             ) {
                 ForEach(orgRows) { row in
                     OrgSettingsRow(row: row, choices: OrganizationRows.folderChoices(in: model.sources, current: row.folderPath))
@@ -407,12 +407,10 @@ struct SettingsPane: View {
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                             Spacer(minLength: 8)
-                            Button { model.unexclude(path: repo.path) } label: {
-                                Image(systemName: "minus.circle").foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                            .help("Include \(repo.path.abbreviatingHome) again")
-                            .accessibilityLabel(ExcludedRepos.includeLabel(repo))
+                            TextButton(title: ExcludedRepos.include) { model.unexclude(path: repo.path) }
+                                .help("Include \(repo.path.abbreviatingHome) again")
+                                .accessibilityLabel(ExcludedRepos.includeLabel(repo))
+                                .padding(.trailing, -6)
                         }
                         .frame(minHeight: 32)
                         .padding(.horizontal, 10)
@@ -585,7 +583,7 @@ private struct OrgSettingsRow: View {
             if hasDetails {
                 RowNotes {
                     if let subtitle = row.subtitle { RowNote(text: subtitle, color: .secondary) }
-                    if row.offersChoosingRepos {
+                    if offersChoosingRepos {
                         TextButton(title: OrganizationRows.chooseReposToClone) { chooseRepos() }.padding(.leading, -6)
                     }
                     if row.removable {
@@ -607,8 +605,13 @@ private struct OrgSettingsRow: View {
     }
 
     private var hasDetails: Bool {
-        row.subtitle != nil || row.offersChoosingRepos || row.removable || showsSingleSignOn || accessNote != nil || folderIsMissing
+        row.subtitle != nil || offersChoosingRepos || row.removable || showsSingleSignOn || accessNote != nil || folderIsMissing
             || !missingLeftFolders.isEmpty
+    }
+
+    // An org GitHub won't list for now can't load in Choose repos either.
+    private var offersChoosingRepos: Bool {
+        row.offersChoosingRepos && !showsSingleSignOn && accessNote == nil
     }
 
     private var missingLeftFolders: [String] {

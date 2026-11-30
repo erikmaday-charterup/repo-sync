@@ -125,6 +125,7 @@ enum Headless {
         model.pane = .main
         render("main-moved", MenuPanel())
         showMenuSample(model)
+        render("main-finish-setup", FinishSetupPrompt())
         model.showPreviewOrganizations(sample.plain, memberships: nil, problems: [:], repoCount: 86)
         model.pane = .main
     }
@@ -674,9 +675,9 @@ enum Headless {
             localRepos: sample.localRepos, repoCounts: ["acme-sales": 31]
         )
         render("whats-new-not-cloning", whatsNew, .whatsNew, flow: .whatsNew)
-        whatsNew.showPreview(memberships: sample.memberships, moves: [sample.smallMove])
+        whatsNew.showPreview(memberships: sample.memberships, moves: [sample.smallMove], choosing: ["acme-infrastructure"])
         render("whats-new-move", whatsNew, .move, flow: .whatsNew)
-        whatsNew.showPreview(memberships: sample.memberships, moves: [sample.longMove])
+        whatsNew.showPreview(memberships: sample.memberships, moves: [sample.longMove], choosing: ["acme-infrastructure"])
         render("whats-new-move-long", whatsNew, .move, flow: .whatsNew)
         model.showPreviewProgress(done: 39, total: 78)
         render("whats-new-move-syncing", whatsNew, .move, flow: .whatsNew)
@@ -863,7 +864,13 @@ enum Headless {
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
-        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+        // Always 2x, whatever screen this runs on, so renders compare across rounds.
+        let renderScale: CGFloat = 2
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(host.bounds.width * renderScale), pixelsHigh: Int(host.bounds.height * renderScale),
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ) else { return }
+        rep.size = host.bounds.size
         host.cacheDisplay(in: host.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: url)
     }

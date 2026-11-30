@@ -435,8 +435,9 @@ private struct MoveStep: View {
                 if onboarding.isMoving {
                     Text(ActionPaneCopy.moving(done: model.actionProgress.done, total: model.actionProgress.total))
                         .font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
-                } else if !plan.moving.isEmpty {
-                    (Text(MovePaneCopy.hint(isSyncing: model.isSyncing) + " ") + PhraseText(phrase: MovePaneCopy.leaveNote(plan)).text)
+                } else {
+                    let editors = plan.moving.isEmpty ? Text("") : Text(MovePaneCopy.hint(isSyncing: model.isSyncing) + " ")
+                    (editors + PhraseText(phrase: MovePaneCopy.leaveNote(plan)).text)
                         .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -518,12 +519,14 @@ private struct ReposStep: View {
                         .multilineTextAlignment(.center)
                 }
             } else {
-                StepBody(ChooseRepos.intro)
+                StepBody(onboarding.flow == .newInstall ? ChooseRepos.intro : ChooseRepos.introFromSettings)
                 HStack(spacing: 14) {
                     Text(ChooseRepos.summary(onboarding.orgRepos) ?? "").font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
                     Spacer()
-                    Button(ChooseRepos.tickAll) { onboarding.selectAll() }.buttonStyle(LinkButtonStyle())
-                    Button(ChooseRepos.tickNone) { onboarding.selectNone() }.buttonStyle(LinkButtonStyle())
+                    if ChooseRepos.offersBulkTicking(onboarding.orgRepos) {
+                        Button(ChooseRepos.tickAll) { onboarding.selectAll() }.buttonStyle(LinkButtonStyle())
+                        Button(ChooseRepos.untickAll) { onboarding.selectNone() }.buttonStyle(LinkButtonStyle())
+                    }
                 }
                 .padding(.top, 2)
                 OrgReposList()
@@ -595,7 +598,7 @@ private struct OrgReposRow: View {
     }
 
     private var canTick: Bool {
-        org.state == .loaded && org.choices.contains(where: \.isSelectable)
+        org.state == .loaded && !org.cloneable.isEmpty
     }
 
     private var showsNotCloning: Bool {
@@ -613,7 +616,10 @@ private struct OrgReposRow: View {
                 Text(ChooseRepos.loading).font(.system(size: 11.5)).foregroundStyle(.secondary)
             }
         case .loaded:
-            Text(ChooseRepos.meta(org) ?? "").font(.system(size: 11.5)).foregroundStyle(.secondary).monospacedDigit()
+            // With one org the line above already says this.
+            if onboarding.orgRepos.count > 1 {
+                Text(ChooseRepos.meta(org) ?? "").font(.system(size: 11.5)).foregroundStyle(.secondary).monospacedDigit()
+            }
         case .failed:
             HStack(spacing: 0) {
                 Text(ChooseRepos.failed).font(.system(size: 11.5)).foregroundStyle(.orange)
@@ -670,6 +676,7 @@ private struct TriStateCheckbox: NSViewRepresentable {
         let button = NSButton(checkboxWithTitle: "", target: context.coordinator, action: #selector(Coordinator.clicked))
         button.allowsMixedState = true
         button.setAccessibilityLabel(label)
+        button.isEnabled = enabled
         return button
     }
 
@@ -946,6 +953,7 @@ private struct ActionBar: View {
                 OnboardingWindow.close()
             }
             .keyboardShortcut(.cancelAction)
+            .disabled(onboarding.isPlanningMoves)
         case .move:
             if onboarding.currentMove?.moving.isEmpty == false {
                 QuietButton(MovePaneCopy.leave) { onboarding.leaveMove() }.disabled(onboarding.isMoving)

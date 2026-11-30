@@ -474,6 +474,39 @@ final class OnboardingModelTests: XCTestCase {
         model.close()
     }
 
+    private func everythingHereModel() async throws -> OnboardingModel {
+        for name in ["site", "cms"] { try FileManager.default.createDirectory(atPath: code + "/" + name, withIntermediateDirectories: true) }
+        settings.sources = RepoSources(orgs: [OrgFolder(owner: "web", folderPath: code, enabled: true)], other: nil)
+        let http = FixtureTransport()
+        stubThreeOrgs(http)
+        let model = makeNetworkedModel(start: .repos, http: http)
+        model.begin()
+        await waitUntil { !model.orgRepos.isEmpty && !model.orgRepos.contains { $0.state == .loading } }
+        return model
+    }
+
+    func testUntickAllFromSettingsWithEverythingHereExcludesNothing() async throws {
+        let model = try await everythingHereModel()
+
+        model.selectNone()
+        XCTAssertEqual(ChooseRepos.summary(model.orgRepos), "All 2 repos are already here")
+        model.finishRepos()
+
+        XCTAssertEqual(settings.exclusions, [])
+        XCTAssertEqual(model.step, .done)
+    }
+
+    func testUntickingOneRepoThatsHereIsCountedAndExcluded() async throws {
+        let model = try await everythingHereModel()
+
+        model.setSelected(false, repo: "site", in: "web")
+        XCTAssertEqual(ChooseRepos.summary(model.orgRepos), "All 2 repos are already here, 1 won't sync")
+        XCTAssertEqual(try org("web", in: model).choices.map(ChooseRepos.trailing), ["Already here", "Won't sync"])
+        model.finishRepos()
+
+        XCTAssertEqual(settings.exclusions, [code + "/site"])
+    }
+
     func testFinishingExcludesUntickedReposInTheirOwnOrgsFolderAndEveryOrgClones() async throws {
         let http = FixtureTransport()
         stubThreeOrgs(http)
@@ -503,13 +536,16 @@ final class OnboardingModelTests: XCTestCase {
         let model = await chooseReposModel(ticking: ["web"], http: http)
         model.setSelected(false, repo: "cms", in: "web")
 
-        XCTAssertEqual(model.dotSteps, [.welcome, .checklist, .folder, .repos, .done])
+        XCTAssertEqual(model.dotSteps, [.folder, .repos, .cloning, .done])
+        model.selectAll()
+        model.selectNone()
+        XCTAssertEqual(model.dotSteps, [.folder, .repos, .cloning, .done])
 
         model.finishRepos()
 
         XCTAssertEqual(model.step, .done)
         XCTAssertEqual(settings.syncRequests, 1)
-        XCTAssertEqual(model.dotSteps, [.welcome, .checklist, .folder, .repos, .done])
+        XCTAssertEqual(model.dotSteps, [.folder, .repos, .done])
     }
 
     func testChoosingReposAgainOffersEveryTickedOrgAndIncludesReselectedRepos() async throws {
@@ -740,6 +776,46 @@ final class OnboardingModelTests: XCTestCase {
         XCTAssertEqual(settings.syncRequests, 0)
     }
 
+    func testNotNowWhileContinueIsPlanningDoesNothing() async {
+        let model = await whatsNewModel(saved: migrated)
+        model.setFolder(infra, for: "eng")
+
+        model.continueWhatsNew()
+        XCTAssertTrue(model.isPlanningMoves)
+        model.notNow()
+        await waitUntil { model.step != .whatsNew }
+
+        XCTAssertEqual(settings.folderChanges, ["eng → \(infra)"])
+        XCTAssertEqual(model.step, .done)
+    }
+
+    func testANewInstallOpenedAtTheFolderStepShowsOnlyTheStepsFromThere() async {
+        let http = FixtureTransport()
+        http.respond(membershipsURL, body: membershipsBody(["data", "eng"]))
+        let model = makeNetworkedModel(start: .folder, http: http)
+        model.begin()
+        await waitUntil { model.orgsState == .loaded }
+
+        XCTAssertEqual(model.dotSteps, [.folder, .repos, .cloning, .done])
+        model.setTicked("eng", true)
+        model.setTicked("eng", false)
+        XCTAssertEqual(model.dotSteps, [.folder, .repos, .cloning, .done])
+        model.close()
+    }
+
+    func testTheDoneStepHasNoWayBack() async throws {
+        let http = FixtureTransport()
+        stubThreeOrgs(http)
+        let model = await chooseReposModel(ticking: ["web"], http: http)
+        model.selectNone()
+        model.finishRepos()
+
+        XCTAssertEqual(model.step, .done)
+        XCTAssertFalse(model.canGoBack)
+        model.back()
+        XCTAssertEqual(model.step, .done)
+    }
+
     func testNothingChangesBeforeContinue() async {
         let model = await whatsNewModel(saved: migrated)
 
@@ -871,7 +947,7 @@ final class OnboardingModelTests: XCTestCase {
         settings.plans["web"] = webPlan()
         let model = await whatsNewModel(saved: migrated)
         model.setTicked("web", true)
-        XCTAssertEqual(model.dotSteps, [.whatsNew, .repos, .cloning, .done])
+        XCTAssertNil(model.dotSteps)
         model.setFolder(infra, for: "web")
         model.continueWhatsNew()
         await waitUntil { model.step == .move }

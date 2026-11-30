@@ -61,7 +61,7 @@ struct WorktreesTab: View {
                         if let lock = row.details.worktree.locked {
                             Image(systemName: "lock.fill").font(.system(size: 9)).foregroundStyle(.tertiary)
                                 .help(lock.isEmpty ? "Locked" : "Locked: \(lock)")
-                            .accessibilityLabel(lock.isEmpty ? "Locked" : "Locked: \(lock)")
+                                .accessibilityLabel(lock.isEmpty ? "Locked" : "Locked: \(lock)")
                         }
                     }
                 }
@@ -127,7 +127,7 @@ struct WorktreesTab: View {
         case .unreadable(let error):
             Text(changes.text).foregroundStyle(.secondary).help(error)
         case .notChecked:
-            Text(changes.text).foregroundStyle(.tertiary).help("Outside your repos folders, so Repo Sync only looks inside when you remove it")
+            Text(changes.text).foregroundStyle(.tertiary).help(WorktreeListing.notCheckedHelp(folderCount: model.sources.distinctFolderCount))
         case .driveNotConnected, .clean:
             Text(changes.text).foregroundStyle(.secondary)
         case .files:

@@ -15,28 +15,33 @@ struct OrgRepos: Identifiable, Equatable {
 
     var id: String { org.lowercased() }
 
+    // The org checkbox counts what its row's count does: repos that would clone, or with none, the ones already here.
     var selection: OrgSelection {
-        let selectable = choices.filter(\.isSelectable)
-        let ticked = selectable.filter(\.selected).count
+        let counted = cloneable.isEmpty ? choices.filter(\.isSelectable) : cloneable
+        let ticked = counted.filter(\.selected).count
         if ticked == 0 { return .none }
-        return ticked == selectable.count ? .all : .some
+        return ticked == counted.count ? .all : .some
     }
 
     // Repos that clone when ticked: on GitHub, not archived and not here yet.
-    var cloneable: [RepoChoice] { choices.filter { $0.isSelectable && !$0.alreadyHere } }
+    var cloneable: [RepoChoice] { choices.filter(\.clones) }
     var cloneCount: Int { cloneable.filter(\.selected).count }
     var cloneSize: Int { cloneable.filter(\.selected).reduce(0) { $0 + $1.repo.sizeKB } }
     var hereCount: Int { choices.filter(\.alreadyHere).count }
+    // Unticking a repo that's here excludes it, so it stops syncing.
+    var wontSyncCount: Int { choices.filter { $0.alreadyHere && !$0.selected }.count }
 
     func toggled() -> OrgRepos {
         selecting(selection != .all)
     }
 
+    // Only repos that would clone; a repo that's here stops syncing only when unticked on its own row.
     func selecting(_ selected: Bool) -> OrgRepos {
         var changed = self
         changed.choices = choices.map { choice in
+            guard choice.clones else { return choice }
             var updated = choice
-            updated.selected = selected && choice.isSelectable
+            updated.selected = selected
             return updated
         }
         return changed
@@ -57,18 +62,24 @@ struct OrgRepos: Identifiable, Equatable {
 enum ChooseRepos {
     static let title = "Choose repos"
     static let intro = "Untick anything you don't want. You can change this later in Settings."
+    static let introFromSettings = "Untick anything you don't want to clone."
     static let loading = "Loading…"
     static let failed = "Couldn't load these repos"
     static let tryAgain = "Try again"
     static let tickAll = "Tick all"
-    static let tickNone = "Tick none"
+    static let untickAll = "Untick all"
     static let withoutCloning = "Continue without cloning"
     static let noOrganizations = "Your GitHub account isn't in any organizations, so there's nothing to clone."
     static let notCloningYet = "Not cloning yet. Choose its repos later in Settings."
     static let alreadyHere = "Already here"
+    static let wontSync = "Won't sync"
     static let archived = "Archived"
     static let noRepos = "No repos"
     private static let namedLimit = 3
+
+    static func offersBulkTicking(_ orgs: [OrgRepos]) -> Bool {
+        orgs.contains { $0.state == .loaded && !$0.cloneable.isEmpty }
+    }
 
     static func nothingTicked(inSettings: Bool) -> String {
         inSettings
@@ -91,16 +102,17 @@ enum ChooseRepos {
         guard !loaded.isEmpty else { return nil }
         let cloneable = loaded.reduce(0) { $0 + $1.cloneable.count }
         let here = loaded.reduce(0) { $0 + $1.hereCount }
+        let dropped = loaded.reduce(0) { $0 + $1.wontSyncCount }
         guard cloneable > 0 else {
             if here == 0 { return noRepos }
-            return here == 1 ? "1 repo is already here" : "All \(here) repos are already here"
+            return noting(here == 1 ? "1 repo is already here" : "All \(here) repos are already here", wontSync: dropped)
         }
         let ticked = loaded.reduce(0) { $0 + $1.cloneCount }
         let size = loaded.reduce(0) { $0 + $1.cloneSize }
-        var text = "\(ticked) of \(cloneable) ticked"
-        if size > 0 { text += ", about \(RepoSize.text(kilobytes: size))" }
-        if here > 0 { text += " · \(here) already here" }
-        return text
+        var parts = ["\(ticked) of \(cloneable) ticked"]
+        if size > 0 { parts.append("about \(RepoSize.text(kilobytes: size))") }
+        if here > 0 { parts.append(noting("\(here) already here", wontSync: dropped)) }
+        return parts.joined(separator: " · ")
     }
 
     // nil when the row says something else instead, like why it couldn't load.
@@ -113,13 +125,18 @@ enum ChooseRepos {
             let here = org.hereCount
             guard cloneable > 0 else {
                 if here == 0 { return noRepos }
-                return here == 1 ? alreadyHere : "All \(here) already here"
+                if here == 1 { return org.wontSyncCount == 1 ? "\(alreadyHere), won't sync" : alreadyHere }
+                return noting("All \(here) already here", wontSync: org.wontSyncCount)
             }
             var parts = ["\(org.cloneCount) of \(cloneable) ticked"]
             if org.cloneSize > 0 { parts.append(RepoSize.text(kilobytes: org.cloneSize)) }
-            if here > 0 { parts.append("\(here) here") }
+            if here > 0 { parts.append(noting("\(here) already here", wontSync: org.wontSyncCount)) }
             return parts.joined(separator: " · ")
         }
+    }
+
+    private static func noting(_ text: String, wontSync count: Int) -> String {
+        count > 0 ? "\(text), \(count) won't sync" : text
     }
 
     static func buttonTitle(cloneCount: Int) -> String {
@@ -131,7 +148,7 @@ enum ChooseRepos {
     }
 
     static func trailing(_ choice: RepoChoice) -> String {
-        if choice.alreadyHere { return alreadyHere }
+        if choice.alreadyHere { return choice.selected ? alreadyHere : wontSync }
         if choice.repo.archived { return archived }
         return RepoSize.text(kilobytes: choice.repo.sizeKB)
     }

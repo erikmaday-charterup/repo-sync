@@ -44,6 +44,9 @@ struct RepoSources: Codable, Equatable {
         return result
     }
 
+    // Folders that differ only by case or a trailing slash count once.
+    var distinctFolderCount: Int { Set(folders.map(RepoPaths.key)).count }
+
     func syncs(owner: String, inFolder folder: String) -> Bool {
         if let org = orgs.first(where: { $0.owner.caseInsensitiveCompare(owner) == .orderedSame }) {
             return org.enabled

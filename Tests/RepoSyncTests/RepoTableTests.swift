@@ -57,6 +57,18 @@ final class RepoTableTests: XCTestCase {
         XCTAssertNotEqual(sameNamed[0].id, sameNamed[1].id)
     }
 
+    func testTheFilterMatchesOnlyTheFolderTextYouCanSeeAndOnlyWithSeveralFolders() {
+        let several = RepoTable.rows(live: sameNamed, statuses: [], exclusions: [])
+        let one = RepoTable.rows(live: [live("api", in: eng), live("docs", in: eng)], statuses: [], exclusions: [])
+
+        XCTAssertEqual(several.filter { RepoTable.matches($0, query: "someone") }.map(\.id), [])
+        XCTAssertEqual(several.filter { RepoTable.matches($0, query: "revops") }.map(\.id), ["\(revops)/docs"])
+        XCTAssertEqual(one.filter { RepoTable.matches($0, query: "co") }.map(\.id), [])
+        XCTAssertEqual(one.filter { RepoTable.matches($0, query: "do") }.map(\.id), ["\(eng)/docs"])
+        XCTAssertEqual(RepoTable.filterPrompt(showsFolders: true), "Filter repos, branches or folders")
+        XCTAssertEqual(RepoTable.filterPrompt(showsFolders: false), "Filter repos or branches")
+    }
+
     func testTheFilterMatchesNamesBranchesWorktreesAndFolders() {
         let rows = RepoTable.rows(live: sameNamed, statuses: [], exclusions: [])
 
@@ -64,7 +76,6 @@ final class RepoTableTests: XCTestCase {
         XCTAssertEqual(rows.filter { RepoTable.matches($0, query: "typos") }.map(\.id), ["\(revops)/docs"])
         XCTAssertEqual(rows.filter { RepoTable.matches($0, query: "api") }.map(\.id), ["\(eng)/api"])
         XCTAssertEqual(rows.filter { RepoTable.matches($0, query: "  ") }.count, 3)
-        XCTAssertEqual(RepoTable.filterPrompt, "Filter repos, branches or folders")
     }
 
     func testTheFooterCountsReposInTheSingularAndPlural() {

@@ -155,7 +155,10 @@ enum MovePaneCopy {
 
     // Leaving still changes the folder, which is where the org's new repos go.
     static func leaveNote(_ plan: MovePlan) -> Phrase {
-        Phrase(.text("Leave them keeps them syncing where they are. The folder still changes to "), .code(RepoPaths.normalized(plan.to).abbreviatingHome), .text("."))
+        Phrase(
+            .text("If you leave them, they keep syncing where they are, and \(plan.org)'s folder still changes to "),
+            .code(RepoPaths.normalized(plan.to).abbreviatingHome), .text(".")
+        )
     }
 
     static func movingTitle(_ plan: MovePlan) -> String {
@@ -467,10 +470,8 @@ struct MoveReposPane: View {
                 }
             }
         }
-        if !plan.moving.isEmpty {
-            PaneHint(Phrase(.text(MovePaneCopy.hint(isSyncing: model.isSyncing))))
-            PaneHint(MovePaneCopy.leaveNote(plan))
-        }
+        if !plan.moving.isEmpty { PaneHint(Phrase(.text(MovePaneCopy.hint(isSyncing: model.isSyncing)))) }
+        PaneHint(MovePaneCopy.leaveNote(plan))
         PaneButtons {
             Button(MovePaneCopy.leave) { model.leaveRepos() }
                 .keyboardShortcut(plan.moving.isEmpty ? .defaultAction : nil)

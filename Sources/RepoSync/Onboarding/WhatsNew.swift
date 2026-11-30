@@ -107,15 +107,6 @@ enum WhatsNew {
         return WhatsNewCommit(sources: RepoSources(orgs: orgs, other: saved.other), folders: folders, choosing: choosing)
     }
 
-    // A move is offered when an org has repos on disk outside the folder it will use.
-    static func expectsMoves(_ commit: WhatsNewCommit, local: [RepoRef]) -> Bool {
-        commit.folders.contains { target in
-            target.checksMoves && local.contains { repo in
-                repo.owner.caseInsensitiveCompare(target.owner) == .orderedSame && RepoPaths.key(repo.folder) != RepoPaths.key(target.folder)
-            }
-        }
-    }
-
     private static func syncingSubtitle(_ count: Int) -> String? {
         switch count {
         case 0: return nil

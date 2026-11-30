@@ -44,7 +44,7 @@ struct OrgRow: Equatable, Identifiable {
 struct ExcludedRepo: Equatable {
     let path: String
     let name: String
-    // The folder's last component, shown only when another excluded repo has the same name.
+    // Enough of the folder to tell it apart, shown only when another excluded repo has the same name.
     let folderHint: String?
 }
 
@@ -61,6 +61,8 @@ enum ExcludedRepos {
             }
     }
 
+    static let include = "Include"
+
     static func includeLabel(_ repo: ExcludedRepo) -> String {
         repo.folderHint.map { "Include \(repo.name) in \($0) again" } ?? "Include \(repo.name) again"
     }
@@ -68,7 +70,7 @@ enum ExcludedRepos {
 
 enum OrganizationRows {
     static let notMemberSubtitle = "Not one of your organizations. Repos already here keep syncing. Nothing new is cloned."
-    static let notCloningSubtitle = "Repos already here keep syncing. Nothing else is cloned."
+    static let notCloningSubtitle = "Repos already here keep syncing. Nothing new is cloned."
     static let otherReposSubtitle = "Other repos in this folder keep syncing. Nothing is cloned."
     static let otherReposLabel = "Other GitHub repos"
     static let chooseReposToClone = "Choose repos to clone"

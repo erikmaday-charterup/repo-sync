@@ -37,7 +37,7 @@ private struct MainPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !model.hasSources {
-                ChooseFolderPrompt()
+                FinishSetupPrompt()
             } else {
                 AccessBanner()
                 SyncHeader()
@@ -214,7 +214,7 @@ private struct AccessBanner: View {
 
     private var guidance: AccessGuidance? {
         AccessGuidance.make(
-            folderMissing: model.folderMissing, folderCount: model.sources.folders.count, access: model.access, problem: model.setupProblem,
+            folderMissing: model.folderMissing, folderCount: model.sources.distinctFolderCount, access: model.access, problem: model.setupProblem,
             overHTTPS: model.accessCheckedOverHTTPS
         )
     }
@@ -263,6 +263,10 @@ enum BackToMainLabel {
         "Each repo's folder goes back to \(sharedName(defaultBranches)) and gets pulled. Worktrees stay as they are."
     }
 
+    static func offTitle(defaultBranches: [String]) -> String {
+        "Off \(sharedName(defaultBranches))"
+    }
+
     static func sharedName(_ defaultBranches: [String]) -> String {
         let distinct = Set(defaultBranches)
         return distinct.count == 1 ? distinct.first ?? "main" : "the default branch"
@@ -273,9 +277,7 @@ enum MenuListCopy {
     static let nothingTicked = "Nothing is set to sync. Tick an organization in Settings."
 
     static func allCurrent(defaultBranches: [String]) -> String {
-        let distinct = Set(defaultBranches)
-        let branch = distinct.count == 1 ? distinct.first ?? "main" : "its default branch"
-        return "Every repo is on \(branch) and up to date"
+        "Every repo is on \(BackToMainLabel.sharedName(defaultBranches)) and up to date"
     }
 
     static func noRepos(folders: [String]) -> String {
@@ -325,7 +327,7 @@ private struct RepoLists: View {
 
         if !offDefault.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
-                SectionLabel(offDefault.allSatisfy { $0.defaultBranch == "main" } ? "Off main" : "Off the default branch") {
+                SectionLabel(BackToMainLabel.offTitle(defaultBranches: offDefault.map(\.defaultBranch))) {
                     if let plan, BackToMainLabel.showsAll(count: plan.eligibleCount) {
                         TextButton(title: BackToMainLabel.all(count: plan.eligibleCount, defaultBranches: (plan.ready + plan.needsChoice).map(\.defaultBranch))) {
                             model.openBackToMainAll()
@@ -809,17 +811,21 @@ struct FooterItem: View {
     }
 }
 
-private struct ChooseFolderPrompt: View {
+// Setup was closed before it saved anything, so the menu sends the person back to it.
+struct FinishSetupPrompt: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Choose a folder to sync").font(.system(size: 13, weight: .medium))
-            Text("Repo Sync keeps the main branch current in every GitHub repo inside it.")
+            Text("Finish setting up").font(.system(size: 13, weight: .medium))
+            Text("Pick the organizations to sync and where their repos go.")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Button("Choose folder") { model.chooseFolder() }
+            Button("Open setup") {
+                PanelControl.close()
+                OnboardingWindow.show(model: model, start: .welcome)
+            }
                 .controlSize(.small)
                 .padding(.top, 6)
         }

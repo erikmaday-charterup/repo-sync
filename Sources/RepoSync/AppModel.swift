@@ -257,8 +257,6 @@ final class AppModel: ObservableObject {
 
     // MARK: Derived
 
-    var folderURL: URL? { firstFolder.map { URL(fileURLWithPath: $0) } }
-
     var firstFolder: String? { Self.firstFolder(of: sources, lastFolder: lastFolder) }
 
     // Falls back to the last configured folder while no row is ticked, so a name still has a folder to belong to.
@@ -324,11 +322,6 @@ final class AppModel: ObservableObject {
     // MARK: Actions
 
     // Like before organizations had folders: every GitHub repo in the chosen folder syncs.
-    func chooseFolder() {
-        guard let path = pickFolder(message: "Choose the folder that holds your repos", startingAt: folderURL) else { return }
-        sources = OrganizationRows.settingOther(enabled: true, folder: path, in: sources)
-    }
-
     // Picking a folder in the open panel is the person granting it, so it may be read from then on.
     func pickFolder(message: String, startingAt start: URL?) -> String? {
         let panel = NSOpenPanel()
@@ -773,7 +766,7 @@ final class AppModel: ObservableObject {
         case .folderMissing:
             folderMissing = true
             log("Sync stopped: every repos folder is missing (\(sources.folders.joined(separator: ", ")))")
-            stopRun(started: started, trigger: trigger, reason: StopReason.folderMissing(count: Set(sources.folders.map(RepoPaths.key)).count))
+            stopRun(started: started, trigger: trigger, reason: StopReason.folderMissing(count: sources.distinctFolderCount))
             return
         case .checked(let report):
             adopt(report)

@@ -5,18 +5,23 @@ enum OnboardingStep: Int, CaseIterable {
 }
 
 enum OnboardingDots {
-    // The steps this run visits, or nil where dots don't help: a detour from Settings or the menu, or a two-step run.
-    static func steps(flow: OnboardingFlow, current: OnboardingStep, visitsMove: Bool, visitsRepos: Bool, visitsCloning: Bool) -> [OnboardingStep]? {
-        guard flow != .existing else { return nil }
-        let steps = flow.steps.filter { step in
+    // The steps this run visits from where it started, or nil where dots don't help: a detour from Settings or the menu,
+    // a two-step run, or What's new before Continue, when the run isn't known yet.
+    static func steps(
+        flow: OnboardingFlow, from first: OnboardingStep, current: OnboardingStep, visitsMove: Bool, visitsRepos: Bool, visitsCloning: Bool
+    ) -> [OnboardingStep]? {
+        guard flow != .existing, current != .whatsNew else { return nil }
+        let start = flow.steps.firstIndex(of: first) ?? 0
+        let steps = flow.steps.enumerated().filter { index, step in
             guard step != current else { return true }
+            guard index >= start else { return false }
             switch step {
             case .move: return visitsMove
             case .repos: return visitsRepos
             case .cloning: return visitsCloning
             case .welcome, .checklist, .folder, .whatsNew, .done: return true
             }
-        }
+        }.map(\.element)
         return steps.count > 2 ? steps : nil
     }
 }
@@ -43,6 +48,8 @@ struct RepoChoice: Identifiable, Equatable {
     var id: String { repo.name }
     // The clone planner never clones archived repos, so only ones already in the folder can be ticked.
     var isSelectable: Bool { alreadyHere || !repo.archived }
+    // Ticking it clones it, since it isn't here yet.
+    var clones: Bool { isSelectable && !alreadyHere }
 }
 
 @MainActor
@@ -111,9 +118,11 @@ final class OnboardingModel: ObservableObject {
     @Published private(set) var orgRepos: [OrgRepos] = []
     // Orgs left syncing without cloning because their repos couldn't load, for the done step.
     @Published private(set) var notCloning: [String] = []
+    // Worked out when a step is entered, so the dots never change while you stay on it.
+    @Published private(set) var dotSteps: [OnboardingStep]?
     // nil until known: whether What's new shows the move step, and whether Choose repos started a clone.
-    @Published private(set) var showsMoveStep: Bool?
-    @Published private(set) var startedCloning: Bool?
+    private var showsMoveStep: Bool?
+    private var startedCloning: Bool?
 
     let firstStep: OnboardingStep
     private let settings: OnboardingSettings
@@ -200,7 +209,8 @@ final class OnboardingModel: ObservableObject {
 
     var isSetupReady: Bool { setup?.isReady == true }
 
-    var canGoBack: Bool { !history.isEmpty && step != .cloning }
+    // Back from the done step would apply the chosen repos again.
+    var canGoBack: Bool { !history.isEmpty && step != .cloning && step != .done }
 
     var canContinueFolder: Bool { orgsState == .loaded && NewInstall.canContinue(draft) }
 
@@ -215,29 +225,19 @@ final class OnboardingModel: ObservableObject {
 
     var canFinishRepos: Bool { step == .repos && !orgRepos.contains { $0.state == .loading } }
 
-    var dotSteps: [OnboardingStep]? {
-        OnboardingDots.steps(flow: flow, current: step, visitsMove: visitsMove, visitsRepos: visitsRepos, visitsCloning: visitsCloning)
-    }
-
-    private var expectedCommit: WhatsNewCommit? {
-        guard flow == .whatsNew, let memberships else { return nil }
-        return WhatsNew.committing(draft: draft, saved: settings.sources, memberships: memberships)
-    }
-
-    private var visitsMove: Bool {
-        if let showsMoveStep { return showsMoveStep }
-        return expectedCommit.map { WhatsNew.expectsMoves($0, local: localRepos) } ?? false
+    private func refreshDots() {
+        dotSteps = OnboardingDots.steps(
+            flow: flow, from: firstStep, current: step, visitsMove: showsMoveStep ?? false, visitsRepos: visitsRepos, visitsCloning: visitsCloning
+        )
     }
 
     private var visitsRepos: Bool {
-        guard flow == .whatsNew else { return true }
-        if let choosing { return !choosing.isEmpty }
-        return expectedCommit?.choosing.isEmpty == false
+        flow != .whatsNew || choosing?.isEmpty == false
     }
 
     private var visitsCloning: Bool {
         if let startedCloning { return startedCloning }
-        if step == .repos { return orgRepos.contains { $0.state == .loading } ? !orgRepos.isEmpty : cloneCount > 0 }
+        if step == .repos { return !orgRepos.isEmpty }
         switch flow {
         case .newInstall: return orgsState != .loaded || draft.orgs.contains(where: \.enabled)
         case .whatsNew: return visitsRepos
@@ -249,6 +249,7 @@ final class OnboardingModel: ObservableObject {
 
     func begin() {
         enter(step)
+        refreshDots()
     }
 
     func next() {
@@ -286,6 +287,7 @@ final class OnboardingModel: ObservableObject {
         leave(step)
         step = newStep
         enter(newStep)
+        refreshDots()
     }
 
     private func enter(_ step: OnboardingStep) {
@@ -441,7 +443,9 @@ final class OnboardingModel: ObservableObject {
 
     // MARK: What's new
 
+    // Once Continue saved the choices, leaving now would drop the folder changes still to come.
     func notNow() {
+        guard !isPlanningMoves else { return }
         settings.whatsNewShown = true
         close()
     }
@@ -452,7 +456,6 @@ final class OnboardingModel: ObservableObject {
         let commit = WhatsNew.committing(draft: draft, saved: settings.sources, memberships: memberships)
         settings.sources = commit.sources
         choosing = commit.choosing
-        showsMoveStep = WhatsNew.expectsMoves(commit, local: localRepos)
         history.removeAll()
         isPlanningMoves = true
         movesTask = Task { [weak self] in
@@ -689,11 +692,12 @@ final class OnboardingModel: ObservableObject {
         self.setup = setup
         isInstallingGit = installingGit
         self.history = history
+        refreshDots()
     }
 
     func showPreview(
         memberships: Memberships? = nil, draft: RepoSources? = nil, localRepos: [RepoRef] = [], repoCounts: [String: Int] = [:],
-        orgRepos: [OrgRepos] = [], moves: [MovePlan] = [], notCloning: [String] = []
+        orgRepos: [OrgRepos] = [], moves: [MovePlan] = [], notCloning: [String] = [], choosing: [String]? = nil
     ) {
         if let memberships {
             self.memberships = memberships
@@ -705,5 +709,6 @@ final class OnboardingModel: ObservableObject {
         self.orgRepos = orgRepos
         pendingMoves = moves
         self.notCloning = notCloning
+        if let choosing { self.choosing = choosing }
     }
 }

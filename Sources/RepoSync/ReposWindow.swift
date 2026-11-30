@@ -5,6 +5,8 @@ struct RepoTableRow: Identifiable {
     let name: String
     let path: String
     let folder: String
+    // The end of the folder's path that tells it from the others, matched by the filter; nil with one folder.
+    let folderLabel: String?
     let branch: String
     let status: String
     let statusRank: Int
@@ -23,6 +25,9 @@ enum RepoTable {
     static func rows(live: [RepoLive], statuses: [RepoStatus], exclusions: Set<String>) -> [RepoTableRow] {
         let byPath = RepoStatuses.byPath(statuses)
         let excludedKeys = Set(exclusions.map(RepoPaths.key))
+        var seen = Set<String>()
+        let folders = live.map { RepoPaths.folder(of: $0.path) }.filter { seen.insert(RepoPaths.key($0)).inserted }
+        let labels = folders.count > 1 ? FolderHints.shortestDistinctHints(folders) : [:]
         return live.map { repo in
             let status = byPath[RepoPaths.key(repo.path)]
             let excluded = excludedKeys.contains(RepoPaths.key(repo.path))
@@ -31,6 +36,7 @@ enum RepoTable {
                 name: repo.name,
                 path: repo.path,
                 folder: RepoPaths.folder(of: repo.path).abbreviatingHome,
+                folderLabel: labels[RepoPaths.key(RepoPaths.folder(of: repo.path))],
                 branch: repo.branch,
                 status: text,
                 statusRank: rank,
@@ -48,7 +54,9 @@ enum RepoTable {
         Set(rows.map { RepoPaths.key(RepoPaths.folder(of: $0.path)) }).count > 1
     }
 
-    static let filterPrompt = "Filter repos, branches or folders"
+    static func filterPrompt(showsFolders: Bool) -> String {
+        showsFolders ? "Filter repos, branches or folders" : "Filter repos or branches"
+    }
 
     static func footer(shown: Int, total: Int) -> String {
         shown == total ? RepoCount.text(total) : "Showing \(shown) of \(RepoCount.text(total))"
@@ -57,7 +65,7 @@ enum RepoTable {
     static func matches(_ row: RepoTableRow, query: String) -> Bool {
         let needle = query.trimmingCharacters(in: .whitespaces)
         guard !needle.isEmpty else { return true }
-        return [row.name, row.branch, row.worktrees, row.folder].contains { $0.localizedCaseInsensitiveContains(needle) }
+        return [row.name, row.branch, row.worktrees, row.folderLabel ?? ""].contains { $0.localizedCaseInsensitiveContains(needle) }
     }
 
     static func target(of selection: Set<String>, in rows: [RepoTableRow]) -> RepoTableRow? {
@@ -116,7 +124,7 @@ struct ReposView: View {
                 Picker("Show", selection: $scope) {
                     Text("All \(all.count)").tag(RepoScope.all)
                     Text("Not pulled \(all.filter { $0.statusRank > 0 }.count)").tag(RepoScope.notPulled)
-                    Text("Off main \(all.filter(\.isOffDefault).count)").tag(RepoScope.offMain)
+                    Text("\(offTitle) \(all.filter(\.isOffDefault).count)").tag(RepoScope.offMain)
                     Text("Worktrees \(model.worktreeDetails.count)").tag(RepoScope.worktrees)
                 }
                 .pickerStyle(.segmented)
@@ -127,7 +135,7 @@ struct ReposView: View {
 
                 HStack(spacing: 5) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                    TextField(RepoTable.filterPrompt, text: $query)
+                    TextField(RepoTable.filterPrompt(showsFolders: scope == .worktrees || RepoTable.showsFolderColumn(all)), text: $query)
                         .textFieldStyle(.plain)
                     if !query.isEmpty {
                         Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
@@ -255,6 +263,11 @@ struct ReposView: View {
             Text(row.worktrees).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary).help(row.worktrees)
         }
         .width(min: 80, ideal: widths.worktrees)
+    }
+
+    private var offTitle: String {
+        let off = model.live.filter(\.isOffDefault)
+        return BackToMainLabel.offTitle(defaultBranches: (off.isEmpty ? model.live : off).map(\.defaultBranch))
     }
 
     private var rows: [RepoTableRow] {

@@ -87,7 +87,7 @@ final class OrganizationRowsTests: XCTestCase {
     func testCloningIsntOfferedUntilMembershipsAreKnown() throws {
         let unknown = OrganizationRows.rows(sources: sources, memberships: nil, defaultFolder: personal)
 
-        XCTAssertEqual(try row("sales-org", in: unknown).subtitle, "Repos already here keep syncing. Nothing else is cloned.")
+        XCTAssertEqual(try row("sales-org", in: unknown).subtitle, "Repos already here keep syncing. Nothing new is cloned.")
         XCTAssertFalse(unknown.contains(where: \.offersChoosingRepos))
         XCTAssertTrue(try row("sales-org", in: rows()).offersChoosingRepos)
     }
@@ -105,7 +105,7 @@ final class OrganizationRowsTests: XCTestCase {
     func testATickedOrgThatDoesntCloneSaysSoAndOffersCloning() throws {
         let sales = try row("sales-org", in: rows())
 
-        XCTAssertEqual(sales.subtitle, "Repos already here keep syncing. Nothing else is cloned.")
+        XCTAssertEqual(sales.subtitle, "Repos already here keep syncing. Nothing new is cloned.")
         XCTAssertTrue(sales.offersChoosingRepos)
     }
 

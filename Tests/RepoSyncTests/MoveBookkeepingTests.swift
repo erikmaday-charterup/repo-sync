@@ -133,7 +133,7 @@ final class MoveBookkeepingTests: XCTestCase {
     func testLeaveSaysTheReposKeepSyncingAndTheFolderStillChanges() {
         let plan = MovePlan(org: "infra-org", from: [code], to: infra, moving: [item("deploy")], staying: [])
 
-        XCTAssertEqual(MovePaneCopy.leaveNote(plan).plain, "Leave them keeps them syncing where they are. The folder still changes to ~/Code/infra.")
+        XCTAssertEqual(MovePaneCopy.leaveNote(plan).plain, "If you leave them, they keep syncing where they are, and infra-org's folder still changes to ~/Code/infra.")
     }
 
     func testLeadCountsEveryRepoOfTheOrgOutsideTheNewFolder() {

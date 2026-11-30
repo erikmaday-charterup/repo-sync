@@ -80,6 +80,10 @@ enum WorktreeListing {
         return text
     }
 
+    static func notCheckedHelp(folderCount: Int) -> String {
+        "Outside your repos \(folderCount > 1 ? "folders" : "folder"), so Repo Sync only looks inside when you remove it"
+    }
+
     static func cleanUpTitle(stale: Int) -> String {
         "Clean up \(stale) stale \(stale == 1 ? "entry" : "entries")"
     }
