@@ -361,7 +361,7 @@ struct SettingsPane: View {
 
             SettingsGroup(title: "Organizations", footer: organizationsFooter) {
                 ForEach(orgRows) { row in
-                    OrgSettingsRow(row: row, choices: OrganizationRows.folderChoices(in: model.sources, current: row.folderPath))
+                    OrgSettingsRow(row: row)
                     RowDivider()
                 }
                 OtherReposRow(other: model.sources.other, defaultFolder: model.defaultFolder)
@@ -570,28 +570,14 @@ private struct SettingsRow<Control: View>: View {
 private struct OrgSettingsRow: View {
     @EnvironmentObject private var model: AppModel
     let row: OrgRow
-    let choices: [String]
     @State private var showsSteps = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Toggle(row.owner, isOn: Binding(get: { row.enabled }, set: { tick($0) }))
-                    .toggleStyle(.checkbox)
-                    .labelsHidden()
-                Text(row.owner)
-                    .font(.system(size: 12))
-                    .foregroundStyle(row.enabled ? .primary : .tertiary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                FolderMenu(current: row.folderPath, choices: choices, dimmed: !row.enabled || model.planningMove != nil, owner: row.owner) { folder in
-                    model.changeFolder(of: row.owner, to: folder)
-                }
-                // Another folder change would drop the move being worked out.
-                .disabled(model.planningMove != nil)
+            // Another folder change would drop the move being worked out.
+            SourceRowHeader(label: row.owner, enabled: row.enabled, folder: row.folderPath, locked: model.planningMove != nil, toggle: tick) { folder in
+                model.changeFolder(of: row.owner, to: folder)
             }
-            .frame(minHeight: 32)
             if hasDetails {
                 RowNotes {
                     if let planning {
@@ -669,10 +655,6 @@ private struct OrgSettingsRow: View {
         return row.ssoHidden
     }
 
-    private func folderNote(_ folder: String) -> String {
-        model.unreadableFolders.contains(RepoPaths.key(folder)) ? OrganizationRows.unreadableFolder(folder) : OrganizationRows.missingFolder
-    }
-
     private var folderIsMissing: Bool {
         row.enabled && model.missingFolders.contains(RepoPaths.key(row.folderPath))
     }
@@ -685,7 +667,7 @@ private struct OrgSettingsRow: View {
 
     @ViewBuilder private var problemNote: some View {
         if folderIsMissing {
-            RowNote(text: folderNote(row.folderPath), color: .orange)
+            RowNote(text: OrganizationRows.folderNote(row.folderPath, unreadable: model.unreadableFolders), color: .orange)
         } else if showsSingleSignOn {
             RowNote(text: OrganizationRows.ssoNote, color: .orange)
             TextButton(title: OrganizationRows.howToFix) { howToFix() }.padding(.leading, -6)
@@ -724,34 +706,48 @@ private struct OtherReposRow: View {
         let enabled = other?.enabled == true
         let missing = enabled && model.missingFolders.contains(RepoPaths.key(folder))
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Toggle(OrganizationRows.otherReposLabel, isOn: Binding(get: { enabled }, set: { model.setOtherRepos(enabled: $0, folder: folder) }))
-                    .toggleStyle(.checkbox)
-                    .labelsHidden()
-                Text(OrganizationRows.otherReposLabel)
-                    .font(.system(size: 12))
-                    .foregroundStyle(enabled ? .primary : .tertiary)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                FolderMenu(
-                    current: folder, choices: OrganizationRows.folderChoices(in: model.sources, current: folder), dimmed: !enabled,
-                    owner: OrganizationRows.otherReposLabel
-                ) { model.setOtherRepos(enabled: enabled, folder: $0) }
-            }
-            .frame(minHeight: 32)
+            SourceRowHeader(
+                label: OrganizationRows.otherReposLabel, enabled: enabled, folder: folder, toggle: { model.setOtherRepos(enabled: $0, folder: folder) }
+            ) { model.setOtherRepos(enabled: enabled, folder: $0) }
             if enabled {
                 RowNotes {
                     if let subtitle = OrganizationRows.otherSubtitle(other) { RowNote(text: subtitle, color: .secondary) }
-                    if missing {
-                        RowNote(
-                            text: model.unreadableFolders.contains(RepoPaths.key(folder)) ? OrganizationRows.unreadableFolder(folder) : OrganizationRows.missingFolder,
-                            color: .orange
-                        )
-                    }
+                    if missing { RowNote(text: OrganizationRows.folderNote(folder, unreadable: model.unreadableFolders), color: .orange) }
                 }
             }
         }
         .padding(.horizontal, 10)
+    }
+}
+
+// The checkbox, name and folder menu that start every row in Organizations.
+private struct SourceRowHeader: View {
+    @EnvironmentObject private var model: AppModel
+    let label: String
+    let enabled: Bool
+    let folder: String
+    var locked = false
+    let toggle: (Bool) -> Void
+    let choose: (String) -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Toggle(label, isOn: Binding(get: { enabled }, set: toggle))
+                .toggleStyle(.checkbox)
+                .labelsHidden()
+            Text(label)
+                .font(.system(size: 12))
+                .foregroundStyle(enabled ? .primary : .tertiary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            FolderMenu(
+                current: folder, choices: OrganizationRows.folderChoices(in: model.sources, current: folder), dimmed: !enabled || locked, owner: label,
+                select: choose
+            )
+            .disabled(locked)
+        }
+        .frame(minHeight: 32)
     }
 }
 

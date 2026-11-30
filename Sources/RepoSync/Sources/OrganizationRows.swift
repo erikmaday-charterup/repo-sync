@@ -353,6 +353,11 @@ enum OrganizationRows {
         return "\(repos) in \(folders)."
     }
 
+    // A folder whose key is in `unreadable` is there but can't be read; any other missing folder is gone.
+    static func folderNote(_ folder: String, unreadable: Set<String>) -> String {
+        unreadable.contains(RepoPaths.key(folder)) ? unreadableFolder(folder) : missingFolder
+    }
+
     static func unreadableFolder(_ folder: String) -> String {
         "Repo Sync can't read \(RepoPaths.normalized(folder).abbreviatingHome). \(allowFolderAccess)"
     }
