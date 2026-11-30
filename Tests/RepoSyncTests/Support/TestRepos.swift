@@ -1,4 +1,5 @@
 import Foundation
+import XCTest
 @testable import RepoSync
 
 struct TestRepos {
@@ -9,6 +10,31 @@ struct TestRepos {
     }
 
     static let remoteURLPrefix = "https://github.com/test-org/"
+
+    static func requireGit(_ major: Int, _ minor: Int, for feature: String) throws {
+        let installed = installedGitVersion()
+        guard let installed, installed.lexicographicallyPrecedes([major, minor]) else { return }
+        throw XCTSkip("\(feature) needs git \(major).\(minor) or later; this Mac has git \(installed.map(String.init).joined(separator: "."))")
+    }
+
+    static func gitVersion(from output: String) -> [Int]? {
+        guard let number = output.split(separator: " ").first(where: { $0.first?.isNumber == true }) else { return nil }
+        let parts = number.split(separator: ".").prefix(2).compactMap { Int($0) }
+        return parts.count == 2 ? parts : nil
+    }
+
+    private static func installedGitVersion() -> [Int]? {
+        let process = Process()
+        process.executableURL = Git.executable
+        process.arguments = ["--version"]
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return nil }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return gitVersion(from: String(decoding: data, as: UTF8.self))
+    }
 
     let root: URL
     let folder: URL

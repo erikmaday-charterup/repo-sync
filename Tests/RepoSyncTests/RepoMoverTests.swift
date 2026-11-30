@@ -21,6 +21,7 @@ final class RepoMoverTests: XCTestCase {
     }
 
     private func addWorktree(to repo: RepoRef, at folder: URL, relative: Bool) throws {
+        if relative { try TestRepos.requireGit(2, 48, for: "git worktree add --relative-paths") }
         let flags = relative ? ["--relative-paths"] : []
         try sandbox.git(["worktree", "add", "-q"] + flags + ["-b", "feature", folder.path], in: repo.url)
     }
@@ -80,6 +81,7 @@ final class RepoMoverTests: XCTestCase {
     }
 
     func testRelativeLinksFromConfigAreKept() async throws {
+        try TestRepos.requireGit(2, 48, for: "worktree.useRelativePaths")
         let repo = try makeRepo()
         let worktree = sandbox.folder.appendingPathComponent("api-feature")
         try addWorktree(to: repo, at: worktree, relative: false)
@@ -91,6 +93,15 @@ final class RepoMoverTests: XCTestCase {
         let moved = destination.appendingPathComponent("api")
         XCTAssertEqual(outcome, .moved(newPath: moved.path))
         try assertWorks(worktree, from: moved, relative: true)
+    }
+
+    func testGitVersionIsReadFromAppleAndPlainBuilds() {
+        XCTAssertEqual(TestRepos.gitVersion(from: "git version 2.54.0 (Apple Git-157)\n"), [2, 54])
+        XCTAssertEqual(TestRepos.gitVersion(from: "git version 2.39.5"), [2, 39])
+        XCTAssertNil(TestRepos.gitVersion(from: "not git"))
+        XCTAssertTrue([2, 39].lexicographicallyPrecedes([2, 48]))
+        XCTAssertFalse([2, 48].lexicographicallyPrecedes([2, 48]))
+        XCTAssertFalse([3, 0].lexicographicallyPrecedes([2, 48]))
     }
 
     func testDestinationFolderIsCreatedWhenMissing() async throws {
