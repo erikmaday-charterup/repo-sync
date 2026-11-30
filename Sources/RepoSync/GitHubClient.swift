@@ -87,6 +87,7 @@ struct GitHubClient {
     private static let apiBase = "https://api.github.com"
     private static let apiVersion = "2022-11-28"
     private static let reposPageSize = 100
+    private static let membershipsPageSize = 100
     private static let zipSuffix = ".zip"
 
     private let token: String?
@@ -104,17 +105,21 @@ struct GitHubClient {
     }
 
     // Orgs that enforce single sign-on against this token are left out of the listing and only named by id.
-    func organizations() async throws -> (logins: [String], ssoHiddenIDs: [Int]) {
+    // `complete` is false when a next-page link repeats a page or leaves GitHub's API, so the listing stopped early.
+    func organizations() async throws -> (logins: [String], ssoHiddenIDs: [Int], complete: Bool) {
         var logins: [String] = []
         var hidden: [Int] = []
-        var request = try apiRequest(path: "/user/memberships/orgs?state=active")
+        var request = try apiRequest(path: "/user/memberships/orgs?state=active&per_page=\(Self.membershipsPageSize)")
+        var seen: Set<URL> = []
         while true {
+            if let url = request.url { seen.insert(url) }
             let (data, response) = try await send(request)
             let memberships: [MembershipWire] = try Self.decode(data)
             logins += memberships.map(\.organization.login)
             let ids = SingleSignOn.hiddenOrganizationIDs(in: response.value(forHTTPHeaderField: SingleSignOn.header))
             hidden += ids.filter { !hidden.contains($0) }
-            guard let next = Self.nextPageURL(in: response) else { return (logins, hidden) }
+            guard let next = Self.nextPageURL(in: response) else { return (logins, hidden, true) }
+            guard !seen.contains(next), next.host == URL(string: Self.apiBase)?.host else { return (logins, hidden, false) }
             request = apiRequest(url: next)
         }
     }
@@ -125,16 +130,20 @@ struct GitHubClient {
         return wire.login
     }
 
-    // A hidden org that can't be named is left out.
-    func organizationsNamingHidden() async throws -> (logins: [String], ssoHidden: [String]) {
+    // A hidden org that can't be named is left out and counted, since the listing is then missing an org you're in.
+    func organizationsNamingHidden() async throws -> Memberships {
         let memberships = try await organizations()
         var hidden: [String] = []
+        var unnamed = memberships.complete ? 0 : 1
         for id in memberships.ssoHiddenIDs {
-            guard let login = try? await organization(id: id) else { continue }
+            guard let login = try? await organization(id: id) else {
+                unnamed += 1
+                continue
+            }
             let known = (memberships.logins + hidden).contains { $0.caseInsensitiveCompare(login) == .orderedSame }
             if !known { hidden.append(login) }
         }
-        return (memberships.logins, hidden)
+        return Memberships(logins: memberships.logins, ssoHidden: hidden, unnamedHidden: unnamed)
     }
 
     func repos(org: String) async throws -> [GitHubRepo] {

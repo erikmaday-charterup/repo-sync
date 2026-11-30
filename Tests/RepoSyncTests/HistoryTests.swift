@@ -172,8 +172,17 @@ final class HistoryTests: XCTestCase {
         SyncRun(started: Date(timeIntervalSince1970: 1_700_000_000), duration: 5, trigger: .schedule, repoCount: 3, skipped: skipped, failed: failed)
     }
 
-    func testTheFirstRunAfterTheUpdateRepeatingWhat101ListedIsNotNotable() {
-        let before = since101(
+    private func savedBy101(skipped: [SkippedRepo] = [], failed: [FailedRepo] = []) throws -> SyncRun {
+        let run = since101(skipped: skipped, failed: failed)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(run)) as? [String: Any])
+        object["clonedPaths"] = nil
+        object["skipped"] = skipped.map { ["name": $0.name, "reason": $0.reason, "behind": $0.behind] }
+        object["failed"] = failed.map { ["name": $0.name, "reason": $0.reason] }
+        return try JSONDecoder().decode(SyncRun.self, from: JSONSerialization.data(withJSONObject: object))
+    }
+
+    func testTheFirstRunAfterTheUpdateRepeatingWhat101ListedIsNotNotable() throws {
+        let before = try savedBy101(
             skipped: [SkippedRepo(name: "docs", reason: "Uncommitted changes", behind: 2)],
             failed: [FailedRepo(name: "api", reason: "The repos folder is missing")]
         )
@@ -185,8 +194,8 @@ final class HistoryTests: XCTestCase {
         XCTAssertFalse(after.isNotable(after: before))
     }
 
-    func testAfterTheUpdateARepoThat101DidntListIsStillNotable() {
-        let before = since101(skipped: [SkippedRepo(name: "docs", reason: "Uncommitted changes", behind: 2)])
+    func testAfterTheUpdateARepoThat101DidntListIsStillNotable() throws {
+        let before = try savedBy101(skipped: [SkippedRepo(name: "docs", reason: "Uncommitted changes", behind: 2)])
 
         XCTAssertTrue(since101(skipped: [
             SkippedRepo(name: "docs", reason: "Uncommitted changes", behind: 2, path: "/Code/docs"),
@@ -194,5 +203,28 @@ final class HistoryTests: XCTestCase {
         ]).isNotable(after: before))
         XCTAssertTrue(since101(failed: [FailedRepo(name: "api", reason: "Timed out", path: "/Code/api")]).isNotable(after: before))
         XCTAssertTrue(since101().isNotable(after: before))
+    }
+
+    // This version names some failures without a folder; a repo failing after them is new, even with the same name.
+    func testARepoFailingAfterAPathlessFailureWithItsNameIsNotable() {
+        let refused = since101(failed: [FailedRepo(name: "acme-web", reason: "GitHub refused access to acme-web")])
+        let pull = since101(failed: [FailedRepo(name: "acme-web", reason: "Timed out", path: "/Code/acme-web")])
+        let clash = since101(failed: [FailedRepo(name: "docs", reason: ClonePlanner.clashReason(name: "docs", org: "acme-web", folder: "/Code"))])
+        let docs = since101(failed: [FailedRepo(name: "docs", reason: "Timed out", path: "/Code/docs")])
+
+        XCTAssertTrue(pull.isNotable(after: refused))
+        XCTAssertTrue(docs.isNotable(after: clash))
+    }
+
+    func testOnlyARunSavedBy101IsMatchedByName() throws {
+        let saved101 = #"{"id":"00000000-0000-0000-0000-000000000001","started":0,"duration":5,"trigger":"schedule","repoCount":3,"pulled":[],"skipped":[],"failed":[{"name":"api","reason":"The repos folder is missing"}],"cloned":[]}"#
+        let older = try JSONDecoder().decode(SyncRun.self, from: Data(saved101.utf8))
+        let current = try JSONDecoder().decode(SyncRun.self, from: JSONEncoder().encode(since101(failed: [FailedRepo(name: "api", reason: "Refused")])))
+        let after = since101(failed: [FailedRepo(name: "api", reason: "Its folder is missing", path: "/Code/api")])
+
+        XCTAssertTrue(older.savedBy101)
+        XCTAssertFalse(current.savedBy101)
+        XCTAssertFalse(after.isNotable(after: older))
+        XCTAssertTrue(after.isNotable(after: current))
     }
 }

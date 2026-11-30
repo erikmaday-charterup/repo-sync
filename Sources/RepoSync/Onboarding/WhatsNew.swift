@@ -57,10 +57,9 @@ enum WhatsNew {
         draft.orgs.map { org in
             let before = saved.orgs.first { $0.id == org.id }
             let onDisk = local.filter { $0.owner.caseInsensitiveCompare(org.owner) == .orderedSame }
+            // Memberships say nothing here: What's new is shown before anything about them is.
             let subtitle: String?
-            if before != nil && !memberships.contains(org.owner) {
-                subtitle = OrganizationRows.notMemberSubtitle
-            } else if let before, before.enabled {
+            if let before, before.enabled {
                 subtitle = before.clones ? syncingSubtitle(onDisk.count) : OrganizationRows.notCloningSubtitle
             } else {
                 subtitle = newOrgSubtitle(repoCount: repoCounts[org.id], onDisk: onDisk)

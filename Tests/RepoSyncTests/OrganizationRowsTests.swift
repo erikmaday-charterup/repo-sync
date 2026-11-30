@@ -95,7 +95,8 @@ final class OrganizationRowsTests: XCTestCase {
     // MARK: Subtitles
 
     func testOwnersThatArentYourOrgsSayReposKeepSyncingAndNothingIsCloned() throws {
-        let stranger = try row("someone", in: rows())
+        let rows = OrganizationRows.rows(sources: sources, memberships: memberships, defaultFolder: personal, login: "someone")
+        let stranger = try row("someone", in: rows)
 
         XCTAssertTrue(stranger.notMember)
         XCTAssertEqual(stranger.subtitle, "Not one of your organizations. Repos already here keep syncing. Nothing new is cloned.")
@@ -358,24 +359,32 @@ final class OrganizationRowsTests: XCTestCase {
     // MARK: Incomplete list
 
     func testUntilMembershipsAreKnownTheListSaysItMayBeMissingSome() {
-        XCTAssertEqual(OrganizationRows.listNote(memberships: nil, isLoading: true), "Getting your organizations from GitHub…")
+        XCTAssertEqual(OrganizationRows.listNote(memberships: nil, sources: sources, isLoading: true), "Getting your organizations from GitHub…")
         XCTAssertEqual(
-            OrganizationRows.listNote(memberships: nil, isLoading: false), "Couldn't get your organizations from GitHub, so some may be missing."
+            OrganizationRows.listNote(memberships: nil, sources: sources, isLoading: false),
+            "Couldn't get your organizations from GitHub, so some may be missing."
         )
-        XCTAssertNil(OrganizationRows.listNote(memberships: memberships, isLoading: true))
-        XCTAssertNil(OrganizationRows.listNote(memberships: Memberships(logins: [], ssoHidden: []), isLoading: false))
+        XCTAssertNil(OrganizationRows.listNote(memberships: memberships, sources: sources, isLoading: true))
     }
 
     // MARK: Planning a move
 
     func testPlanningAMoveSaysWhichFolderIsBeingChecked() {
-        XCTAssertEqual(OrganizationRows.checking(NSHomeDirectory() + "/Code/infra/"), "Checking ~/Code/infra…")
+        XCTAssertEqual(OrganizationRows.checking(NSHomeDirectory() + "/Code/infra/"), "Looking for repos to move to ~/Code/infra…")
     }
 
     // MARK: Repos left in old folders
 
     private func repo(_ owner: String, _ name: String, in folder: String) -> RepoRef {
         RepoRef(name: name, url: URL(fileURLWithPath: folder).appendingPathComponent(name), owner: owner, folder: folder)
+    }
+
+    private func reposLeft(
+        _ owner: String, in sources: RepoSources, repos: [RepoRef], taken: Set<String> = [], otherDrive: Set<String> = []
+    ) -> LeftRepos? {
+        OrganizationRows.reposLeft(
+            of: owner, in: sources, repos: repos, existingNames: taken, sameVolume: { from, _ in !otherDrive.contains(from) }
+        )
     }
 
     func testARowCountsItsReposStillInTheFoldersItLeft() throws {
@@ -392,32 +401,100 @@ final class OrganizationRowsTests: XCTestCase {
             repo("sales-org", "deals", in: code), repo("data-org", "etl", in: code), repo("eng-org", "tools", in: personal)
         ]
 
-        let left = try XCTUnwrap(OrganizationRows.reposLeft(of: "eng-org", in: sources, repos: repos))
-        XCTAssertEqual(left, LeftRepos(folders: [code], count: 2))
+        let left = try XCTUnwrap(reposLeft("eng-org", in: sources, repos: repos))
+        XCTAssertEqual(left, LeftRepos(folders: [code], count: 2, movable: 2))
         XCTAssertEqual(OrganizationRows.stillIn(left), "2 repos are still in /Users/someone/Code.")
-        XCTAssertEqual(OrganizationRows.moveThem(count: left.count), "Move them")
-        XCTAssertNil(OrganizationRows.reposLeft(of: "data-org", in: sources, repos: repos))
-        XCTAssertNil(OrganizationRows.reposLeft(of: "eng-org", in: sources, repos: [repo("eng-org", "docs", in: infra)]))
+        XCTAssertEqual(OrganizationRows.moveThem(count: left.movable), "Move them")
+        XCTAssertNil(reposLeft("data-org", in: sources, repos: repos))
+        XCTAssertNil(reposLeft("eng-org", in: sources, repos: [repo("eng-org", "docs", in: infra)]))
 
-        let both = try XCTUnwrap(OrganizationRows.reposLeft(of: "eng-org", in: sources, repos: [repo("eng-org", "api", in: old), repo("eng-org", "web", in: code)]))
+        let both = try XCTUnwrap(reposLeft("eng-org", in: sources, repos: [repo("eng-org", "api", in: old), repo("eng-org", "web", in: code)]))
         XCTAssertEqual(OrganizationRows.stillIn(both), "2 repos are still in /Users/someone/Code and /Users/someone/Old.")
         XCTAssertEqual(OrganizationRows.stillIn(LeftRepos(folders: [old], count: 1)), "1 repo is still in /Users/someone/Old.")
         XCTAssertEqual(OrganizationRows.moveThem(count: 1), "Move it")
+        XCTAssertEqual(OrganizationRows.leftFolders(of: sources.orgs[0]), [code, old])
     }
 
-    // MARK: Organizations you've left
+    // Move them is offered only for repos that could move: on the same drive, with their names free in the org's folder.
+    func testOnlyLeftReposThatCouldMoveAreOfferedToMove() throws {
+        let sources = RepoSources(orgs: [OrgFolder(owner: "eng-org", folderPath: infra, enabled: true, leftIn: [code, personal])], other: nil)
+        let repos = [repo("eng-org", "api", in: code), repo("eng-org", "web", in: personal)]
 
-    func testAnOrgYouAreNotInStopsCloningAndTheRowSaysSo() throws {
-        let stopped = OrganizationRows.stoppingCloning(notIn: memberships, in: sources)
+        XCTAssertEqual(reposLeft("eng-org", in: sources, repos: repos, taken: ["API"], otherDrive: [personal])?.movable, 0)
+        XCTAssertEqual(reposLeft("eng-org", in: sources, repos: repos, taken: ["api"])?.movable, 1)
+        XCTAssertEqual(reposLeft("eng-org", in: sources, repos: repos, taken: ["API"], otherDrive: [personal])?.count, 2)
+    }
 
-        XCTAssertEqual(stopped.orgs.map(\.clones), [true, true, false, false, false])
-        XCTAssertEqual(stopped.cloneTargets().map(\.owner), ["eng-org", "infra-org"])
-        XCTAssertEqual(stopped.orgs.map(\.enabled), sources.orgs.map(\.enabled))
-        let leftOrg = RepoSources(orgs: [OrgFolder(owner: "old-org", folderPath: code, enabled: true)], other: nil)
-        let row = try row("old-org", in: rows(OrganizationRows.stoppingCloning(notIn: memberships, in: leftOrg)))
-        XCTAssertEqual(row.subtitle, "Not one of your organizations. Repos already here keep syncing. Nothing new is cloned.")
-        XCTAssertFalse(row.clones)
+    // MARK: Organizations you're not in
+
+    private let cloning = RepoSources(
+        orgs: [
+            OrgFolder(owner: "eng-org", folderPath: "/Users/someone/Code", enabled: true),
+            OrgFolder(owner: "old-org", folderPath: "/Users/someone/Code", enabled: true)
+        ],
+        other: nil
+    )
+
+    private func leftRow(_ memberships: Memberships, sources: RepoSources? = nil, judging: Bool = true, login: String? = nil) throws -> OrgRow {
+        let rows = OrganizationRows.rows(
+            sources: sources ?? cloning, memberships: memberships, defaultFolder: personal, judging: judging, login: login
+        )
+        return try XCTUnwrap(rows.first { $0.owner.lowercased() == "old-org" || $0.owner.lowercased() == login?.lowercased() })
+    }
+
+    func testACompleteListingWithoutAnOrgThatClonesSaysSoAndOffersToStop() throws {
+        let row = try leftRow(Memberships(logins: ["eng-org"], ssoHidden: []))
+
+        XCTAssertEqual(row.subtitle, "You're not a member of this organization, so only repos you can still see are cloned.")
+        XCTAssertTrue(row.offersStoppingCloning)
+        XCTAssertTrue(row.clones)
+        XCTAssertEqual(OrganizationRows.stopCloning, "Stop cloning")
+        XCTAssertNil(OrganizationRows.listNote(memberships: Memberships(logins: ["eng-org"], ssoHidden: []), sources: cloning, isLoading: false))
+    }
+
+    func testStoppingCloningTurnsOnlyThatOrgOffAndCanBeChosenAgain() throws {
+        let stopped = OrganizationRows.stoppingCloning("Old-Org", in: cloning)
+
+        XCTAssertEqual(stopped.orgs.map(\.clones), [true, false])
+        XCTAssertEqual(stopped.orgs.map(\.enabled), [true, true])
+        let row = try leftRow(Memberships(logins: ["eng-org"], ssoHidden: []), sources: stopped)
+        XCTAssertEqual(row.subtitle, OrganizationRows.notMemberSubtitle)
+        XCTAssertFalse(row.offersStoppingCloning)
+        XCTAssertTrue(row.offersChoosingRepos)
+        XCTAssertTrue(row.removable)
+    }
+
+    // A hidden org that couldn't be named, or an empty list while orgs clone, may leave out an org you're in.
+    func testAnIncompleteListingSaysNothingAboutAnOrgItLeavesOut() throws {
+        for memberships in [Memberships(logins: ["eng-org"], ssoHidden: [], unnamedHidden: 1), Memberships(logins: [], ssoHidden: [])] {
+            let row = try leftRow(memberships)
+            XCTAssertNil(row.subtitle)
+            XCTAssertFalse(row.notMember)
+            XCTAssertFalse(row.offersStoppingCloning)
+            XCTAssertFalse(row.removable)
+            XCTAssertEqual(
+                OrganizationRows.listNote(memberships: memberships, sources: cloning, isLoading: false),
+                "Couldn't get your organizations from GitHub, so some may be missing."
+            )
+        }
+        let nothingClones = OrganizationRows.stoppingCloning("old-org", in: OrganizationRows.stoppingCloning("eng-org", in: cloning))
+        XCTAssertTrue(OrganizationRows.isComplete(Memberships(logins: [], ssoHidden: []), sources: nothingClones))
+    }
+
+    func testNothingIsSaidAboutMembershipsUntilWhatsNewIsDecided() throws {
+        let row = try leftRow(Memberships(logins: ["eng-org"], ssoHidden: []), judging: false)
+
+        XCTAssertNil(row.subtitle)
+        XCTAssertFalse(row.offersStoppingCloning)
+    }
+
+    // Your own GitHub account isn't an org, so there are no org repos to choose for it.
+    func testYourOwnAccountNeverOffersChoosingRepos() throws {
+        let sources = RepoSources(orgs: [OrgFolder(owner: "jdoe", folderPath: code, enabled: true, clones: false)], other: nil)
+        let row = try leftRow(Memberships(logins: ["eng-org"], ssoHidden: []), sources: sources, login: "JDoe")
+
+        XCTAssertTrue(row.isOwnLogin)
+        XCTAssertEqual(row.subtitle, OrganizationRows.notMemberSubtitle)
         XCTAssertFalse(row.offersChoosingRepos)
-        XCTAssertEqual(OrganizationRows.stoppingCloning(notIn: memberships, in: stopped), stopped)
     }
 }

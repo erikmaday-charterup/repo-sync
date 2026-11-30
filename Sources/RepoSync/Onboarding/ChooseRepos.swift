@@ -182,6 +182,11 @@ enum ChooseRepos {
         return RepoSize.text(kilobytes: choice.repo.sizeKB)
     }
 
+    // A clash's reason is otherwise only in a tooltip, which the keyboard and VoiceOver can't reach.
+    static func trailingLabel(_ choice: RepoChoice, folder: String) -> String {
+        choice.takenBy == nil ? trailing(choice) : "\(trailing(choice)). \(clashHelp(choice, folder: folder))"
+    }
+
     static func clashHelp(_ choice: RepoChoice, folder: String) -> String {
         "\(RepoPaths.path(of: choice.repo.name, in: folder).abbreviatingHome) is a different repo with the same name. Give one of them its own folder in Settings."
     }

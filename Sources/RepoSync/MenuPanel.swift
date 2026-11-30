@@ -723,7 +723,8 @@ struct TextButton: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 12))
-                .foregroundStyle(Color.accentColor)
+                // Disabled reads like the app's other unavailable text, which stays legible in dark mode.
+                .foregroundStyle(isEnabled ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.tertiary))
                 .lineLimit(1)
                 .fixedSize()
                 .padding(.horizontal, 6)
@@ -732,7 +733,6 @@ struct TextButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .opacity(isEnabled ? 1 : 0.4)
         .onHover { hovering = $0 }
     }
 }

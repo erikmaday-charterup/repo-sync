@@ -662,6 +662,7 @@ private struct RepoChoiceRow: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .help(choice.takenBy == nil ? "" : ChooseRepos.clashHelp(choice, folder: folder))
+                .accessibilityLabel(ChooseRepos.trailingLabel(choice, folder: folder))
         }
         .padding(.leading, 40)
         .padding(.trailing, 12)

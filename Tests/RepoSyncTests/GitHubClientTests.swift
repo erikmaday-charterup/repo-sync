@@ -37,7 +37,7 @@ private final class StubTransport {
 
 final class GitHubClientTests: XCTestCase {
     private let reposURL = "https://api.github.com/orgs/test-org/repos?per_page=100&type=all"
-    private let membershipsURL = "https://api.github.com/user/memberships/orgs?state=active"
+    private let membershipsURL = "https://api.github.com/user/memberships/orgs?state=active&per_page=100"
     private let reposPage2URL = "https://api.github.com/organizations/1/repos?per_page=100&type=all&page=2"
 
     private var stub: StubTransport!
@@ -84,7 +84,7 @@ final class GitHubClientTests: XCTestCase {
 
     // An org on a later page must count as yours, or its row would say you're not in it and its cloning would stop.
     func testOrganizationsFollowEveryPageOfMemberships() async throws {
-        let page2 = "https://api.github.com/user/memberships/orgs?state=active&page=2"
+        let page2 = "https://api.github.com/user/memberships/orgs?state=active&per_page=100&page=2"
         try stub.stub(
             membershipsURL, fixture: "memberships",
             headers: ["Link": "<\(page2)>; rel=\"next\", <\(page2)>; rel=\"last\"", "X-GitHub-SSO": "partial-results; organizations=21955855"]
@@ -99,6 +99,32 @@ final class GitHubClientTests: XCTestCase {
         XCTAssertEqual(organizations.logins, ["example-org", "another-org", "later-org"])
         XCTAssertEqual(organizations.ssoHiddenIDs, [21955855, 20582480])
         XCTAssertEqual(stub.requests.map { $0.url?.absoluteString }, [membershipsURL, page2])
+    }
+
+    func testOnePageOfMembershipsIsOneRequest() async throws {
+        try stub.stub(membershipsURL, fixture: "memberships")
+
+        _ = try await client().organizations()
+
+        XCTAssertEqual(stub.requests.map { $0.url?.absoluteString }, [membershipsURL])
+    }
+
+    // A next link that points back at a page already read, or away from GitHub's API, ends the listing as incomplete.
+    func testMembershipsStopAtARepeatedOrForeignNextLink() async throws {
+        try stub.stub(membershipsURL, fixture: "memberships", headers: ["Link": "<\(membershipsURL)>; rel=\"next\""])
+        let repeated = try await client().organizations()
+        XCTAssertEqual(repeated.logins, ["example-org", "another-org"])
+        XCTAssertFalse(repeated.complete)
+        XCTAssertEqual(stub.requests.count, 1)
+
+        try stub.stub(membershipsURL, fixture: "memberships", headers: ["Link": "<https://example.com/orgs?page=2>; rel=\"next\""])
+        let foreign = try await client().organizations()
+        XCTAssertFalse(foreign.complete)
+        XCTAssertEqual(stub.requests.count, 2)
+
+        try stub.stub(membershipsURL, fixture: "memberships")
+        let single = try await client().organizations()
+        XCTAssertTrue(single.complete)
     }
 
     // MARK: Single sign-on
@@ -127,6 +153,7 @@ final class GitHubClientTests: XCTestCase {
 
         XCTAssertEqual(organizations.logins, ["example-org"])
         XCTAssertEqual(organizations.ssoHidden, ["other-org"])
+        XCTAssertEqual(organizations.unnamedHidden, 1)
     }
 
     func test403WithTheSingleSignOnHeaderNeedsApprovalAtItsURL() async throws {
@@ -199,7 +226,7 @@ final class GitHubClientTests: XCTestCase {
         let bad = Data(#"{"message":"Bad credentials"}"#.utf8)
         let urls = [
             "https://api.github.com/user",
-            "https://api.github.com/user/memberships/orgs?state=active",
+            "https://api.github.com/user/memberships/orgs?state=active&per_page=100",
             reposURL,
             "https://api.github.com/repos/o/r/releases/latest",
             "https://api.github.com/repos/o/r/releases/assets/7",

@@ -99,6 +99,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var pendingMove: PendingMove?
     // The org whose move is being worked out, and the folder it would move to.
     @Published private(set) var planningMove: MovePlanning?
+    // Keyed by org id: its repos still in folders it left.
+    @Published private(set) var leftRepos: [String: LeftRepos] = [:]
     // Why the latest sync couldn't look for new repos, for the onboarding cloning step.
     @Published private(set) var cloneProblem: String?
     @Published private(set) var availableUpdate: AvailableUpdate?
@@ -349,8 +351,9 @@ final class AppModel: ObservableObject {
         firstFolder ?? onboardingHome.appendingPathComponent(OnboardingModel.defaultFolderName, isDirectory: true).path
     }
 
+    // Only reads: what memberships say is shown on the rows and never changes what clones.
     func loadMemberships() async {
-        guard setup?.isReady == true else { return }
+        guard !isPreview, setup?.isReady == true else { return }
         membershipLoads += 1
         isLoadingMemberships = true
         defer {
@@ -359,20 +362,22 @@ final class AppModel: ObservableObject {
         }
         guard let client = await githubClient() else { return }
         do {
-            let listed = try await client.organizationsNamingHidden()
-            let known = Memberships(logins: listed.logins, ssoHidden: listed.ssoHidden)
-            memberships = known
-            let stopped = OrganizationRows.stoppingCloning(notIn: known, in: sources)
-            if stopped != sources {
-                let owners = sources.orgs.filter { $0.clones && !known.contains($0.owner) }.map(\.owner)
-                log("Stopped cloning for organizations you're not in: \(owners.joined(separator: ", "))")
-                sources = stopped
-            }
+            memberships = try await client.organizationsNamingHidden()
         } catch GitHubError.unauthorized {
             githubRejectedLogin()
         } catch {
             log("Couldn't list your GitHub organizations: \(error)")
         }
+    }
+
+    // Rows say nothing about memberships until What's new has been decided, or won't be shown for these memberships.
+    // Previews draw Settings as it looks afterwards.
+    var judgesMemberships: Bool {
+        isPreview || whatsNewShown || !WhatsNew.hasSeveral(memberships?.all ?? [])
+    }
+
+    func stopCloning(_ owner: String) {
+        sources = OrganizationRows.stoppingCloning(owner, in: sources)
     }
 
     func setTicked(_ row: OrgRow, _ ticked: Bool) {
@@ -402,14 +407,16 @@ final class AppModel: ObservableObject {
     @discardableResult
     func moveLeftRepos(of owner: String) -> Task<Void, Never>? {
         guard let org = sources.orgs.first(where: { $0.id == owner.lowercased() }), org.enabled else { return nil }
-        return planMove(of: org.owner, to: org.folderPath, changesFolder: false) {}
+        return planMove(of: org.owner, to: org.folderPath, from: OrganizationRows.leftFolders(of: org), changesFolder: false) {}
     }
 
-    // nothingToMove runs when the plan finds none of the org's repos outside the folder.
-    private func planMove(of owner: String, to folder: String, changesFolder: Bool, nothingToMove: @escaping () -> Void) -> Task<Void, Never> {
+    // `from` limits the plan to those folders; nothingToMove runs when the plan finds none of the org's repos outside the folder.
+    private func planMove(
+        of owner: String, to folder: String, from: [String]? = nil, changesFolder: Bool, nothingToMove: @escaping () -> Void
+    ) -> Task<Void, Never> {
         cancelPlanning()
         let planning = Task {
-            let plan = await movePlan(for: owner, to: folder)
+            let plan = await movePlan(for: owner, to: folder, from: from)
             guard !Task.isCancelled else { return }
             planningMove = nil
             guard !plan.moving.isEmpty || !plan.staying.isEmpty else { return nothingToMove() }
@@ -427,12 +434,30 @@ final class AppModel: ObservableObject {
     }
 
     func reposLeft(of owner: String) -> LeftRepos? {
-        OrganizationRows.reposLeft(of: owner, in: sources, repos: repos)
+        leftRepos[owner.lowercased()]
     }
 
-    // This org's repos in the configured folders that would move to the folder.
+    // Worked out after each scan, since it reads the disk.
+    private func updateLeftRepos(
+        existingNames: (String) -> Set<String> = { folderEntries(in: URL(fileURLWithPath: $0, isDirectory: true)) },
+        sameVolume: (String, String) -> Bool = RepoMover.sameVolume
+    ) {
+        var left: [String: LeftRepos] = [:]
+        for org in sources.orgs {
+            left[org.id] = OrganizationRows.reposLeft(
+                of: org.owner, in: sources, repos: repos, existingNames: existingNames(org.folderPath), sameVolume: sameVolume
+            )
+        }
+        leftRepos = left
+    }
+
     func movePlan(for owner: String, to folder: String) async -> MovePlan {
-        let repos = await SyncEngine.scan(folders: sources.folders, resolvedOwners: resolvedOwners).filter {
+        await movePlan(for: owner, to: folder, from: nil)
+    }
+
+    // This org's repos in the configured folders, or only in `from`, that would move to the folder.
+    func movePlan(for owner: String, to folder: String, from: [String]?) async -> MovePlan {
+        let repos = await SyncEngine.scan(folders: from ?? sources.folders, resolvedOwners: resolvedOwners).filter {
             $0.owner.caseInsensitiveCompare(owner) == .orderedSame
         }
         return await Self.movePlan(org: owner, repos: repos, to: folder)
@@ -788,6 +813,7 @@ final class AppModel: ObservableObject {
             await runSync(trigger: trigger)
             isSyncing = false
             pruneLeftFolders()
+            updateLeftRepos()
             if followUpSync.finishSync() { syncNow() }
         }
         syncTask = sync
@@ -1039,6 +1065,7 @@ final class AppModel: ObservableObject {
             clearActionState()
             missingFolders = []
             folderMissing = false
+            leftRepos = [:]
             return
         }
         missingFolders = Set(folders.filter { !CloneStep.directoryExists(URL(fileURLWithPath: $0)) }.map(RepoPaths.key))
@@ -1046,6 +1073,7 @@ final class AppModel: ObservableObject {
         repos = await SyncEngine.discover(sources: scanned, resolvedOwners: resolvedOwners, excluded: exclusions)
         scannedFolders = folders
         pruneLeftFolders()
+        updateLeftRepos()
         repoCount = repos.count
         statuses = RepoStatuses.pruned(statuses, keeping: repos.filter { !$0.excluded })
         await loadLive()
@@ -1407,6 +1435,7 @@ final class AppModel: ObservableObject {
         self.exclusions = exclusions
         self.memberships = memberships
         if let repos { self.repos = repos }
+        updateLeftRepos(existingNames: { _ in [] }, sameVolume: { _, _ in true })
         planningMove = planning
         isLoadingMemberships = loadingMemberships
         orgProblems = problems

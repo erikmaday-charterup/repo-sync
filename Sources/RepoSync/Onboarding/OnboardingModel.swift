@@ -65,6 +65,7 @@ protocol OnboardingSettings: AnyObject {
     var knownPaths: Set<String>? { get }
     var setup: SetupReport? { get }
     var memberships: Memberships? { get }
+    var githubLogin: String? { get }
     var whatsNewShown: Bool { get set }
     func exclude(path: String)
     func unexclude(path: String)
@@ -406,7 +407,7 @@ final class OnboardingModel: ObservableObject {
             do {
                 let listed = try await client.organizationsNamingHidden()
                 guard let self, !Task.isCancelled else { return }
-                self.showOrgs(Memberships(logins: listed.logins, ssoHidden: listed.ssoHidden))
+                self.showOrgs(listed)
             } catch GitHubError.unauthorized {
                 guard let self, !Task.isCancelled else { return }
                 self.loginRejected()
@@ -624,8 +625,11 @@ final class OnboardingModel: ObservableObject {
             return settings.sources.orgs.filter { ids.contains($0.id) }
         }
         if flow == .newInstall { return draft.orgs.filter(\.enabled) }
-        let memberships = settings.memberships
-        return settings.sources.orgs.filter { $0.enabled && memberships?.contains($0.owner) != false }
+        // Every ticked org, members or not, so cloning can be chosen again; your own account has no org repos to list.
+        let login = settings.githubLogin
+        return settings.sources.orgs.filter { org in
+            org.enabled && login.map { org.owner.caseInsensitiveCompare($0) != .orderedSame } != false
+        }
     }
 
     private func loadRepos() {

@@ -10,6 +10,7 @@ private final class FakeSettings: OnboardingSettings {
     var knownPaths: Set<String>?
     var setup: SetupReport?
     var memberships: Memberships?
+    var githubLogin: String?
     var whatsNewShown = false
     var localRepos: [RepoRef] = []
     var plans: [String: MovePlan] = [:]
@@ -89,7 +90,7 @@ private final class FixtureTransport {
 
 @MainActor
 final class OnboardingModelTests: XCTestCase {
-    private let membershipsURL = "https://api.github.com/user/memberships/orgs?state=active"
+    private let membershipsURL = "https://api.github.com/user/memberships/orgs?state=active&per_page=100"
 
     private var directory: URL!
     private var settings: FakeSettings!
@@ -566,6 +567,29 @@ final class OnboardingModelTests: XCTestCase {
         await waitUntil { model.orgRepos.allSatisfy { $0.state == .loaded } }
 
         XCTAssertEqual(model.orgRepos.map(\.state), [.loaded, .loaded])
+        model.close()
+    }
+
+    // An org you're not in can still have its repos chosen, which is how cloning comes back after Stop cloning.
+    func testChooseReposListsEveryTickedOrgButYourOwnAccount() async throws {
+        settings.memberships = Memberships(logins: ["eng"], ssoHidden: [])
+        settings.githubLogin = "JDoe"
+        let http = FixtureTransport()
+        stubThreeOrgs(http)
+        let model = await settingsModel(
+            RepoSources(
+                orgs: [
+                    OrgFolder(owner: "eng", folderPath: code, enabled: true),
+                    OrgFolder(owner: "web", folderPath: code, enabled: true, clones: false),
+                    OrgFolder(owner: "jdoe", folderPath: code, enabled: true, clones: false),
+                    OrgFolder(owner: "data", folderPath: code, enabled: false)
+                ],
+                other: nil
+            ),
+            http: http
+        )
+
+        XCTAssertEqual(model.orgRepos.map(\.org), ["eng", "web"])
         model.close()
     }
 

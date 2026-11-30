@@ -131,6 +131,8 @@ struct SyncRun: Codable, Identifiable {
     var failed: [FailedRepo] = []
     var cloned: [String] = []
     var clonedPaths: [String] = []
+    // 1.0.1 saved runs without folders or clonedPaths, and worded its reasons differently. Never written.
+    private(set) var savedBy101 = false
 
     var listedPaths: [String] {
         clonedPaths + pulled.compactMap(\.path) + skipped.compactMap(\.path) + failed.compactMap(\.path)
@@ -154,21 +156,13 @@ struct SyncRun: Codable, Identifiable {
     // A run is worth listing when something happened that the previous run didn't already show, so a failure that lasts is listed once.
     func isNotable(after previous: SyncRun?) -> Bool {
         if stopped != nil || !cloned.isEmpty || !pulled.isEmpty { return true }
-        let failedBefore = previous?.failed ?? []
-        let skippedBefore = previous?.skipped ?? []
-        return !Self.sameRepos(failed, failedBefore, path: \.path, name: \.name, id: \.id)
-            || !Self.sameRepos(skipped, skippedBefore, path: \.path, name: \.name, id: \.key)
-    }
-
-    // A run saved before folders were kept names its repos only, with older wording, so a named repo matches by name.
-    private static func sameRepos<Entry>(
-        _ entries: [Entry], _ before: [Entry], path: (Entry) -> String?, name: (Entry) -> String, id: (Entry) -> String
-    ) -> Bool {
-        func matches(_ entry: Entry, _ earlier: Entry) -> Bool {
-            path(earlier) == nil && path(entry) != nil ? name(entry) == name(earlier) : id(entry) == id(earlier)
+        guard previous?.savedBy101 == true else {
+            if Set(failed.map(\.id)) != Set(previous?.failed.map(\.id) ?? []) { return true }
+            return Set(skipped.map(\.key)) != Set(previous?.skipped.map(\.key) ?? [])
         }
-        return entries.allSatisfy { entry in before.contains { matches(entry, $0) } }
-            && before.allSatisfy { earlier in entries.contains { matches($0, earlier) } }
+        // The run before was 1.0.1's, which named repos only, so the first run after the update matches by name.
+        return Set(failed.map(\.name)) != Set(previous?.failed.map(\.name) ?? [])
+            || Set(skipped.map(\.name)) != Set(previous?.skipped.map(\.name) ?? [])
     }
 }
 
@@ -190,6 +184,7 @@ extension SyncRun {
         failed = try container.decode([FailedRepo].self, forKey: .failed)
         cloned = try container.decodeIfPresent([String].self, forKey: .cloned) ?? []
         clonedPaths = try container.decodeIfPresent([String].self, forKey: .clonedPaths) ?? []
+        savedBy101 = !container.contains(.clonedPaths)
     }
 }
 

@@ -280,37 +280,77 @@ final class AppModelEndToEndTests: XCTestCase {
 
     // MARK: Organizations you've left
 
-    // GitHub still lists a left org's public repos, so once memberships say you're not in it, nothing new of it is cloned.
-    func testAnOrgYouLeftStopsCloningOnceMembershipsAreKnown() async throws {
+    private func row(_ owner: String, in model: AppModel) throws -> OrgRow {
+        let rows = OrganizationRows.rows(
+            sources: model.sources, memberships: model.memberships, defaultFolder: world.path("Code"), judging: model.judgesMemberships
+        )
+        return try XCTUnwrap(rows.first { $0.owner == owner })
+    }
+
+    // Memberships only ever show on the row; cloning stops only when you press Stop cloning.
+    func testAnOrgYouLeftKeepsCloningUntilYouStopIt() async throws {
         try world.makeOrigin("acme-web", "storefront")
         try world.makeOrigin("acme-old", "legacy")
         try world.clone("acme-old", "legacy", into: "Code")
         world.save(RepoSources(orgs: [org("acme-web", "Code"), org("acme-old", "Code")], other: nil))
         world.leaveOrg("acme-old")
         let model = try await world.launch()
-        try world.makeOrigin("acme-old", "new-tool")
+        let saved = model.sources
 
         await model.loadMemberships()
+
+        XCTAssertEqual(model.sources, saved)
+        XCTAssertEqual(SourcesStorage.load(defaults: world.defaults), saved)
+        XCTAssertEqual(try row("acme-old", in: model).subtitle, OrganizationRows.notMemberCloningNote)
+        XCTAssertTrue(try row("acme-old", in: model).offersStoppingCloning)
+
+        model.stopCloning("acme-old")
+        try world.makeOrigin("acme-old", "new-tool")
         model.syncNow()
         await world.settle(model)
 
         XCTAssertEqual(model.sources.orgs.map(\.clones), [true, false])
-        XCTAssertEqual(model.sources.orgs.map(\.enabled), [true, true])
-        XCTAssertEqual(model.sources.cloneTargets().map(\.owner), ["acme-web"])
         XCTAssertFalse(world.exists("Code/new-tool"))
         XCTAssertEqual(names(model.statuses), ["legacy", "storefront"])
-        let row = try XCTUnwrap(OrganizationRows.rows(sources: model.sources, memberships: model.memberships, defaultFolder: world.path("Code"))
-            .first { $0.owner == "acme-old" })
-        XCTAssertEqual(row.subtitle, OrganizationRows.notMemberSubtitle)
-        XCTAssertEqual(SourcesStorage.load(defaults: world.defaults)?.cloneTargets().map(\.owner), ["acme-web"])
+        XCTAssertEqual(try row("acme-old", in: model).subtitle, OrganizationRows.notMemberSubtitle)
+        XCTAssertTrue(try row("acme-old", in: model).offersChoosingRepos)
+    }
+
+    // An org in 1.0.1's clone list that you're not a member of, like one you're an outside collaborator in, keeps everything as it was.
+    func testUpdateFrom101ChangesNothingForAnOrgYoureNotInBeforeWhatsNew() async throws {
+        try world.makeOrigin("acme-web", "storefront")
+        try world.makeOrigin("acme-data", "billing")
+        try world.makeOrigin("acme-partner", "shared")
+        world.leaveOrg("acme-partner")
+        _ = try world.folder("Code")
+        world.defaults.set(world.path("Code"), forKey: AppModel.Key.folderPath)
+        world.defaults.set(RepoFilter.organizations.rawValue, forKey: AppModel.Key.filter)
+        world.defaults.set("acme-web, acme-data, acme-partner", forKey: AppModel.Key.organizations)
+        world.defaults.set(["acme-web", "acme-partner"], forKey: AppModel.Key.cloneOrgs)
+        let model = try await world.launch()
+        let migrated = model.sources
+        let mirror = world.defaults.stringArray(forKey: AppModel.Key.cloneOrgs)
+
+        await model.loadMemberships()
+
+        XCTAssertTrue(WhatsNew.shouldShow(shown: model.whatsNewShown, hasSources: model.hasSources, memberships: model.memberships?.all))
+        XCTAssertFalse(model.judgesMemberships)
+        XCTAssertEqual(model.sources, migrated)
+        XCTAssertEqual(model.sources.cloneTargets().map(\.owner), ["acme-web", "acme-partner"])
+        XCTAssertEqual(world.defaults.stringArray(forKey: AppModel.Key.cloneOrgs), mirror)
+        XCTAssertEqual(mirror, ["acme-web", "acme-partner"])
+        XCTAssertNil(try row("acme-partner", in: model).subtitle)
+        XCTAssertTrue(world.exists("Code/shared"))
     }
 
     // MARK: Repos left in an older folder
 
     func testReposLeftInAnOlderFolderCanBeMovedLater() async throws {
-        for name in Self.webRepos { try world.makeOrigin("acme-web", name) }
+        for name in Self.webRepos + ["fork"] { try world.makeOrigin("acme-web", name) }
         _ = try world.folder("Code")
-        world.save(RepoSources(orgs: [org("acme-web", "Code")], other: nil))
+        _ = try world.folder("Personal")
+        world.save(RepoSources(orgs: [org("acme-web", "Code")], other: OtherRepos(enabled: true, folderPath: world.path("Personal"))))
+        SourcesStorage.saveExclusions([world.path("Code/fork")], defaults: world.defaults)
         let model = try await world.launch()
 
         let planning = model.changeFolder(of: "acme-web", to: world.path("Work/web"))
@@ -318,9 +358,11 @@ final class AppModelEndToEndTests: XCTestCase {
         await planning?.value
         XCTAssertNil(model.planningMove)
         model.leaveRepos()
+        // A repo of the org outside the folders it left is neither counted nor moved.
+        try world.clone("acme-web", "fork", into: "Personal")
         model.syncNow()
         await world.settle(model)
-        XCTAssertEqual(model.reposLeft(of: "acme-web"), LeftRepos(folders: [world.path("Code")], count: 2))
+        XCTAssertEqual(model.reposLeft(of: "acme-web"), LeftRepos(folders: [world.path("Code")], count: 2, movable: 2))
 
         let again = model.moveLeftRepos(of: "acme-web")
         XCTAssertEqual(model.planningMove, MovePlanning(owner: "acme-web", folder: world.path("Work/web")))
@@ -334,8 +376,9 @@ final class AppModelEndToEndTests: XCTestCase {
 
         XCTAssertEqual(world.entries(in: "Work/web"), Set(Self.webRepos))
         XCTAssertEqual(world.entries(in: "Code"), [])
+        XCTAssertEqual(world.entries(in: "Personal"), ["fork"])
         XCTAssertNil(model.reposLeft(of: "acme-web"))
-        XCTAssertEqual(model.sources, RepoSources(orgs: [org("acme-web", "Work/web")], other: nil))
+        XCTAssertEqual(model.sources.orgs, [org("acme-web", "Work/web")])
         XCTAssertEqual(try XCTUnwrap(model.history.first).cloned, [])
     }
 }

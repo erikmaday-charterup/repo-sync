@@ -337,14 +337,19 @@ struct SettingsPane: View {
     }
 
     private var orgRows: [OrgRow] {
-        OrganizationRows.rows(sources: model.sources, memberships: model.memberships, defaultFolder: model.defaultFolder)
+        OrganizationRows.rows(
+            sources: model.sources, memberships: model.memberships, defaultFolder: model.defaultFolder, judging: model.judgesMemberships,
+            login: model.githubLogin
+        )
     }
 
     // gh not checked yet counts as still loading, since the listing waits for it.
     private var organizationsFooter: String {
-        let note = OrganizationRows.listNote(memberships: model.memberships, isLoading: model.isLoadingMemberships || model.setup == nil)
+        let note = OrganizationRows.listNote(
+            memberships: model.memberships, sources: model.sources, isLoading: model.isLoadingMemberships || model.setup == nil
+        )
         let count = OrganizationRows.footer(repoCount: model.repoCount, folderCount: model.sources.distinctFolderCount)
-        return [note, count].compactMap { $0 }.joined(separator: " ")
+        return [note, count].compactMap { $0 }.joined(separator: "\n")
     }
 
     private var groups: some View {
@@ -579,7 +584,7 @@ private struct OrgSettingsRow: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                FolderMenu(current: row.folderPath, choices: choices, dimmed: !row.enabled, owner: row.owner) { folder in
+                FolderMenu(current: row.folderPath, choices: choices, dimmed: !row.enabled || model.planningMove != nil, owner: row.owner) { folder in
                     model.changeFolder(of: row.owner, to: folder)
                 }
                 // Another folder change would drop the move being worked out.
@@ -590,11 +595,16 @@ private struct OrgSettingsRow: View {
                 RowNotes {
                     if let planning { RowNote(text: OrganizationRows.checking(planning.folder), color: .secondary) }
                     if let subtitle = row.subtitle { RowNote(text: subtitle, color: .secondary) }
+                    if row.offersStoppingCloning {
+                        TextButton(title: OrganizationRows.stopCloning) { model.stopCloning(row.owner) }.padding(.leading, -6)
+                    }
                     if let reposLeft {
                         RowNote(text: OrganizationRows.stillIn(reposLeft), color: .secondary)
-                        TextButton(title: OrganizationRows.moveThem(count: reposLeft.count)) { model.moveLeftRepos(of: row.owner) }
-                            .padding(.leading, -6)
-                            .disabled(model.planningMove != nil)
+                        if reposLeft.movable > 0 {
+                            TextButton(title: OrganizationRows.moveThem(count: reposLeft.movable)) { model.moveLeftRepos(of: row.owner) }
+                                .padding(.leading, -6)
+                                .disabled(model.planningMove != nil)
+                        }
                     }
                     if offersChoosingRepos {
                         TextButton(title: OrganizationRows.chooseReposToClone) { chooseRepos() }.padding(.leading, -6)

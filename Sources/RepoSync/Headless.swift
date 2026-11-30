@@ -178,11 +178,11 @@ enum Headless {
             ssoHidden: ["acme-research"]
         )
 
-        // acme-engineering left repos in ~/Work, and acme-legacy is an organization you've left, which no longer clones.
+        // acme-engineering left repos in ~/Work; acme-legacy, an organization you've left, still clones and offers to stop.
         var withReposLeft: RepoSources {
             let left = withALeftFolder
             let orgs = left.orgs + [OrgFolder(owner: "acme-legacy", folderPath: folder("Code"), enabled: true)]
-            return OrganizationRows.stoppingCloning(notIn: memberships, in: RepoSources(orgs: orgs, other: left.other))
+            return RepoSources(orgs: orgs, other: left.other)
         }
 
         var reposLeftInWork: [RepoRef] {

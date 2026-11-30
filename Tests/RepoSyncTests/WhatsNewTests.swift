@@ -77,6 +77,7 @@ final class WhatsNewTests: XCTestCase {
         XCTAssertEqual(rows.map(\.subtitle), [nil, nil, "2 repos already in ~/Code and ~/Code/infra"])
     }
 
+    // What's new comes before anything is said about memberships, so an owner you don't belong to reads like any saved row.
     func testAMigratedOrgThatDoesntCloneAndAnOwnerYouDontBelongToKeepTheirSettingsSubtitles() {
         let saved = RepoSources(
             orgs: [
@@ -91,7 +92,7 @@ final class WhatsNewTests: XCTestCase {
         let rows = WhatsNew.rows(draft: draft, saved: saved, memberships: memberships, local: [], repoCounts: [:])
 
         XCTAssertEqual(rows.map(\.owner), ["eng", "jdoe", "data", "web"])
-        XCTAssertEqual(rows.map(\.subtitle), [OrganizationRows.notCloningSubtitle, OrganizationRows.notMemberSubtitle, nil, nil])
+        XCTAssertEqual(rows.map(\.subtitle), [OrganizationRows.notCloningSubtitle, OrganizationRows.notCloningSubtitle, nil, nil])
         XCTAssertEqual(rows.map(\.ssoHidden), [false, false, true, false])
     }
 

@@ -3,6 +3,8 @@ import Foundation
 struct Memberships: Equatable {
     let logins: [String]
     let ssoHidden: [String]
+    // Orgs single sign-on hid that couldn't be named, or pages that couldn't be read, so an org you're in may be missing.
+    var unnamedHidden = 0
 
     var all: [String] { logins + ssoHidden }
 
@@ -22,21 +24,26 @@ struct OrgRow: Equatable, Identifiable {
     let clones: Bool
     // false for an org you belong to that isn't in the settings yet.
     let isSaved: Bool
-    // Both false until your memberships are listed.
+    // isMember is false until your memberships are listed; notMember only once a complete listing leaves the owner out.
     let notMember: Bool
     let isMember: Bool
     let ssoHidden: Bool
+    // The GitHub account gh is signed in to, which has no org repos to choose from.
+    var isOwnLogin = false
 
     var id: String { owner.lowercased() }
 
     var subtitle: String? {
         guard enabled else { return nil }
-        if notMember { return OrganizationRows.notMemberSubtitle }
+        if notMember { return clones ? OrganizationRows.notMemberCloningNote : OrganizationRows.notMemberSubtitle }
         return clones ? nil : OrganizationRows.notCloningSubtitle
     }
 
-    // A login that isn't an org can't be listed, so cloning is only offered once it's known to be one of yours.
-    var offersChoosingRepos: Bool { enabled && !clones && isMember }
+    // Cloning is only offered once the owner is known to be one of yours, or known not to be, and so can be chosen again.
+    var offersChoosingRepos: Bool { enabled && !clones && (isMember || (notMember && !isOwnLogin)) }
+
+    // Cloning carries on for an org you're not in until you stop it; it's never stopped for you.
+    var offersStoppingCloning: Bool { enabled && clones && notMember }
 
     var removable: Bool { isSaved && notMember }
 }
@@ -45,6 +52,8 @@ struct OrgRow: Equatable, Identifiable {
 struct LeftRepos: Equatable {
     let folders: [String]
     let count: Int
+    // Repos that could move into the org's folder: on the same drive and with their names free there.
+    var movable = 0
 }
 
 struct ExcludedRepo: Equatable {
@@ -76,6 +85,8 @@ enum ExcludedRepos {
 
 enum OrganizationRows {
     static let notMemberSubtitle = "Not one of your organizations. Repos already here keep syncing. Nothing new is cloned."
+    static let notMemberCloningNote = "You're not a member of this organization, so only repos you can still see are cloned."
+    static let stopCloning = "Stop cloning"
     static let notCloningSubtitle = "Repos already here keep syncing. Nothing new is cloned."
     static let otherReposSubtitle = "Other repos in this folder keep syncing. Nothing is cloned."
     static let otherReposLabel = "Other GitHub repos"
@@ -100,7 +111,7 @@ enum OrganizationRows {
     static let listIncomplete = "Couldn't get your organizations from GitHub, so some may be missing."
 
     static func checking(_ folder: String) -> String {
-        "Checking \(RepoPaths.normalized(folder).abbreviatingHome)…"
+        "Looking for repos to move to \(RepoPaths.normalized(folder).abbreviatingHome)…"
     }
 
     static func stillIn(_ left: LeftRepos) -> String {
@@ -112,22 +123,32 @@ enum OrganizationRows {
         count == 1 ? "Move it" : "Move them"
     }
 
-    // Until memberships are known the rows are only the saved ones, so the list may be missing some.
-    static func listNote(memberships: Memberships?, isLoading: Bool) -> String? {
-        guard memberships == nil else { return nil }
-        return isLoading ? listLoading : listIncomplete
+    // Until a complete listing arrives the rows may be missing some of your orgs.
+    static func listNote(memberships: Memberships?, sources: RepoSources, isLoading: Bool) -> String? {
+        guard let memberships else { return isLoading ? listLoading : listIncomplete }
+        return isComplete(memberships, sources: sources) ? nil : listIncomplete
+    }
+
+    // A hidden org that couldn't be named, or an empty list while orgs clone (as a fine-grained token gets), can leave out an org you're in.
+    static func isComplete(_ memberships: Memberships, sources: RepoSources) -> Bool {
+        memberships.unnamedHidden == 0 && !(memberships.all.isEmpty && !sources.cloneTargets().isEmpty)
     }
 
     static func folderMenuLabel(_ owner: String) -> String {
         "Folder for \(owner)"
     }
 
-    static func rows(sources: RepoSources, memberships: Memberships?, defaultFolder: String) -> [OrgRow] {
+    // `judging` is false until What's new has been decided, so nothing is said about memberships before then.
+    static func rows(
+        sources: RepoSources, memberships: Memberships?, defaultFolder: String, judging: Bool = true, login: String? = nil
+    ) -> [OrgRow] {
+        let trusted = memberships.flatMap { judging && isComplete($0, sources: sources) ? $0 : nil }
         let saved = sources.orgs.map { org in
             OrgRow(
                 owner: org.owner, folderPath: org.folderPath, enabled: org.enabled, clones: org.clones, isSaved: true,
-                notMember: memberships.map { !$0.contains(org.owner) } ?? false, isMember: memberships?.contains(org.owner) ?? false,
-                ssoHidden: memberships?.hides(org.owner) ?? false
+                notMember: trusted.map { !$0.contains(org.owner) } ?? false, isMember: memberships?.contains(org.owner) ?? false,
+                ssoHidden: memberships?.hides(org.owner) ?? false,
+                isOwnLogin: login.map { $0.caseInsensitiveCompare(org.owner) == .orderedSame } ?? false
             )
         }
         guard let memberships else { return saved }
@@ -246,27 +267,33 @@ enum OrganizationRows {
         }
     }
 
-    // A ticked org's repos in the folders it left; missing folders have their own note.
-    static func reposLeft(of owner: String, in sources: RepoSources, repos: [RepoRef]) -> LeftRepos? {
+    // A ticked org's repos in the folders it left, and how many of them could move into its folder; missing folders have their own note.
+    static func reposLeft(
+        of owner: String, in sources: RepoSources, repos: [RepoRef], existingNames: Set<String>, sameVolume: (String, String) -> Bool
+    ) -> LeftRepos? {
         guard let org = sources.orgs.first(where: { $0.id == owner.lowercased() }), org.enabled else { return nil }
-        let leftKeys = Set(org.leftIn.map(RepoPaths.key)).subtracting([RepoPaths.key(org.folderPath)])
-        let left = repos.filter { $0.owner.caseInsensitiveCompare(owner) == .orderedSame && leftKeys.contains(RepoPaths.key($0.folder)) }
+        let left = repos.filter { $0.owner.caseInsensitiveCompare(owner) == .orderedSame && leftFolderKeys(of: org).contains(RepoPaths.key($0.folder)) }
         guard !left.isEmpty else { return nil }
         let folders = org.leftIn.filter { folder in left.contains { RepoPaths.key($0.folder) == RepoPaths.key(folder) } }
-        return LeftRepos(folders: folders.map(RepoPaths.normalized), count: left.count)
+        let plan = MovePlanner.plan(org: org.owner, repos: left, to: org.folderPath, existingNames: existingNames, sameVolume: sameVolume)
+        return LeftRepos(folders: folders.map(RepoPaths.normalized), count: left.count, movable: plan.moving.count)
     }
 
-    // GitHub lists an org's public repos to anyone, so an org you're no longer in stops cloning until you choose its repos again.
-    static func stoppingCloning(notIn memberships: Memberships, in sources: RepoSources) -> RepoSources {
-        RepoSources(
-            orgs: sources.orgs.map { org in
-                guard org.clones, !memberships.contains(org.owner) else { return org }
-                var stopped = org
-                stopped.clones = false
-                return stopped
-            },
-            other: sources.other
-        )
+    // The folders an org left, other than its own, which is all "Move them" counts and moves from.
+    static func leftFolders(of org: OrgFolder) -> [String] {
+        org.leftIn.filter { RepoPaths.key($0) != RepoPaths.key(org.folderPath) }
+    }
+
+    private static func leftFolderKeys(of org: OrgFolder) -> Set<String> {
+        Set(leftFolders(of: org).map(RepoPaths.key))
+    }
+
+    static func stoppingCloning(_ owner: String, in sources: RepoSources) -> RepoSources {
+        updating(owner, in: sources) { org in
+            var stopped = org
+            stopped.clones = false
+            return stopped
+        }
     }
 
     // The repos stay on disk; they just stop syncing.
