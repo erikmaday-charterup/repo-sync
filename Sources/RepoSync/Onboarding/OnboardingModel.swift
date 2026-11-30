@@ -803,9 +803,10 @@ final class OnboardingModel: ObservableObject {
     func showPreview(
         memberships: Memberships? = nil, draft: RepoSources? = nil, localRepos: [RepoRef] = [], repoCounts: [String: Int] = [:],
         orgRepos: [OrgRepos] = [], moves: [MovePlan] = [], notCloning: [String] = [], choosing: [String]? = nil, planningFolder: String? = nil,
-        leftOut: [String] = []
+        leftOut: [String] = [], moving: Bool = false
     ) {
         self.leftOut = leftOut
+        isMoving = moving
         if let memberships {
             self.memberships = memberships
             orgsState = .loaded

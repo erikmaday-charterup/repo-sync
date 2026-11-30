@@ -45,6 +45,10 @@ enum Headless {
             renderRepeatedNames(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderOnboarding(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
         }
+        // Last, so the renders above draw from the same state as before these were added.
+        for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            renderHiddenStates(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+        }
         exit(0)
     }
 
@@ -730,6 +734,64 @@ enum Headless {
         render("whats-new-move-syncing", whatsNew, .move, flow: .whatsNew)
         model.showPreviewIdle()
         model.showPreviewOrganizations(sources, memberships: memberships, problems: [:], repoCount: 86)
+    }
+
+    // States that only a click, a move in progress or an unusual setting shows.
+    @MainActor
+    private static func renderHiddenStates(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        func render<V: View>(_ name: String, _ view: V, width: CGFloat? = nil, stepsOpen: Bool = false) {
+            let framed = width.map { AnyView(view.padding(.top, 14).padding(.bottom, 8).frame(width: $0)) } ?? AnyView(view.modifier(MenuPanelFrame()))
+            snapshot(framed.environmentObject(model).environment(\.singleSignOnStepsOpen, stepsOpen), appearance: appearance,
+                     to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        func render(_ name: String, _ onboarding: OnboardingModel, _ step: OnboardingStep, flow: OnboardingFlow, stepsOpen: Bool = false) {
+            onboarding.loadPreview(step: step, flow: flow, setup: readySetup, history: Array(flow.steps.prefix { $0 != step }))
+            snapshot(OnboardingView().environmentObject(onboarding).environmentObject(model).environment(\.singleSignOnStepsOpen, stepsOpen),
+                     appearance: appearance, to: outDir.appendingPathComponent("onboarding-\(name)-\(suffix).png"))
+        }
+        func onboardingModel(_ start: OnboardingStep) -> OnboardingModel {
+            OnboardingModel(settings: model, start: start, checkSetup: { readySetup }, requestGitInstall: {}, makeClient: { nil }, sleep: { _ in },
+                            homeDirectory: model.onboardingHome)
+        }
+
+        let organizations = OrganizationSample()
+        let sources = organizations.sources
+        model.showPreviewIdle()
+        model.pane = .settings
+        model.showPreviewOrganizations(sources, memberships: organizations.memberships, problems: organizations.problems, repoCount: 117)
+        render("settings-organizations-sso-steps", SettingsPane(maxHeight: 1400), stepsOpen: true)
+        // Narrower than the panel, so the Other repos name is longer than its room, as a longer name would be.
+        render("settings-organizations-narrow", SettingsPane(maxHeight: 1400), width: 250)
+        let otherOff = RepoSources(orgs: sources.orgs, other: OtherRepos(enabled: false, folderPath: organizations.folder("Desktop/Code")))
+        model.showPreviewOrganizations(otherOff, memberships: organizations.memberships, problems: [:], repoCount: 117)
+        render("settings-organizations-other-off", SettingsPane(maxHeight: 1400))
+        model.showPreviewOrganizations(
+            sources, memberships: organizations.memberships, problems: [:], repoCount: 117, missingFolders: [organizations.folder("Desktop/Code")]
+        )
+        render("settings-organizations-other-missing", SettingsPane(maxHeight: 1400))
+
+        let sample = OnboardingSample()
+        let onboarding = onboardingModel(.welcome)
+        onboarding.showPreview(
+            memberships: sample.hiddenMemberships, draft: NewInstall.draft(memberships: sample.hiddenMemberships, folder: sample.folder("Code"))
+        )
+        render("3-folder-sso-steps", onboarding, .folder, flow: .newInstall, stepsOpen: true)
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, orgRepos: sample.singleSignOn)
+        render("4-repos-sso-steps", onboarding, .repos, flow: .newInstall, stepsOpen: true)
+
+        model.showPreviewOrganizations(sample.migratedWithoutCloning, memberships: sample.hiddenMemberships, problems: [:], repoCount: 86)
+        let whatsNew = onboardingModel(.whatsNew)
+        whatsNew.showPreview(
+            memberships: sample.hiddenMemberships,
+            draft: WhatsNew.draft(sources: sample.migratedWithoutCloning, memberships: sample.hiddenMemberships, defaultFolder: sample.folder("Code")),
+            localRepos: sample.localRepos, repoCounts: ["acme-sales": 31]
+        )
+        render("whats-new-sso-steps", whatsNew, .whatsNew, flow: .whatsNew, stepsOpen: true)
+        model.showPreviewOrganizations(sample.migrated, memberships: sample.memberships, problems: [:], repoCount: 86)
+        whatsNew.showPreview(memberships: sample.memberships, moves: [sample.longMove], choosing: ["acme-infrastructure"], moving: true)
+        model.showPreviewActing(done: 3, total: sample.longMove.moving.count)
+        render("whats-new-move-moving", whatsNew, .move, flow: .whatsNew)
+        model.showPreviewIdle()
     }
 
     // Generic names only, like the other samples.

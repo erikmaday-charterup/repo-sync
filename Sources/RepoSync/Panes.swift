@@ -565,6 +565,7 @@ private struct OrgSettingsRow: View {
     @EnvironmentObject private var model: AppModel
     let row: OrgRow
     @State private var showsSteps = false
+    @Environment(\.singleSignOnStepsOpen) private var stepsOpen
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -665,7 +666,7 @@ private struct OrgSettingsRow: View {
         } else if showsSingleSignOn {
             RowNote(text: OrganizationRows.ssoNote, color: .orange)
             TextButton(title: OrganizationRows.howToFix) { howToFix() }.padding(.leading, -6)
-            if showsSteps { SingleSignOnSteps(size: 11).padding(.top, 2) }
+            if showsSteps || stepsOpen { SingleSignOnSteps(size: 11).padding(.top, 2) }
         } else if let accessNote {
             RowNote(text: accessNote.message, color: .orange)
             if let command = accessNote.command { CopyableCommand(command: command).padding(.top, 2) }

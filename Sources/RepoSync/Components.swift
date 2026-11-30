@@ -50,6 +50,18 @@ struct MoveRow: View {
     }
 }
 
+// Previews draw the single sign-on steps open; in the app they open with a click.
+private struct SingleSignOnStepsOpenKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var singleSignOnStepsOpen: Bool {
+        get { self[SingleSignOnStepsOpenKey.self] }
+        set { self[SingleSignOnStepsOpenKey.self] = newValue }
+    }
+}
+
 // GitHub's steps for approving gh's login for an organization, with the command under the step that runs it.
 struct SingleSignOnSteps: View {
     let size: CGFloat

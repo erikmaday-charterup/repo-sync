@@ -145,6 +145,7 @@ private struct OrgChoiceRow: View {
 struct SingleSignOnHelp: View {
     let url: URL?
     @State private var showsSteps = false
+    @Environment(\.singleSignOnStepsOpen) private var stepsOpen
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -153,7 +154,7 @@ struct SingleSignOnHelp: View {
                 if let url { NSWorkspace.shared.open(url) } else { showsSteps.toggle() }
             }
             .padding(.leading, -6)
-            if showsSteps { SingleSignOnSteps(size: 11.5) }
+            if showsSteps || stepsOpen { SingleSignOnSteps(size: 11.5) }
         }
     }
 }
