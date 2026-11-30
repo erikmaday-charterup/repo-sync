@@ -402,6 +402,14 @@ struct SettingsPane: View {
                     .frame(minHeight: 32)
                     .padding(.horizontal, 10)
                 }
+                if let note = AccessGuidance.settingsNote(access: model.access, setupProblem: model.setupProblem, overHTTPS: model.accessCheckedOverHTTPS),
+                   !model.isCheckingAccess {
+                    RowNotes {
+                        RowNote(text: note.message, color: .orange)
+                        if let command = note.command { CopyableCommand(command: command).padding(.top, 2) }
+                    }
+                    .padding(.horizontal, 10)
+                }
             }
 
             let excluded = ExcludedRepos.rows(Array(model.exclusions))

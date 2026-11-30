@@ -48,6 +48,7 @@ enum Headless {
         // Last, so the renders above draw from the same state as before these were added.
         for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             renderHiddenStates(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            renderRecovery(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
         }
         exit(0)
     }
@@ -792,6 +793,49 @@ enum Headless {
         model.showPreviewActing(done: 3, total: sample.longMove.moving.count)
         render("whats-new-move-moving", whatsNew, .move, flow: .whatsNew)
         model.showPreviewIdle()
+    }
+
+    // Being offline, and each failure with the one next step it offers.
+    @MainActor
+    private static func renderRecovery(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        func render(_ name: String) {
+            model.pane = .main
+            snapshot(MenuPanel().environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        func renderSettings(_ name: String) {
+            model.pane = .settings
+            snapshot(SettingsPane(maxHeight: 1400).modifier(MenuPanelFrame()).environmentObject(model), appearance: appearance,
+                     to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        let lastSync = ActionSample().lastSync
+        model.showPreviewIdle()
+        model.showPreviewOffline(lastSync: Date().addingTimeInterval(-2 * 60 * 60), attempt: Date().addingTimeInterval(-10))
+        render("main-offline-after-wake")
+        renderSettings("settings-offline")
+        model.showPreviewOnline(lastSync: lastSync)
+        model.showPreviewAccess(.refused(detail: "Permission denied (publickey)"), overHTTPS: false)
+        render("main-refused-ssh")
+        renderSettings("settings-refused-ssh")
+        model.showPreviewAccess(.refused(detail: "Authentication failed"))
+        renderSettings("settings-refused-https")
+
+        let onboarding = OnboardingModel(
+            settings: model, start: .cloning, checkSetup: { readySetup }, requestGitInstall: {}, makeClient: { nil }, sleep: { _ in },
+            homeDirectory: model.onboardingHome
+        )
+        func renderCloning(_ name: String) {
+            onboarding.loadPreview(step: .cloning, flow: .newInstall, setup: readySetup, history: Array(OnboardingFlow.newInstall.steps.prefix { $0 != .cloning }))
+            snapshot(OnboardingView().environmentObject(onboarding).environmentObject(model), appearance: appearance,
+                     to: outDir.appendingPathComponent("onboarding-\(name)-\(suffix).png"))
+        }
+        model.showPreviewCloneProblem(AppModel.StopReason.accessFailed)
+        renderCloning("5-cloning-stopped-refused")
+        model.showPreviewAccess(.unreachable(detail: SandboxGitHub.offlineDetail))
+        model.showPreviewCloneProblem(AppModel.StopReason.unreachable)
+        renderCloning("5-cloning-stopped-offline")
+        model.showPreviewCloneProblem(nil)
+        model.showPreviewOnline(lastSync: lastSync)
+        model.pane = .main
     }
 
     // Generic names only, like the other samples.

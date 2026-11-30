@@ -199,13 +199,52 @@ final class GhStatusTests: XCTestCase {
         XCTAssertTrue(guidance.syncStopped)
     }
 
-    func testRefusedOverSSHHasNoCommand() throws {
+    func testRefusedOverSSHSaysToCheckTheKey() throws {
         let guidance = try XCTUnwrap(AccessGuidance.make(
             folderMissing: false, access: .refused(detail: "Permission denied (publickey)"), problem: nil, overHTTPS: false
         ))
 
-        XCTAssertEqual(guidance.message, "GitHub access failed, so nothing was pulled.")
-        XCTAssertNil(guidance.command)
+        XCTAssertEqual(
+            guidance.message,
+            "GitHub refused git's SSH key, so nothing was pulled. Check that your key is added to GitHub, then sync again."
+        )
+        XCTAssertEqual(guidance.command, "ssh -T git@github.com")
+        XCTAssertFalse(guidance.isOffline)
+    }
+
+    // The account row above already says what to do about gh, so the access row only speaks for git's own login.
+    func testSettingsSaysWhatToDoWhenGitsLoginIsRefused() throws {
+        let overSSH = try XCTUnwrap(AccessGuidance.settingsNote(access: .refused(detail: "Permission denied"), setupProblem: nil, overHTTPS: false))
+        XCTAssertEqual(overSSH.command, "ssh -T git@github.com")
+        let overHTTPS = try XCTUnwrap(AccessGuidance.settingsNote(access: .refused(detail: "Authentication failed"), setupProblem: nil, overHTTPS: true))
+        XCTAssertEqual(overHTTPS.message, AccessGuidance.refusedOverHTTPS)
+        XCTAssertEqual(overHTTPS.command, "gh auth setup-git")
+
+        XCTAssertNil(AccessGuidance.settingsNote(access: .refused(detail: "Authentication failed"), setupProblem: .ghLogin, overHTTPS: true))
+        XCTAssertNil(AccessGuidance.settingsNote(access: .unreachable(detail: "Could not resolve host"), setupProblem: nil, overHTTPS: true))
+        XCTAssertNil(AccessGuidance.settingsNote(access: .working, setupProblem: nil, overHTTPS: true))
+        XCTAssertNil(AccessGuidance.settingsNote(access: .unknown, setupProblem: nil, overHTTPS: true))
+    }
+
+    // Setup's cloning step carries the menu's message and command, and says to try again.
+    func testAStoppedFirstCloneSaysWhatToFix() {
+        let refused = AccessGuidance.make(folderMissing: false, access: .refused(detail: "Authentication failed"), problem: nil, overHTTPS: true)
+        let fix = CloningStopCopy(problem: AppModel.StopReason.accessFailed, guidance: refused)
+        XCTAssertEqual(fix.headline, AccessGuidance.refusedOverHTTPS)
+        XCTAssertEqual(fix.command, "gh auth setup-git")
+        XCTAssertEqual(fix.body, "Nothing was cloned. Fix this, then press Try again.")
+
+        let listing = CloningStopCopy(problem: AppModel.StopReason.listingFailed, guidance: nil)
+        XCTAssertEqual(listing.headline, "Couldn't list repos on GitHub")
+        XCTAssertNil(listing.command)
+
+        let offline = CloningStopCopy(
+            problem: AppModel.StopReason.unreachable,
+            guidance: AccessGuidance.make(folderMissing: false, access: .unreachable(detail: "Could not resolve host"), problem: nil, overHTTPS: true)
+        )
+        XCTAssertEqual(offline.headline, AccessGuidance.offline)
+        XCTAssertEqual(offline.body, "Nothing was cloned yet. Press Try again once you're online.")
+        XCTAssertEqual(CloningStopCopy.tryAgain, "Try again")
     }
 
     func testNothingToSayWhenEverythingWorks() {

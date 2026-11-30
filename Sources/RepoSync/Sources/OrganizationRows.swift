@@ -107,7 +107,7 @@ enum OrganizationRows {
     static let ownAccountNote = "This is your GitHub account, not an organization. Repos already here keep syncing."
 
     static func goneOrganization(_ owner: String) -> String {
-        "GitHub can't find \(owner) anymore. If it was renamed, add the new name here."
+        "GitHub can't find \(owner) anymore. If it was renamed, tick its new name below, then remove this row."
     }
 
     // Ticked organizations whose repos listed before and that GitHub has no organization for now.

@@ -44,9 +44,10 @@ extension AppModel {
         self.repos = repos
     }
 
-    func showPreviewAccess(_ state: AccessState, folderMissing: Bool = false) {
+    func showPreviewAccess(_ state: AccessState, folderMissing: Bool = false, overHTTPS: Bool = true) {
         access = state
         self.folderMissing = folderMissing
+        accessCheckedOverHTTPS = overHTTPS
     }
 
     // A sync that couldn't reach GitHub at `attempt`, after the last one that did at `lastSync`.

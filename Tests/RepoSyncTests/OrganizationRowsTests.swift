@@ -573,17 +573,36 @@ final class OrganizationRowsTests: XCTestCase {
             sources: sources, memberships: nil, defaultFolder: code, notOrganizations: ["acme-old", "pat"], listedOwners: ["acme-old"]
         )
 
-        XCTAssertEqual(try row("acme-old", in: rows).subtitle, "GitHub can't find acme-old anymore. If it was renamed, add the new name here.")
+        XCTAssertEqual(try row("acme-old", in: rows).subtitle, "GitHub can't find acme-old anymore. If it was renamed, tick its new name below, then remove this row.")
         XCTAssertEqual(try row("pat", in: rows).subtitle, OrganizationRows.notOrganizationNote)
         XCTAssertEqual(OrganizationRows.gone(sources, notOrganizations: ["acme-old", "pat"], listedOwners: ["acme-old"]), ["acme-old"])
     }
 
+    // The note says to tick the new name below, so a renamed org must show up unticked after the saved rows once memberships load.
+    func testARenamedOrganizationShowsUpUntickedBelowTheGoneRow() throws {
+        let sources = RepoSources(
+            orgs: [OrgFolder(owner: "acme-old", folderPath: code, enabled: true), OrgFolder(owner: "acme-web", folderPath: code, enabled: true)],
+            other: nil
+        )
+        let rows = OrganizationRows.rows(
+            sources: sources, memberships: Memberships(logins: ["acme-web", "acme-new"], ssoHidden: []), defaultFolder: code,
+            notOrganizations: ["acme-old"], listedOwners: ["acme-old", "acme-web"]
+        )
+
+        let gone = try XCTUnwrap(rows.firstIndex { $0.owner == "acme-old" })
+        let renamed = try XCTUnwrap(rows.firstIndex { $0.owner == "acme-new" })
+        XCTAssertGreaterThan(renamed, gone)
+        XCTAssertFalse(rows[renamed].enabled)
+        XCTAssertFalse(rows[renamed].isSaved)
+        XCTAssertTrue(rows[gone].removable)
+    }
+
     func testTheMenuMentionsGoneOrganizationsWithoutAlarm() {
         XCTAssertEqual(AccessGuidance.goneNotice([]), nil)
-        XCTAssertEqual(AccessGuidance.goneNotice(["acme-old"]), "GitHub can't find acme-old anymore. If it was renamed, add the new name in Settings.")
+        XCTAssertEqual(AccessGuidance.goneNotice(["acme-old"]), "GitHub can't find acme-old anymore. If it was renamed, tick its new name in Settings.")
         XCTAssertEqual(
             AccessGuidance.goneNotice(["acme-old", "acme-older"]),
-            "GitHub can't find 2 organizations anymore. If they were renamed, add the new names in Settings."
+            "GitHub can't find 2 organizations anymore. If they were renamed, tick their new names in Settings."
         )
     }
 }

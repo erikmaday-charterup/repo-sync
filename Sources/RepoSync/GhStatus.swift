@@ -186,7 +186,8 @@ enum AccessStatusText {
 // What the panel says above the repo list when something keeps Repo Sync from syncing or cloning.
 struct AccessGuidance: Equatable {
     static let offline = "Offline. Repo Sync will sync when it can reach GitHub."
-    static let refused = "GitHub access failed, so nothing was pulled."
+    static let refused = "GitHub refused git's SSH key, so nothing was pulled. Check that your key is added to GitHub, then sync again."
+    static let sshCheckCommand = "ssh -T git@github.com"
     static let refusedOverHTTPS = "GitHub refused git's login, so nothing was pulled. This makes git use gh's login:"
 
     let message: String
@@ -226,11 +227,17 @@ struct AccessGuidance: Equatable {
             // A login git saved earlier, for example in the keychain, can outlive the GitHub token behind it.
             return overHTTPS
                 ? AccessGuidance(message: refusedOverHTTPS, command: SetupItem.gitLogin.command, offersSetup: false, syncStopped: true)
-                : AccessGuidance(message: refused, command: nil, offersSetup: false, syncStopped: true)
+                : AccessGuidance(message: refused, command: sshCheckCommand, offersSetup: false, syncStopped: true)
         case .working, .unknown:
             guard let problem else { return nil }
             return AccessGuidance(message: problem.panelMessage(syncStopped: false), command: problem.command, offersSetup: true, syncStopped: false)
         }
+    }
+
+    // Under Settings' access row; the account row above says what to do about gh, so this only speaks for git's own login.
+    static func settingsNote(access: AccessState, setupProblem: SetupItem?, overHTTPS: Bool) -> AccessGuidance? {
+        guard setupProblem == nil, case .refused = access else { return nil }
+        return make(folderMissing: false, access: access, problem: nil, overHTTPS: overHTTPS)
     }
 
     // One line each for the menu when only part of what's configured isn't syncing; the rows in Settings say why.
@@ -238,8 +245,8 @@ struct AccessGuidance: Equatable {
     static func goneNotice(_ owners: [String]) -> String? {
         guard let owner = owners.first else { return nil }
         return owners.count == 1
-            ? "GitHub can't find \(owner) anymore. If it was renamed, add the new name in Settings."
-            : "GitHub can't find \(owners.count) organizations anymore. If they were renamed, add the new names in Settings."
+            ? "GitHub can't find \(owner) anymore. If it was renamed, tick its new name in Settings."
+            : "GitHub can't find \(owners.count) organizations anymore. If they were renamed, tick their new names in Settings."
     }
 
     // `unreadable` are the folders among `missingFolders` that are there but can't be read.
@@ -257,5 +264,22 @@ struct AccessGuidance: Equatable {
         }
         if !unreadable.isEmpty { lines.append(Self.unreadable(unreadable)) }
         return lines
+    }
+}
+
+// What setup's cloning step says when the first sync stopped before cloning anything: the menu's message and command, then Try again.
+struct CloningStopCopy: Equatable {
+    static let tryAgain = "Try again"
+
+    let headline: String
+    let command: String?
+    let body: String
+
+    init(problem: String, guidance: AccessGuidance?) {
+        headline = guidance?.message ?? problem
+        command = guidance?.command
+        body = guidance?.isOffline == true
+            ? "Nothing was cloned yet. Press Try again once you're online."
+            : "Nothing was cloned. Fix this, then press Try again."
     }
 }

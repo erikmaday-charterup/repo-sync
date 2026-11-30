@@ -34,11 +34,17 @@ struct CloningStep: View {
         VStack(alignment: .leading, spacing: 12) {
             StepTitle("Cloning your repos")
             if let problem = stopProblem(activity) {
-                StepBody("Repo Sync couldn't clone anything this time. It tries again on the next sync.")
+                let fix = CloningStopCopy(problem: problem, guidance: model.accessGuidance)
+                StepBody(fix.body)
                 StepBox {
-                    HStack(spacing: 12) {
+                    HStack(alignment: .top, spacing: 12) {
                         StatusIcon(symbol: "exclamationmark.circle.fill", color: .orange)
-                        StatusLine(headline: problem, detail: "Open Sync history from the menu bar to see what happened.") { EmptyView() }
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(fix.headline).font(.system(size: 13, weight: .medium)).fixedSize(horizontal: false, vertical: true)
+                            if let command = fix.command { CopyableCommand(command: command) }
+                        }
+                        Spacer(minLength: 8)
+                        Button(CloningStopCopy.tryAgain) { model.syncNow() }
                     }
                 }
                 .padding(.top, 6)
