@@ -36,6 +36,8 @@ final class MovePlannerTests: XCTestCase {
         XCTAssertEqual(result.moving.map(\.repo.name), ["deploy"])
         XCTAssertEqual(result.staying.map(\.name), ["archive"])
         XCTAssertEqual(result.staying.map(\.reason), ["Another drive"])
+        XCTAssertEqual(result.from, [code, external])
+        XCTAssertEqual(result.stayingFrom, [external])
     }
 
     func testRepoAlreadyInTheTargetIsLeftOut() {

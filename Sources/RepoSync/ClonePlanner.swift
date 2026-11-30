@@ -162,6 +162,6 @@ extension ClonePlanner {
     }
 
     static func clashReason(name: String, org: String, folder: String) -> String {
-        "\(name) from \(org) wasn't cloned: \(RepoPaths.path(of: name, in: folder).abbreviatingHome) is another org's repo."
+        "\(name) from \(org) wasn't cloned: \(RepoPaths.path(of: name, in: folder).abbreviatingHome) is a different repo with the same name. Give one of them its own folder in Settings."
     }
 }

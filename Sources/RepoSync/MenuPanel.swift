@@ -118,6 +118,7 @@ private struct SyncButton: View {
         }
         .buttonStyle(.plain)
         .help(model.isSyncing ? "Syncing" : "Sync now")
+        .accessibilityLabel(model.isSyncing ? "Syncing" : "Sync now")
         .keyboardShortcut("r", modifiers: .command)
         .onHover { hovering = $0 }
     }
@@ -213,7 +214,8 @@ private struct AccessBanner: View {
 
     private var guidance: AccessGuidance? {
         AccessGuidance.make(
-            folderMissing: model.folderMissing, access: model.access, problem: model.setupProblem, overHTTPS: model.accessCheckedOverHTTPS
+            folderMissing: model.folderMissing, folderCount: model.sources.folders.count, access: model.access, problem: model.setupProblem,
+            overHTTPS: model.accessCheckedOverHTTPS
         )
     }
 
@@ -267,6 +269,28 @@ enum BackToMainLabel {
     }
 }
 
+enum MenuListCopy {
+    static let nothingTicked = "Nothing is set to sync. Tick an organization in Settings."
+
+    static func allCurrent(defaultBranches: [String]) -> String {
+        let distinct = Set(defaultBranches)
+        let branch = distinct.count == 1 ? distinct.first ?? "main" : "its default branch"
+        return "Every repo is on \(branch) and up to date"
+    }
+
+    static func noRepos(folders: [String]) -> String {
+        switch folders.count {
+        case 0: return nothingTicked
+        case 1: return "No GitHub repos found in \(RepoPaths.normalized(folders[0]).abbreviatingHome)"
+        default: return "No GitHub repos found in your folders"
+        }
+    }
+
+    static func removed(from path: String) -> String {
+        "was removed from \(RepoPaths.folder(of: path).abbreviatingHome)."
+    }
+}
+
 private struct RepoLists: View {
     @EnvironmentObject private var model: AppModel
 
@@ -286,7 +310,7 @@ private struct RepoLists: View {
 
         if !deleted.isEmpty {
             SectionLabel("Deleted")
-            ForEach(deleted, id: \.self) { DeletedRow(path: $0, folderHint: hints.hint(for: $0)) }
+            ForEach(deleted, id: \.self) { DeletedRow(path: $0) }
         }
 
         if !attention.isEmpty {
@@ -324,7 +348,7 @@ private struct RepoLists: View {
         }
 
         if attention.isEmpty && offDefault.isEmpty && deleted.isEmpty && model.repoCount > 0 {
-            Text("Every repo is on main and up to date")
+            Text(MenuListCopy.allCurrent(defaultBranches: model.live.map(\.defaultBranch)))
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 16)
@@ -333,7 +357,7 @@ private struct RepoLists: View {
         }
 
         if model.repoCount == 0 && !model.isSyncing && !model.folderMissing {
-            Text("No GitHub repos found in this folder")
+            Text(MenuListCopy.noRepos(folders: model.sources.folders))
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 16)
@@ -433,6 +457,7 @@ private struct ResultLine: View {
                 }
                 .buttonStyle(.plain)
                 .help("Dismiss")
+                .accessibilityLabel("Dismiss")
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
@@ -518,7 +543,6 @@ private struct AttentionRow: View {
 private struct DeletedRow: View {
     @EnvironmentObject private var model: AppModel
     let path: String
-    let folderHint: String?
 
     private var name: String { URL(fileURLWithPath: path).lastPathComponent }
 
@@ -526,7 +550,7 @@ private struct DeletedRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Circle().fill(Color.orange).frame(width: 6, height: 6)
-                Text("\(Text(name).fontWeight(.medium).foregroundColor(.primary))\(RepoLabel.hintText(folderHint)) was removed from your folder.")
+                Text("\(Text(name).fontWeight(.medium).foregroundColor(.primary)) \(MenuListCopy.removed(from: path))")
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
@@ -682,6 +706,7 @@ private struct IconButton: View {
         .buttonStyle(.plain)
         .opacity(isEnabled ? 1 : 0.4)
         .help(help)
+        .accessibilityLabel(help)
         .onHover { hovering = $0 }
     }
 }

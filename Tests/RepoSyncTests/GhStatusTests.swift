@@ -161,7 +161,7 @@ final class GhStatusTests: XCTestCase {
     }
 
     func testPanelMessageSaysWhetherSyncingStopped() {
-        XCTAssertEqual(SetupItem.ghLogin.panelMessage(syncStopped: false), "gh isn't signed in to GitHub, so new repos aren't cloned.")
+        XCTAssertEqual(SetupItem.ghLogin.panelMessage(syncStopped: false), "gh isn't signed in to GitHub, so nothing new is cloned.")
         XCTAssertEqual(SetupItem.gitLogin.panelMessage(syncStopped: true), "git doesn't have a GitHub login, so nothing was pulled.")
     }
 
@@ -182,7 +182,7 @@ final class GhStatusTests: XCTestCase {
     func testChecklistProblemSaysWhatToRun() throws {
         let guidance = try XCTUnwrap(AccessGuidance.make(folderMissing: false, access: .working, problem: .ghLogin, overHTTPS: true))
 
-        XCTAssertEqual(guidance.message, "gh isn't signed in to GitHub, so new repos aren't cloned.")
+        XCTAssertEqual(guidance.message, "gh isn't signed in to GitHub, so nothing new is cloned.")
         XCTAssertEqual(guidance.command, "gh auth login")
         XCTAssertTrue(guidance.offersSetup)
         XCTAssertFalse(guidance.syncStopped)
@@ -213,6 +213,13 @@ final class GhStatusTests: XCTestCase {
             AccessGuidance.make(folderMissing: true, access: .working, problem: .ghLogin, overHTTPS: true)?.message,
             "Your repos folder is missing. Choose it again in Settings."
         )
+        XCTAssertEqual(
+            AccessGuidance.make(folderMissing: true, folderCount: 3, access: .working, problem: nil, overHTTPS: true)?.message,
+            "Your repos folders are missing. Choose them again in Settings."
+        )
+        XCTAssertEqual(AccessGuidance.folderMissing(count: 0), "Your repos folder is missing. Choose it again in Settings.")
+        XCTAssertEqual(AppModel.StopReason.folderMissing(count: 1), "Your repos folder is missing")
+        XCTAssertEqual(AppModel.StopReason.folderMissing(count: 2), "Your repos folders are missing")
     }
 
     func testCredentialOutputNeedsANonEmptyPassword() {

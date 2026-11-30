@@ -222,7 +222,7 @@ final class CloneCoordinatorTests: XCTestCase {
         XCTAssertEqual(cloneCalls, ["acme-engineering"])
         XCTAssertEqual(result.cloned, ["docs"])
         XCTAssertEqual(result.failed, [
-            FailedRepo(name: "docs", reason: "docs from acme-sales wasn't cloned: ~/Code/docs is another org's repo.")
+            FailedRepo(name: "docs", reason: "docs from acme-sales wasn't cloned: ~/Code/docs is a different repo with the same name. Give one of them its own folder in Settings.")
         ])
     }
 
@@ -242,7 +242,7 @@ final class CloneCoordinatorTests: XCTestCase {
         XCTAssertEqual(cloneCalls, 0)
         XCTAssertEqual(result.deleted, [])
         XCTAssertEqual(result.failed, [
-            FailedRepo(name: "docs", reason: "docs from acme-sales wasn't cloned: ~/Code/docs is another org's repo.")
+            FailedRepo(name: "docs", reason: "docs from acme-sales wasn't cloned: ~/Code/docs is a different repo with the same name. Give one of them its own folder in Settings.")
         ])
     }
 

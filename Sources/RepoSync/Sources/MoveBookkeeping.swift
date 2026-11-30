@@ -72,6 +72,7 @@ enum MoveSummary {
             return FailedRepo(name: result.item.repo.name, reason: reason)
         }
         let unrepaired = results.filter { if case .movedWithoutRepair = $0.outcome { return true } else { return false } }
+        let failedFolders = results.filter { if case .failed = $0.outcome { return true } else { return false } }.map(\.item.repo.folder)
         let stayed = plan.staying.map(\.name) + failed.map(\.name)
         let to = RepoPaths.normalized(plan.to).abbreviatingHome
 
@@ -83,7 +84,7 @@ enum MoveSummary {
         }
         if !stayed.isEmpty {
             let who = stayed.count <= namedLimit ? names(stayed) : "\(stayed.count) repos"
-            sentences.append("\(who) stayed in \(folders(plan.from)).")
+            sentences.append("\(who) stayed in \(folders(stayedFolders(plan, failed: failedFolders))).")
         }
         if let first = failed.first {
             let reason = trimmed(first.reason)
@@ -96,6 +97,13 @@ enum MoveSummary {
         }
         let text = sentences.isEmpty ? "Nothing moved." : sentences.joined(separator: " ")
         return (text, !failed.isEmpty || !unrepaired.isEmpty)
+    }
+
+    // Where the repos that didn't move are, which can be fewer folders than the plan started from.
+    static func stayedFolders(_ plan: MovePlan, failed: [String]) -> [String] {
+        let staying = plan.staying.isEmpty ? [] : (plan.stayingFrom.isEmpty ? plan.from : plan.stayingFrom)
+        var seen = Set<String>()
+        return (staying + failed).map(RepoPaths.normalized).filter { seen.insert(RepoPaths.key($0)).inserted }
     }
 
     static func folders(_ paths: [String]) -> String {

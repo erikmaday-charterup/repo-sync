@@ -67,7 +67,7 @@ enum SetupItem: Int, CaseIterable, Identifiable {
     }
 
     func panelMessage(syncStopped: Bool) -> String {
-        "\(failedTitle), so \(syncStopped ? "nothing was pulled" : "new repos aren't cloned")."
+        "\(failedTitle), so \(syncStopped ? "nothing was pulled" : "nothing new is cloned")."
     }
 }
 
@@ -161,7 +161,6 @@ struct GhStatus {
 
 // What the panel says above the repo list when something keeps Repo Sync from syncing or cloning.
 struct AccessGuidance: Equatable {
-    static let folderMissing = "Your repos folder is missing. Choose it again in Settings."
     static let unreachable = "Couldn't reach GitHub, so nothing was pulled. Check your connection, then sync again."
     static let refused = "GitHub access failed, so nothing was pulled."
     static let refusedOverHTTPS = "GitHub refused git's login, so nothing was pulled. This makes git use gh's login:"
@@ -171,8 +170,14 @@ struct AccessGuidance: Equatable {
     let offersSetup: Bool
     let syncStopped: Bool
 
-    static func make(folderMissing: Bool, access: AccessState, problem: SetupItem?, overHTTPS: Bool) -> AccessGuidance? {
-        if folderMissing { return AccessGuidance(message: Self.folderMissing, command: nil, offersSetup: false, syncStopped: true) }
+    static func folderMissing(count: Int) -> String {
+        count > 1 ? "Your repos folders are missing. Choose them again in Settings." : "Your repos folder is missing. Choose it again in Settings."
+    }
+
+    static func make(folderMissing: Bool, folderCount: Int = 1, access: AccessState, problem: SetupItem?, overHTTPS: Bool) -> AccessGuidance? {
+        if folderMissing {
+            return AccessGuidance(message: Self.folderMissing(count: folderCount), command: nil, offersSetup: false, syncStopped: true)
+        }
         if problem == .git {
             return AccessGuidance(message: SetupItem.git.panelMessage(syncStopped: true), command: nil, offersSetup: true, syncStopped: true)
         }
@@ -203,7 +208,7 @@ struct AccessGuidance: Equatable {
         if let folder = missingFolders.first {
             lines.append(missingFolders.count == 1
                 ? "\(RepoPaths.normalized(folder).abbreviatingHome) is missing, so its repos aren't syncing. Choose it again in Settings."
-                : "\(missingFolders.count) repos folders are missing, so their repos aren't syncing. Choose them again in Settings.")
+                : "\(missingFolders.count) folders are missing, so their repos aren't syncing. Choose them again in Settings.")
         }
         return lines
     }

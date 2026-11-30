@@ -240,3 +240,9 @@ extension PersistedState {
         resolvedOwners = try container.decodeIfPresent([String: String].self, forKey: .resolvedOwners) ?? [:]
     }
 }
+
+enum RepoCount {
+    static func text(_ count: Int) -> String {
+        count == 1 ? "1 repo" : "\(count) repos"
+    }
+}

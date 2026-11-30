@@ -10,7 +10,7 @@ enum Cloner {
     static let inProgressSuffix = ".reposync-cloning"
     private static let cloneTimeout: TimeInterval = 1800
     private static let receivingPrefix = "Receiving objects:"
-    static let missingFolderMessage = "The repos folder is missing"
+    static let missingFolderMessage = "Its folder is missing"
 
     static func isInProgressClone(_ folderName: String) -> Bool {
         folderName.hasPrefix(".") && folderName.hasSuffix(inProgressSuffix)

@@ -111,7 +111,30 @@ final class MoveBookkeepingTests: XCTestCase {
         XCTAssertEqual(MoveSummary.text(plan: plan, results: []).text, "4 repos stayed in ~/Code and ~/Work.")
     }
 
+    func testStayedNamesOnlyTheFoldersTheStayingAndFailedReposAreIn() {
+        let plan = MovePlan(
+            org: "infra-org", from: [code, work], to: infra, moving: [item("deploy"), item("broken")],
+            staying: [(name: "archive", reason: "Another drive")], stayingFrom: [work]
+        )
+        let results = [
+            MoveResult(item: item("deploy"), outcome: .moved(newPath: infra + "/deploy")),
+            MoveResult(item: item("broken"), outcome: .failed(reason: "Permission denied"))
+        ]
+
+        XCTAssertEqual(MovePaneCopy.stayingTitle(plan), "Staying in ~/Work")
+        XCTAssertEqual(
+            MoveSummary.text(plan: plan, results: results).text,
+            "Moved deploy to ~/Code/infra. archive and broken stayed in ~/Work and ~/Code. broken couldn't move: Permission denied."
+        )
+    }
+
     // MARK: Pane copy
+
+    func testLeaveSaysTheReposKeepSyncingAndTheFolderStillChanges() {
+        let plan = MovePlan(org: "infra-org", from: [code], to: infra, moving: [item("deploy")], staying: [])
+
+        XCTAssertEqual(MovePaneCopy.leaveNote(plan).plain, "Leave them keeps them syncing where they are. The folder still changes to ~/Code/infra.")
+    }
 
     func testLeadCountsEveryRepoOfTheOrgOutsideTheNewFolder() {
         let plan = MovePlan(

@@ -160,7 +160,7 @@ final class HistoryTests: XCTestCase {
     }
 
     func testFailedReposWithOneNameButDifferentReasonsHaveDifferentIDs() {
-        let clash = FailedRepo(name: "docs", reason: "docs from revops wasn't cloned: ~/Code/docs is another org's repo.")
+        let clash = FailedRepo(name: "docs", reason: "docs from revops wasn't cloned: ~/Code/docs is a different repo with the same name. Give one of them its own folder in Settings.")
         let pull = FailedRepo(name: "docs", reason: "Timed out")
 
         XCTAssertNotEqual(clash.id, pull.id)

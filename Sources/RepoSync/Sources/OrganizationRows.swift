@@ -36,7 +36,7 @@ struct OrgRow: Equatable, Identifiable {
     }
 
     // A login that isn't an org can't be listed, so cloning is only offered once it's known to be one of yours.
-    var offersCloneNewRepos: Bool { enabled && !clones && isMember }
+    var offersChoosingRepos: Bool { enabled && !clones && isMember }
 
     var removable: Bool { isSaved && notMember }
 }
@@ -60,21 +60,25 @@ enum ExcludedRepos {
                 return order == .orderedSame ? first.path < second.path : order == .orderedAscending
             }
     }
+
+    static func includeLabel(_ repo: ExcludedRepo) -> String {
+        repo.folderHint.map { "Include \(repo.name) in \($0) again" } ?? "Include \(repo.name) again"
+    }
 }
 
 enum OrganizationRows {
     static let notMemberSubtitle = "Not one of your organizations. Repos already here keep syncing. Nothing new is cloned."
-    static let notCloningSubtitle = "Repos already here keep syncing. New repos aren't cloned."
-    static let otherReposSubtitle = "Keeps other repos in this folder pulled. Nothing is cloned."
+    static let notCloningSubtitle = "Repos already here keep syncing. Nothing else is cloned."
+    static let otherReposSubtitle = "Other repos in this folder keep syncing. Nothing is cloned."
     static let otherReposLabel = "Other GitHub repos"
-    static let cloneNewRepos = "Clone new repos"
+    static let chooseReposToClone = "Choose repos to clone"
     static let ssoNote = "GitHub hides this organization's repos until gh's login is approved for its single sign-on."
     static let howToFix = "How to fix"
     static let ssoSteps = [
         "1. Open github.com and sign in.",
         "2. Open the organization's page and sign in through its single sign-on.",
-        "3. In Terminal, run gh auth refresh -h github.com (or gh auth login again) so gh's login is approved for the organization.",
-        "4. Sync again."
+        "3. In Terminal, run the command below (or gh auth login again) so gh's login is approved for the organization.",
+        "4. Come back and try again, or wait for the next sync."
     ]
     static let ssoCommand = "gh auth refresh -h github.com"
     static let remove = "Remove"
@@ -84,6 +88,10 @@ enum OrganizationRows {
     static let unreachable = "Couldn't reach GitHub for this organization, so its repos weren't pulled."
     static let usesGhLogin = "This makes git use gh's login:"
     static let chooseFolder = "Choose folder…"
+
+    static func folderMenuLabel(_ owner: String) -> String {
+        "Folder for \(owner)"
+    }
 
     static func rows(sources: RepoSources, memberships: Memberships?, defaultFolder: String) -> [OrgRow] {
         let saved = sources.orgs.map { org in

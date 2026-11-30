@@ -21,7 +21,9 @@ final class AppModel: ObservableObject {
     }
 
     enum StopReason {
-        static let folderMissing = "Your repos folder is missing"
+        static func folderMissing(count: Int) -> String {
+            count > 1 ? "Your repos folders are missing" : "Your repos folder is missing"
+        }
         static let accessFailed = "GitHub access failed"
         static let unreachable = "Couldn't reach GitHub"
         static let listingFailed = "Couldn't list repos on GitHub"
@@ -771,7 +773,7 @@ final class AppModel: ObservableObject {
         case .folderMissing:
             folderMissing = true
             log("Sync stopped: every repos folder is missing (\(sources.folders.joined(separator: ", ")))")
-            stopRun(started: started, trigger: trigger, reason: StopReason.folderMissing)
+            stopRun(started: started, trigger: trigger, reason: StopReason.folderMissing(count: Set(sources.folders.map(RepoPaths.key)).count))
             return
         case .checked(let report):
             adopt(report)

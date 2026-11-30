@@ -117,7 +117,7 @@ final class OrgAccessTests: XCTestCase {
             AccessGuidance.notices(troubledOrgs: ["acme-infrastructure", "acme-sales"], missingFolders: ["/Volumes/Work/Code", "/Volumes/Old"]),
             [
                 "There's a problem with 2 organizations. See Settings.",
-                "2 repos folders are missing, so their repos aren't syncing. Choose them again in Settings."
+                "2 folders are missing, so their repos aren't syncing. Choose them again in Settings."
             ]
         )
     }

@@ -13,10 +13,13 @@ struct MovePlan: Equatable {
     let to: String
     let moving: [MoveItem]
     let staying: [(name: String, reason: String)]
+    // The folders the staying repos are in, which can be fewer than `from`.
+    var stayingFrom: [String] = []
 
     static func == (lhs: MovePlan, rhs: MovePlan) -> Bool {
         lhs.org == rhs.org && lhs.from == rhs.from && lhs.to == rhs.to && lhs.moving == rhs.moving
             && lhs.staying.map(\.name) == rhs.staying.map(\.name) && lhs.staying.map(\.reason) == rhs.staying.map(\.reason)
+            && lhs.stayingFrom == rhs.stayingFrom
     }
 }
 
@@ -44,20 +47,30 @@ enum MovePlanner {
         var taken = RepoName.keys(existingNames)
         var moving: [MoveItem] = []
         var staying: [(name: String, reason: String)] = []
+        var stayingRepos: [RepoRef] = []
         for repo in candidates {
+            let reason: String?
             if !sameVolume(repo.folder, folder) {
-                staying.append((repo.name, anotherDrive))
-            } else if let reason = blockedByKey[RepoPaths.key(repo.url.path)] {
-                staying.append((repo.name, reason))
+                reason = anotherDrive
+            } else if let blocker = blockedByKey[RepoPaths.key(repo.url.path)] {
+                reason = blocker
             } else if !taken.insert(RepoName.key(repo.name)).inserted {
-                staying.append((repo.name, nameTaken(in: folder)))
+                reason = nameTaken(in: folder)
+            } else {
+                reason = nil
+            }
+            if let reason {
+                staying.append((repo.name, reason))
+                stayingRepos.append(repo)
             } else {
                 moving.append(MoveItem(repo: repo, worktreesInside: insideByKey[RepoPaths.key(repo.url.path)] ?? 0))
             }
         }
+        return MovePlan(org: org, from: folders(of: candidates), to: folder, moving: moving, staying: staying, stayingFrom: folders(of: stayingRepos))
+    }
 
-        var seenFolders = Set<String>()
-        let from = candidates.map { RepoPaths.normalized($0.folder) }.filter { seenFolders.insert(RepoPaths.key($0)).inserted }
-        return MovePlan(org: org, from: from, to: folder, moving: moving, staying: staying)
+    private static func folders(of repos: [RepoRef]) -> [String] {
+        var seen = Set<String>()
+        return repos.map { RepoPaths.normalized($0.folder) }.filter { seen.insert(RepoPaths.key($0)).inserted }
     }
 }

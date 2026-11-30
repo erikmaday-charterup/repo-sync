@@ -89,6 +89,12 @@ enum DayLabel {
 
 // MARK: History
 
+enum HistoryCopy {
+    static func empty(syncsSomething: Bool) -> String {
+        syncsSomething ? "No syncs yet." : "No syncs yet. The first one runs once an organization is ticked."
+    }
+}
+
 struct HistoryPane: View {
     @EnvironmentObject private var model: AppModel
 
@@ -96,7 +102,7 @@ struct HistoryPane: View {
         VStack(alignment: .leading, spacing: 0) {
             PaneHeader(title: "Sync history", backTitle: "Back", back: .main)
             if model.history.isEmpty && model.actionHistory.isEmpty {
-                Text("No syncs yet. The first one runs as soon as a folder is chosen.")
+                Text(HistoryCopy.empty(syncsSomething: !model.sources.folders.isEmpty))
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 16)
@@ -217,7 +223,7 @@ struct RunDetailPane: View {
         if let stopped = run.stopped { return "Stopped before pulling anything: \(stopped). \(started)" }
         let seconds = Int(run.duration.rounded())
         let duration = seconds == 1 ? "1 second" : "\(seconds) seconds"
-        return "Checked \(run.repoCount) repos in \(duration). \(started)"
+        return "Checked \(RepoCount.text(run.repoCount)) in \(duration). \(started)"
     }
 }
 
@@ -406,6 +412,7 @@ struct SettingsPane: View {
                             }
                             .buttonStyle(.plain)
                             .help("Include \(repo.path.abbreviatingHome) again")
+                            .accessibilityLabel(ExcludedRepos.includeLabel(repo))
                         }
                         .frame(minHeight: 32)
                         .padding(.horizontal, 10)
@@ -559,39 +566,40 @@ private struct OrgSettingsRow: View {
     @State private var showsSteps = false
 
     var body: some View {
-        HStack(alignment: hasDetails ? .top : .center, spacing: 8) {
-            Toggle(row.owner, isOn: Binding(get: { row.enabled }, set: { tick($0) }))
-                .toggleStyle(.checkbox)
-                .labelsHidden()
-                .padding(.top, hasDetails ? 1 : 0)
-            VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Toggle(row.owner, isOn: Binding(get: { row.enabled }, set: { tick($0) }))
+                    .toggleStyle(.checkbox)
+                    .labelsHidden()
                 Text(row.owner)
                     .font(.system(size: 12))
                     .foregroundStyle(row.enabled ? .primary : .tertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                if let subtitle = row.subtitle { RowNote(text: subtitle, color: .secondary) }
-                if row.offersCloneNewRepos {
-                    TextButton(title: OrganizationRows.cloneNewRepos) { chooseRepos() }.padding(.leading, -6)
-                }
-                if row.removable {
-                    TextButton(title: OrganizationRows.remove) { model.removeOrg(row.owner) }.padding(.leading, -6)
-                }
-                problemNote
-                ForEach(missingLeftFolders, id: \.self) { folder in
-                    RowNote(text: OrganizationRows.leftFolderMissing(folder), color: .secondary)
-                    TextButton(title: OrganizationRows.forgetFolder) { model.forgetLeftFolder(folder, of: row.owner) }.padding(.leading, -6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                FolderMenu(current: row.folderPath, choices: choices, dimmed: !row.enabled, owner: row.owner) { folder in
+                    model.changeFolder(of: row.owner, to: folder)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            FolderMenu(current: row.folderPath, choices: choices, dimmed: !row.enabled, owner: row.owner) { folder in
-                model.changeFolder(of: row.owner, to: folder)
+            .frame(minHeight: 32)
+            if hasDetails {
+                RowNotes {
+                    if let subtitle = row.subtitle { RowNote(text: subtitle, color: .secondary) }
+                    if row.offersChoosingRepos {
+                        TextButton(title: OrganizationRows.chooseReposToClone) { chooseRepos() }.padding(.leading, -6)
+                    }
+                    if row.removable {
+                        TextButton(title: OrganizationRows.remove) { model.removeOrg(row.owner) }.padding(.leading, -6)
+                    }
+                    problemNote
+                    ForEach(missingLeftFolders, id: \.self) { folder in
+                        RowNote(text: OrganizationRows.leftFolderMissing(folder), color: .secondary)
+                        TextButton(title: OrganizationRows.forgetFolder) { model.forgetLeftFolder(folder, of: row.owner) }.padding(.leading, -6)
+                    }
+                }
             }
-            .padding(.top, hasDetails ? -1 : 0)
         }
-        .frame(minHeight: 32)
         .padding(.horizontal, 10)
-        .padding(.vertical, hasDetails ? 7 : 0)
         .contentShape(Rectangle())
         .contextMenu {
             if row.removable { Button(OrganizationRows.remove) { model.removeOrg(row.owner) } }
@@ -599,7 +607,7 @@ private struct OrgSettingsRow: View {
     }
 
     private var hasDetails: Bool {
-        row.subtitle != nil || row.offersCloneNewRepos || row.removable || showsSingleSignOn || accessNote != nil || folderIsMissing
+        row.subtitle != nil || row.offersChoosingRepos || row.removable || showsSingleSignOn || accessNote != nil || folderIsMissing
             || !missingLeftFolders.isEmpty
     }
 
@@ -673,29 +681,44 @@ private struct OtherReposRow: View {
         let folder = other?.folderPath ?? defaultFolder
         let enabled = other?.enabled == true
         let missing = enabled && model.missingFolders.contains(RepoPaths.key(folder))
-        HStack(alignment: enabled ? .top : .center, spacing: 8) {
-            Toggle(OrganizationRows.otherReposLabel, isOn: Binding(get: { enabled }, set: { model.setOtherRepos(enabled: $0, folder: folder) }))
-                .toggleStyle(.checkbox)
-                .labelsHidden()
-                .padding(.top, enabled ? 1 : 0)
-            VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Toggle(OrganizationRows.otherReposLabel, isOn: Binding(get: { enabled }, set: { model.setOtherRepos(enabled: $0, folder: folder) }))
+                    .toggleStyle(.checkbox)
+                    .labelsHidden()
                 Text(OrganizationRows.otherReposLabel)
                     .font(.system(size: 12))
                     .foregroundStyle(enabled ? .primary : .tertiary)
                     .lineLimit(1)
-                if let subtitle = OrganizationRows.otherSubtitle(other) { RowNote(text: subtitle, color: .secondary) }
-                if missing { RowNote(text: OrganizationRows.missingFolder, color: .orange) }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                FolderMenu(
+                    current: folder, choices: OrganizationRows.folderChoices(in: model.sources, current: folder), dimmed: !enabled,
+                    owner: OrganizationRows.otherReposLabel
+                ) { model.setOtherRepos(enabled: enabled, folder: $0) }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            FolderMenu(
-                current: folder, choices: OrganizationRows.folderChoices(in: model.sources, current: folder), dimmed: !enabled,
-                owner: OrganizationRows.otherReposLabel
-            ) { model.setOtherRepos(enabled: enabled, folder: $0) }
-            .padding(.top, enabled ? -1 : 0)
+            .frame(minHeight: 32)
+            if enabled {
+                RowNotes {
+                    if let subtitle = OrganizationRows.otherSubtitle(other) { RowNote(text: subtitle, color: .secondary) }
+                    if missing { RowNote(text: OrganizationRows.missingFolder, color: .orange) }
+                }
+            }
         }
-        .frame(minHeight: 32)
         .padding(.horizontal, 10)
-        .padding(.vertical, enabled ? 7 : 0)
+    }
+}
+
+// A row's notes get the row's full width under its name and folder menu, lined up with the name.
+struct RowNotes<Content: View>: View {
+    static var indent: CGFloat { 22 }
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) { content }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, Self.indent)
+            .padding(.top, -5)
+            .padding(.bottom, 8)
     }
 }
 
@@ -741,6 +764,8 @@ struct FolderMenu: View {
         .controlSize(.small)
         .fixedSize()
         .opacity(dimmed ? 0.5 : 1)
+        .accessibilityLabel(OrganizationRows.folderMenuLabel(owner))
+        .accessibilityValue(current.abbreviatingHome)
     }
 
     // The open panel can close the menu, so it opens again on the pane that follows.

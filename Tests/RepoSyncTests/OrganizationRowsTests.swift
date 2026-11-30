@@ -87,9 +87,9 @@ final class OrganizationRowsTests: XCTestCase {
     func testCloningIsntOfferedUntilMembershipsAreKnown() throws {
         let unknown = OrganizationRows.rows(sources: sources, memberships: nil, defaultFolder: personal)
 
-        XCTAssertEqual(try row("sales-org", in: unknown).subtitle, "Repos already here keep syncing. New repos aren't cloned.")
-        XCTAssertFalse(unknown.contains(where: \.offersCloneNewRepos))
-        XCTAssertTrue(try row("sales-org", in: rows()).offersCloneNewRepos)
+        XCTAssertEqual(try row("sales-org", in: unknown).subtitle, "Repos already here keep syncing. Nothing else is cloned.")
+        XCTAssertFalse(unknown.contains(where: \.offersChoosingRepos))
+        XCTAssertTrue(try row("sales-org", in: rows()).offersChoosingRepos)
     }
 
     // MARK: Subtitles
@@ -99,14 +99,14 @@ final class OrganizationRowsTests: XCTestCase {
 
         XCTAssertTrue(stranger.notMember)
         XCTAssertEqual(stranger.subtitle, "Not one of your organizations. Repos already here keep syncing. Nothing new is cloned.")
-        XCTAssertFalse(stranger.offersCloneNewRepos)
+        XCTAssertFalse(stranger.offersChoosingRepos)
     }
 
     func testATickedOrgThatDoesntCloneSaysSoAndOffersCloning() throws {
         let sales = try row("sales-org", in: rows())
 
-        XCTAssertEqual(sales.subtitle, "Repos already here keep syncing. New repos aren't cloned.")
-        XCTAssertTrue(sales.offersCloneNewRepos)
+        XCTAssertEqual(sales.subtitle, "Repos already here keep syncing. Nothing else is cloned.")
+        XCTAssertTrue(sales.offersChoosingRepos)
     }
 
     func testOrdinaryAndUntickedRowsHaveNoSubtitle() throws {
@@ -118,7 +118,7 @@ final class OrganizationRowsTests: XCTestCase {
     }
 
     func testOtherReposSubtitleShowsOnlyWhenTicked() {
-        XCTAssertEqual(OrganizationRows.otherSubtitle(OtherRepos(enabled: true, folderPath: personal)), "Keeps other repos in this folder pulled. Nothing is cloned.")
+        XCTAssertEqual(OrganizationRows.otherSubtitle(OtherRepos(enabled: true, folderPath: personal)), "Other repos in this folder keep syncing. Nothing is cloned.")
         XCTAssertNil(OrganizationRows.otherSubtitle(OtherRepos(enabled: false, folderPath: personal)))
         XCTAssertNil(OrganizationRows.otherSubtitle(nil))
     }
@@ -300,10 +300,23 @@ final class OrganizationRowsTests: XCTestCase {
 
     // MARK: Single sign-on
 
-    func testSingleSignOnStepsMatchTheRecordedOnesAndOfferTheCommand() {
-        XCTAssertEqual(OrganizationRows.ssoSteps[2], "3. In Terminal, run gh auth refresh -h github.com (or gh auth login again) so gh's login is approved for the organization.")
+    func testSingleSignOnStepsPointAtTheCommandBelowInsteadOfRepeatingIt() {
+        XCTAssertEqual(OrganizationRows.ssoSteps[2], "3. In Terminal, run the command below (or gh auth login again) so gh's login is approved for the organization.")
+        XCTAssertEqual(OrganizationRows.ssoSteps[3], "4. Come back and try again, or wait for the next sync.")
         XCTAssertEqual(OrganizationRows.ssoCommand, "gh auth refresh -h github.com")
         XCTAssertEqual(OrganizationRows.ssoSteps.count, 4)
+        XCTAssertFalse(OrganizationRows.ssoSteps[2].contains(OrganizationRows.ssoCommand))
+    }
+
+    // MARK: Labels
+
+    func testIconAndMenuControlsSayWhatTheyAreFor() {
+        XCTAssertEqual(OrganizationRows.folderMenuLabel("acme-engineering"), "Folder for acme-engineering")
+        XCTAssertEqual(OrganizationRows.folderMenuLabel(OrganizationRows.otherReposLabel), "Folder for Other GitHub repos")
+        XCTAssertEqual(OrganizationRows.chooseReposToClone, "Choose repos to clone")
+
+        let rows = ExcludedRepos.rows(["/Users/someone/Code/docs", "/Users/someone/Work/infra/docs", "/Users/someone/Code/web"])
+        XCTAssertEqual(rows.map(ExcludedRepos.includeLabel), ["Include docs in Code again", "Include docs in infra again", "Include web again"])
     }
 
     // MARK: Excluded repos
