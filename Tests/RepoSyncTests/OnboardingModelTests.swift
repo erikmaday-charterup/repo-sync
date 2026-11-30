@@ -403,6 +403,8 @@ final class OnboardingModelTests: XCTestCase {
         stubThreeOrgs(http, failing: "data")
         let model = await chooseReposModel(ticking: ["data", "eng", "web"], http: http)
 
+        XCTAssertEqual(model.notCloning, [])
+
         model.finishRepos()
 
         XCTAssertEqual(settings.sources.orgs, [
@@ -411,6 +413,8 @@ final class OnboardingModelTests: XCTestCase {
             OrgFolder(owner: "web", folderPath: code, enabled: true)
         ])
         XCTAssertEqual(model.step, .cloning)
+        XCTAssertEqual(model.notCloning, ["data"])
+        XCTAssertEqual(try org("data", in: model).clonesAlready, false)
     }
 
     func testAnOrgWhoseSingleSignOnHidesItsReposSaysSo() async throws {
@@ -499,10 +503,13 @@ final class OnboardingModelTests: XCTestCase {
         let model = await chooseReposModel(ticking: ["web"], http: http)
         model.setSelected(false, repo: "cms", in: "web")
 
+        XCTAssertEqual(model.dotSteps, [.welcome, .checklist, .folder, .repos, .done])
+
         model.finishRepos()
 
         XCTAssertEqual(model.step, .done)
         XCTAssertEqual(settings.syncRequests, 1)
+        XCTAssertEqual(model.dotSteps, [.welcome, .checklist, .folder, .repos, .done])
     }
 
     func testChoosingReposAgainOffersEveryTickedOrgAndIncludesReselectedRepos() async throws {
@@ -557,6 +564,7 @@ final class OnboardingModelTests: XCTestCase {
 
         model.begin()
         await waitUntil { !model.orgRepos.contains { $0.state == .loading } }
+        XCTAssertNil(model.dotSteps)
         XCTAssertEqual(model.orgRepos.map(\.org), ["web"])
         XCTAssertEqual(model.orgRepos.map(\.expanded), [true])
         XCTAssertEqual(settings.sources.orgs.map(\.clones), [true, false, false])
@@ -599,6 +607,25 @@ final class OnboardingModelTests: XCTestCase {
 
         XCTAssertEqual(settings.sources.orgs.map(\.clones), [true, false, false])
         XCTAssertEqual(model.step, .done)
+        XCTAssertEqual(model.notCloning, ["web"])
+        XCTAssertNil(model.dotSteps)
+    }
+
+    func testAnOrgThatClonesAlreadyKeepsCloningWhenItsReposDontLoadAndIsntCalledOut() async throws {
+        settingsWithANewlyTickedOrg()
+        let http = FixtureTransport()
+        stubThreeOrgs(http, failing: "eng")
+        let model = makeNetworkedModel(start: .repos, http: http)
+
+        model.begin()
+        await waitUntil { !model.orgRepos.isEmpty && !model.orgRepos.contains { $0.state == .loading } }
+        XCTAssertEqual(try org("eng", in: model).clonesAlready, true)
+        XCTAssertEqual(try org("web", in: model).clonesAlready, false)
+        model.finishRepos()
+
+        XCTAssertEqual(settings.sources.orgs.map(\.clones), [true, true, true])
+        XCTAssertEqual(model.notCloning, [])
+        model.close()
     }
 
     func testFinishingWaitsWhileAnOrgIsStillLoading() {
@@ -796,6 +823,7 @@ final class OnboardingModelTests: XCTestCase {
         XCTAssertEqual(model.step, .done)
         XCTAssertEqual(settings.sources, migrated)
         XCTAssertTrue(settings.whatsNewShown)
+        XCTAssertNil(model.dotSteps)
     }
 
     func testContinueChangesAFolderWithNothingToMoveRightAway() async {
@@ -843,9 +871,11 @@ final class OnboardingModelTests: XCTestCase {
         settings.plans["web"] = webPlan()
         let model = await whatsNewModel(saved: migrated)
         model.setTicked("web", true)
+        XCTAssertEqual(model.dotSteps, [.whatsNew, .repos, .cloning, .done])
         model.setFolder(infra, for: "web")
         model.continueWhatsNew()
         await waitUntil { model.step == .move }
+        XCTAssertEqual(model.dotSteps, [.whatsNew, .move, .repos, .cloning, .done])
 
         model.confirmMove()
         await waitUntil { model.step != .move }

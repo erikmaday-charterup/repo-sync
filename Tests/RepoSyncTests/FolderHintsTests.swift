@@ -36,4 +36,30 @@ final class FolderHintsTests: XCTestCase {
 
         XCTAssertEqual(rows.map(\.folderHint), ["Code", "infra", nil])
     }
+
+    func testFoldersEndingInTheSameNameShowEnoughPathToTellThemApart() {
+        let codeDocs = "/Users/someone/Code/docs"
+        let workDocs = "/Users/someone/Work/docs"
+        let hints = FolderHints(paths: [codeDocs + "/api", workDocs + "/api", code + "/api"])
+
+        XCTAssertEqual(hints.hint(for: codeDocs + "/api"), "Code/docs")
+        XCTAssertEqual(hints.hint(for: workDocs + "/api"), "Work/docs")
+        XCTAssertEqual(hints.hint(for: code + "/api"), "Code")
+    }
+
+    func testAFolderReadsTheSameForEveryRepeatedName() {
+        let codeDocs = "/Users/someone/Code/docs"
+        let workDocs = "/Users/someone/Work/docs"
+        let hints = FolderHints(paths: [codeDocs + "/api", workDocs + "/api", codeDocs + "/web", infra + "/web"])
+
+        XCTAssertEqual(hints.hint(for: codeDocs + "/web"), "Code/docs")
+        XCTAssertEqual(hints.hint(for: infra + "/web"), "infra")
+    }
+
+    func testAFolderThatIsTheTailOfAnotherShowsItsWholePath() {
+        let short = "/a/docs"
+        let long = "/x/a/docs"
+
+        XCTAssertEqual(FolderHints.shortestDistinctHints([short, long]), [short: short, long: "x/a/docs"])
+    }
 }

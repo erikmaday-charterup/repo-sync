@@ -4,6 +4,23 @@ enum OnboardingStep: Int, CaseIterable {
     case welcome, checklist, folder, whatsNew, move, repos, cloning, done
 }
 
+enum OnboardingDots {
+    // The steps this run visits, or nil where dots don't help: a detour from Settings or the menu, or a two-step run.
+    static func steps(flow: OnboardingFlow, current: OnboardingStep, visitsMove: Bool, visitsRepos: Bool, visitsCloning: Bool) -> [OnboardingStep]? {
+        guard flow != .existing else { return nil }
+        let steps = flow.steps.filter { step in
+            guard step != current else { return true }
+            switch step {
+            case .move: return visitsMove
+            case .repos: return visitsRepos
+            case .cloning: return visitsCloning
+            case .welcome, .checklist, .folder, .whatsNew, .done: return true
+            }
+        }
+        return steps.count > 2 ? steps : nil
+    }
+}
+
 enum OnboardingFlow: Equatable {
     case newInstall
     case existing
@@ -92,6 +109,11 @@ final class OnboardingModel: ObservableObject {
     @Published private(set) var isMoving = false
 
     @Published private(set) var orgRepos: [OrgRepos] = []
+    // Orgs left syncing without cloning because their repos couldn't load, for the done step.
+    @Published private(set) var notCloning: [String] = []
+    // nil until known: whether What's new shows the move step, and whether Choose repos started a clone.
+    @Published private(set) var showsMoveStep: Bool?
+    @Published private(set) var startedCloning: Bool?
 
     let firstStep: OnboardingStep
     private let settings: OnboardingSettings
@@ -192,6 +214,36 @@ final class OnboardingModel: ObservableObject {
     var cloneCount: Int { orgRepos.filter { $0.state == .loaded }.reduce(0) { $0 + $1.cloneCount } }
 
     var canFinishRepos: Bool { step == .repos && !orgRepos.contains { $0.state == .loading } }
+
+    var dotSteps: [OnboardingStep]? {
+        OnboardingDots.steps(flow: flow, current: step, visitsMove: visitsMove, visitsRepos: visitsRepos, visitsCloning: visitsCloning)
+    }
+
+    private var expectedCommit: WhatsNewCommit? {
+        guard flow == .whatsNew, let memberships else { return nil }
+        return WhatsNew.committing(draft: draft, saved: settings.sources, memberships: memberships)
+    }
+
+    private var visitsMove: Bool {
+        if let showsMoveStep { return showsMoveStep }
+        return expectedCommit.map { WhatsNew.expectsMoves($0, local: localRepos) } ?? false
+    }
+
+    private var visitsRepos: Bool {
+        guard flow == .whatsNew else { return true }
+        if let choosing { return !choosing.isEmpty }
+        return expectedCommit?.choosing.isEmpty == false
+    }
+
+    private var visitsCloning: Bool {
+        if let startedCloning { return startedCloning }
+        if step == .repos { return orgRepos.contains { $0.state == .loading } ? !orgRepos.isEmpty : cloneCount > 0 }
+        switch flow {
+        case .newInstall: return orgsState != .loaded || draft.orgs.contains(where: \.enabled)
+        case .whatsNew: return visitsRepos
+        case .existing: return true
+        }
+    }
 
     // MARK: Navigation
 
@@ -400,6 +452,7 @@ final class OnboardingModel: ObservableObject {
         let commit = WhatsNew.committing(draft: draft, saved: settings.sources, memberships: memberships)
         settings.sources = commit.sources
         choosing = commit.choosing
+        showsMoveStep = WhatsNew.expectsMoves(commit, local: localRepos)
         history.removeAll()
         isPlanningMoves = true
         movesTask = Task { [weak self] in
@@ -417,6 +470,7 @@ final class OnboardingModel: ObservableObject {
                 if target.changesFolder { self.settings.setFolder(of: target.owner, to: target.folder) }
             }
             self.isPlanningMoves = false
+            self.showsMoveStep = !plans.isEmpty
             self.pendingMoves = plans
             self.move(to: plans.isEmpty ? self.afterMoves : .move)
         }
@@ -495,8 +549,10 @@ final class OnboardingModel: ObservableObject {
         if flow == .newInstall { settings.sources = NewInstall.committing(draft) }
         for org in orgRepos where org.state == .loaded { applyChoices(org) }
         let cloning = cloneCount > 0
+        notCloning = ChooseRepos.notCloning(orgRepos)
+        startedCloning = cloning
         if !orgRepos.isEmpty {
-            // An org whose repos weren't shown keeps syncing without cloning; Settings' "Clone new repos" brings it back here.
+            // An org whose repos weren't shown keeps syncing without cloning; Settings' "Choose repos to clone" brings it back here.
             let loaded = orgRepos.filter { $0.state == .loaded }
             settings.sources = loaded.reduce(settings.sources) { OrganizationRows.cloningNewRepos($1.org, in: $0) }
             settings.requestSync()
@@ -534,7 +590,7 @@ final class OnboardingModel: ObservableObject {
         orgRepos = list.map { target in
             OrgRepos(
                 org: target.owner, folder: target.folderPath, state: .loading, choices: [],
-                expanded: ChooseRepos.startsExpanded(organizations: list.count)
+                expanded: ChooseRepos.startsExpanded(organizations: list.count), clonesAlready: flow != .newInstall && target.clones
             )
         }
         guard !list.isEmpty else { return }
@@ -637,7 +693,7 @@ final class OnboardingModel: ObservableObject {
 
     func showPreview(
         memberships: Memberships? = nil, draft: RepoSources? = nil, localRepos: [RepoRef] = [], repoCounts: [String: Int] = [:],
-        orgRepos: [OrgRepos] = [], moves: [MovePlan] = []
+        orgRepos: [OrgRepos] = [], moves: [MovePlan] = [], notCloning: [String] = []
     ) {
         if let memberships {
             self.memberships = memberships
@@ -648,5 +704,6 @@ final class OnboardingModel: ObservableObject {
         self.repoCounts = repoCounts
         self.orgRepos = orgRepos
         pendingMoves = moves
+        self.notCloning = notCloning
     }
 }

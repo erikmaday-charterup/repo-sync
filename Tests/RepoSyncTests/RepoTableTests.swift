@@ -13,7 +13,7 @@ final class RepoTableTests: XCTestCase {
         [live("docs", in: eng), live("docs", in: revops, branch: "fix/typos"), live("api", in: eng)]
     }
 
-    func testSameNamedReposKeepTheirOwnRowsStatusesAndHints() {
+    func testSameNamedReposKeepTheirOwnRowsStatusesAndFolders() {
         let statuses = [
             RepoStatus(name: "docs", path: "\(eng)/docs", outcome: .current),
             RepoStatus(name: "docs", path: "\(revops)/docs", outcome: .failed(reason: "Timed out"))
@@ -23,7 +23,7 @@ final class RepoTableTests: XCTestCase {
 
         XCTAssertEqual(rows.map(\.id), ["\(eng)/docs", "\(revops)/docs", "\(eng)/api"])
         XCTAssertEqual(rows.map(\.status), ["Current", "Timed out", "Not synced yet"])
-        XCTAssertEqual(rows.map(\.folderHint), ["Code", "revops", nil])
+        XCTAssertTrue(RepoTable.showsFolderColumn(rows))
         XCTAssertEqual(rows.map(\.folder), [eng, revops, eng])
     }
 
@@ -55,5 +55,22 @@ final class RepoTableTests: XCTestCase {
 
     func testLiveReposAreIdentifiedByPath() {
         XCTAssertNotEqual(sameNamed[0].id, sameNamed[1].id)
+    }
+
+    func testTheFilterMatchesNamesBranchesWorktreesAndFolders() {
+        let rows = RepoTable.rows(live: sameNamed, statuses: [], exclusions: [])
+
+        XCTAssertEqual(rows.filter { RepoTable.matches($0, query: "REVOPS") }.map(\.id), ["\(revops)/docs"])
+        XCTAssertEqual(rows.filter { RepoTable.matches($0, query: "typos") }.map(\.id), ["\(revops)/docs"])
+        XCTAssertEqual(rows.filter { RepoTable.matches($0, query: "api") }.map(\.id), ["\(eng)/api"])
+        XCTAssertEqual(rows.filter { RepoTable.matches($0, query: "  ") }.count, 3)
+        XCTAssertEqual(RepoTable.filterPrompt, "Filter repos, branches or folders")
+    }
+
+    func testTheFooterCountsReposInTheSingularAndPlural() {
+        XCTAssertEqual(RepoTable.footer(shown: 1, total: 1), "1 repo")
+        XCTAssertEqual(RepoTable.footer(shown: 12, total: 12), "12 repos")
+        XCTAssertEqual(RepoTable.footer(shown: 0, total: 1), "Showing 0 of 1 repo")
+        XCTAssertEqual(RepoTable.footer(shown: 2, total: 12), "Showing 2 of 12 repos")
     }
 }

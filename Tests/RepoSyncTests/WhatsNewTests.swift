@@ -269,27 +269,75 @@ final class WhatsNewTests: XCTestCase {
         XCTAssertEqual(repos.selecting(true).choices.map(\.selected), [false, true])
     }
 
-    func testCountsAndSizes() {
+    func testCountsAndSizesCoverOnlyWhatWillClone() {
         let repos = org("eng", [
             choice("a", sizeKB: 100), choice("b", here: true, sizeKB: 20), choice("c", selected: false, sizeKB: 5000),
             choice("old", selected: false, archived: true, sizeKB: 9)
         ])
 
-        XCTAssertEqual(repos.selectedCount, 2)
-        XCTAssertEqual(repos.selectedSize, 120)
+        XCTAssertEqual(repos.cloneable.map(\.repo.name), ["a", "c"])
         XCTAssertEqual(repos.cloneCount, 1)
-        XCTAssertEqual(ChooseRepos.meta(repos), "2 of 4 selected · 123 KB")
+        XCTAssertEqual(repos.cloneSize, 100)
+        XCTAssertEqual(repos.hereCount, 1)
+        XCTAssertEqual(ChooseRepos.meta(repos), "1 of 2 ticked · 102 KB · 1 here")
     }
 
-    func testTheTopLineCountsEveryLoadedOrg() {
+    func testTheTopLineCountsEveryLoadedOrgAndSetsReposAlreadyHereApart() {
         let orgs = [
             org("eng", [choice("a", sizeKB: 400_000), choice("b", selected: false)]),
-            org("web", [choice("c", sizeKB: 250_000)]),
+            org("web", [choice("c", sizeKB: 250_000), choice("d", here: true, sizeKB: 900_000)]),
             org("data", [], state: .failed("nope"))
         ]
 
-        XCTAssertEqual(ChooseRepos.summary(orgs), "2 of 3 selected, about 666 MB")
-        XCTAssertEqual(ChooseRepos.summary([org("eng", [choice("a", selected: false)])]), "0 of 1 selected")
+        XCTAssertEqual(ChooseRepos.summary(orgs), "2 of 3 ticked, about 666 MB · 1 already here")
+        XCTAssertEqual(ChooseRepos.summary([org("eng", [choice("a", selected: false)])]), "0 of 1 ticked")
+    }
+
+    func testReopeningWithEverythingHereSaysSoInsteadOfCountingIt() {
+        let allHere = [org("eng", [choice("a", here: true), choice("b", here: true)]), org("web", [choice("c", here: true)])]
+
+        XCTAssertEqual(ChooseRepos.summary(allHere), "All 3 repos are already here")
+        XCTAssertEqual(ChooseRepos.summary([org("web", [choice("c", here: true)])]), "1 repo is already here")
+        XCTAssertEqual(ChooseRepos.meta(allHere[0]), "All 2 already here")
+        XCTAssertEqual(ChooseRepos.meta(allHere[1]), "Already here")
+        XCTAssertEqual(allHere.reduce(0) { $0 + $1.cloneCount }, 0)
+    }
+
+    func testEmptyAndUnloadedOrgsHaveNothingToCount() {
+        XCTAssertEqual(ChooseRepos.summary([org("eng", [])]), "No repos")
+        XCTAssertEqual(ChooseRepos.meta(org("eng", [])), "No repos")
+        XCTAssertNil(ChooseRepos.summary([org("eng", [], state: .loading), org("web", [], state: .failed("nope"))]))
+    }
+
+    func testTheScreenSaysTickEverywhere() {
+        XCTAssertEqual(ChooseRepos.tickAll, "Tick all")
+        XCTAssertEqual(ChooseRepos.tickNone, "Tick none")
+        XCTAssertEqual(ChooseRepos.nothingTicked(inSettings: true), "No organizations are ticked in Settings, so there's nothing to clone.")
+        XCTAssertEqual(ChooseRepos.nothingTicked(inSettings: false), "No organizations are ticked, so there's nothing to clone.")
+    }
+
+    func testOrgsThatCouldntLoadAreNamedUnlessTheyCloneAlready() {
+        var cloning = org("ops", [], state: .failed("nope"))
+        cloning.clonesAlready = true
+        let orgs = [org("eng", [choice("a")]), org("data", [], state: .failed("nope")), org("research", [], state: .ssoRequired(nil)), cloning]
+
+        XCTAssertEqual(ChooseRepos.notCloning(orgs), ["data", "research"])
+    }
+
+    func testTheDoneStepNotePluralizes() {
+        XCTAssertNil(ChooseRepos.notCloningNote([]))
+        XCTAssertEqual(
+            ChooseRepos.notCloningNote(["acme-data"]),
+            "acme-data isn't cloning yet because its repos couldn't load. Choose its repos later in Settings."
+        )
+        XCTAssertEqual(
+            ChooseRepos.notCloningNote(["acme-data", "acme-research"]),
+            "acme-data and acme-research aren't cloning yet because their repos couldn't load. Choose their repos later in Settings."
+        )
+        XCTAssertEqual(
+            ChooseRepos.notCloningNote(["a", "b", "c", "d"]),
+            "4 organizations aren't cloning yet because their repos couldn't load. Choose their repos later in Settings."
+        )
     }
 
     func testOrgRowsSayWhileTheyLoadOrFail() {

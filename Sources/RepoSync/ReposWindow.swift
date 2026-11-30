@@ -5,7 +5,6 @@ struct RepoTableRow: Identifiable {
     let name: String
     let path: String
     let folder: String
-    let folderHint: String?
     let branch: String
     let status: String
     let statusRank: Int
@@ -24,7 +23,6 @@ enum RepoTable {
     static func rows(live: [RepoLive], statuses: [RepoStatus], exclusions: Set<String>) -> [RepoTableRow] {
         let byPath = RepoStatuses.byPath(statuses)
         let excludedKeys = Set(exclusions.map(RepoPaths.key))
-        let hints = FolderHints(paths: live.map(\.path))
         return live.map { repo in
             let status = byPath[RepoPaths.key(repo.path)]
             let excluded = excludedKeys.contains(RepoPaths.key(repo.path))
@@ -33,7 +31,6 @@ enum RepoTable {
                 name: repo.name,
                 path: repo.path,
                 folder: RepoPaths.folder(of: repo.path).abbreviatingHome,
-                folderHint: hints.hint(for: repo.path),
                 branch: repo.branch,
                 status: text,
                 statusRank: rank,
@@ -46,8 +43,21 @@ enum RepoTable {
         }
     }
 
+    // Repeated names always span folders, so the Folder column tells them apart and the repo column needs no hint.
     static func showsFolderColumn(_ rows: [RepoTableRow]) -> Bool {
         Set(rows.map { RepoPaths.key(RepoPaths.folder(of: $0.path)) }).count > 1
+    }
+
+    static let filterPrompt = "Filter repos, branches or folders"
+
+    static func footer(shown: Int, total: Int) -> String {
+        shown == total ? RepoCount.text(total) : "Showing \(shown) of \(RepoCount.text(total))"
+    }
+
+    static func matches(_ row: RepoTableRow, query: String) -> Bool {
+        let needle = query.trimmingCharacters(in: .whitespaces)
+        guard !needle.isEmpty else { return true }
+        return [row.name, row.branch, row.worktrees, row.folder].contains { $0.localizedCaseInsensitiveContains(needle) }
     }
 
     static func target(of selection: Set<String>, in rows: [RepoTableRow]) -> RepoTableRow? {
@@ -116,13 +126,14 @@ struct ReposView: View {
                 Spacer()
 
                 HStack(spacing: 5) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField(scope == .worktrees ? "Filter repos, branches or folders" : "Filter repos or branches", text: $query)
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                    TextField(RepoTable.filterPrompt, text: $query)
                         .textFieldStyle(.plain)
                     if !query.isEmpty {
                         Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
                             .buttonStyle(.plain)
                             .help("Clear filter")
+                            .accessibilityLabel("Clear filter")
                     }
                 }
                 .font(.system(size: 12))
@@ -187,7 +198,7 @@ struct ReposView: View {
             }
 
             HStack {
-                Text(footerText(shown: shown.count, total: all.count))
+                Text(RepoTable.footer(shown: shown.count, total: all.count))
                 Spacer()
                 Text("Double-click a repo to open it in Terminal")
             }
@@ -202,7 +213,7 @@ struct ReposView: View {
         TableColumn("Repo", value: \.name, comparator: .localizedStandard) { row in
             HStack(spacing: 7) {
                 Circle().fill(row.mark ?? .clear).frame(width: 6, height: 6)
-                RepoLabel.text(row.name, hint: row.folderHint)
+                Text(row.name)
             }
         }
         .width(min: 160, ideal: widths.repo)
@@ -257,17 +268,7 @@ struct ReposView: View {
         case .notPulled: scoped = rows.filter { $0.statusRank > 0 }
         case .offMain: scoped = rows.filter(\.isOffDefault)
         }
-        let needle = query.trimmingCharacters(in: .whitespaces)
-        guard !needle.isEmpty else { return scoped }
-        return scoped.filter {
-            $0.name.localizedCaseInsensitiveContains(needle)
-                || $0.branch.localizedCaseInsensitiveContains(needle)
-                || $0.worktrees.localizedCaseInsensitiveContains(needle)
-        }
-    }
-
-    private func footerText(shown: Int, total: Int) -> String {
-        shown == total ? "\(total) repos" : "Showing \(shown) of \(total) repos"
+        return scoped.filter { RepoTable.matches($0, query: query) }
     }
 }
 

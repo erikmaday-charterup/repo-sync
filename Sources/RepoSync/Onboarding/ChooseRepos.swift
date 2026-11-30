@@ -10,6 +10,8 @@ struct OrgRepos: Identifiable, Equatable {
     var state: ReposLoadState
     var choices: [RepoChoice]
     var expanded: Bool
+    // An org that clones already keeps doing so when its repos can't load here.
+    var clonesAlready = false
 
     var id: String { org.lowercased() }
 
@@ -20,9 +22,11 @@ struct OrgRepos: Identifiable, Equatable {
         return ticked == selectable.count ? .all : .some
     }
 
-    var selectedCount: Int { choices.filter(\.selected).count }
-    var selectedSize: Int { choices.filter(\.selected).reduce(0) { $0 + $1.repo.sizeKB } }
-    var cloneCount: Int { choices.filter { $0.selected && $0.isSelectable && !$0.alreadyHere }.count }
+    // Repos that clone when ticked: on GitHub, not archived and not here yet.
+    var cloneable: [RepoChoice] { choices.filter { $0.isSelectable && !$0.alreadyHere } }
+    var cloneCount: Int { cloneable.filter(\.selected).count }
+    var cloneSize: Int { cloneable.filter(\.selected).reduce(0) { $0 + $1.repo.sizeKB } }
+    var hereCount: Int { choices.filter(\.alreadyHere).count }
 
     func toggled() -> OrgRepos {
         selecting(selection != .all)
@@ -52,15 +56,25 @@ struct OrgRepos: Identifiable, Equatable {
 
 enum ChooseRepos {
     static let title = "Choose repos"
-    static let intro = "Untick anything you don't want; you can change this later in Settings."
+    static let intro = "Untick anything you don't want. You can change this later in Settings."
     static let loading = "Loading…"
     static let failed = "Couldn't load these repos"
     static let tryAgain = "Try again"
+    static let tickAll = "Tick all"
+    static let tickNone = "Tick none"
     static let withoutCloning = "Continue without cloning"
     static let noOrganizations = "Your GitHub account isn't in any organizations, so there's nothing to clone."
-    static let nothingTicked = "No organizations are ticked, so there's nothing to clone."
+    static let notCloningYet = "Not cloning yet. Choose its repos later in Settings."
     static let alreadyHere = "Already here"
     static let archived = "Archived"
+    static let noRepos = "No repos"
+    private static let namedLimit = 3
+
+    static func nothingTicked(inSettings: Bool) -> String {
+        inSettings
+            ? "No organizations are ticked in Settings, so there's nothing to clone."
+            : "No organizations are ticked, so there's nothing to clone."
+    }
 
     // With several orgs every row starts collapsed, so each org and its count shows without scrolling.
     static func startsExpanded(organizations: Int) -> Bool {
@@ -71,13 +85,22 @@ enum ChooseRepos {
         "\(expanded ? "Hide" : "Show") \(org)'s repos"
     }
 
-    static func summary(_ orgs: [OrgRepos]) -> String {
+    // Counts and sizes cover only what would clone; repos already here are counted on their own. nil until an org loads.
+    static func summary(_ orgs: [OrgRepos]) -> String? {
         let loaded = orgs.filter { $0.state == .loaded }
-        let selected = loaded.reduce(0) { $0 + $1.selectedCount }
-        let total = loaded.reduce(0) { $0 + $1.choices.count }
-        let size = loaded.reduce(0) { $0 + $1.selectedSize }
-        let counts = "\(selected) of \(total) selected"
-        return size > 0 ? "\(counts), about \(RepoSize.text(kilobytes: size))" : counts
+        guard !loaded.isEmpty else { return nil }
+        let cloneable = loaded.reduce(0) { $0 + $1.cloneable.count }
+        let here = loaded.reduce(0) { $0 + $1.hereCount }
+        guard cloneable > 0 else {
+            if here == 0 { return noRepos }
+            return here == 1 ? "1 repo is already here" : "All \(here) repos are already here"
+        }
+        let ticked = loaded.reduce(0) { $0 + $1.cloneCount }
+        let size = loaded.reduce(0) { $0 + $1.cloneSize }
+        var text = "\(ticked) of \(cloneable) ticked"
+        if size > 0 { text += ", about \(RepoSize.text(kilobytes: size))" }
+        if here > 0 { text += " · \(here) already here" }
+        return text
     }
 
     // nil when the row says something else instead, like why it couldn't load.
@@ -86,8 +109,16 @@ enum ChooseRepos {
         case .loading: return loading
         case .failed, .ssoRequired: return nil
         case .loaded:
-            let counts = "\(org.selectedCount) of \(org.choices.count) selected"
-            return org.selectedSize > 0 ? "\(counts) · \(RepoSize.text(kilobytes: org.selectedSize))" : counts
+            let cloneable = org.cloneable.count
+            let here = org.hereCount
+            guard cloneable > 0 else {
+                if here == 0 { return noRepos }
+                return here == 1 ? alreadyHere : "All \(here) already here"
+            }
+            var parts = ["\(org.cloneCount) of \(cloneable) ticked"]
+            if org.cloneSize > 0 { parts.append(RepoSize.text(kilobytes: org.cloneSize)) }
+            if here > 0 { parts.append("\(here) here") }
+            return parts.joined(separator: " · ")
         }
     }
 
@@ -103,5 +134,19 @@ enum ChooseRepos {
         if choice.alreadyHere { return alreadyHere }
         if choice.repo.archived { return archived }
         return RepoSize.text(kilobytes: choice.repo.sizeKB)
+    }
+
+    // Orgs whose repos weren't shown when the step finished, so they sync without cloning for now.
+    static func notCloning(_ orgs: [OrgRepos]) -> [String] {
+        orgs.filter { $0.state != .loaded && !$0.clonesAlready }.map(\.org)
+    }
+
+    static func notCloningNote(_ orgs: [String]) -> String? {
+        guard let first = orgs.first else { return nil }
+        if orgs.count == 1 {
+            return "\(first) isn't cloning yet because its repos couldn't load. Choose its repos later in Settings."
+        }
+        let who = orgs.count <= namedLimit ? MoveSummary.names(orgs) : "\(orgs.count) organizations"
+        return "\(who) aren't cloning yet because their repos couldn't load. Choose their repos later in Settings."
     }
 }

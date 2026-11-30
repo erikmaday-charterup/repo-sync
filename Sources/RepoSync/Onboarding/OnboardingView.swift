@@ -8,6 +8,8 @@ private enum Layout {
     static let boxCornerRadius: CGFloat = 10
     static let visibleCloneRows = 5
     static let orgListHeight: CGFloat = 180
+    // Leaves room for the notes under the list.
+    static let moveListHeight: CGFloat = 150
 }
 
 struct OnboardingView: View {
@@ -15,7 +17,7 @@ struct OnboardingView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            StepDots(steps: onboarding.flow.steps, current: onboarding.step)
+            StepDots(steps: onboarding.dotSteps, current: onboarding.step)
                 .padding(.top, 4)
                 .padding(.bottom, 22)
             stepContent
@@ -45,21 +47,26 @@ struct OnboardingView: View {
 
 // MARK: Shared pieces
 
+// Hidden dots keep their height, so the step below doesn't jump when they come and go.
 private struct StepDots: View {
-    let steps: [OnboardingStep]
+    let steps: [OnboardingStep]?
     let current: OnboardingStep
 
     var body: some View {
-        let index = steps.firstIndex(of: current) ?? 0
-        HStack(spacing: 7) {
-            ForEach(Array(steps.enumerated()), id: \.offset) { offset, _ in
-                Circle()
-                    .fill(offset <= index ? Color.accentColor : Color.primary.opacity(0.15))
-                    .frame(width: 6, height: 6)
+        if let steps {
+            let index = steps.firstIndex(of: current) ?? 0
+            HStack(spacing: 7) {
+                ForEach(Array(steps.enumerated()), id: \.offset) { offset, _ in
+                    Circle()
+                        .fill(offset <= index ? Color.accentColor : Color.primary.opacity(0.15))
+                        .frame(width: 6, height: 6)
+                }
             }
+            .accessibilityElement()
+            .accessibilityLabel("Step \(index + 1) of \(steps.count)")
+        } else {
+            Color.clear.frame(height: 6).accessibilityHidden(true)
         }
-        .accessibilityElement()
-        .accessibilityLabel("Step \(index + 1) of \(steps.count)")
     }
 }
 
@@ -142,7 +149,7 @@ private struct WelcomeStep: View {
                 .foregroundStyle(.secondary)
                 .padding(.bottom, 6)
             StepTitle("Every repo, always current")
-            StepBody("Repo Sync clones your team's GitHub repos into one folder and keeps their main branch up to date every hour. It never touches your branches or uncommitted work.")
+            StepBody("Repo Sync clones your team's GitHub repos and keeps their main branch up to date every hour. It never touches your branches or uncommitted work.")
             StepBody("Setup takes about two minutes, plus however long the first clone takes.")
         }
     }
@@ -337,10 +344,11 @@ private struct Placeholder<Content: View>: View {
 }
 
 private struct OrgCard<Content: View>: View {
+    var maxHeight = Layout.orgListHeight
     @ViewBuilder let content: Content
 
     var body: some View {
-        FittedScroll(maxHeight: Layout.orgListHeight) {
+        FittedScroll(maxHeight: maxHeight) {
             VStack(spacing: 0) { content }.padding(.vertical, 4)
         }
         .background(RoundedRectangle(cornerRadius: Layout.boxCornerRadius).fill(Color.primary.opacity(0.045)))
@@ -366,22 +374,26 @@ private struct OrgChoiceRow: View {
     let choose: (String) -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
-            Toggle(label, isOn: Binding(get: { enabled }, set: toggle))
-                .toggleStyle(.checkbox)
-                .labelsHidden()
-            VStack(alignment: .leading, spacing: 2) {
-                Text(label).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
-                if let subtitle {
-                    Text(subtitle).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-                if ssoHidden { SingleSignOnHelp(url: nil) }
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 10) {
+                Toggle(label, isOn: Binding(get: { enabled }, set: toggle))
+                    .toggleStyle(.checkbox)
+                    .labelsHidden()
+                Text(label).font(.system(size: 13)).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+                FolderMenu(
+                    current: folder, choices: OrganizationRows.folderChoices(in: onboarding.draft, current: folder), dimmed: false, owner: label,
+                    reopensPanel: false, select: choose
+                )
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            FolderMenu(
-                current: folder, choices: OrganizationRows.folderChoices(in: onboarding.draft, current: folder), dimmed: false, owner: label,
-                reopensPanel: false, select: choose
-            )
+            if subtitle != nil || ssoHidden {
+                VStack(alignment: .leading, spacing: 2) {
+                    if let subtitle {
+                        Text(subtitle).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    if ssoHidden { SingleSignOnHelp(url: nil) }
+                }
+                .padding(.leading, 24)
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
@@ -424,7 +436,7 @@ private struct MoveStep: View {
                     Text(ActionPaneCopy.moving(done: model.actionProgress.done, total: model.actionProgress.total))
                         .font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
                 } else if !plan.moving.isEmpty {
-                    Text(MovePaneCopy.hint(isSyncing: model.isSyncing))
+                    (Text(MovePaneCopy.hint(isSyncing: model.isSyncing) + " ") + PhraseText(phrase: MovePaneCopy.leaveNote(plan)).text)
                         .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -434,7 +446,7 @@ private struct MoveStep: View {
 
     private func list(_ plan: MovePlan) -> some View {
         let shown = MovePaneCopy.shownCount(total: plan.moving.count, expanded: showsAll)
-        return OrgCard {
+        return OrgCard(maxHeight: Layout.moveListHeight) {
             if !plan.moving.isEmpty {
                 MoveSection(title: MovePaneCopy.movingTitle(plan)) {
                     if shown < plan.moving.count { TextButton(title: MovePaneCopy.showAll) { showsAll = true } }
@@ -498,7 +510,9 @@ private struct ReposStep: View {
             StepTitle(ChooseRepos.title)
             if onboarding.orgRepos.isEmpty {
                 Placeholder {
-                    Text(onboarding.memberships?.all.isEmpty == true ? ChooseRepos.noOrganizations : ChooseRepos.nothingTicked)
+                    Text(onboarding.memberships?.all.isEmpty == true
+                        ? ChooseRepos.noOrganizations
+                        : ChooseRepos.nothingTicked(inSettings: onboarding.flow != .newInstall))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -506,10 +520,10 @@ private struct ReposStep: View {
             } else {
                 StepBody(ChooseRepos.intro)
                 HStack(spacing: 14) {
-                    Text(ChooseRepos.summary(onboarding.orgRepos)).font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
+                    Text(ChooseRepos.summary(onboarding.orgRepos) ?? "").font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
                     Spacer()
-                    Button("Select all") { onboarding.selectAll() }.buttonStyle(LinkButtonStyle())
-                    Button("Select none") { onboarding.selectNone() }.buttonStyle(LinkButtonStyle())
+                    Button(ChooseRepos.tickAll) { onboarding.selectAll() }.buttonStyle(LinkButtonStyle())
+                    Button(ChooseRepos.tickNone) { onboarding.selectNone() }.buttonStyle(LinkButtonStyle())
                 }
                 .padding(.top, 2)
                 OrgReposList()
@@ -567,6 +581,13 @@ private struct OrgReposRow: View {
             if case .ssoRequired(let url) = org.state {
                 SingleSignOnHelp(url: url).padding(.leading, 48)
             }
+            if showsNotCloning {
+                Text(ChooseRepos.notCloningYet)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 48)
+            }
         }
         .padding(.leading, 8)
         .padding(.trailing, 12)
@@ -575,6 +596,13 @@ private struct OrgReposRow: View {
 
     private var canTick: Bool {
         org.state == .loaded && org.choices.contains(where: \.isSelectable)
+    }
+
+    private var showsNotCloning: Bool {
+        switch org.state {
+        case .failed, .ssoRequired: return !org.clonesAlready
+        case .loading, .loaded: return false
+        }
     }
 
     @ViewBuilder private var trailing: some View {
@@ -804,7 +832,7 @@ private struct CloningStep: View {
         if activity.total == 0 { return "Nothing new to clone" }
         let cloned = activity.finishedCount - activity.failedCount
         let summary = cloned == 1 ? "Cloned 1 repo" : "Cloned \(cloned) repos"
-        return activity.failedCount == 0 ? summary : "\(summary). \(activity.failedCount) failed, see Sync history."
+        return activity.failedCount == 0 ? summary : "\(summary). \(activity.failedCount) failed. See Sync history."
     }
 
     private func count(_ activity: CloneActivity) -> String {
@@ -847,11 +875,18 @@ private struct CloneRow: View {
 
 private struct DoneStep: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var onboarding: OnboardingModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             StepTitle("You're set")
-            StepBody("Repo Sync lives in your menu bar now. Click the stack icon any time to see what's current, what was skipped, and what changed.")
+            StepBody("Repo Sync lives in your menu bar now. Click the stack icon any time to see what's current, what was skipped and what changed.")
+            if let note = ChooseRepos.notCloningNote(onboarding.notCloning) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Circle().fill(Color.orange).frame(width: 6, height: 6).alignmentGuide(.firstTextBaseline) { $0[.bottom] }
+                    Text(note).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
             Box(padding: 0) {
                 VStack(spacing: 0) {
                     row("Open at login") {
@@ -910,6 +945,7 @@ private struct ActionBar: View {
                 onboarding.notNow()
                 OnboardingWindow.close()
             }
+            .keyboardShortcut(.cancelAction)
         case .move:
             if onboarding.currentMove?.moving.isEmpty == false {
                 QuietButton(MovePaneCopy.leave) { onboarding.leaveMove() }.disabled(onboarding.isMoving)

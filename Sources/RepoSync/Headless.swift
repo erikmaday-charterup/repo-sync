@@ -162,7 +162,8 @@ enum Headless {
         }
 
         let memberships = Memberships(
-            logins: ["acme-engineering", "acme-infrastructure", "acme-sales", "acme-data", "acme-design"], ssoHidden: ["acme-research"]
+            logins: ["acme-engineering", "acme-infrastructure", "acme-sales", "acme-data", "acme-design", "acme-developer-experience-platform"],
+            ssoHidden: ["acme-research"]
         )
 
         let problems: [String: OrgProblem] = ["acme-infrastructure": .ssoRequired(nil)]
@@ -604,9 +605,9 @@ enum Headless {
                             homeDirectory: model.onboardingHome)
         }
         func render(_ name: String, _ onboarding: OnboardingModel, _ step: OnboardingStep, flow: OnboardingFlow = .newInstall,
-                    setup: SetupReport? = readySetup, installingGit: Bool = false) {
+                    setup: SetupReport? = readySetup, installingGit: Bool = false, history: [OnboardingStep]? = nil) {
             onboarding.loadPreview(step: step, flow: flow, setup: setup, installingGit: installingGit,
-                                   history: Array(flow.steps.prefix { $0 != step }))
+                                   history: history ?? Array(flow.steps.prefix { $0 != step }))
             snapshot(OnboardingView().environmentObject(onboarding).environmentObject(model), appearance: appearance,
                      to: outDir.appendingPathComponent("onboarding-\(name)-\(suffix).png"))
         }
@@ -642,6 +643,8 @@ enum Headless {
         render("4-repos-loading", onboarding, .repos)
         onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, orgRepos: sample.singleSignOn)
         render("4-repos-sso", onboarding, .repos)
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, orgRepos: sample.allHere)
+        render("4-repos-all-here-from-settings", onboarding, .repos, flow: .existing, history: [])
 
         var activity = CloneActivity()
         activity.begin(total: 74)
@@ -654,6 +657,8 @@ enum Headless {
         render("5-cloning-stopped", onboarding, .cloning)
         model.showPreviewCloneProblem(nil)
         render("6-done", onboarding, .done)
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, notCloning: ["acme-research"])
+        render("6-done-not-cloning", onboarding, .done)
 
         let sources = model.sources
         let memberships = model.memberships
@@ -783,6 +788,13 @@ enum Headless {
                 org("acme-engineering", engineeringNames, here: ["api", "docs-site"]),
                 org("acme-infrastructure", [], state: .loading),
                 org("acme-sales", [], state: .loading)
+            ]
+        }
+
+        var allHere: [OrgRepos] {
+            [
+                org("acme-engineering", engineeringNames, here: Set(engineeringNames)),
+                org("acme-sales", salesNames, here: Set(salesNames))
             ]
         }
 
