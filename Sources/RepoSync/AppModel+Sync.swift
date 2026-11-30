@@ -1,0 +1,274 @@
+import Foundation
+
+@MainActor
+extension AppModel {
+    // MARK: Sync
+
+    func syncIfDue() {
+        guard !isSyncing, let nextSync, nextSync <= Date() else { return }
+        syncNow(trigger: .schedule)
+    }
+
+    // Starts a sync now, or right after the one in flight so it sees settings changed meanwhile.
+    func requestSync() {
+        if followUpSync.request(whileSyncing: isSyncing) { syncNow() }
+    }
+
+    // Returns the sync, or nil when none started; a follow-up starts as its own sync.
+    @discardableResult
+    func syncNow(trigger: SyncTrigger = .manual) -> Task<Void, Never>? {
+        guard mode.syncs, !isSyncing, !sources.folders.isEmpty, actionGate.requestSync(isActing: isActing, trigger: trigger) else { return nil }
+        isSyncing = true
+        progress = (0, 0)
+        let sync = Task {
+            await runSync(trigger: trigger)
+            isSyncing = false
+            pruneLeftFolders()
+            updateLeftRepos()
+            if followUpSync.finishSync() { syncNow() }
+        }
+        syncTask = sync
+        return sync
+    }
+
+    private func runSync(trigger: SyncTrigger) async {
+        await refreshRepos()
+        let started = Date()
+        cloneProblem = nil
+        cloneActivity = CloneActivity()
+        let report = await checkSetup()
+        guard report.gitInstalled else {
+            log("Sync stopped: git isn't installed")
+            stopRun(started: started, trigger: trigger, reason: StopReason.gitMissing)
+            return
+        }
+        let step = makeCloneStep()
+        var accessReport: AccessReport?
+
+        switch await step.preflight() {
+        case .folderMissing:
+            folderMissing = true
+            log("Sync stopped: every repos folder is missing (\(sources.folders.joined(separator: ", ")))")
+            stopRun(
+                started: started, trigger: trigger, reason: StopReason.folderMissing(count: sources.distinctFolderCount, unreadable: allUnreadableFolders)
+            )
+            return
+        case .checked(let report):
+            adopt(report)
+            accessReport = report
+            guard !report.allFailed else {
+                log("Sync stopped before pulling: \(accessDescription)")
+                let reason: String
+                if case .unreachable = report.overall { reason = StopReason.unreachable } else { reason = StopReason.accessFailed }
+                stopRun(started: started, trigger: trigger, reason: reason)
+                return
+            }
+        case .nothingToCheck:
+            break
+        }
+
+        let hadNothingToSync = repos.allSatisfy(\.excluded)
+        let cloneRun = await step.cloneNewRepos(access: accessReport, onStart: {
+            isCloning = true
+            progress = (0, 0)
+        }, progress: { [weak self] done, total in
+            self?.progress = (done, total)
+            if done == 0 { self?.cloneActivity.begin(total: total) }
+        })
+        isCloning = false
+        if let cloneRun {
+            apply(cloneRun)
+            notOrganizations = NotOrganizations.updated(notOrganizations, listed: cloneRun.result.listings.keys, notFound: cloneRun.result.notOrganizations)
+            listedOwners.formUnion(cloneRun.result.listings.keys.map { $0.lowercased() })
+        } else if !sources.cloneTargets().isEmpty, let problem = setupProblem {
+            cloneProblem = problem.failedTitle
+        }
+        orgProblems = OrgAccess.updated(previous: orgProblems, orgs: syncedOrgs, access: accessReport, listing: cloneRun?.result)
+        if let cloneRun { await followTransfers(cloneRun.result.resolvedOwners) }
+        let cloned = cloneRun?.result.cloned ?? []
+        let clonedPaths = cloneRun?.result.clonedPaths ?? []
+        let cloneFailures = cloneRun?.result.failed ?? []
+        if !cloned.isEmpty {
+            await refreshRepos()
+            if hadNothingToSync {
+                access = .working
+                accessChecked = Date()
+            }
+        }
+
+        let syncable = repos.filter { !$0.excluded }
+        let blocked = accessReport.map { OrgAccess.blocked(syncable, by: $0, orgs: syncedOrgs, previous: statuses) } ?? BlockedRepos()
+        let blockedPaths = Set(blocked.statuses.map { RepoPaths.key($0.path) })
+        for check in accessReport?.checks ?? [] where !check.state.isWorking {
+            log("Didn't pull \(check.group ?? "the repos outside every organization"): \(Self.describe(check.state))")
+        }
+        let otherFailures = cloneFailures + blocked.failures + OrgAccess.missingFolderFailures(missingFolderPaths, unreadable: unreadableFolderPaths)
+        let targets = syncable.filter { !blockedPaths.contains(RepoPaths.key($0.url.path)) }
+        guard !targets.isEmpty else {
+            lastSync = started
+            statuses = RepoStatuses.sorted(blocked.statuses)
+            if !cloned.isEmpty || !otherFailures.isEmpty {
+                record(SyncRun(
+                    started: started, duration: Date().timeIntervalSince(started), trigger: trigger,
+                    repoCount: 0, failed: otherFailures.sorted { $0.name < $1.name }, cloned: cloned, clonedPaths: clonedPaths
+                ))
+            }
+            saveState()
+            return
+        }
+
+        progress = (0, targets.count)
+        let previous = RepoStatuses.byPath(statuses)
+        var results: [RepoStatus] = []
+        var run = SyncRun(started: started, duration: 0, trigger: trigger, repoCount: targets.count)
+
+        await withTaskGroup(of: (RepoRef, SyncResult).self) { group in
+            var pending = targets.makeIterator()
+            for _ in 0..<min(8, targets.count) {
+                if let repo = pending.next() {
+                    group.addTask { (repo, await SyncEngine.sync(repo)) }
+                }
+            }
+            while let (repo, result) = await group.next() {
+                let outcome = result.outcome
+                let pulledNow: Bool
+                switch outcome {
+                case .current:
+                    pulledNow = true
+                case .pulled(let count):
+                    pulledNow = true
+                    run.pulled.append(PulledRepo(name: repo.name, count: count, commits: result.commits, path: repo.url.path))
+                case .skipped(let reason, let behind):
+                    pulledNow = false
+                    run.skipped.append(SkippedRepo(name: repo.name, reason: reason, behind: behind, path: repo.url.path))
+                case .failed(let reason):
+                    pulledNow = false
+                    run.failed.append(FailedRepo(name: repo.name, reason: reason, path: repo.url.path))
+                }
+                results.append(RepoStatus(
+                    name: repo.name,
+                    path: repo.url.path,
+                    outcome: outcome,
+                    lastPulled: pulledNow ? Date() : previous[RepoPaths.key(repo.url.path)]?.lastPulled
+                ))
+                progress.done += 1
+                if let next = pending.next() {
+                    group.addTask { (next, await SyncEngine.sync(next)) }
+                }
+            }
+        }
+
+        statuses = RepoStatuses.sorted(results + blocked.statuses)
+        lastSync = started
+        record(SyncRun(
+            started: started,
+            duration: Date().timeIntervalSince(started),
+            trigger: trigger,
+            repoCount: targets.count,
+            pulled: run.pulled.sorted { $0.name < $1.name },
+            skipped: run.skipped.sorted { $0.name < $1.name },
+            failed: (run.failed + otherFailures).sorted { $0.name < $1.name },
+            cloned: cloned,
+            clonedPaths: clonedPaths
+        ))
+        saveState()
+        logSummary(duration: Date().timeIntervalSince(started))
+        await loadLive()
+    }
+
+    private func stopRun(started: Date, trigger: SyncTrigger, reason: String) {
+        lastSync = started
+        cloneProblem = reason
+        var run = SyncRun(
+            started: started, duration: Date().timeIntervalSince(started), trigger: trigger,
+            repoCount: repos.filter { !$0.excluded }.count
+        )
+        run.stopped = reason
+        record(run)
+        saveState()
+    }
+
+    private func adopt(_ report: AccessReport) {
+        access = report.overall
+        accessChecked = Date()
+        accessCheckedOverHTTPS = report.guidingCheck?.repo.usesHTTPS ?? true
+        orgProblems = OrgAccess.updated(previous: orgProblems, orgs: syncedOrgs, access: report, listing: nil)
+    }
+
+    var syncedOrgs: [String] {
+        sources.orgs.filter(\.enabled).map(\.owner)
+    }
+
+    private func apply(_ cloneRun: CloneRun) {
+        if cloneRun.result.tokenRevoked {
+            cloneProblem = StopReason.loginRejected
+        } else if cloneRun.result.listingFailed {
+            cloneProblem = StopReason.listingFailed
+        }
+        guard let bookkeeping = cloneRun.bookkeeping else { return }
+        knownPaths = bookkeeping.knownPaths
+        pendingDeletionPaths = bookkeeping.pendingDeletionPaths
+    }
+
+    private func followTransfers(_ resolved: [String: ResolvedOwner]) async {
+        guard !resolved.isEmpty else { return }
+        resolvedOwners = OwnerResolver.merge(cached: resolvedOwners, resolved: resolved)
+        saveState()
+        await refreshRepos()
+    }
+
+    private func makeCloneStep() -> CloneStep {
+        CloneStep(
+            settings: { [unowned self] in
+                CloneStepSettings(
+                    folders: sources.folders, orgs: syncedOrgs, targets: sources.cloneTargets(), known: knownPaths, exclusions: exclusions,
+                    pending: pendingDeletionPaths, resolvedOwners: resolvedOwners, lastSeen: lastSeen
+                )
+            },
+            folderExists: CloneStep.folderIsReadable,
+            folderEntries: Self.folderEntries,
+            localRepos: { [unowned self] in await SyncEngine.scan(folders: sources.folders) },
+            syncedRepos: { [unowned self] in repos.filter { !$0.excluded } },
+            checkAccess: { await SyncEngine.checkAccess(using: $0) },
+            readToken: { [unowned self] in await ghStatus.token() },
+            loginRejected: { [unowned self] in githubRejectedLogin() },
+            makeCoordinator: { [unowned self] token in
+                let client = GitHubClient(token: token, transport: githubTransport)
+                return CloneCoordinator(
+                    listRepos: { try await client.repos(org: $0) },
+                    clone: { [weak self] repo, folder in
+                        let path = RepoPaths.path(of: repo.name, in: folder.path)
+                        self?.cloneActivity.started(path)
+                        let outcome = await Cloner.clone(repo, into: folder)
+                        self?.cloneActivity.finished(path, outcome: outcome)
+                        return outcome
+                    },
+                    fullName: { owner, name in try await client.fullName(owner: owner, name: name) }
+                )
+            },
+            log: { [unowned self] in log($0) }
+        )
+    }
+
+    nonisolated static func folderEntries(in folder: URL) -> Set<String> {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return Set(names.filter { !Cloner.isInProgressClone($0) })
+    }
+
+    func checkAccessNow() {
+        guard mode.syncs, !isCheckingAccess else { return }
+        isCheckingAccess = true
+        Task {
+            switch await makeCloneStep().preflight() {
+            case .checked(let report):
+                adopt(report)
+            case .folderMissing:
+                folderMissing = true
+            case .nothingToCheck:
+                break
+            }
+            isCheckingAccess = false
+            saveState()
+        }
+    }
+}
