@@ -776,8 +776,8 @@ enum Headless {
         }
 
         private func org(_ name: String, _ names: [String], folder relative: String = "Code", here: Set<String> = [], archived: Set<String> = [],
-                         unticked: Set<String> = [], taken: [String: String] = [:], state: ReposLoadState = .loaded,
-                         expanded: Bool = false) -> OrgRepos {
+                         unticked: Set<String> = [], taken: [String: String] = [:], inTheWay: Set<String> = [],
+                         state: ReposLoadState = .loaded, expanded: Bool = false) -> OrgRepos {
             let repos = names.enumerated().map { index, repo in
                 GitHubRepo(
                     name: repo, cloneURL: URL(string: "https://github.com/\(name)/\(repo).git")!,
@@ -786,7 +786,8 @@ enum Headless {
             }
             let path = folder(relative)
             let disk = ChoiceDisk(
-                here: Dictionary(uniqueKeysWithValues: here.map { (RepoName.key($0), RepoPaths.path(of: $0, in: path)) }), takenBy: taken
+                here: Dictionary(uniqueKeysWithValues: here.map { (RepoName.key($0), RepoPaths.path(of: $0, in: path)) }), takenBy: taken,
+                inTheWay: RepoName.keys(inTheWay)
             )
             let choices = OnboardingModel.choices(
                 for: repos, folder: path, disk: disk, excluded: Set(unticked.map { RepoPaths.path(of: $0, in: path) }), known: nil
@@ -825,7 +826,8 @@ enum Headless {
 
         var oneOrg: [OrgRepos] {
             [org("acme-infrastructure", Array(infrastructureNames.prefix(7)), folder: "Code/infra", here: ["shared-ci"],
-                 archived: ["legacy-ansible"], unticked: ["vpc-config", "dns-records"], taken: ["k8s-manifests": "acme-engineering"], expanded: true)]
+                 archived: ["legacy-ansible"], unticked: ["vpc-config", "dns-records"], taken: ["k8s-manifests": "acme-engineering"],
+                 inTheWay: ["monitoring"], expanded: true)]
         }
 
         var loading: [OrgRepos] {

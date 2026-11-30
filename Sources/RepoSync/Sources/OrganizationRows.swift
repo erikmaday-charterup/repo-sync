@@ -118,6 +118,7 @@ enum OrganizationRows {
     static let remove = "Remove"
     static let missingFolder = "This folder is missing."
     static let forgetFolder = "Forget this folder"
+    static let cancelPlanning = "Cancel"
     static let accessRefused = "GitHub refused access to this organization, so its repos weren't pulled."
     static let unreachable = "Couldn't reach GitHub for this organization, so its repos weren't pulled."
     static let usesGhLogin = "This makes git use gh's login:"

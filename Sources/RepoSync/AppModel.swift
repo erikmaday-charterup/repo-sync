@@ -448,7 +448,8 @@ final class AppModel: ObservableObject {
         return planning
     }
 
-    private func cancelPlanning() {
+    // The folder stays as it was.
+    func cancelPlanning() {
         planningTask?.cancel()
         planningMove = nil
     }
@@ -612,6 +613,13 @@ final class AppModel: ObservableObject {
     // Published, so an open Settings pane learns when What's new was decided.
     @Published var whatsNewShown: Bool {
         didSet { if !isPreview { defaults.set(whatsNewShown, forKey: Key.whatsNewShown) } }
+    }
+
+    // Names of repos known or last seen in a configured folder that's missing now; the clone planner leaves them alone.
+    func namesInMissingFolders() -> Set<String> {
+        Set(RepoPaths.union(knownPaths ?? [], lastSeen).filter { missingFolders.contains(RepoPaths.key(RepoPaths.folder(of: $0))) }.map {
+            URL(fileURLWithPath: RepoPaths.normalized($0)).lastPathComponent
+        })
     }
 
     func scanRepos() async -> [RepoRef] {

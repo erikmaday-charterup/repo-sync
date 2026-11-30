@@ -18,6 +18,8 @@ private final class FakeSettings: OnboardingSettings {
     // Owners whose plan takes a while, so a test can act while it's worked out.
     var slowPlans: Set<String> = []
     var syncRequests = 0
+    var unexcluded: [String] = []
+    var inMissingFolders: Set<String> = []
     var folderChanges: [String] = []
     var left: [MovePlan] = []
     var moved: [MovePlan] = []
@@ -26,7 +28,10 @@ private final class FakeSettings: OnboardingSettings {
 
     func noteNotOrganization(_ owner: String) { notOrganizations.insert(owner.lowercased()) }
 
+    func namesInMissingFolders() -> Set<String> { inMissingFolders }
+
     func unexclude(path: String) {
+        unexcluded.append(path)
         exclusions.remove(path)
         knownPaths?.remove(path)
     }
@@ -471,7 +476,7 @@ final class OnboardingModelTests: XCTestCase {
     }
 
     func testReposAlreadyInTheOrgsFolderAreMarkedAndNotCounted() async throws {
-        try FileManager.default.createDirectory(atPath: infra + "/site", withIntermediateDirectories: true)
+        settings.localRepos = [try localRepo("web", "site", in: infra)]
         let http = FixtureTransport()
         stubThreeOrgs(http)
 
@@ -617,6 +622,23 @@ final class OnboardingModelTests: XCTestCase {
         XCTAssertEqual(model.notCloning, [])
     }
 
+    // Ticking a repo deleted where the org left it clones it, so the deletion is forgotten.
+    func testTickingARepoDeletedFromALeftFolderForgetsTheDeletion() async throws {
+        settings.knownPaths = [code + "/site"]
+        let http = FixtureTransport()
+        stubThreeOrgs(http)
+        let model = await settingsModel(
+            RepoSources(orgs: [OrgFolder(owner: "web", folderPath: infra, enabled: true, clones: false, leftIn: [code])], other: nil), http: http
+        )
+        XCTAssertEqual(try org("web", in: model).choices.map(\.selected), [true, false])
+        XCTAssertEqual(model.cloneCount, 1)
+
+        model.setSelected(true, repo: "site", in: "web")
+        model.finishRepos()
+
+        XCTAssertEqual(settings.unexcluded, [infra + "/site"])
+    }
+
     func testTheOrgCheckboxDoesNothingWhenNothingWouldClone() async throws {
         let model = try await everythingHereModel()
         let before = model.orgRepos
@@ -630,7 +652,7 @@ final class OnboardingModelTests: XCTestCase {
     }
 
     private func everythingHereModel() async throws -> OnboardingModel {
-        for name in ["site", "cms"] { try FileManager.default.createDirectory(atPath: code + "/" + name, withIntermediateDirectories: true) }
+        settings.localRepos = try ["site", "cms"].map { try localRepo("web", $0, in: code) }
         settings.sources = RepoSources(orgs: [OrgFolder(owner: "web", folderPath: code, enabled: true)], other: nil)
         let http = FixtureTransport()
         stubThreeOrgs(http)
@@ -714,7 +736,7 @@ final class OnboardingModelTests: XCTestCase {
         )
         settings.exclusions = [code + "/was-excluded", infra + "/other-repo"]
         settings.knownPaths = [code + "/was-deleted", code + "/here"]
-        try FileManager.default.createDirectory(atPath: code + "/here", withIntermediateDirectories: true)
+        settings.localRepos = [try localRepo("eng", "here", in: code)]
         let http = FixtureTransport()
         http.respond(reposURL("eng"), body: reposBody("eng", ["was-excluded", "was-deleted", "here"]))
         http.respond(reposURL("web"), body: reposBody("web", ["site"]))
@@ -902,8 +924,70 @@ final class OnboardingModelTests: XCTestCase {
 
         let disk = ChoiceDisk.reading(owner: "web", folders: ["/f", old], repos: repos, entries: ["api", "docs", "notes", "Site"])
 
-        XCTAssertEqual(disk.here, ["api": "/f/api", "site": old + "/site", "notes": "/f/notes", "tools": "/Other/tools"])
+        XCTAssertEqual(disk.here, ["api": "/f/api", "site": old + "/site", "tools": "/Other/tools"])
         XCTAssertEqual(disk.takenBy, ["docs": "data"])
+        XCTAssertEqual(disk.inTheWay, ["notes"])
+    }
+
+    // MARK: What the next sync would clone
+
+    // A plain folder with the name keeps it, as in the clone planner, so the repo can't be cloned there and isn't counted.
+    func testAFolderInTheWayCantBeTickedAndSaysSo() {
+        let choices = OnboardingModel.choices(
+            for: [repo("notes"), repo("api")], folder: "/f", disk: ChoiceDisk(inTheWay: ["notes"]), excluded: [], known: nil
+        )
+        let notes = choices[1]
+
+        XCTAssertFalse(notes.alreadyHere)
+        XCTAssertFalse(notes.isSelectable)
+        XCTAssertFalse(notes.selected)
+        XCTAssertEqual(ChooseRepos.trailing(notes), "Folder in the way")
+        XCTAssertEqual(ChooseRepos.trailingLabel(notes, folder: "/f"), "Folder in the way. /f/notes is already there and isn't this repo, so it can't be cloned there.")
+    }
+
+    func testARepoOnAFolderThatCantBeReadNowCantBeTicked() {
+        let choices = OnboardingModel.choices(
+            for: [repo("tools"), repo("api")], folder: "/f", disk: ChoiceDisk(inMissingFolder: ["tools"]), excluded: [], known: nil
+        )
+        let tools = choices[1]
+
+        XCTAssertFalse(tools.isSelectable)
+        XCTAssertFalse(tools.clones)
+        XCTAssertEqual(ChooseRepos.trailing(tools), "In a missing folder")
+        XCTAssertEqual(choices[0].selected, true)
+    }
+
+    func testARepoDeletedFromAFolderTheOrgLeftStartsUnticked() {
+        let choices = OnboardingModel.choices(
+            for: [repo("gone"), repo("new")], folder: "/f", disk: ChoiceDisk(), excluded: [], known: ["/Old/gone"], leftIn: ["/Old"]
+        )
+
+        XCTAssertEqual(choices.map(\.removedBefore), [true, false])
+        XCTAssertEqual(choices.map(\.selected), [false, true])
+        XCTAssertEqual(choices.map(\.isSelectable), [true, true])
+    }
+
+    private func loaded(_ org: String, folder: String, _ names: [String], unticked: Set<String> = []) -> OrgRepos {
+        let choices = OnboardingModel.choices(
+            for: names.map { repo($0, owner: org) }, folder: folder, disk: ChoiceDisk(), excluded: Set(unticked.map { "\(folder)/\($0)" }), known: nil
+        )
+        return OrgRepos(org: org, folder: folder, state: .loaded, choices: choices, expanded: true)
+    }
+
+    // The clone planner gives a name to the first org cloning into a folder, so a later org sharing it doesn't count it.
+    func testAnEarlierOrgInTheSameFolderGetsTheName() {
+        let orgs = ChooseRepos.claiming([loaded("eng", folder: "/f", ["site", "api"]), loaded("web", folder: "/f", ["site", "cms"]),
+                                         loaded("data", folder: "/g", ["site"])])
+
+        XCTAssertEqual(orgs.map(\.cloneCount), [2, 1, 1])
+        XCTAssertEqual(orgs[1].choices.first { $0.repo.name == "site" }?.claimedBy, "eng")
+        XCTAssertEqual(ChooseRepos.trailing(orgs[1].choices[1]), "Name used by eng")
+        XCTAssertNil(orgs[2].choices[0].claimedBy)
+
+        let untickedFirst = ChooseRepos.claiming([orgs[0].setting("site", selected: false), orgs[1], orgs[2]])
+
+        XCTAssertEqual(untickedFirst.map(\.cloneCount), [1, 2, 1])
+        XCTAssertNil(untickedFirst[1].choices[1].claimedBy)
     }
 
     func testOrganizationListParses() {

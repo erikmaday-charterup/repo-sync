@@ -661,7 +661,7 @@ private struct RepoChoiceRow: View {
                 .monospacedDigit()
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .help(choice.takenBy == nil ? "" : ChooseRepos.clashHelp(choice, folder: folder))
+                .help(ChooseRepos.clashHelp(choice, folder: folder) ?? "")
                 .accessibilityLabel(ChooseRepos.trailingLabel(choice, folder: folder))
         }
         .padding(.leading, 40)

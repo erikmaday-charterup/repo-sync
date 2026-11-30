@@ -431,6 +431,26 @@ final class AppModelEndToEndTests: XCTestCase {
         watching.cancel()
     }
 
+    // Looking for repos to move can take a while on a big folder, and the folder menus wait for it, so it can be cancelled.
+    func testAFolderChangeCanBeCancelledWhileItsMoveIsWorkedOut() async throws {
+        for name in Self.webRepos { try world.makeOrigin("acme-web", name) }
+        _ = try world.folder("Code")
+        world.save(RepoSources(orgs: [org("acme-web", "Code")], other: nil))
+        let model = try await world.launch()
+        let saved = model.sources
+
+        let planning = model.changeFolder(of: "acme-web", to: world.path("Work/web"))
+        XCTAssertNotNil(model.planningMove)
+        model.cancelPlanning()
+        await planning?.value
+
+        XCTAssertNil(model.planningMove)
+        XCTAssertNil(model.pendingMove)
+        XCTAssertEqual(model.pane, .main)
+        XCTAssertEqual(model.sources, saved)
+        XCTAssertEqual(world.entries(in: "Code"), Set(Self.webRepos))
+    }
+
     // MARK: Owners that aren't organizations
 
     // 1.0.1 took any name in its list; a user account there has no organization repos, cloning or not.

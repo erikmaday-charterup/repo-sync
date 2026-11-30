@@ -593,7 +593,10 @@ private struct OrgSettingsRow: View {
             .frame(minHeight: 32)
             if hasDetails {
                 RowNotes {
-                    if let planning { RowNote(text: OrganizationRows.checking(planning.folder), color: .secondary) }
+                    if let planning {
+                        RowNote(text: OrganizationRows.checking(planning.folder), color: .secondary)
+                        TextButton(title: OrganizationRows.cancelPlanning) { model.cancelPlanning() }.padding(.leading, -6)
+                    }
                     if let subtitle = row.subtitle { RowNote(text: subtitle, color: .secondary) }
                     if row.offersStoppingCloning {
                         TextButton(title: OrganizationRows.stopCloning) { model.stopCloning(row.owner) }.padding(.leading, -6)

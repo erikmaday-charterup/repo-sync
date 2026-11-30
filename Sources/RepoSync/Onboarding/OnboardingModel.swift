@@ -48,10 +48,18 @@ struct RepoChoice: Identifiable, Equatable {
     let path: String
     // The owner of a different repo holding its name in the folder, so it can't be cloned there.
     var takenBy: String?
+    // An entry in the folder that isn't a GitHub repo holds its name.
+    var inTheWay = false
+    // Known or last seen in a configured folder that can't be read now.
+    var inMissingFolder = false
+    // An earlier org cloning into the same folder gets the name first.
+    var claimedBy: String?
+    // It was here and was deleted, so it's asked about rather than cloned unless it's ticked.
+    var removedBefore = false
 
     var id: String { repo.name }
-    // The clone planner never clones archived repos or over another repo, so only ones already here can be ticked then.
-    var isSelectable: Bool { alreadyHere || (!repo.archived && takenBy == nil) }
+    // The clone planner never clones archived repos or over anything holding the name, so only ones already here can be ticked then.
+    var isSelectable: Bool { alreadyHere || (!repo.archived && takenBy == nil && !inTheWay && !inMissingFolder && claimedBy == nil) }
     // Ticking it clones it, since it isn't here yet.
     var clones: Bool { isSelectable && !alreadyHere }
 }
@@ -74,6 +82,7 @@ protocol OnboardingSettings: AnyObject {
     func requestSync()
     func scanRepos() async -> [RepoRef]
     func scanRepos(adding folders: [String]) async -> [RepoRef]
+    func namesInMissingFolders() -> Set<String>
     func movePlan(for owner: String, to folder: String) async -> MovePlan
     func setFolder(of owner: String, to folder: String)
     func leave(_ plan: MovePlan)
@@ -125,7 +134,9 @@ final class OnboardingModel: ObservableObject {
     @Published private(set) var pendingMoves: [MovePlan] = []
     @Published private(set) var isMoving = false
 
-    @Published private(set) var orgRepos: [OrgRepos] = []
+    @Published private var listedRepos: [OrgRepos] = []
+    // In the clone planner's order, so a name two orgs in one folder list is counted once.
+    var orgRepos: [OrgRepos] { ChooseRepos.claiming(listedRepos) }
     // Orgs left syncing without cloning because their repos couldn't load, for the done step.
     @Published private(set) var notCloning: [String] = []
     // Worked out when a step is entered, so the dots never change while you stay on it.
@@ -212,8 +223,9 @@ final class OnboardingModel: ObservableObject {
     }
 
     // `excluded` and `known` hold paths; a repo that's here is looked up where it is, one that isn't where it would be cloned.
+    // `leftIn` are the folders the org left repos in, where a known repo that's gone was deleted, as in the org's own folder.
     nonisolated static func choices(
-        for repos: [GitHubRepo], folder: String, disk: ChoiceDisk, excluded: Set<String>, known: Set<String>?
+        for repos: [GitHubRepo], folder: String, disk: ChoiceDisk, excluded: Set<String>, known: Set<String>?, leftIn: [String] = []
     ) -> [RepoChoice] {
         repos
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
@@ -221,10 +233,15 @@ final class OnboardingModel: ObservableObject {
                 let key = RepoName.key(repo.name)
                 let herePath = disk.here[key]
                 let path = herePath ?? RepoPaths.path(of: repo.name, in: folder)
-                let takenBy = herePath == nil ? disk.takenBy[key] : nil
-                let removedBefore = herePath == nil && known.map { RepoPaths.contains($0, path) } == true
-                let selected = !RepoPaths.contains(excluded, path) && (herePath != nil || (!repo.archived && takenBy == nil && !removedBefore))
-                return RepoChoice(repo: repo, selected: selected, alreadyHere: herePath != nil, path: path, takenBy: takenBy)
+                let elsewhere = herePath == nil
+                let knownAt = ([folder] + leftIn).map { RepoPaths.path(of: repo.name, in: $0) }
+                var choice = RepoChoice(
+                    repo: repo, selected: false, alreadyHere: !elsewhere, path: path, takenBy: elsewhere ? disk.takenBy[key] : nil,
+                    inTheWay: elsewhere && disk.inTheWay.contains(key), inMissingFolder: elsewhere && disk.inMissingFolder.contains(key),
+                    removedBefore: elsewhere && known.map { known in knownAt.contains { RepoPaths.contains(known, $0) } } == true
+                )
+                choice.selected = !RepoPaths.contains(excluded, path) && (choice.alreadyHere || (choice.isSelectable && !choice.removedBefore))
+                return choice
             }
     }
 
@@ -571,11 +588,11 @@ final class OnboardingModel: ObservableObject {
     }
 
     func selectAll() {
-        orgRepos = orgRepos.map { $0.selecting(true) }
+        listedRepos = orgRepos.map { $0.selecting(true) }
     }
 
     func selectNone() {
-        orgRepos = orgRepos.map { $0.selecting(false) }
+        listedRepos = orgRepos.map { $0.selecting(false) }
     }
 
     func retry(_ org: String) {
@@ -615,7 +632,7 @@ final class OnboardingModel: ObservableObject {
             let excluded = RepoPaths.contains(settings.exclusions, choice.path)
             if !choice.selected {
                 if !excluded { settings.exclude(path: choice.path) }
-            } else if excluded || (!choice.alreadyHere && settings.knownPaths.map { RepoPaths.contains($0, choice.path) } == true) {
+            } else if excluded || choice.removedBefore {
                 settings.unexclude(path: choice.path)
             }
         }
@@ -639,7 +656,7 @@ final class OnboardingModel: ObservableObject {
         cancelRepos()
         let list = reposTargets()
         targets = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        orgRepos = list.map { target in
+        listedRepos = list.map { target in
             OrgRepos(
                 org: target.owner, folder: target.folderPath, state: .loading, choices: [],
                 expanded: ChooseRepos.startsExpanded(organizations: list.count), clonesAlready: flow != .newInstall && target.clones
@@ -703,17 +720,21 @@ final class OnboardingModel: ObservableObject {
 
     // The org's repos wherever they are, in its folder or left in an older one, are already here and never cloned again.
     private func choices(for repos: [GitHubRepo], in target: OrgFolder, local: [RepoRef]) -> [RepoChoice] {
-        let disk = ChoiceDisk.reading(
+        var disk = ChoiceDisk.reading(
             owner: target.owner, folders: [target.folderPath] + target.leftIn, repos: local,
             entries: AppModel.folderEntries(in: URL(fileURLWithPath: target.folderPath, isDirectory: true))
         )
-        return Self.choices(for: repos, folder: target.folderPath, disk: disk, excluded: settings.exclusions, known: settings.knownPaths)
+        disk.inMissingFolder = RepoName.keys(settings.namesInMissingFolders())
+        return Self.choices(
+            for: repos, folder: target.folderPath, disk: disk, excluded: settings.exclusions, known: settings.knownPaths,
+            leftIn: OrganizationRows.leftFolders(of: target)
+        )
     }
 
     // GitHub has no organization by this name, so there's nothing to choose; its Settings row says so.
     private func leaveOut(_ target: OrgFolder) {
         settings.noteNotOrganization(target.owner)
-        orgRepos = orgRepos.filter { $0.id != target.id }
+        listedRepos = orgRepos.filter { $0.id != target.id }
         targets[target.id] = nil
     }
 
@@ -727,7 +748,7 @@ final class OnboardingModel: ObservableObject {
 
     private func update(_ org: String, _ change: (OrgRepos) -> OrgRepos) {
         let id = org.lowercased()
-        orgRepos = orgRepos.map { $0.id == id ? change($0) : $0 }
+        listedRepos = orgRepos.map { $0.id == id ? change($0) : $0 }
     }
 
     private func cancelRepos() {
@@ -776,7 +797,7 @@ final class OnboardingModel: ObservableObject {
         if let draft { self.draft = draft }
         self.localRepos = localRepos
         self.repoCounts = repoCounts
-        self.orgRepos = orgRepos
+        listedRepos = orgRepos
         pendingMoves = moves
         self.notCloning = notCloning
         if let choosing { self.choosing = choosing }
