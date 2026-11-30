@@ -116,10 +116,11 @@ final class AppModel: ObservableObject {
     }
 
     let defaults: UserDefaults
-    // The launch's first scan and sync, so a test can wait for it.
+    // The launch's first scan, the latest sync, and the scan after a settings change, so a test can wait for them.
     private(set) var startup: Task<Void, Never>?
+    private(set) var syncTask: Task<Void, Never>?
+    private(set) var discoveryTask: Task<Void, Never>?
     private var timer: Timer?
-    private var discoveryTask: Task<Void, Never>?
     private var repos: [RepoRef] = []
     // The folders `repos` were last scanned from.
     private var scannedFolders: [String] = []
@@ -247,7 +248,7 @@ final class AppModel: ObservableObject {
 
         startup = Task {
             await refreshRepos()
-            await syncIfDue()?.value
+            syncIfDue()
         }
         Task { await checkForUpdate() }
     }
@@ -726,10 +727,9 @@ final class AppModel: ObservableObject {
 
     // MARK: Sync
 
-    @discardableResult
-    func syncIfDue() -> Task<Void, Never>? {
-        guard !isSyncing, let nextSync, nextSync <= Date() else { return nil }
-        return syncNow(trigger: .schedule)
+    func syncIfDue() {
+        guard !isSyncing, let nextSync, nextSync <= Date() else { return }
+        syncNow(trigger: .schedule)
     }
 
     // Starts a sync now, or right after the one in flight so it sees settings changed meanwhile.
@@ -737,18 +737,20 @@ final class AppModel: ObservableObject {
         if followUpSync.request(whileSyncing: isSyncing) { syncNow() }
     }
 
-    // Returns the sync, follow-up included; nil when none started.
+    // Returns the sync, or nil when none started; a follow-up starts as its own sync.
     @discardableResult
     func syncNow(trigger: SyncTrigger = .manual) -> Task<Void, Never>? {
         guard mode.syncs, !isSyncing, !sources.folders.isEmpty, actionGate.requestSync(isActing: isActing, trigger: trigger) else { return nil }
         isSyncing = true
         progress = (0, 0)
-        return Task {
+        let sync = Task {
             await runSync(trigger: trigger)
             isSyncing = false
             pruneLeftFolders()
-            if followUpSync.finishSync() { await syncNow()?.value }
+            if followUpSync.finishSync() { syncNow() }
         }
+        syncTask = sync
+        return sync
     }
 
     private func runSync(trigger: SyncTrigger) async {
@@ -1258,7 +1260,7 @@ final class AppModel: ObservableObject {
             if actionGate.takeDeferredDiscovery() { await refreshRepos() } else { await loadLive() }
             movingPaths = []
             isActing = false
-            if let trigger = actionGate.actionFinished() { await syncNow(trigger: trigger)?.value }
+            if let trigger = actionGate.actionFinished() { syncNow(trigger: trigger) }
         }
     }
 

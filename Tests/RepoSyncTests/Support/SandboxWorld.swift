@@ -8,6 +8,7 @@ final class SandboxWorld {
     let root: URL
     let settings: TestDefaults
     private let previousEnvironment: [String: String]
+    private var models: [AppModel] = []
 
     var defaults: UserDefaults { settings.defaults }
     var support: URL { root.appendingPathComponent("support", isDirectory: true) }
@@ -87,8 +88,18 @@ final class SandboxWorld {
     func launch() async throws -> AppModel {
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         let model = AppModel(mode: .sandbox(root: root), sandboxSettingsSuite: settings.name)
+        models.append(model)
         await model.startup?.value
+        await settle(model)
         return model
+    }
+
+    // Waits for the sync in flight and any follow-up it starts.
+    func settle(_ model: AppModel) async {
+        while let sync = model.syncTask {
+            await sync.value
+            if model.syncTask == sync { return }
+        }
     }
 
     @discardableResult
@@ -112,10 +123,17 @@ final class SandboxWorld {
         return text
     }
 
-    func cleanup() {
-        Git.environment = previousEnvironment
-        settings.remove()
+    // The root goes before the real git environment comes back, so nothing still running can reach a repo with it.
+    func cleanup() async {
+        for model in models {
+            model.discoveryTask?.cancel()
+            await model.discoveryTask?.value
+            await settle(model)
+        }
+        models.removeAll()
         try? FileManager.default.removeItem(at: root)
         rmdir(Self.base.path)
+        Git.environment = previousEnvironment
+        settings.remove()
     }
 }

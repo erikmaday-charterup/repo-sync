@@ -9,8 +9,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
+    # A branch in this repo is already tested by its push, so only pull requests from forks run here.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,7 +30,7 @@ jobs:
           fi
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
-          git --version
+          /usr/bin/git --version
 
       - name: Test
         run: swift test

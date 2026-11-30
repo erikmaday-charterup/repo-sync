@@ -11,8 +11,9 @@ final class AppModelEndToEndTests: XCTestCase {
         world = try SandboxWorld()
     }
 
+    // Also runs when setUp threw, so the world may not exist.
     override func tearDown() async throws {
-        world.cleanup()
+        await world?.cleanup()
         world = nil
         try await super.tearDown()
     }
@@ -115,7 +116,8 @@ final class AppModelEndToEndTests: XCTestCase {
 
         try world.advanceOrigin("acme-web", "storefront")
         try world.advanceOrigin("acme-data", "billing")
-        await model.syncNow()?.value
+        model.syncNow()
+        await world.settle(model)
 
         let second = try XCTUnwrap(model.history.first)
         XCTAssertEqual(second.cloned, [])
@@ -143,7 +145,8 @@ final class AppModelEndToEndTests: XCTestCase {
         let deleted = owner == "acme-web" ? "storefront" : "reports"
         model.exclude(path: world.path("Code/\(excluded)"))
         try FileManager.default.removeItem(atPath: world.path("Code/\(deleted)"))
-        await model.syncNow()?.value
+        model.syncNow()
+        await world.settle(model)
         XCTAssertEqual(model.pendingDeletionPaths, [world.path("Code/\(deleted)")])
         XCTAssertFalse(world.exists("Code/\(deleted)"))
 
@@ -153,6 +156,7 @@ final class AppModelEndToEndTests: XCTestCase {
         XCTAssertEqual(plan.moving.map(\.repo.name).sorted(), staying.sorted())
         XCTAssertTrue(plan.staying.isEmpty)
         await model.moveRepos()?.value
+        await world.settle(model)
         return model
     }
 
@@ -162,7 +166,7 @@ final class AppModelEndToEndTests: XCTestCase {
         XCTAssertEqual(world.entries(in: "Work/data"), ["billing", "etl", "secrets"])
         XCTAssertEqual(world.entries(in: "Code"), ["storefront", "api"])
         var data = org("acme-data", "Work/data")
-        // Code keeps the known record of the deleted reports, so the org stays left there until its deletion is answered.
+        // Code, shared with acme-web, keeps the known record of the deleted reports, so acme-data stays left there.
         data.leftIn = [world.path("Code")]
         XCTAssertEqual(model.sources, RepoSources(orgs: [org("acme-web", "Code"), data], other: nil))
         XCTAssertEqual(model.exclusions, [world.path("Work/data/secrets")])
@@ -176,7 +180,8 @@ final class AppModelEndToEndTests: XCTestCase {
         ])
 
         model.excludeDeleted(path: world.path("Work/data/reports"))
-        await model.syncNow()?.value
+        model.syncNow()
+        await world.settle(model)
 
         XCTAssertEqual(try XCTUnwrap(model.history.first).cloned, [])
         XCTAssertEqual(model.pendingDeletionPaths, [])
@@ -184,6 +189,27 @@ final class AppModelEndToEndTests: XCTestCase {
         XCTAssertEqual(model.sources.orgs.map(\.folderPath), [world.path("Code"), world.path("Work/data")])
         XCTAssertEqual(world.entries(in: "Work/data"), ["billing", "etl", "secrets"])
         XCTAssertEqual(world.entries(in: "Code"), ["storefront", "api"])
+    }
+
+    // Onboarding's Move step waits for the move's task, so the sync after the move mustn't hold it.
+    func testAMovesTaskEndsBeforeTheSyncItStarts() async throws {
+        for name in Self.webRepos { try world.makeOrigin("acme-web", name) }
+        _ = try world.folder("Code")
+        world.save(RepoSources(orgs: [org("acme-web", "Code")], other: nil))
+        let model = try await world.launch()
+        let runs = model.history.count
+
+        await model.changeFolder(of: "acme-web", to: world.path("Work/web"))?.value
+        await model.moveRepos()?.value
+
+        XCTAssertEqual(world.entries(in: "Work/web"), Set(Self.webRepos))
+        XCTAssertFalse(model.isActing)
+        XCTAssertTrue(model.isSyncing)
+        XCTAssertEqual(model.history.count, runs)
+        await world.settle(model)
+        XCTAssertFalse(model.isSyncing)
+        XCTAssertEqual(model.history.count, runs + 1)
+        XCTAssertEqual(try XCTUnwrap(model.history.first).cloned, [])
     }
 
     // MARK: Downgrade after a move
@@ -214,6 +240,8 @@ final class AppModelEndToEndTests: XCTestCase {
     func testAfterMovingTheFirstOrg101ClonesNothing() async throws {
         _ = try await moveToOwnFolder("acme-web", to: "Work/web")
 
+        XCTAssertEqual(world.defaults.string(forKey: AppModel.Key.folderPath), world.path("Work/web"))
+        XCTAssertEqual(world.defaults.stringArray(forKey: AppModel.Key.cloneOrgs), ["acme-web"])
         try await assert101ClonesNothing()
     }
 
@@ -237,7 +265,8 @@ final class AppModelEndToEndTests: XCTestCase {
         let tracking = try world.git(["rev-parse", "origin/main"], in: api)
         try world.advanceOrigin("acme-web", "api")
         try world.advanceOrigin("acme-web", "storefront")
-        await model.syncNow()?.value
+        model.syncNow()
+        await world.settle(model)
 
         let run = try XCTUnwrap(model.history.first)
         XCTAssertEqual(run.cloned, [])
