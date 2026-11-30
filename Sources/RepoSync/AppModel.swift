@@ -61,7 +61,7 @@ final class AppModel: ObservableObject {
         }
     }
     // Paths of excluded repos.
-    @Published private(set) var exclusions: Set<String> {
+    @Published var exclusions: Set<String> {
         didSet {
             if !isPreview { SourcesStorage.saveExclusions(exclusions, defaults: defaults) }
             settingsChanged()
@@ -70,60 +70,60 @@ final class AppModel: ObservableObject {
     @Published var openAtLogin: Bool = false
 
     @Published var lastSync: Date?
-    @Published private(set) var isSyncing = false
-    @Published private(set) var progress = (done: 0, total: 0)
+    @Published var isSyncing = false
+    @Published var progress = (done: 0, total: 0)
     @Published var statuses: [RepoStatus] = []
-    @Published private(set) var live: [RepoLive] = []
-    @Published private(set) var repoCount = 0
+    @Published var live: [RepoLive] = []
+    @Published var repoCount = 0
     @Published var access: AccessState = .unknown
     @Published var accessChecked: Date?
     @Published private(set) var isCheckingAccess = false
     // Keyed by lowercased owner.
-    @Published private(set) var orgProblems: [String: OrgProblem] = [:]
+    @Published var orgProblems: [String: OrgProblem] = [:]
     @Published var history: [SyncRun] = []
-    @Published private(set) var isCloning = false
-    @Published private(set) var cloneActivity = CloneActivity()
+    @Published var isCloning = false
+    @Published var cloneActivity = CloneActivity()
     // nil until git and gh have been checked once.
-    @Published private(set) var setup: SetupReport?
-    @Published private(set) var githubLogin: String?
+    @Published var setup: SetupReport?
+    @Published var githubLogin: String?
     @Published private(set) var isCheckingSetup = false
     @Published private(set) var accessCheckedOverHTTPS = true
     // Paths of repos seen in the clone folders, so one that disappears is reported instead of cloned again.
     @Published var knownPaths: Set<String>?
     @Published var pendingDeletionPaths: [String] = []
     // True when every configured folder is missing; one missing folder only stops what lives in it.
-    @Published private(set) var folderMissing = false
+    @Published var folderMissing = false
     // Keys of configured folders that are missing or can't be read.
-    @Published private(set) var missingFolders: Set<String> = []
+    @Published var missingFolders: Set<String> = []
     // Keys of the ones among them that are there but can't be read, like a folder macOS hasn't allowed.
-    @Published private(set) var unreadableFolders: Set<String> = []
+    @Published var unreadableFolders: Set<String> = []
     // nil until gh lists your orgs.
-    @Published private(set) var memberships: Memberships?
+    @Published var memberships: Memberships?
     // Lowercased owners in the rows that GitHub has no organization for, like a user account.
-    @Published private(set) var notOrganizations: Set<String> = []
+    @Published var notOrganizations: Set<String> = []
     // Lowercased owners whose repo listing has worked, so a later 404 means a renamed or deleted organization.
     @Published var listedOwners: Set<String> = []
-    @Published private(set) var isLoadingMemberships = false
-    @Published private(set) var pendingMove: PendingMove?
+    @Published var isLoadingMemberships = false
+    @Published var pendingMove: PendingMove?
     // The org whose move is being worked out, and the folder it would move to.
-    @Published private(set) var planningMove: MovePlanning?
+    @Published var planningMove: MovePlanning?
     // Keyed by org id: its repos still in folders it left.
     @Published private(set) var leftRepos: [String: LeftRepos] = [:]
     // Why the latest sync couldn't look for new repos, for the onboarding cloning step.
-    @Published private(set) var cloneProblem: String?
-    @Published private(set) var availableUpdate: AvailableUpdate?
+    @Published var cloneProblem: String?
+    @Published var availableUpdate: AvailableUpdate?
     @Published private(set) var isInstallingUpdate = false
-    @Published private(set) var updateFailed = false
-    @Published private(set) var stashes: [RepoSyncStash] = []
-    @Published private(set) var restoreModes: [String: RestoreMode] = [:]
-    @Published private(set) var worktreeDetails: [WorktreeDetails] = []
-    @Published private(set) var backToMainPlan: BackToMainPlan?
-    @Published private(set) var isActing = false
-    @Published private(set) var movingPaths: Set<String> = []
-    @Published private(set) var actionProgress = (done: 0, total: 0)
-    @Published private(set) var actionResult: String?
-    @Published private(set) var actionResultFailed = false
-    @Published private(set) var actionHistory: [ActionRun] = []
+    @Published var updateFailed = false
+    @Published var stashes: [RepoSyncStash] = []
+    @Published var restoreModes: [String: RestoreMode] = [:]
+    @Published var worktreeDetails: [WorktreeDetails] = []
+    @Published var backToMainPlan: BackToMainPlan?
+    @Published var isActing = false
+    @Published var movingPaths: Set<String> = []
+    @Published var actionProgress = (done: 0, total: 0)
+    @Published var actionResult: String?
+    @Published var actionResultFailed = false
+    @Published var actionHistory: [ActionRun] = []
     @Published var pane: Pane = .main {
         didSet {
             if let pendingMove, pane != .moveRepos(org: pendingMove.plan.org) { self.pendingMove = nil }
@@ -136,7 +136,7 @@ final class AppModel: ObservableObject {
     private(set) var syncTask: Task<Void, Never>?
     private(set) var discoveryTask: Task<Void, Never>?
     private var timer: Timer?
-    private var repos: [RepoRef] = []
+    var repos: [RepoRef] = []
     // The folders `repos` were last scanned from.
     private var scannedFolders: [String] = []
     private var followUpSync = FollowUpSync()
@@ -480,7 +480,7 @@ final class AppModel: ObservableObject {
     }
 
     // Worked out after each scan, since it reads the disk.
-    private func updateLeftRepos(
+    func updateLeftRepos(
         existingNames: (String) -> Set<String> = { folderEntries(in: URL(fileURLWithPath: $0, isDirectory: true)) },
         sameVolume: (String, String) -> Bool = RepoMover.sameVolume
     ) {
@@ -1413,110 +1413,5 @@ final class AppModel: ObservableObject {
                 discoveryTask = Task { await refreshRepos() }
             }
         }
-    }
-
-    func showPreviewProgress(done: Int, total: Int, cloning: Bool = false) {
-        isSyncing = true
-        isCloning = cloning
-        progress = (done, total)
-    }
-
-    func showPreviewIdle() {
-        isSyncing = false
-        isCloning = false
-        isActing = false
-    }
-
-    func showPreviewMoving(_ paths: Set<String>) {
-        movingPaths = paths
-    }
-
-    func showPreviewActing(done: Int, total: Int) {
-        isActing = true
-        actionProgress = (done, total)
-    }
-
-    func showPreviewActions(
-        live: [RepoLive], repoCount: Int, lastSync: Date?, stashes: [RepoSyncStash], restoreModes: [String: RestoreMode],
-        worktrees: [WorktreeDetails], plan: BackToMainPlan?, result: String?, resultFailed: Bool = false
-    ) {
-        self.live = live
-        self.repoCount = repoCount
-        self.lastSync = lastSync
-        self.stashes = Stashes.newestFirst(stashes)
-        self.restoreModes = restoreModes
-        worktreeDetails = worktrees
-        backToMainPlan = plan
-        actionResult = result
-        actionResultFailed = resultFailed
-    }
-
-    func showPreviewStatuses(_ statuses: [RepoStatus], pendingDeletionPaths: [String] = [], repos: [RepoRef] = []) {
-        self.statuses = statuses
-        self.pendingDeletionPaths = pendingDeletionPaths
-        self.repos = repos
-    }
-
-    func showPreviewAccess(_ state: AccessState, folderMissing: Bool = false) {
-        access = state
-        self.folderMissing = folderMissing
-    }
-
-    func showPreviewUpdate(_ update: AvailableUpdate?, failed: Bool) {
-        availableUpdate = update
-        updateFailed = failed
-    }
-
-    func showPreviewSetup(_ report: SetupReport?, login: String?) {
-        setup = report
-        githubLogin = login
-    }
-
-    func showPreviewCloneProblem(_ problem: String?) {
-        showPreviewIdle()
-        cloneActivity = CloneActivity()
-        cloneProblem = problem
-    }
-
-    func showPreviewOrganizations(
-        _ sources: RepoSources, memberships: Memberships?, problems: [String: OrgProblem], repoCount: Int, missingFolders: [String] = [],
-        exclusions: Set<String> = [], repos: [RepoRef]? = nil, planning: MovePlanning? = nil, loadingMemberships: Bool = false,
-        unreadableFolders: [String] = [], goneOrganizations: [String] = []
-    ) {
-        self.sources = sources
-        self.exclusions = exclusions
-        self.memberships = memberships
-        if let repos { self.repos = repos }
-        updateLeftRepos(existingNames: { _ in [] }, sameVolume: { _, _ in true })
-        planningMove = planning
-        isLoadingMemberships = loadingMemberships
-        orgProblems = problems
-        self.repoCount = repoCount
-        self.missingFolders = Set((missingFolders + unreadableFolders).map(RepoPaths.key))
-        self.unreadableFolders = Set(unreadableFolders.map(RepoPaths.key))
-        notOrganizations = Set(goneOrganizations.map { $0.lowercased() })
-        listedOwners = notOrganizations
-    }
-
-    func showPreviewMove(_ move: PendingMove) {
-        pendingMove = move
-        pane = .moveRepos(org: move.plan.org)
-    }
-
-    func showPreviewCloneActivity(_ activity: CloneActivity) {
-        cloneActivity = activity
-    }
-
-    func loadPreviewHistory(_ runs: [SyncRun], actions: [ActionRun] = []) {
-        history = runs
-        actionHistory = actions
-    }
-
-    func loadPreviewState(from url: URL) {
-        guard let data = try? Data(contentsOf: url),
-              let state = try? JSONDecoder().decode(PersistedState.self, from: data) else { return }
-        statuses = state.statuses
-        access = state.access
-        pendingDeletionPaths = state.cloneRecords(folders: recordFolders).pending
     }
 }
