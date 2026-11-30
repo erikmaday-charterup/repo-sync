@@ -339,14 +339,15 @@ struct SettingsPane: View {
     private var orgRows: [OrgRow] {
         OrganizationRows.rows(
             sources: model.sources, memberships: model.memberships, defaultFolder: model.defaultFolder, judging: model.judgesMemberships,
-            login: model.githubLogin, notOrganizations: model.notOrganizations
+            login: model.githubLogin, notOrganizations: model.notOrganizations, listedOwners: model.listedOwners
         )
     }
 
     // gh not checked yet counts as still loading, since the listing waits for it.
     private var organizationsFooter: String {
         let note = OrganizationRows.listNote(
-            memberships: model.memberships, sources: model.sources, isLoading: model.isLoadingMemberships || model.setup == nil
+            memberships: model.memberships, sources: model.sources, isLoading: model.isLoadingMemberships || model.setup == nil,
+            login: model.githubLogin, notOrganizations: model.notOrganizations
         )
         let count = OrganizationRows.footer(repoCount: model.repoCount, folderCount: model.sources.distinctFolderCount)
         return [note, count].compactMap { $0 }.joined(separator: "\n")
@@ -649,7 +650,7 @@ private struct OrgSettingsRow: View {
     }
 
     private var missingLeftFolders: [String] {
-        OrganizationRows.missingLeftFolders(of: row.owner, in: model.sources, missing: model.missingFolders)
+        OrganizationRows.missingLeftFolders(of: row.owner, in: model.sources, missing: model.missingFolders.subtracting(model.unreadableFolders))
     }
 
     private func tick(_ ticked: Bool) {
@@ -668,6 +669,10 @@ private struct OrgSettingsRow: View {
         return row.ssoHidden
     }
 
+    private func folderNote(_ folder: String) -> String {
+        model.unreadableFolders.contains(RepoPaths.key(folder)) ? OrganizationRows.unreadableFolder(folder) : OrganizationRows.missingFolder
+    }
+
     private var folderIsMissing: Bool {
         row.enabled && model.missingFolders.contains(RepoPaths.key(row.folderPath))
     }
@@ -680,7 +685,7 @@ private struct OrgSettingsRow: View {
 
     @ViewBuilder private var problemNote: some View {
         if folderIsMissing {
-            RowNote(text: OrganizationRows.missingFolder, color: .orange)
+            RowNote(text: folderNote(row.folderPath), color: .orange)
         } else if showsSingleSignOn {
             RowNote(text: OrganizationRows.ssoNote, color: .orange)
             TextButton(title: OrganizationRows.howToFix) { howToFix() }.padding(.leading, -6)
@@ -737,7 +742,12 @@ private struct OtherReposRow: View {
             if enabled {
                 RowNotes {
                     if let subtitle = OrganizationRows.otherSubtitle(other) { RowNote(text: subtitle, color: .secondary) }
-                    if missing { RowNote(text: OrganizationRows.missingFolder, color: .orange) }
+                    if missing {
+                        RowNote(
+                            text: model.unreadableFolders.contains(RepoPaths.key(folder)) ? OrganizationRows.unreadableFolder(folder) : OrganizationRows.missingFolder,
+                            color: .orange
+                        )
+                    }
                 }
             }
         }

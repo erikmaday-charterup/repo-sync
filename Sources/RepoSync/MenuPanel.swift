@@ -210,6 +210,11 @@ private struct AccessBanner: View {
                 }
             }
         }
+        if let gone = AccessGuidance.goneNotice(model.goneOrganizations) {
+            BannerBox(stopped: false) {
+                Text(gone).font(.system(size: 12)).foregroundStyle(Color.primary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     private var guidance: AccessGuidance? {
@@ -220,7 +225,7 @@ private struct AccessBanner: View {
     }
 
     private var notices: [String] {
-        AccessGuidance.notices(troubledOrgs: model.troubledOrgs, missingFolders: model.missingFolderPaths)
+        AccessGuidance.notices(troubledOrgs: model.troubledOrgs, missingFolders: model.missingFolderPaths, unreadable: model.unreadableFolderPaths)
     }
 }
 

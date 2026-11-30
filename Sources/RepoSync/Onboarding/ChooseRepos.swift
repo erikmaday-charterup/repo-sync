@@ -113,6 +113,13 @@ enum ChooseRepos {
         orgs.contains { $0.state == .loaded && !$0.cloneable.isEmpty }
     }
 
+    // What an empty step says: owners GitHub has no organization for, no organizations at all, or nothing ticked.
+    static func emptyText(noOrganizations: Bool, leftOut: [String], inSettings: Bool) -> String {
+        if let only = leftOut.first, leftOut.count == 1 { return "GitHub has no organization named \(only), so there's nothing to choose." }
+        if !leftOut.isEmpty { return "GitHub has no organizations named \(MoveSummary.names(leftOut)), so there's nothing to choose." }
+        return noOrganizations ? self.noOrganizations : nothingTicked(inSettings: inSettings)
+    }
+
     static func nothingTicked(inSettings: Bool) -> String {
         inSettings
             ? "No organizations are ticked in Settings, so there's nothing to clone."

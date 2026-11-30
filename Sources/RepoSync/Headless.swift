@@ -96,10 +96,14 @@ enum Headless {
         model.showPreviewOrganizations(
             sample.withALeftFolder, memberships: sample.memberships,
             problems: ["acme-infrastructure": .ssoRequired(nil), "acme-sales": .accessRefused("Authentication failed")],
-            repoCount: 117, missingFolders: [sample.folder("Desktop/Code"), sample.folder("Work")],
-            exclusions: [sample.folder("Code/docs"), sample.folder("Code/infra/docs"), sample.folder("Code/legacy-api")]
+            repoCount: 117, missingFolders: [sample.folder("Work")],
+            exclusions: [sample.folder("Code/docs"), sample.folder("Code/infra/docs"), sample.folder("Code/legacy-api")],
+            unreadableFolders: [sample.folder("Desktop/Code")], goneOrganizations: ["acme-sales"]
         )
         render("settings-organizations-problems", SettingsPane(maxHeight: 1400))
+        model.pane = .main
+        render("main-folder-unreadable", MenuPanel())
+        model.pane = .settings
         model.showPreviewOrganizations(
             sample.withReposLeft, memberships: sample.memberships, problems: [:], repoCount: 117, repos: sample.reposLeftInWork,
             planning: MovePlanning(owner: "acme-infrastructure", folder: sample.folder("Work/infra"))
@@ -679,6 +683,8 @@ enum Headless {
         render("4-repos-sso", onboarding, .repos)
         onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, orgRepos: sample.allHere)
         render("4-repos-all-here-from-settings", onboarding, .repos, flow: .existing, history: [])
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, leftOut: ["pat"])
+        render("4-repos-not-organization", onboarding, .repos, flow: .existing, history: [])
 
         var activity = CloneActivity()
         activity.begin(total: 74)

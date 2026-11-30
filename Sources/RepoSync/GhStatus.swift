@@ -199,16 +199,31 @@ struct AccessGuidance: Equatable {
     }
 
     // One line each for the menu when only part of what's configured isn't syncing; the rows in Settings say why.
-    static func notices(troubledOrgs: [String], missingFolders: [String]) -> [String] {
+    // Not a problem to fix right away, so it's shown without alarm.
+    static func goneNotice(_ owners: [String]) -> String? {
+        guard let owner = owners.first else { return nil }
+        return owners.count == 1
+            ? OrganizationRows.goneOrganization(owner)
+            : "GitHub can't find \(owners.count) organizations anymore. If they were renamed, add the new names in Settings."
+    }
+
+    // `unreadable` are the folders among `missingFolders` that are there but can't be read.
+    static func notices(troubledOrgs: [String], missingFolders: [String], unreadable: [String] = []) -> [String] {
         var lines: [String] = []
         if let org = troubledOrgs.first {
             let who = troubledOrgs.count == 1 ? org : "\(troubledOrgs.count) organizations"
             lines.append("There's a problem with \(who). See Settings.")
         }
-        if let folder = missingFolders.first {
-            lines.append(missingFolders.count == 1
+        let missing = missingFolders.filter { !RepoPaths.contains(unreadable, $0) }
+        if let folder = missing.first {
+            lines.append(missing.count == 1
                 ? "\(RepoPaths.normalized(folder).abbreviatingHome) is missing, so its repos aren't syncing. Choose it again in Settings."
-                : "\(missingFolders.count) folders are missing, so their repos aren't syncing. Choose them again in Settings.")
+                : "\(missing.count) folders are missing, so their repos aren't syncing. Choose them again in Settings.")
+        }
+        if let folder = unreadable.first {
+            lines.append(unreadable.count == 1
+                ? OrganizationRows.unreadableFolder(folder)
+                : "Repo Sync can't read \(unreadable.count) folders. \(OrganizationRows.allowFolderAccess)")
         }
         return lines
     }

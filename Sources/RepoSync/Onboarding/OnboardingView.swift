@@ -516,9 +516,10 @@ private struct ReposStep: View {
             StepTitle(ChooseRepos.title)
             if onboarding.orgRepos.isEmpty {
                 Placeholder {
-                    Text(onboarding.memberships?.all.isEmpty == true
-                        ? ChooseRepos.noOrganizations
-                        : ChooseRepos.nothingTicked(inSettings: onboarding.flow != .newInstall))
+                    Text(ChooseRepos.emptyText(
+                        noOrganizations: onboarding.memberships?.all.isEmpty == true, leftOut: onboarding.leftOut,
+                        inSettings: onboarding.flow != .newInstall
+                    ))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)

@@ -32,12 +32,15 @@ struct OrgRow: Equatable, Identifiable {
     var isOwnLogin = false
     // GitHub has no organization by this name, like a user account typed into an older version's list, or your own.
     var notOrganization = false
+    // Its repos were listed before, so having no organization now means it was renamed or deleted.
+    var wasOrganization = false
 
     var id: String { owner.lowercased() }
 
     var subtitle: String? {
         guard enabled else { return nil }
-        if notOrganization { return OrganizationRows.notOrganizationNote }
+        if isOwnLogin { return OrganizationRows.ownAccountNote }
+        if notOrganization { return wasOrganization ? OrganizationRows.goneOrganization(owner) : OrganizationRows.notOrganizationNote }
         if notMember { return clones ? OrganizationRows.notMemberCloningNote : OrganizationRows.notMemberSubtitle }
         return clones ? nil : OrganizationRows.notCloningSubtitle
     }
@@ -101,6 +104,16 @@ enum OrganizationRows {
     static let notMemberSubtitle = "Not one of your organizations. Repos already here keep syncing. Nothing new is cloned."
     static let notMemberCloningNote = "You're not a member of this organization, so only repos you can still see are cloned."
     static let notOrganizationNote = "GitHub has no organization by this name, so nothing is cloned for it. Repos already here keep syncing."
+    static let ownAccountNote = "This is your GitHub account, not an organization. Repos already here keep syncing."
+
+    static func goneOrganization(_ owner: String) -> String {
+        "GitHub can't find \(owner) anymore. If it was renamed, add the new name in Settings."
+    }
+
+    // Ticked organizations whose repos listed before and that GitHub has no organization for now.
+    static func gone(_ sources: RepoSources, notOrganizations: Set<String>, listedOwners: Set<String>) -> [String] {
+        sources.orgs.filter { $0.enabled && notOrganizations.contains($0.id) && listedOwners.contains($0.id) }.map(\.owner)
+    }
     static let stopCloning = "Stop cloning"
     static let notCloningSubtitle = "Repos already here keep syncing. Nothing new is cloned."
     static let otherReposSubtitle = "Other repos in this folder keep syncing. Nothing is cloned."
@@ -117,6 +130,7 @@ enum OrganizationRows {
     static let ssoCommand = "gh auth refresh -h github.com"
     static let remove = "Remove"
     static let missingFolder = "This folder is missing."
+    static let allowFolderAccess = "Allow access in System Settings > Privacy & Security > Files and Folders."
     static let forgetFolder = "Forget this folder"
     static let cancelPlanning = "Cancel"
     static let accessRefused = "GitHub refused access to this organization, so its repos weren't pulled."
@@ -140,14 +154,20 @@ enum OrganizationRows {
     }
 
     // Until a complete listing arrives the rows may be missing some of your orgs.
-    static func listNote(memberships: Memberships?, sources: RepoSources, isLoading: Bool) -> String? {
+    static func listNote(
+        memberships: Memberships?, sources: RepoSources, isLoading: Bool, login: String? = nil, notOrganizations: Set<String> = []
+    ) -> String? {
         guard let memberships else { return isLoading ? listLoading : listIncomplete }
-        return isComplete(memberships, sources: sources) ? nil : listIncomplete
+        return isComplete(memberships, sources: sources, login: login, notOrganizations: notOrganizations) ? nil : listIncomplete
     }
 
     // A hidden org that couldn't be named, or an empty list while any org is ticked (as a fine-grained token gets), can leave out an org you're in.
-    static func isComplete(_ memberships: Memberships, sources: RepoSources) -> Bool {
-        memberships.unnamedHidden == 0 && !(memberships.all.isEmpty && sources.orgs.contains(where: \.enabled))
+    // Your own account and owners GitHub has no organization for aren't organizations, so they don't count as ticked orgs.
+    static func isComplete(_ memberships: Memberships, sources: RepoSources, login: String? = nil, notOrganizations: Set<String> = []) -> Bool {
+        let tickedOrg = sources.orgs.contains { org in
+            org.enabled && !notOrganizations.contains(org.id) && login.map { $0.caseInsensitiveCompare(org.owner) != .orderedSame } != false
+        }
+        return memberships.unnamedHidden == 0 && !(memberships.all.isEmpty && tickedOrg)
     }
 
     static func folderMenuLabel(_ owner: String) -> String {
@@ -155,19 +175,22 @@ enum OrganizationRows {
     }
 
     // `judging` is false until What's new has been decided, so nothing is said about memberships before then.
-    // `notOrganizations` holds lowercased owners GitHub has no organization for.
+    // `notOrganizations` holds lowercased owners GitHub has no organization for; `listedOwners` those whose repos ever listed.
     static func rows(
         sources: RepoSources, memberships: Memberships?, defaultFolder: String, judging: Bool = true, login: String? = nil,
-        notOrganizations: Set<String> = []
+        notOrganizations: Set<String> = [], listedOwners: Set<String> = []
     ) -> [OrgRow] {
-        let trusted = memberships.flatMap { judging && isComplete($0, sources: sources) ? $0 : nil }
+        let trusted = memberships.flatMap {
+            judging && isComplete($0, sources: sources, login: login, notOrganizations: notOrganizations) ? $0 : nil
+        }
         let saved = sources.orgs.map { org in
             let isOwnLogin = login.map { $0.caseInsensitiveCompare(org.owner) == .orderedSame } ?? false
             return OrgRow(
                 owner: org.owner, folderPath: org.folderPath, enabled: org.enabled, clones: org.clones, isSaved: true,
                 notMember: trusted.map { !$0.contains(org.owner) } ?? false, isMember: memberships?.contains(org.owner) ?? false,
                 ssoHidden: memberships?.hides(org.owner) ?? false,
-                isOwnLogin: isOwnLogin, notOrganization: isOwnLogin || notOrganizations.contains(org.id)
+                isOwnLogin: isOwnLogin, notOrganization: isOwnLogin || notOrganizations.contains(org.id),
+                wasOrganization: listedOwners.contains(org.id)
             )
         }
         guard let memberships else { return saved }
@@ -328,6 +351,10 @@ enum OrganizationRows {
         let repos = repoCount == 1 ? "1 repo" : "\(repoCount) repos"
         let folders = folderCount == 1 ? "1 folder" : "\(folderCount) folders"
         return "\(repos) in \(folders)."
+    }
+
+    static func unreadableFolder(_ folder: String) -> String {
+        "Repo Sync can't read \(RepoPaths.normalized(folder).abbreviatingHome). \(allowFolderAccess)"
     }
 
     static func leftFolderMissing(_ folder: String) -> String {

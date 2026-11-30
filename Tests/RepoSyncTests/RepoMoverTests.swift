@@ -26,6 +26,18 @@ final class RepoMoverTests: XCTestCase {
         try sandbox.git(["worktree", "add", "-q"] + flags + ["-b", "feature", folder.path], in: repo.url)
     }
 
+    func testARepoWhoseGitFolderIsElsewhereSaysSoAndStays() async throws {
+        let url = sandbox.folder.appendingPathComponent("split")
+        let gitDirectory = sandbox.root.appendingPathComponent("git-dirs/split.git")
+        try FileManager.default.createDirectory(at: gitDirectory.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try sandbox.git(["init", "-q", "--separate-git-dir", gitDirectory.path, url.path], in: sandbox.root)
+
+        let outcome = await move(RepoRef(name: "split", url: url, owner: "test-org", folder: sandbox.folder.path))
+
+        XCTAssertEqual(outcome, .failed(reason: "Its .git folder is elsewhere"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+    }
+
     private func move(_ repo: RepoRef) async -> MoveOutcome {
         let inside = await RepoMover.worktreesInside(repo)
         return await RepoMover.move(MoveItem(repo: repo, worktreesInside: inside), to: destination)

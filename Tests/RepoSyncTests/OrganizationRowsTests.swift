@@ -106,7 +106,7 @@ final class OrganizationRowsTests: XCTestCase {
         let rows = OrganizationRows.rows(sources: sources, memberships: memberships, defaultFolder: personal, login: "someone")
         let own = try row("someone", in: rows)
 
-        XCTAssertEqual(own.subtitle, "GitHub has no organization by this name, so nothing is cloned for it. Repos already here keep syncing.")
+        XCTAssertEqual(own.subtitle, "This is your GitHub account, not an organization. Repos already here keep syncing.")
         XCTAssertFalse(own.offersChoosingRepos)
     }
 
@@ -511,7 +511,7 @@ final class OrganizationRowsTests: XCTestCase {
         let row = try leftRow(Memberships(logins: ["eng-org"], ssoHidden: []), sources: sources, login: "JDoe")
 
         XCTAssertTrue(row.isOwnLogin)
-        XCTAssertEqual(row.subtitle, OrganizationRows.notOrganizationNote)
+        XCTAssertEqual(row.subtitle, OrganizationRows.ownAccountNote)
         XCTAssertFalse(row.offersChoosingRepos)
     }
 
@@ -549,5 +549,41 @@ final class OrganizationRowsTests: XCTestCase {
             let rows = OrganizationRows.rows(sources: sources, memberships: nil, defaultFolder: code, judging: judging, notOrganizations: ["pat"])
             XCTAssertEqual(try row("pat", in: rows).subtitle, OrganizationRows.notOrganizationNote)
         }
+    }
+
+    // Someone in no organizations whose ticked rows are only accounts has nothing missing from the list.
+    func testAnEmptyListIsCompleteWhenOnlyAccountsAreTicked() {
+        let accounts = RepoSources(
+            orgs: [OrgFolder(owner: "jdoe", folderPath: code, enabled: true), OrgFolder(owner: "pat", folderPath: code, enabled: true)], other: nil
+        )
+        let empty = Memberships(logins: [], ssoHidden: [])
+
+        XCTAssertTrue(OrganizationRows.isComplete(empty, sources: accounts, login: "JDoe", notOrganizations: ["pat"]))
+        XCTAssertNil(OrganizationRows.listNote(memberships: empty, sources: accounts, isLoading: false, login: "jdoe", notOrganizations: ["pat"]))
+        XCTAssertFalse(OrganizationRows.isComplete(empty, sources: accounts, login: "jdoe"))
+    }
+
+    // GitHub's organization endpoints don't follow a rename, so an org that used to list and now answers 404 says what likely happened.
+    func testAnOrganizationThatListedBeforeAndIsGoneNowSaysSo() throws {
+        let sources = RepoSources(
+            orgs: [OrgFolder(owner: "acme-old", folderPath: code, enabled: true), OrgFolder(owner: "pat", folderPath: code, enabled: true)],
+            other: nil
+        )
+        let rows = OrganizationRows.rows(
+            sources: sources, memberships: nil, defaultFolder: code, notOrganizations: ["acme-old", "pat"], listedOwners: ["acme-old"]
+        )
+
+        XCTAssertEqual(try row("acme-old", in: rows).subtitle, "GitHub can't find acme-old anymore. If it was renamed, add the new name in Settings.")
+        XCTAssertEqual(try row("pat", in: rows).subtitle, OrganizationRows.notOrganizationNote)
+        XCTAssertEqual(OrganizationRows.gone(sources, notOrganizations: ["acme-old", "pat"], listedOwners: ["acme-old"]), ["acme-old"])
+    }
+
+    func testTheMenuMentionsGoneOrganizationsWithoutAlarm() {
+        XCTAssertEqual(AccessGuidance.goneNotice([]), nil)
+        XCTAssertEqual(AccessGuidance.goneNotice(["acme-old"]), "GitHub can't find acme-old anymore. If it was renamed, add the new name in Settings.")
+        XCTAssertEqual(
+            AccessGuidance.goneNotice(["acme-old", "acme-older"]),
+            "GitHub can't find 2 organizations anymore. If they were renamed, add the new names in Settings."
+        )
     }
 }

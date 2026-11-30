@@ -27,6 +27,7 @@ enum MovePlanner {
     static let anotherDrive = "Another drive"
     static let missingWorktree = "A worktree's folder is missing"
     static let linkedWorktree = "It's a worktree, not a repo"
+    static let gitFolderElsewhere = "Its .git folder is elsewhere"
 
     static func nameTaken(in folder: String) -> String {
         "Name taken in \(RepoPaths.normalized(folder).abbreviatingHome)"

@@ -314,6 +314,32 @@ final class AppModelEndToEndTests: XCTestCase {
         try await assert101ClonesNothing()
     }
 
+    // macOS can refuse a folder that's there (Files and Folders in Privacy & Security), which is treated like one that's missing.
+    func testAnOrgsRepoInAnOtherReposFolderThatCantBeReadIsNeverClonedAgain() async throws {
+        for name in ["storefront", "tools"] { try world.makeOrigin("acme-web", name) }
+        try world.clone("acme-web", "storefront", into: "Code")
+        try world.clone("acme-web", "tools", into: "Personal")
+        world.save(RepoSources(orgs: [org("acme-web", "Code")], other: OtherRepos(enabled: true, folderPath: world.path("Personal"))))
+        let model = try await world.launch()
+        XCTAssertEqual(names(model.statuses), ["storefront", "tools"])
+
+        let personal = world.path("Personal")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: personal)
+        addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: personal) }
+        model.syncNow()
+        await world.settle(model)
+
+        XCTAssertEqual(try XCTUnwrap(model.history.first).cloned, [])
+        XCTAssertFalse(world.exists("Code/tools"))
+        XCTAssertEqual(model.pendingDeletionPaths, [])
+        XCTAssertEqual(model.unreadableFolders, [RepoPaths.key(personal)])
+        XCTAssertEqual(model.missingFolderPaths, [personal])
+        XCTAssertEqual(
+            AccessGuidance.notices(troubledOrgs: [], missingFolders: model.missingFolderPaths, unreadable: model.unreadableFolderPaths),
+            [OrganizationRows.unreadableFolder(personal)]
+        )
+    }
+
     // Code is also acme-data's folder, so only acme-web's own names follow it into its new folder.
     func testForgettingAMissingLeftFolderCarriesOnlyTheOrgsOwnNames() async throws {
         for name in Self.webRepos { try world.makeOrigin("acme-web", name) }
@@ -373,7 +399,7 @@ final class AppModelEndToEndTests: XCTestCase {
     private func row(_ owner: String, in model: AppModel) throws -> OrgRow {
         let rows = OrganizationRows.rows(
             sources: model.sources, memberships: model.memberships, defaultFolder: world.path("Code"), judging: model.judgesMemberships,
-            login: model.githubLogin, notOrganizations: model.notOrganizations
+            login: model.githubLogin, notOrganizations: model.notOrganizations, listedOwners: model.listedOwners
         )
         return try XCTUnwrap(rows.first { $0.owner == owner })
     }
@@ -452,6 +478,30 @@ final class AppModelEndToEndTests: XCTestCase {
         XCTAssertTrue(model.judgesMemberships)
         XCTAssertTrue(world.defaults.bool(forKey: AppModel.Key.whatsNewShown))
         watching.cancel()
+    }
+
+    // An organization that listed before and answers 404 now was likely renamed or deleted, which the menu and its row say, quietly.
+    func testAnOrganizationThatDisappearsFromGitHubIsMentionedNotFailed() async throws {
+        try world.makeOrigin("acme-web", "storefront")
+        // With no repo of it here, its listing stands in for git's access check, as for a renamed org whose repos redirect.
+        let old = SandboxGitHub.origins(in: world.root).appendingPathComponent("acme-old", isDirectory: true)
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        _ = try world.folder("Code")
+        world.save(RepoSources(orgs: [org("acme-web", "Code"), org("acme-old", "Code"), org("pat", "Code")], other: nil))
+        let model = try await world.launch()
+        XCTAssertEqual(model.listedOwners, ["acme-web", "acme-old"])
+        XCTAssertEqual(model.goneOrganizations, [])
+
+        try FileManager.default.removeItem(at: old)
+        model.syncNow()
+        await world.settle(model)
+
+        XCTAssertEqual(model.goneOrganizations, ["acme-old"])
+        XCTAssertFalse(try XCTUnwrap(model.history.first).failed.contains { $0.name == "acme-old" })
+        XCTAssertEqual(try row("acme-old", in: model).subtitle, OrganizationRows.goneOrganization("acme-old"))
+        XCTAssertEqual(try row("pat", in: model).subtitle, OrganizationRows.notOrganizationNote)
+        let relaunched = try await world.launch()
+        XCTAssertEqual(relaunched.listedOwners, ["acme-web", "acme-old"])
     }
 
     // Looking for repos to move can take a while on a big folder, and the folder menus wait for it, so it can be cancelled.

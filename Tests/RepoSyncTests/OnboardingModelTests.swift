@@ -622,6 +622,28 @@ final class OnboardingModelTests: XCTestCase {
         XCTAssertEqual(model.notCloning, [])
     }
 
+    // With nothing left to choose, the step says why rather than that nothing is ticked.
+    func testChooseReposWithOnlyANonOrganizationTickedSaysSo() async throws {
+        let http = FixtureTransport()
+        http.respond(reposURL("pat"), status: 404)
+        settings.sources = RepoSources(orgs: [OrgFolder(owner: "pat", folderPath: code, enabled: true, clones: false)], other: nil)
+        let model = makeNetworkedModel(start: .repos, http: http)
+        model.begin()
+        await waitUntil { model.orgRepos.isEmpty && !model.leftOut.isEmpty }
+
+        XCTAssertEqual(model.leftOut, ["pat"])
+        XCTAssertEqual(
+            ChooseRepos.emptyText(noOrganizations: false, leftOut: model.leftOut, inSettings: true),
+            "GitHub has no organization named pat, so there's nothing to choose."
+        )
+        XCTAssertEqual(
+            ChooseRepos.emptyText(noOrganizations: false, leftOut: ["pat", "sam"], inSettings: true),
+            "GitHub has no organizations named pat and sam, so there's nothing to choose."
+        )
+        XCTAssertEqual(ChooseRepos.emptyText(noOrganizations: false, leftOut: [], inSettings: true), ChooseRepos.nothingTicked(inSettings: true))
+        model.close()
+    }
+
     // Ticking a repo deleted where the org left it clones it, so the deletion is forgotten.
     func testTickingARepoDeletedFromALeftFolderForgetsTheDeletion() async throws {
         settings.knownPaths = [code + "/site"]

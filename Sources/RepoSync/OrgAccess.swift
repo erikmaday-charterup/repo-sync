@@ -112,6 +112,7 @@ extension OrgAccess {
     static let refusedReason = "GitHub refused access"
     static let unreachableReason = "Couldn't reach GitHub"
     static let missingFolderReason = "This folder is missing, so its repos weren't pulled"
+    static let unreadableFolderReason = "Repo Sync can't read this folder, so its repos weren't pulled"
 
     static func reason(for state: AccessState) -> String? {
         switch state {
@@ -147,7 +148,12 @@ extension OrgAccess {
         sources.orgs.filter { $0.enabled && problems[$0.id] != nil }.map(\.owner)
     }
 
-    static func missingFolderFailures(_ folders: [String]) -> [FailedRepo] {
-        folders.map { FailedRepo(name: RepoPaths.normalized($0).abbreviatingHome, reason: missingFolderReason) }
+    static func missingFolderFailures(_ folders: [String], unreadable: [String] = []) -> [FailedRepo] {
+        folders.map { folder in
+            FailedRepo(
+                name: RepoPaths.normalized(folder).abbreviatingHome,
+                reason: RepoPaths.contains(unreadable, folder) ? unreadableFolderReason : missingFolderReason
+            )
+        }
     }
 }

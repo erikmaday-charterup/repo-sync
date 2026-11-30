@@ -137,6 +137,8 @@ final class OnboardingModel: ObservableObject {
     @Published private var listedRepos: [OrgRepos] = []
     // In the clone planner's order, so a name two orgs in one folder list is counted once.
     var orgRepos: [OrgRepos] { ChooseRepos.claiming(listedRepos) }
+    // Ticked owners GitHub has no organization for, so the step can say why they aren't listed.
+    @Published private(set) var leftOut: [String] = []
     // Orgs left syncing without cloning because their repos couldn't load, for the done step.
     @Published private(set) var notCloning: [String] = []
     // Worked out when a step is entered, so the dots never change while you stay on it.
@@ -658,6 +660,8 @@ final class OnboardingModel: ObservableObject {
     private func loadRepos() {
         cancelRepos()
         let list = reposTargets()
+        let listedIDs = Set(list.map(\.id))
+        leftOut = flow == .newInstall || choosing != nil ? [] : settings.sources.orgs.filter { $0.enabled && !listedIDs.contains($0.id) }.map(\.owner)
         targets = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         listedRepos = list.map { target in
             OrgRepos(
@@ -737,6 +741,7 @@ final class OnboardingModel: ObservableObject {
     // GitHub has no organization by this name, so there's nothing to choose; its Settings row says so.
     private func leaveOut(_ target: OrgFolder) {
         settings.noteNotOrganization(target.owner)
+        leftOut.append(target.owner)
         listedRepos = orgRepos.filter { $0.id != target.id }
         targets[target.id] = nil
     }
@@ -791,8 +796,10 @@ final class OnboardingModel: ObservableObject {
 
     func showPreview(
         memberships: Memberships? = nil, draft: RepoSources? = nil, localRepos: [RepoRef] = [], repoCounts: [String: Int] = [:],
-        orgRepos: [OrgRepos] = [], moves: [MovePlan] = [], notCloning: [String] = [], choosing: [String]? = nil, planningFolder: String? = nil
+        orgRepos: [OrgRepos] = [], moves: [MovePlan] = [], notCloning: [String] = [], choosing: [String]? = nil, planningFolder: String? = nil,
+        leftOut: [String] = []
     ) {
+        self.leftOut = leftOut
         if let memberships {
             self.memberships = memberships
             orgsState = .loaded

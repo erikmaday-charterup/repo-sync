@@ -122,6 +122,27 @@ final class OrgAccessTests: XCTestCase {
         )
     }
 
+    // A folder macOS won't let Repo Sync read exists, so it's told apart from a missing one.
+    func testAFolderThatCantBeReadSaysHowToAllowIt() {
+        XCTAssertEqual(
+            AccessGuidance.notices(troubledOrgs: [], missingFolders: ["/Volumes/Work/Code", "/Users/me/Desktop/Code"], unreadable: ["/Users/me/Desktop/Code"]),
+            [
+                "/Volumes/Work/Code is missing, so its repos aren't syncing. Choose it again in Settings.",
+                "Repo Sync can't read /Users/me/Desktop/Code. Allow access in System Settings > Privacy & Security > Files and Folders."
+            ]
+        )
+        XCTAssertEqual(
+            AccessGuidance.notices(troubledOrgs: [], missingFolders: ["/a", "/b"], unreadable: ["/a", "/b"]),
+            ["Repo Sync can't read 2 folders. Allow access in System Settings > Privacy & Security > Files and Folders."]
+        )
+        XCTAssertEqual(OrgAccess.missingFolderFailures(["/a", "/b"], unreadable: ["/b"]), [
+            FailedRepo(name: "/a", reason: "This folder is missing, so its repos weren't pulled"),
+            FailedRepo(name: "/b", reason: "Repo Sync can't read this folder, so its repos weren't pulled")
+        ])
+        XCTAssertEqual(OrganizationRows.unreadableFolder("/Users/me/Desktop/Code"),
+                       "Repo Sync can't read /Users/me/Desktop/Code. Allow access in System Settings > Privacy & Security > Files and Folders.")
+    }
+
     func testARowSaysWhatHappenedToItsOwnOrganization() {
         XCTAssertNil(OrganizationRows.accessNote(nil, overHTTPS: true, setupProblem: nil))
         XCTAssertNil(OrganizationRows.accessNote(.ssoRequired(nil), overHTTPS: true, setupProblem: nil))

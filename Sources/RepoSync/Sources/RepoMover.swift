@@ -30,7 +30,7 @@ enum RepoMover {
         let fileManager = FileManager.default
         let source = item.repo.url
         let destination = folder.appendingPathComponent(item.repo.name, isDirectory: true)
-        guard hasOwnGitFolder(source) else { return .failed(reason: MovePlanner.linkedWorktree) }
+        guard hasOwnGitFolder(source) else { return .failed(reason: gitFileReason(source)) }
         if fileManager.fileExists(atPath: destination.path) { return .failed(reason: MovePlanner.nameTaken(in: folder.path)) }
         guard sameVolume(source.path, folder.path) else { return .failed(reason: MovePlanner.anotherDrive) }
 
@@ -83,6 +83,11 @@ enum RepoMover {
     private static func hasOwnGitFolder(_ repo: URL) -> Bool {
         var isDirectory: ObjCBool = false
         return FileManager.default.fileExists(atPath: repo.appendingPathComponent(".git").path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
+
+    private static func gitFileReason(_ repo: URL) -> String {
+        let gitFile = (try? String(contentsOf: repo.appendingPathComponent(".git"), encoding: .utf8)) ?? ""
+        return SyncEngine.isLinkedWorktree(gitFile: gitFile) ? MovePlanner.linkedWorktree : MovePlanner.gitFolderElsewhere
     }
 
     private static func linkedWorktrees(_ all: [Worktree], of repo: URL) -> [Worktree] {

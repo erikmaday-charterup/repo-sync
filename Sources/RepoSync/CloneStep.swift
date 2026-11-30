@@ -43,6 +43,11 @@ struct CloneStep {
     let makeCoordinator: (_ token: String) -> CloneCoordinator
     let log: (String) -> Void
 
+    // A folder macOS won't let the app list counts as not there, so nothing in it is cloned again or read as deleted.
+    nonisolated static func folderIsReadable(_ url: URL) -> Bool {
+        (try? FileManager.default.contentsOfDirectory(atPath: url.path)) != nil
+    }
+
     nonisolated static func directoryExists(_ url: URL) -> Bool {
         var isDirectory: ObjCBool = false
         return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue

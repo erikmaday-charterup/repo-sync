@@ -91,8 +91,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var pendingDeletionPaths: [String] = []
     // True when every configured folder is missing; one missing folder only stops what lives in it.
     @Published private(set) var folderMissing = false
-    // Keys of configured folders that are missing.
+    // Keys of configured folders that are missing or can't be read.
     @Published private(set) var missingFolders: Set<String> = []
+    // Keys of the ones among them that are there but can't be read, like a folder macOS hasn't allowed.
+    @Published private(set) var unreadableFolders: Set<String> = []
     // nil until gh lists your orgs.
     @Published private(set) var memberships: Memberships?
     // Lowercased owners in the rows that GitHub has no organization for, like a user account.
@@ -322,6 +324,10 @@ final class AppModel: ObservableObject {
     // Missing folders a row can choose again; the icon, the menu notice and the history line all read this one list.
     var missingFolderPaths: [String] { sources.missingRowFolders(missingFolders) }
 
+    var unreadableFolderPaths: [String] { sources.missingRowFolders(unreadableFolders) }
+
+    var goneOrganizations: [String] { OrganizationRows.gone(sources, notOrganizations: notOrganizations, listedOwners: listedOwners) }
+
     var notPulledRows: [NotPulledRow] {
         let owners = Dictionary(repos.map { (RepoPaths.key($0.url.path), $0.owner) }, uniquingKeysWith: { first, _ in first })
         return NotPulled.rows(statuses, owners: owners, orgs: syncedOrgs)
@@ -370,8 +376,12 @@ final class AppModel: ObservableObject {
         guard let client = await githubClient() else { return }
         do {
             let loaded = try await client.organizationsNamingHidden()
+            let checked = await checkOrganizations(notIn: loaded, client: client)
+            // Together, so a row never reads as an organization you left before it's known not to be one.
             memberships = loaded
-            await checkOrganizations(notIn: loaded, client: client)
+            notOrganizations = checked.reduce(notOrganizations) { owners, check in
+                check.isOrganization.map { NotOrganizations.noting(check.owner, isOrganization: $0, in: owners) } ?? owners
+            }
         } catch GitHubError.unauthorized {
             githubRejectedLogin()
         } catch {
@@ -380,12 +390,10 @@ final class AppModel: ObservableObject {
     }
 
     // A ticked owner you're not a member of may be a user account, which has no organization repos to clone or choose.
-    private func checkOrganizations(notIn memberships: Memberships, client: GitHubClient) async {
+    // nil where GitHub didn't answer either way.
+    private func checkOrganizations(notIn memberships: Memberships, client: GitHubClient) async -> [(owner: String, isOrganization: Bool?)] {
         let owners = sources.orgs.filter { $0.enabled && !memberships.contains($0.owner) }.map(\.owner)
-        for owner in owners {
-            guard let isOrganization = try? await client.isOrganization(owner) else { continue }
-            notOrganizations = NotOrganizations.noting(owner, isOrganization: isOrganization, in: notOrganizations)
-        }
+        return await concurrentMap(owners, limit: Self.inspectionConcurrency) { owner in (owner, try? await client.isOrganization(owner)) }
     }
 
     func noteNotOrganization(_ owner: String) {
@@ -505,7 +513,7 @@ final class AppModel: ObservableObject {
 
     private nonisolated static func readableEntries(in folder: String) -> Set<String>? {
         let url = URL(fileURLWithPath: folder, isDirectory: true)
-        return CloneStep.directoryExists(url) ? folderEntries(in: url) : nil
+        return CloneStep.folderIsReadable(url) ? folderEntries(in: url) : nil
     }
 
     // The org's listing says which names in the folder were its own; without it every name is carried, which never clones.
@@ -908,6 +916,7 @@ final class AppModel: ObservableObject {
         if let cloneRun {
             apply(cloneRun)
             notOrganizations = NotOrganizations.updated(notOrganizations, listed: cloneRun.result.listings.keys, notFound: cloneRun.result.notOrganizations)
+            listedOwners.formUnion(cloneRun.result.listings.keys.map { $0.lowercased() })
         } else if !sources.cloneTargets().isEmpty, let problem = setupProblem {
             cloneProblem = problem.failedTitle
         }
@@ -930,7 +939,7 @@ final class AppModel: ObservableObject {
         for check in accessReport?.checks ?? [] where !check.state.isWorking {
             log("Didn't pull \(check.group ?? "the repos outside every organization"): \(Self.describe(check.state))")
         }
-        let otherFailures = cloneFailures + blocked.failures + OrgAccess.missingFolderFailures(missingFolderPaths)
+        let otherFailures = cloneFailures + blocked.failures + OrgAccess.missingFolderFailures(missingFolderPaths, unreadable: unreadableFolderPaths)
         let targets = syncable.filter { !blockedPaths.contains(RepoPaths.key($0.url.path)) }
         guard !targets.isEmpty else {
             lastSync = started
@@ -1053,7 +1062,7 @@ final class AppModel: ObservableObject {
                     pending: pendingDeletionPaths, resolvedOwners: resolvedOwners, lastSeen: lastSeen
                 )
             },
-            folderExists: CloneStep.directoryExists,
+            folderExists: CloneStep.folderIsReadable,
             folderEntries: Self.folderEntries,
             localRepos: { [unowned self] in await SyncEngine.scan(folders: sources.folders) },
             syncedRepos: { [unowned self] in repos.filter { !$0.excluded } },
@@ -1107,12 +1116,15 @@ final class AppModel: ObservableObject {
             live = []
             clearActionState()
             missingFolders = []
+            unreadableFolders = []
             folderMissing = false
             leftRepos = [:]
             lastSeen = []
             return
         }
-        missingFolders = Set(folders.filter { !CloneStep.directoryExists(URL(fileURLWithPath: $0)) }.map(RepoPaths.key))
+        let unread = folders.filter { !CloneStep.folderIsReadable(URL(fileURLWithPath: $0)) }
+        missingFolders = Set(unread.map(RepoPaths.key))
+        unreadableFolders = Set(unread.filter { CloneStep.directoryExists(URL(fileURLWithPath: $0)) }.map(RepoPaths.key))
         folderMissing = missingFolders.count == Set(folders.map(RepoPaths.key)).count
         lastSeen = LastSeen.kept(lastSeen, synced: statuses.map(\.path) + repos.map(\.url.path), missing: missingFolders)
         repos = await SyncEngine.discover(sources: scanned, resolvedOwners: resolvedOwners, excluded: exclusions)
@@ -1128,7 +1140,7 @@ final class AppModel: ObservableObject {
         let pruned = LeftFolders.pruned(
             sources, scanned: scannedFolders, repos: repos, knownPaths: knownPaths, pendingDeletionPaths: pendingDeletionPaths,
             busy: isSyncing || isActing,
-            exists: { FileManager.default.fileExists(atPath: $0) }, readable: { CloneStep.directoryExists(URL(fileURLWithPath: $0)) }
+            exists: { FileManager.default.fileExists(atPath: $0) }, readable: { CloneStep.folderIsReadable(URL(fileURLWithPath: $0)) }
         )
         if pruned != sources { sources = pruned }
     }
@@ -1378,6 +1390,7 @@ final class AppModel: ObservableObject {
             if let trigger = after.sync {
                 syncNow(trigger: trigger)
             } else if after.discover {
+                discoveryTask?.cancel()
                 discoveryTask = Task { await refreshRepos() }
             }
         }
@@ -1479,7 +1492,8 @@ final class AppModel: ObservableObject {
 
     func showPreviewOrganizations(
         _ sources: RepoSources, memberships: Memberships?, problems: [String: OrgProblem], repoCount: Int, missingFolders: [String] = [],
-        exclusions: Set<String> = [], repos: [RepoRef]? = nil, planning: MovePlanning? = nil, loadingMemberships: Bool = false
+        exclusions: Set<String> = [], repos: [RepoRef]? = nil, planning: MovePlanning? = nil, loadingMemberships: Bool = false,
+        unreadableFolders: [String] = [], goneOrganizations: [String] = []
     ) {
         self.sources = sources
         self.exclusions = exclusions
@@ -1490,7 +1504,10 @@ final class AppModel: ObservableObject {
         isLoadingMemberships = loadingMemberships
         orgProblems = problems
         self.repoCount = repoCount
-        self.missingFolders = Set(missingFolders.map(RepoPaths.key))
+        self.missingFolders = Set((missingFolders + unreadableFolders).map(RepoPaths.key))
+        self.unreadableFolders = Set(unreadableFolders.map(RepoPaths.key))
+        notOrganizations = Set(goneOrganizations.map { $0.lowercased() })
+        listedOwners = notOrganizations
     }
 
     func showPreviewMove(_ move: PendingMove) {

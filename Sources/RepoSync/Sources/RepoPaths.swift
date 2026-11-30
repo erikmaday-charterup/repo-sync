@@ -6,7 +6,8 @@ enum RepoPaths {
 
     // /tmp, /var and /etc live in /private; the short spelling is used whether or not the path exists, so the disk is never read.
     static func normalized(_ path: String) -> String {
-        let standard = URL(fileURLWithPath: path, isDirectory: true).standardized.path
+        let single = path.replacingOccurrences(of: "/+", with: "/", options: .regularExpression)
+        let standard = URL(fileURLWithPath: single, isDirectory: true).standardized.path
         let underPrivate = foldersUnderPrivate.contains { folder in
             let full = privateFolder + folder
             return standard == full || standard.hasPrefix(full + "/")

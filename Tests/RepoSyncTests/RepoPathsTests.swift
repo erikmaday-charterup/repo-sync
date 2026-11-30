@@ -29,6 +29,11 @@ final class RepoPathsUnderPrivateTests: XCTestCase {
         XCTAssertEqual(RepoPaths.normalized("/Volumes/Drive/private/tmp/x"), "/Volumes/Drive/private/tmp/x")
     }
 
+    func testRepeatedSlashesCollapse() {
+        XCTAssertEqual(RepoPaths.key("/Users/x//Code///api"), RepoPaths.key("/Users/x/Code/api"))
+        XCTAssertEqual(RepoPaths.normalized("//Users/x"), "/Users/x")
+    }
+
     func testDotsAndTrailingSlashesStillGo() {
         XCTAssertEqual(RepoPaths.normalized("/Users/me/Code/./a/../b/"), "/Users/me/Code/b")
     }
