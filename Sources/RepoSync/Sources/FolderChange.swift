@@ -80,8 +80,9 @@ enum LeftFolders {
     }
 
     // What was known in the forgotten folder becomes known-but-gone in the org's own folder, so the next sync asks about it and never clones.
+    // `listed` names the org's repos on GitHub, so only those are carried; nil, when the listing couldn't be read, carries every name.
     static func forgetting(
-        _ folder: String, of owner: String, in sources: RepoSources, state: MovePathState
+        _ folder: String, of owner: String, in sources: RepoSources, state: MovePathState, listed: Set<String>? = nil
     ) -> (sources: RepoSources, state: MovePathState) {
         let key = RepoPaths.key(folder)
         guard let org = sources.orgs.first(where: { $0.id == owner.lowercased() }),
@@ -97,6 +98,11 @@ enum LeftFolders {
         }
         // A folder another row uses keeps its own record, as it does when an org's folder changes.
         let shared = OrganizationRows.foldersUsed(byOthersThan: owner, in: sources).contains { RepoPaths.key($0) == key }
+        let listedKeys = listed.map(RepoName.keys)
+        let carried = { (path: String) -> String? in
+            guard let name = RepoPaths.name(of: path, in: folder), listedKeys?.contains(RepoName.key(name)) ?? true else { return nil }
+            return rebased(path)
+        }
         var seen = Set<String>()
         let pending = state.pendingDeletionPaths.map { shared ? $0 : rebased($0) ?? $0 }.filter { seen.insert(RepoPaths.key($0)).inserted }
         return (
@@ -104,7 +110,7 @@ enum LeftFolders {
             MovePathState(
                 statuses: state.statuses,
                 knownPaths: state.knownPaths.map { known in
-                    RepoPaths.union(shared ? known : known.filter { rebased($0) == nil }, known.compactMap(rebased))
+                    RepoPaths.union(shared ? known : known.filter { rebased($0) == nil }, known.compactMap(carried))
                 },
                 pendingDeletionPaths: pending,
                 exclusions: RepoPaths.union(state.exclusions, state.exclusions.compactMap(rebased)),

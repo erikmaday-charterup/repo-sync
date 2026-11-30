@@ -79,4 +79,29 @@ final class ActionGateTests: XCTestCase {
         XCTAssertTrue(gate.requestDiscovery(isActing: false))
         XCTAssertFalse(gate.takeDeferredDiscovery())
     }
+
+    func testADiscoveryAskedForDuringTheActionsLastRefreshRunsOnceTheActionEnds() {
+        var gate = ActionGate()
+        XCTAssertFalse(gate.requestDiscovery(isActing: true))
+        XCTAssertTrue(gate.takeDeferredDiscovery())
+
+        XCTAssertFalse(gate.requestDiscovery(isActing: true))
+        let after = gate.afterAction()
+
+        XCTAssertNil(after.sync)
+        XCTAssertTrue(after.discover)
+        XCTAssertFalse(gate.afterAction().discover)
+    }
+
+    func testAHeldSyncScansFirstSoItCoversAHeldDiscovery() {
+        var gate = ActionGate()
+        XCTAssertFalse(gate.requestSync(isActing: true, trigger: .schedule))
+        XCTAssertFalse(gate.requestDiscovery(isActing: true))
+
+        let after = gate.afterAction()
+
+        XCTAssertEqual(after.sync, .schedule)
+        XCTAssertFalse(after.discover)
+        XCTAssertFalse(gate.takeDeferredDiscovery())
+    }
 }

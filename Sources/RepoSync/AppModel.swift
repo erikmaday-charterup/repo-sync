@@ -487,12 +487,22 @@ final class AppModel: ObservableObject {
         return CloneStep.directoryExists(url) ? folderEntries(in: url) : nil
     }
 
-    func forgetLeftFolder(_ folder: String, of owner: String) {
-        let forgotten = LeftFolders.forgetting(folder, of: owner, in: sources, state: pathState)
-        adopt(forgotten.state)
-        sources = forgotten.sources
-        saveState()
-        requestSync()
+    // The org's listing says which names in the folder were its own; without it every name is carried, which never clones.
+    @discardableResult
+    func forgetLeftFolder(_ folder: String, of owner: String) -> Task<Void, Never> {
+        Task {
+            let listed = await listedNames(of: owner)
+            let forgotten = LeftFolders.forgetting(folder, of: owner, in: sources, state: pathState, listed: listed)
+            adopt(forgotten.state)
+            sources = forgotten.sources
+            saveState()
+            requestSync()
+        }
+    }
+
+    private func listedNames(of owner: String) async -> Set<String>? {
+        guard !isPreview, let client = await githubClient(), let repos = try? await client.repos(org: owner) else { return nil }
+        return Set(repos.map(\.name))
     }
 
     func removeOrg(_ owner: String) {
@@ -664,8 +674,10 @@ final class AppModel: ObservableObject {
         requestSync()
     }
 
+    // The path's own record stays, which keeps its name known for an older version; copies under folders its org left go, as on Clone it again.
     func exclude(path: String) {
         pendingDeletionPaths = RepoPaths.removing(path, from: pendingDeletionPaths)
+        forgetDeletion(path, keepingOwnRecord: true)
         let key = RepoPaths.key(path)
         if !exclusions.contains(where: { RepoPaths.key($0) == key }) { exclusions.insert(RepoPaths.normalized(path)) }
         saveState()
@@ -678,8 +690,8 @@ final class AppModel: ObservableObject {
         saveState()
     }
 
-    private func forgetDeletion(_ path: String) {
-        for remembered in LeftFolders.remembered(with: path, in: sources) {
+    private func forgetDeletion(_ path: String, keepingOwnRecord: Bool = false) {
+        for remembered in LeftFolders.remembered(with: path, in: sources).dropFirst(keepingOwnRecord ? 1 : 0) {
             pendingDeletionPaths = RepoPaths.removing(remembered, from: pendingDeletionPaths)
             knownPaths = knownPaths.map { Set(RepoPaths.removing(remembered, from: $0)) }
         }
@@ -1333,7 +1345,12 @@ final class AppModel: ObservableObject {
             if actionGate.takeDeferredDiscovery() { await refreshRepos() } else { await loadLive() }
             movingPaths = []
             isActing = false
-            if let trigger = actionGate.actionFinished() { syncNow(trigger: trigger) }
+            let after = actionGate.afterAction()
+            if let trigger = after.sync {
+                syncNow(trigger: trigger)
+            } else if after.discover {
+                discoveryTask = Task { await refreshRepos() }
+            }
         }
     }
 

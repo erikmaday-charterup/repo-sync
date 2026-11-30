@@ -40,4 +40,11 @@ struct ActionGate {
         defer { deferredDiscovery = false }
         return deferredDiscovery
     }
+
+    // Once the action has ended: the held sync, which scans first, or else a discovery asked for during the action's own last refresh.
+    mutating func afterAction() -> (sync: SyncTrigger?, discover: Bool) {
+        let sync = actionFinished()
+        let discover = takeDeferredDiscovery()
+        return (sync, sync == nil && discover)
+    }
 }

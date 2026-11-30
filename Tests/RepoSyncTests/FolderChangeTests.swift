@@ -227,4 +227,18 @@ final class FolderChangeTests: XCTestCase {
         XCTAssertEqual(forgotten.state.knownPaths, leftState.knownPaths)
         XCTAssertEqual(forgotten.state.exclusions, leftState.exclusions)
     }
+
+    func testForgettingKeepsOnlyTheNamesTheOrgListsWhenItsListingIsKnown() {
+        let forgotten = LeftFolders.forgetting(unplugged, of: "infra-org", in: leftSources(), state: leftState, listed: ["Deploy", "vpc"])
+
+        XCTAssertEqual(forgotten.state.knownPaths, [infra + "/vpc", infra + "/deploy", code + "/web"])
+    }
+
+    func testForgettingAFolderAnotherRowUsesCopiesOnlyTheNamesTheOrgLists() {
+        let forgotten = LeftFolders.forgetting(unplugged, of: "infra-org", in: leftSources(shared: true), state: leftState, listed: ["deploy"])
+
+        XCTAssertEqual(
+            forgotten.state.knownPaths, [infra + "/vpc", unplugged + "/deploy", unplugged + "/dns", infra + "/deploy", code + "/web"]
+        )
+    }
 }

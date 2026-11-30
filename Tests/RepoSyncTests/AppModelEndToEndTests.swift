@@ -166,7 +166,7 @@ final class AppModelEndToEndTests: XCTestCase {
         XCTAssertEqual(world.entries(in: "Work/data"), ["billing", "etl", "secrets"])
         XCTAssertEqual(world.entries(in: "Code"), ["storefront", "api"])
         var data = org("acme-data", "Work/data")
-        // Code, shared with acme-web, keeps the known record of the deleted reports, so acme-data stays left there.
+        // Code, shared with acme-web, keeps the known record of the deleted reports, so acme-data stays left there until it's answered.
         data.leftIn = [world.path("Code")]
         XCTAssertEqual(model.sources, RepoSources(orgs: [org("acme-web", "Code"), data], other: nil))
         XCTAssertEqual(model.exclusions, [world.path("Work/data/secrets")])
@@ -186,9 +186,11 @@ final class AppModelEndToEndTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(model.history.first).cloned, [])
         XCTAssertEqual(model.pendingDeletionPaths, [])
         XCTAssertEqual(model.exclusions, [world.path("Work/data/secrets"), world.path("Work/data/reports")])
-        XCTAssertEqual(model.sources.orgs.map(\.folderPath), [world.path("Code"), world.path("Work/data")])
+        // Answering the deletion also forgets the record Code kept for it, so acme-data no longer counts as left there.
+        XCTAssertEqual(model.sources, RepoSources(orgs: [org("acme-web", "Code"), org("acme-data", "Work/data")], other: nil))
         XCTAssertEqual(world.entries(in: "Work/data"), ["billing", "etl", "secrets"])
         XCTAssertEqual(world.entries(in: "Code"), ["storefront", "api"])
+        try await assert101ClonesNothing()
     }
 
     // The temp folder's real path is under /private, which Foundation used to spell differently once a moved repo's old path was gone.
@@ -287,6 +289,27 @@ final class AppModelEndToEndTests: XCTestCase {
 
         XCTAssertFalse(world.exists("Code/tools"))
         try await assert101ClonesNothing()
+    }
+
+    // Code is also acme-data's folder, so only acme-web's own names follow it into its new folder.
+    func testForgettingAMissingLeftFolderCarriesOnlyTheOrgsOwnNames() async throws {
+        for name in Self.webRepos { try world.makeOrigin("acme-web", name) }
+        try world.makeOrigin("acme-data", "billing")
+        _ = try world.folder("Code")
+        world.save(RepoSources(orgs: [org("acme-web", "Code"), org("acme-data", "Code")], other: nil))
+        let model = try await world.launch()
+        await model.changeFolder(of: "acme-web", to: world.path("Work/web"))?.value
+        model.leaveRepos()
+        XCTAssertEqual(model.sources.orgs[0].leftIn, [world.path("Code")])
+
+        try FileManager.default.moveItem(atPath: world.path("Code"), toPath: world.path("Unplugged"))
+        await model.forgetLeftFolder(world.path("Code"), of: "acme-web").value
+
+        XCTAssertEqual(model.sources.orgs[0].leftIn, [])
+        let known = Set((model.knownPaths ?? []).map(RepoPaths.key))
+        XCTAssertTrue(known.isSuperset(of: Self.webRepos.map { RepoPaths.key(world.path("Work/web/\($0)")) }))
+        XCTAssertFalse(known.contains(RepoPaths.key(world.path("Work/web/billing"))))
+        XCTAssertTrue(known.contains(RepoPaths.key(world.path("Code/billing"))))
     }
 
     // MARK: Exclusions
