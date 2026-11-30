@@ -108,7 +108,7 @@ final class AppModel: ObservableObject {
     // The org whose move is being worked out, and the folder it would move to.
     @Published var planningMove: MovePlanning?
     // Keyed by org id: its repos still in folders it left.
-    @Published private(set) var leftRepos: [String: LeftRepos] = [:]
+    @Published var leftRepos: [String: LeftRepos] = [:]
     // Why the latest sync couldn't look for new repos, for the onboarding cloning step.
     @Published var cloneProblem: String?
     @Published var availableUpdate: AvailableUpdate?
@@ -134,11 +134,11 @@ final class AppModel: ObservableObject {
     // The launch's first scan, the latest sync, and the scan after a settings change, so a test can wait for them.
     private(set) var startup: Task<Void, Never>?
     var syncTask: Task<Void, Never>?
-    private(set) var discoveryTask: Task<Void, Never>?
+    var discoveryTask: Task<Void, Never>?
     private var timer: Timer?
     var repos: [RepoRef] = []
     // The folders `repos` were last scanned from.
-    private var scannedFolders: [String] = []
+    var scannedFolders: [String] = []
     var followUpSync = FollowUpSync()
     var actionGate = ActionGate()
     private var menuOpensSinceResult = 0
@@ -154,7 +154,7 @@ final class AppModel: ObservableObject {
 
     static let historyLimit = 500
     private static let actionConcurrency = 4
-    private static let inspectionConcurrency = 8
+    static let inspectionConcurrency = 8
     private static let resultMenuOpens = 2
     private static let previewGhStatus = GhStatus(
         runGh: { _ in CommandResult(status: -1, stdout: "", stderr: "", timedOut: false) },
@@ -169,7 +169,7 @@ final class AppModel: ObservableObject {
     let mode: RunMode
     let onboardingHome: URL
     let githubTransport: HTTPTransport
-    private var isPreview: Bool { mode == .preview }
+    var isPreview: Bool { mode == .preview }
 
     // Preview and sandbox keep their state, history, log and repos apart from the real ones and never reach GitHub, check for updates or register at login.
     init(mode: RunMode = .live, sandboxSettingsSuite: String = RunMode.sandboxSettingsSuite) {
@@ -695,11 +695,6 @@ final class AppModel: ObservableObject {
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
     }
 
-    func refreshLive() {
-        guard !isPreview, actionGate.allowsBackgroundRefresh(isActing: isActing) else { return }
-        Task { await loadLive() }
-    }
-
     func excludeDeleted(path: String) {
         exclude(path: path)
     }
@@ -839,102 +834,6 @@ final class AppModel: ObservableObject {
     private func makeUpdater() async -> Updater? {
         guard let current = Updater.currentVersion(), let client = await githubClient() else { return nil }
         return Updater(current: current, client: client)
-    }
-
-    // MARK: Discovery
-
-    // Preview never scans folders, so its renders only ever show the samples.
-    private func settingsChanged() {
-        guard !isPreview else { return }
-        discoveryTask?.cancel()
-        discoveryTask = Task {
-            try? await Task.sleep(nanoseconds: 400_000_000)
-            guard !Task.isCancelled, actionGate.requestDiscovery(isActing: isActing) else { return }
-            await refreshRepos()
-        }
-    }
-
-    func refreshRepos() async {
-        guard !isPreview else { return }
-        let scanned = sources
-        let folders = scanned.folders
-        guard !folders.isEmpty else {
-            repos = []
-            scannedFolders = []
-            repoCount = 0
-            live = []
-            clearActionState()
-            missingFolders = []
-            unreadableFolders = []
-            folderMissing = false
-            leftRepos = [:]
-            lastSeen = []
-            return
-        }
-        let unread = folders.filter { !CloneStep.folderIsReadable(URL(fileURLWithPath: $0)) }
-        missingFolders = Set(unread.map(RepoPaths.key))
-        unreadableFolders = Set(unread.filter { CloneStep.directoryExists(URL(fileURLWithPath: $0)) }.map(RepoPaths.key))
-        folderMissing = missingFolders.count == Set(folders.map(RepoPaths.key)).count
-        lastSeen = LastSeen.kept(lastSeen, synced: statuses.map(\.path) + repos.map(\.url.path), missing: missingFolders)
-        repos = await SyncEngine.discover(sources: scanned, resolvedOwners: resolvedOwners, excluded: exclusions)
-        scannedFolders = folders
-        pruneLeftFolders()
-        updateLeftRepos()
-        repoCount = repos.count
-        statuses = RepoStatuses.pruned(statuses, keeping: repos.filter { !$0.excluded })
-        await loadLive()
-    }
-
-    func pruneLeftFolders() {
-        let pruned = LeftFolders.pruned(
-            sources, scanned: scannedFolders, repos: repos, knownPaths: knownPaths, pendingDeletionPaths: pendingDeletionPaths,
-            busy: isSyncing || isActing,
-            exists: { FileManager.default.fileExists(atPath: $0) }, readable: { CloneStep.folderIsReadable(URL(fileURLWithPath: $0)) }
-        )
-        if pruned != sources { sources = pruned }
-    }
-
-    func loadLive() async {
-        let snapshot = repos
-        let folders = sources.folders
-        let scope: @Sendable (String) -> Bool = { path in FolderScope.contains(anyOf: folders, path) }
-        let results = await concurrentMap(snapshot, limit: 12) { await SyncEngine.live($0) }
-        live = results
-
-        let loadedStashes = await concurrentMap(snapshot, limit: Self.inspectionConcurrency) {
-            await Stashes.load(repoName: $0.name, repo: $0.url)
-        }.flatMap { $0 }
-        let modes = await concurrentMap(loadedStashes, limit: Self.inspectionConcurrency) { stash -> (String, RestoreMode) in
-            let read = await RestorePlanner.facts(for: stash, mayRead: scope)
-            return (stash.hash, RestorePlanner.mode(for: stash, facts: read.0, commitsSinceStash: read.commitsSinceStash))
-        }
-        stashes = Stashes.newestFirst(loadedStashes)
-        restoreModes = Dictionary(modes, uniquingKeysWith: { first, _ in first })
-
-        let names = Dictionary(snapshot.map { ($0.url.path, $0.name) }, uniquingKeysWith: { first, _ in first })
-        let pairs = results.flatMap { entry in entry.worktrees.map { (entry, $0) } }
-        worktreeDetails = await concurrentMap(pairs, limit: Self.inspectionConcurrency) { pair in
-            await WorktreeActions.details(
-                repoName: names[pair.0.path] ?? pair.0.name, repo: URL(fileURLWithPath: pair.0.path), worktree: pair.1, inspect: scope(pair.1.path)
-            )
-        }
-
-        backToMainPlan = await inspectedPlan(paths: BackToMainPlanner.inspectionPaths(results))
-    }
-
-    private func clearActionState() {
-        stashes = []
-        restoreModes = [:]
-        worktreeDetails = []
-        backToMainPlan = nil
-    }
-
-    private func inspectedPlan(paths: Set<String>) async -> BackToMainPlan {
-        let targets = repos.filter { !$0.excluded && paths.contains($0.url.path) }
-        let checkouts = await concurrentMap(targets, limit: Self.inspectionConcurrency) { repo -> (name: String, checkout: RepoCheckout) in
-            (repo.name, await RepoInspector.inspect(repo.url))
-        }
-        return BackToMainPlanner.plan(checkouts, excludedPaths: exclusions)
     }
 
     // MARK: Back to main, stashes and worktrees
