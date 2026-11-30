@@ -82,6 +82,25 @@ final class GitHubClientTests: XCTestCase {
         XCTAssertEqual(organizations.ssoHiddenIDs, [])
     }
 
+    // An org on a later page must count as yours, or its row would say you're not in it and its cloning would stop.
+    func testOrganizationsFollowEveryPageOfMemberships() async throws {
+        let page2 = "https://api.github.com/user/memberships/orgs?state=active&page=2"
+        try stub.stub(
+            membershipsURL, fixture: "memberships",
+            headers: ["Link": "<\(page2)>; rel=\"next\", <\(page2)>; rel=\"last\"", "X-GitHub-SSO": "partial-results; organizations=21955855"]
+        )
+        stub.stub(
+            page2, body: Data(#"[{"state":"active","organization":{"login":"later-org","id":3}}]"#.utf8),
+            headers: ["X-GitHub-SSO": "partial-results; organizations=21955855,20582480"]
+        )
+
+        let organizations = try await client().organizations()
+
+        XCTAssertEqual(organizations.logins, ["example-org", "another-org", "later-org"])
+        XCTAssertEqual(organizations.ssoHiddenIDs, [21955855, 20582480])
+        XCTAssertEqual(stub.requests.map { $0.url?.absoluteString }, [membershipsURL, page2])
+    }
+
     // MARK: Single sign-on
 
     func testMembershipsWithPartialResultsReportTheOrgsSingleSignOnHid() async throws {

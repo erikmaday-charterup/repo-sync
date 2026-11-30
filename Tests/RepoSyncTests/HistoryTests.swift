@@ -166,4 +166,33 @@ final class HistoryTests: XCTestCase {
         XCTAssertNotEqual(clash.id, pull.id)
         XCTAssertEqual(clash.id, FailedRepo(name: "docs", reason: clash.reason).id)
     }
+
+    // 1.0.1 saved runs without folders, and its reasons were worded differently.
+    private func since101(skipped: [SkippedRepo] = [], failed: [FailedRepo] = []) -> SyncRun {
+        SyncRun(started: Date(timeIntervalSince1970: 1_700_000_000), duration: 5, trigger: .schedule, repoCount: 3, skipped: skipped, failed: failed)
+    }
+
+    func testTheFirstRunAfterTheUpdateRepeatingWhat101ListedIsNotNotable() {
+        let before = since101(
+            skipped: [SkippedRepo(name: "docs", reason: "Uncommitted changes", behind: 2)],
+            failed: [FailedRepo(name: "api", reason: "The repos folder is missing")]
+        )
+        let after = since101(
+            skipped: [SkippedRepo(name: "docs", reason: "Uncommitted changes", behind: 2, path: "/Code/docs")],
+            failed: [FailedRepo(name: "api", reason: "Its folder is missing", path: "/Code/api")]
+        )
+
+        XCTAssertFalse(after.isNotable(after: before))
+    }
+
+    func testAfterTheUpdateARepoThat101DidntListIsStillNotable() {
+        let before = since101(skipped: [SkippedRepo(name: "docs", reason: "Uncommitted changes", behind: 2)])
+
+        XCTAssertTrue(since101(skipped: [
+            SkippedRepo(name: "docs", reason: "Uncommitted changes", behind: 2, path: "/Code/docs"),
+            SkippedRepo(name: "web", reason: "Uncommitted changes", behind: 1, path: "/Code/web")
+        ]).isNotable(after: before))
+        XCTAssertTrue(since101(failed: [FailedRepo(name: "api", reason: "Timed out", path: "/Code/api")]).isNotable(after: before))
+        XCTAssertTrue(since101().isNotable(after: before))
+    }
 }

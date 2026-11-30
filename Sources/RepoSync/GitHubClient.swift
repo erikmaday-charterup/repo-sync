@@ -105,10 +105,18 @@ struct GitHubClient {
 
     // Orgs that enforce single sign-on against this token are left out of the listing and only named by id.
     func organizations() async throws -> (logins: [String], ssoHiddenIDs: [Int]) {
-        let (data, response) = try await send(apiRequest(path: "/user/memberships/orgs?state=active"))
-        let memberships: [MembershipWire] = try Self.decode(data)
-        let hidden = SingleSignOn.hiddenOrganizationIDs(in: response.value(forHTTPHeaderField: SingleSignOn.header))
-        return (memberships.map(\.organization.login), hidden)
+        var logins: [String] = []
+        var hidden: [Int] = []
+        var request = try apiRequest(path: "/user/memberships/orgs?state=active")
+        while true {
+            let (data, response) = try await send(request)
+            let memberships: [MembershipWire] = try Self.decode(data)
+            logins += memberships.map(\.organization.login)
+            let ids = SingleSignOn.hiddenOrganizationIDs(in: response.value(forHTTPHeaderField: SingleSignOn.header))
+            hidden += ids.filter { !hidden.contains($0) }
+            guard let next = Self.nextPageURL(in: response) else { return (logins, hidden) }
+            request = apiRequest(url: next)
+        }
     }
 
     func organization(id: Int) async throws -> String {

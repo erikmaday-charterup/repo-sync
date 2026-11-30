@@ -154,8 +154,21 @@ struct SyncRun: Codable, Identifiable {
     // A run is worth listing when something happened that the previous run didn't already show, so a failure that lasts is listed once.
     func isNotable(after previous: SyncRun?) -> Bool {
         if stopped != nil || !cloned.isEmpty || !pulled.isEmpty { return true }
-        if Set(failed.map(\.id)) != Set(previous?.failed.map(\.id) ?? []) { return true }
-        return Set(skipped.map(\.key)) != Set(previous?.skipped.map(\.key) ?? [])
+        let failedBefore = previous?.failed ?? []
+        let skippedBefore = previous?.skipped ?? []
+        return !Self.sameRepos(failed, failedBefore, path: \.path, name: \.name, id: \.id)
+            || !Self.sameRepos(skipped, skippedBefore, path: \.path, name: \.name, id: \.key)
+    }
+
+    // A run saved before folders were kept names its repos only, with older wording, so a named repo matches by name.
+    private static func sameRepos<Entry>(
+        _ entries: [Entry], _ before: [Entry], path: (Entry) -> String?, name: (Entry) -> String, id: (Entry) -> String
+    ) -> Bool {
+        func matches(_ entry: Entry, _ earlier: Entry) -> Bool {
+            path(earlier) == nil && path(entry) != nil ? name(entry) == name(earlier) : id(entry) == id(earlier)
+        }
+        return entries.allSatisfy { entry in before.contains { matches(entry, $0) } }
+            && before.allSatisfy { earlier in entries.contains { matches($0, earlier) } }
     }
 }
 
