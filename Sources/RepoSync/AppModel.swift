@@ -69,18 +69,18 @@ final class AppModel: ObservableObject {
     }
     @Published var openAtLogin: Bool = false
 
-    @Published private(set) var lastSync: Date?
+    @Published var lastSync: Date?
     @Published private(set) var isSyncing = false
     @Published private(set) var progress = (done: 0, total: 0)
-    @Published private(set) var statuses: [RepoStatus] = []
+    @Published var statuses: [RepoStatus] = []
     @Published private(set) var live: [RepoLive] = []
     @Published private(set) var repoCount = 0
-    @Published private(set) var access: AccessState = .unknown
-    @Published private(set) var accessChecked: Date?
+    @Published var access: AccessState = .unknown
+    @Published var accessChecked: Date?
     @Published private(set) var isCheckingAccess = false
     // Keyed by lowercased owner.
     @Published private(set) var orgProblems: [String: OrgProblem] = [:]
-    @Published private(set) var history: [SyncRun] = []
+    @Published var history: [SyncRun] = []
     @Published private(set) var isCloning = false
     @Published private(set) var cloneActivity = CloneActivity()
     // nil until git and gh have been checked once.
@@ -89,8 +89,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var isCheckingSetup = false
     @Published private(set) var accessCheckedOverHTTPS = true
     // Paths of repos seen in the clone folders, so one that disappears is reported instead of cloned again.
-    @Published private(set) var knownPaths: Set<String>?
-    @Published private(set) var pendingDeletionPaths: [String] = []
+    @Published var knownPaths: Set<String>?
+    @Published var pendingDeletionPaths: [String] = []
     // True when every configured folder is missing; one missing folder only stops what lives in it.
     @Published private(set) var folderMissing = false
     // Keys of configured folders that are missing or can't be read.
@@ -102,7 +102,7 @@ final class AppModel: ObservableObject {
     // Lowercased owners in the rows that GitHub has no organization for, like a user account.
     @Published private(set) var notOrganizations: Set<String> = []
     // Lowercased owners whose repo listing has worked, so a later 404 means a renamed or deleted organization.
-    @Published private(set) var listedOwners: Set<String> = []
+    @Published var listedOwners: Set<String> = []
     @Published private(set) var isLoadingMemberships = false
     @Published private(set) var pendingMove: PendingMove?
     // The org whose move is being worked out, and the folder it would move to.
@@ -143,16 +143,16 @@ final class AppModel: ObservableObject {
     private var actionGate = ActionGate()
     private var menuOpensSinceResult = 0
     private var isCheckingForUpdate = false
-    private var resolvedOwners: [String: ResolvedOwner] = [:]
+    var resolvedOwners: [String: ResolvedOwner] = [:]
     // Paths of repos that synced from configured folders that are missing now, so none of them is cloned again meanwhile.
-    private var lastSeen: Set<String> = []
+    var lastSeen: Set<String> = []
     private var planningTask: Task<Void, Never>?
     private var membershipLoads = 0
     // The first folder last configured, kept while nothing is ticked so names and the old keys still have a folder.
     private var lastFolder: String?
     private let ghStatus: GhStatus
 
-    private static let historyLimit = 500
+    static let historyLimit = 500
     private static let actionConcurrency = 4
     private static let inspectionConcurrency = 8
     private static let resultMenuOpens = 2
@@ -162,8 +162,8 @@ final class AppModel: ObservableObject {
         gitHasLogin: { false }
     )
 
-    private let stateURL: URL
-    private let historyURL: URL
+    let stateURL: URL
+    let historyURL: URL
     private let actionHistoryStore: ActionHistoryStore
     let logURL: URL
     let mode: RunMode
@@ -283,7 +283,7 @@ final class AppModel: ObservableObject {
 
     private static let noSources = RepoSources(orgs: [], other: nil)
 
-    private var legacyMirror: LegacyMirror {
+    var legacyMirror: LegacyMirror {
         LegacyMirror.of(
             sources: sources, lastFolder: lastFolder, exclusions: exclusions, knownPaths: knownPaths, pendingDeletionPaths: pendingDeletionPaths,
             syncedPaths: statuses.map(\.path) + repos.map(\.url.path) + lastSeen.sorted()
@@ -291,7 +291,7 @@ final class AppModel: ObservableObject {
     }
 
     // The folders a name from an older version's state file may belong to.
-    private var recordFolders: [String] {
+    var recordFolders: [String] {
         sources.folders.isEmpty ? [firstFolder].compactMap { $0 } : sources.folders
     }
 
@@ -1415,37 +1415,6 @@ final class AppModel: ObservableObject {
         }
     }
 
-    // MARK: Persistence and logging
-
-    var accessDescription: String { Self.describe(access) }
-
-    private static func describe(_ state: AccessState) -> String {
-        switch state {
-        case .unknown: return "Not checked yet"
-        case .working: return "Working"
-        case .refused(let detail): return "GitHub refused access (\(detail))"
-        case .unreachable(let detail): return "Couldn't reach GitHub (\(detail))"
-        }
-    }
-
-    func run(id: UUID) -> SyncRun? {
-        history.first { $0.id == id }
-    }
-
-    private func record(_ run: SyncRun) {
-        history.insert(run, at: 0)
-        if history.count > Self.historyLimit { history.removeLast(history.count - Self.historyLimit) }
-        if let data = try? JSONEncoder().encode(history) {
-            try? data.write(to: historyURL, options: .atomic)
-        }
-    }
-
-    private func loadHistory() {
-        guard let data = try? Data(contentsOf: historyURL),
-              let runs = try? JSONDecoder().decode([SyncRun].self, from: data) else { return }
-        history = runs
-    }
-
     func showPreviewProgress(done: Int, total: Int, cloning: Bool = false) {
         isSyncing = true
         isCloning = cloning
@@ -1549,71 +1518,5 @@ final class AppModel: ObservableObject {
         statuses = state.statuses
         access = state.access
         pendingDeletionPaths = state.cloneRecords(folders: recordFolders).pending
-    }
-
-    private func loadState() {
-        guard let data = try? Data(contentsOf: stateURL) else { return }
-        guard let state = try? JSONDecoder().decode(PersistedState.self, from: data) else { return keepUnreadableState(data) }
-        lastSync = state.lastSync
-        statuses = state.statuses
-        access = state.access
-        accessChecked = state.accessChecked
-        let records = state.cloneRecords(folders: recordFolders)
-        knownPaths = records.known
-        pendingDeletionPaths = records.pending
-        resolvedOwners = state.resolvedOwners
-        lastSeen = state.lastSeen
-        listedOwners = state.listedOwners
-    }
-
-    // The next save overwrites state.json, so a file that can't be read is kept beside it first.
-    private func keepUnreadableState(_ data: Data) {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyyMMdd-HHmmss"
-        let name = "\(stateURL.lastPathComponent).unreadable-\(formatter.string(from: Date()))"
-        let copy = stateURL.deletingLastPathComponent().appendingPathComponent(name)
-        let saved = (try? data.write(to: copy, options: .withoutOverwriting)) != nil
-        log(saved ? "Couldn't read state.json, so it was kept as \(name) and the app started without it"
-            : "Couldn't read state.json, and couldn't keep a copy as \(name)")
-    }
-
-    private func saveState() {
-        let state = PersistedState.saving(
-            lastSync: lastSync, statuses: statuses, access: access, accessChecked: accessChecked,
-            knownPaths: knownPaths, pendingDeletionPaths: pendingDeletionPaths, legacy: legacyMirror, resolvedOwners: resolvedOwners,
-            lastSeen: lastSeen, listedOwners: listedOwners
-        )
-        if let data = try? JSONEncoder().encode(state) {
-            try? data.write(to: stateURL, options: .atomic)
-        }
-    }
-
-    private func logSummary(duration: TimeInterval) {
-        let pulled = statuses.filter { if case .pulled = $0.outcome { return true } else { return false } }
-        var lines = ["Synced \(statuses.count) repos in \(Int(duration))s: \(pulled.count) pulled, \(needsAttention.count) need attention"]
-        for status in pulled {
-            if case .pulled(let commits) = status.outcome { lines.append("  pulled \(status.name) (\(commits) commits)") }
-        }
-        for status in needsAttention {
-            switch status.outcome {
-            case .skipped(let reason, let behind): lines.append("  skipped \(status.name): \(reason), \(behind) behind")
-            case .failed(let reason): lines.append("  failed \(status.name): \(reason)")
-            default: break
-            }
-        }
-        lines.forEach(log)
-    }
-
-    func log(_ message: String) {
-        let stamp = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withInternetDateTime])
-        let line = "\(stamp) \(message)\n"
-        if let handle = try? FileHandle(forWritingTo: logURL) {
-            handle.seekToEndOfFile()
-            handle.write(Data(line.utf8))
-            try? handle.close()
-        } else {
-            try? Data(line.utf8).write(to: logURL)
-        }
     }
 }
