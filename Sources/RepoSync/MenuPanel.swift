@@ -565,7 +565,7 @@ private struct DeletedRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 6) {
-                Button("Exclude it") { model.excludeDeleted(path: path) }
+                Button("Exclude it") { model.exclude(path: path) }
                 Button("Clone it again") { model.recloneDeleted(path: path) }
             }
             .controlSize(.small)

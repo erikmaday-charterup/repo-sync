@@ -202,7 +202,7 @@ final class AppModelEndToEndTests: XCTestCase {
             world.path("Code/storefront"), world.path("Code/api"), world.path("Work/data/billing"), world.path("Work/data/etl")
         ])
 
-        model.excludeDeleted(path: world.path("Work/data/reports"))
+        model.exclude(path: world.path("Work/data/reports"))
         model.syncNow()
         await world.settle(model)
 

@@ -2,10 +2,6 @@ import Foundation
 
 @MainActor
 extension AppModel {
-    func excludeDeleted(path: String) {
-        exclude(path: path)
-    }
-
     func recloneDeleted(path: String) {
         forgetDeletion(path)
         saveState()
