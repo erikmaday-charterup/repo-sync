@@ -112,6 +112,25 @@ final class CloneCoordinatorTests: XCTestCase {
         XCTAssertTrue(result.listingFailed)
     }
 
+    // A user account typed in as an org has no organization repos; that's said on its row, not reported as a failure every sync.
+    func testAnOwnerGitHubHasNoOrganizationForIsNotedNotFailed() async {
+        let coordinator = CloneCoordinator(
+            listRepos: { org in
+                if org == "Pat" { throw GitHubError.notFound }
+                return [self.repo("a")]
+            },
+            clone: { _, _ in .cloned }
+        )
+
+        let result = await coordinator.run(targets: [target("Pat"), target("up")], disk: disk(), known: nil, excluded: []) { _, _ in }
+
+        XCTAssertEqual(result.cloned, ["a"])
+        XCTAssertEqual(result.failed, [])
+        XCTAssertFalse(result.listingFailed)
+        XCTAssertEqual(result.listingProblems, [:])
+        XCTAssertEqual(result.notOrganizations, ["pat"])
+    }
+
     func testNothingListedWhenEveryOrgFails() async {
         let coordinator = CloneCoordinator(
             listRepos: { _ in throw GitHubError.http(503) },

@@ -66,9 +66,11 @@ protocol OnboardingSettings: AnyObject {
     var setup: SetupReport? { get }
     var memberships: Memberships? { get }
     var githubLogin: String? { get }
+    var notOrganizations: Set<String> { get }
     var whatsNewShown: Bool { get set }
     func exclude(path: String)
     func unexclude(path: String)
+    func noteNotOrganization(_ owner: String)
     func requestSync()
     func scanRepos() async -> [RepoRef]
     func scanRepos(adding folders: [String]) async -> [RepoRef]
@@ -625,10 +627,11 @@ final class OnboardingModel: ObservableObject {
             return settings.sources.orgs.filter { ids.contains($0.id) }
         }
         if flow == .newInstall { return draft.orgs.filter(\.enabled) }
-        // Every ticked org, members or not, so cloning can be chosen again; your own account has no org repos to list.
+        // Every ticked org, members or not, so cloning can be chosen again; your own account, or any user account, has no org repos to list.
         let login = settings.githubLogin
         return settings.sources.orgs.filter { org in
             org.enabled && login.map { org.owner.caseInsensitiveCompare($0) != .orderedSame } != false
+                && !settings.notOrganizations.contains(org.id)
         }
     }
 
@@ -687,6 +690,9 @@ final class OnboardingModel: ObservableObject {
             } catch GitHubError.ssoRequired(let url) {
                 guard let self, !Task.isCancelled else { return }
                 self.setState(.ssoRequired(url), of: id)
+            } catch GitHubError.notFound {
+                guard let self, !Task.isCancelled else { return }
+                self.leaveOut(target)
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 let hidden = (self.memberships ?? self.settings.memberships)?.hides(target.owner) == true
@@ -702,6 +708,13 @@ final class OnboardingModel: ObservableObject {
             entries: AppModel.folderEntries(in: URL(fileURLWithPath: target.folderPath, isDirectory: true))
         )
         return Self.choices(for: repos, folder: target.folderPath, disk: disk, excluded: settings.exclusions, known: settings.knownPaths)
+    }
+
+    // GitHub has no organization by this name, so there's nothing to choose; its Settings row says so.
+    private func leaveOut(_ target: OrgFolder) {
+        settings.noteNotOrganization(target.owner)
+        orgRepos = orgRepos.filter { $0.id != target.id }
+        targets[target.id] = nil
     }
 
     private func setState(_ state: ReposLoadState, of id: String) {

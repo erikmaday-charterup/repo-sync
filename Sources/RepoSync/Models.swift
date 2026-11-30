@@ -131,7 +131,7 @@ struct SyncRun: Codable, Identifiable {
     var failed: [FailedRepo] = []
     var cloned: [String] = []
     var clonedPaths: [String] = []
-    // 1.0.1 saved runs without folders or clonedPaths, and worded its reasons differently. Never written.
+    // 1.0.1 saved runs without folders or clonedPaths, and worded its reasons differently.
     private(set) var savedBy101 = false
 
     var listedPaths: [String] {
@@ -185,6 +185,22 @@ extension SyncRun {
         cloned = try container.decodeIfPresent([String].self, forKey: .cloned) ?? []
         clonedPaths = try container.decodeIfPresent([String].self, forKey: .clonedPaths) ?? []
         savedBy101 = !container.contains(.clonedPaths)
+    }
+
+    // 1.0.1's runs are written without clonedPaths again, which is how they're told apart.
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(started, forKey: .started)
+        try container.encode(duration, forKey: .duration)
+        try container.encode(trigger, forKey: .trigger)
+        try container.encode(repoCount, forKey: .repoCount)
+        try container.encodeIfPresent(stopped, forKey: .stopped)
+        try container.encode(pulled, forKey: .pulled)
+        try container.encode(skipped, forKey: .skipped)
+        try container.encode(failed, forKey: .failed)
+        try container.encode(cloned, forKey: .cloned)
+        if !savedBy101 { try container.encode(clonedPaths, forKey: .clonedPaths) }
     }
 }
 

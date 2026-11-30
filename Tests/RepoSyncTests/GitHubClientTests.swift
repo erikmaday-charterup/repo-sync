@@ -340,4 +340,24 @@ final class GitHubClientTests: XCTestCase {
 
         XCTAssertEqual(followed.value(forHTTPHeaderField: "Authorization"), "Bearer gho_test")
     }
+
+    // GitHub's organization repo listing answers 404 for a user account.
+    func testAnOwnerIsAnOrganizationWhenItsRepoListingAnswers() async throws {
+        stub.stub("https://api.github.com/orgs/acme/repos?per_page=1", body: Data("[]".utf8))
+        stub.stub("https://api.github.com/orgs/pat/repos?per_page=1", body: Data("{}".utf8), status: 404)
+        stub.stub("https://api.github.com/orgs/down/repos?per_page=1", body: Data("{}".utf8), status: 503)
+        let client = GitHubClient(token: "t", transport: stub.transport)
+
+        let acme = try await client.isOrganization("acme")
+        let pat = try await client.isOrganization("pat")
+
+        XCTAssertTrue(acme)
+        XCTAssertFalse(pat)
+        do {
+            _ = try await client.isOrganization("down")
+            XCTFail("a server error says nothing either way")
+        } catch {
+            XCTAssertEqual(error as? GitHubError, .http(503))
+        }
+    }
 }

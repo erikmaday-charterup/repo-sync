@@ -158,6 +158,16 @@ struct GitHubClient {
         return repos
     }
 
+    // GitHub answers 404 for an owner that isn't an organization, like a user account.
+    func isOrganization(_ owner: String) async throws -> Bool {
+        do {
+            _ = try await send(apiRequest(path: "/orgs/\(owner)/repos?per_page=1"))
+            return true
+        } catch GitHubError.notFound {
+            return false
+        }
+    }
+
     func fullName(owner: String, name: String) async throws -> String {
         let (data, _) = try await send(apiRequest(path: "/repos/\(owner)/\(name)"))
         let wire: RepoNameWire = try Self.decode(data)

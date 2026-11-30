@@ -265,7 +265,7 @@ final class CloneStepTests: XCTestCase {
     func testAnOrgWithNoRepoHereLetsItsListingStandIn() async throws {
         harness.useTwoOrgs()
         harness.syncedRepos = [harness.local("api", owner: "eng")]
-        harness.listErrors = ["revops": .notFound]
+        harness.listErrors = ["revops": .http(403)]
 
         let report = try await harness.report()
         let cloneRun = await harness.step.cloneNewRepos(access: report)
@@ -273,7 +273,7 @@ final class CloneStepTests: XCTestCase {
 
         XCTAssertEqual(harness.checkedRepos, ["api"])
         let problems = OrgAccess.updated(previous: [:], orgs: harness.orgs, access: report, listing: run.result)
-        XCTAssertEqual(problems, ["revops": .accessRefused("GitHub doesn't know this organization")])
+        XCTAssertEqual(problems, ["revops": .accessRefused("GitHub answered 403")])
 
         harness.listErrors = [:]
         let nextRun = await harness.step.cloneNewRepos(access: report)

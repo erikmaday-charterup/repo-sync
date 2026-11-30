@@ -14,6 +14,8 @@ struct CloneStepResult {
     var listingProblems: [String: OrgProblem] = [:]
     // Owners of transferred repos found while planning, keyed by path.
     var resolvedOwners: [String: ResolvedOwner] = [:]
+    // Lowercased owners GitHub has no organization for, like a user account.
+    var notOrganizations: Set<String> = []
 }
 
 struct CloneCoordinator {
@@ -37,6 +39,7 @@ struct CloneCoordinator {
         var listings: [String: [GitHubRepo]] = [:]
         var failed: [FailedRepo] = []
         var listingProblems: [String: OrgProblem] = [:]
+        var notOrganizations = Set<String>()
         for target in targets {
             do {
                 let listing = try await listRepos(target.owner)
@@ -44,6 +47,8 @@ struct CloneCoordinator {
                 listed.append((target, listing))
             } catch GitHubError.unauthorized {
                 return CloneStepResult(cloned: [], failed: [], deleted: [], tokenRevoked: true, listed: false)
+            } catch GitHubError.notFound {
+                notOrganizations.insert(target.owner.lowercased())
             } catch {
                 failed.append(FailedRepo(name: target.owner, reason: "Couldn't list repos: \(describe(error))"))
                 listingProblems[target.owner.lowercased()] = OrgAccess.problem(listing: error, description: describe(error))
@@ -92,7 +97,8 @@ struct CloneCoordinator {
             listingFailed: listingFailures > 0,
             listings: listings,
             listingProblems: listingProblems,
-            resolvedOwners: resolved
+            resolvedOwners: resolved,
+            notOrganizations: notOrganizations
         )
     }
 

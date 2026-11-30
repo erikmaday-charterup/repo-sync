@@ -30,22 +30,36 @@ struct OrgRow: Equatable, Identifiable {
     let ssoHidden: Bool
     // The GitHub account gh is signed in to, which has no org repos to choose from.
     var isOwnLogin = false
+    // GitHub has no organization by this name, like a user account typed into an older version's list, or your own.
+    var notOrganization = false
 
     var id: String { owner.lowercased() }
 
     var subtitle: String? {
         guard enabled else { return nil }
+        if notOrganization { return OrganizationRows.notOrganizationNote }
         if notMember { return clones ? OrganizationRows.notMemberCloningNote : OrganizationRows.notMemberSubtitle }
         return clones ? nil : OrganizationRows.notCloningSubtitle
     }
 
     // Cloning is only offered once the owner is known to be one of yours, or known not to be, and so can be chosen again.
-    var offersChoosingRepos: Bool { enabled && !clones && (isMember || (notMember && !isOwnLogin)) }
+    var offersChoosingRepos: Bool { enabled && !clones && !notOrganization && (isMember || notMember) }
 
     // Cloning carries on for an org you're not in until you stop it; it's never stopped for you.
-    var offersStoppingCloning: Bool { enabled && clones && notMember }
+    var offersStoppingCloning: Bool { enabled && clones && notMember && !notOrganization }
 
-    var removable: Bool { isSaved && notMember }
+    var removable: Bool { isSaved && (notMember || notOrganization) }
+}
+
+// Lowercased owners GitHub has no organization for, learned when listing their repos answers 404.
+enum NotOrganizations {
+    static func noting(_ owner: String, isOrganization: Bool, in owners: Set<String>) -> Set<String> {
+        isOrganization ? owners.subtracting([owner.lowercased()]) : owners.union([owner.lowercased()])
+    }
+
+    static func updated<Listed: Sequence>(_ owners: Set<String>, listed: Listed, notFound: Set<String>) -> Set<String> where Listed.Element == String {
+        owners.subtracting(listed.map { $0.lowercased() }).union(notFound)
+    }
 }
 
 // An org's repos still in folders it left, so its row can offer to move them.
@@ -86,6 +100,7 @@ enum ExcludedRepos {
 enum OrganizationRows {
     static let notMemberSubtitle = "Not one of your organizations. Repos already here keep syncing. Nothing new is cloned."
     static let notMemberCloningNote = "You're not a member of this organization, so only repos you can still see are cloned."
+    static let notOrganizationNote = "GitHub has no organization by this name, so nothing is cloned for it. Repos already here keep syncing."
     static let stopCloning = "Stop cloning"
     static let notCloningSubtitle = "Repos already here keep syncing. Nothing new is cloned."
     static let otherReposSubtitle = "Other repos in this folder keep syncing. Nothing is cloned."
@@ -129,9 +144,9 @@ enum OrganizationRows {
         return isComplete(memberships, sources: sources) ? nil : listIncomplete
     }
 
-    // A hidden org that couldn't be named, or an empty list while orgs clone (as a fine-grained token gets), can leave out an org you're in.
+    // A hidden org that couldn't be named, or an empty list while any org is ticked (as a fine-grained token gets), can leave out an org you're in.
     static func isComplete(_ memberships: Memberships, sources: RepoSources) -> Bool {
-        memberships.unnamedHidden == 0 && !(memberships.all.isEmpty && !sources.cloneTargets().isEmpty)
+        memberships.unnamedHidden == 0 && !(memberships.all.isEmpty && sources.orgs.contains(where: \.enabled))
     }
 
     static func folderMenuLabel(_ owner: String) -> String {
@@ -139,16 +154,19 @@ enum OrganizationRows {
     }
 
     // `judging` is false until What's new has been decided, so nothing is said about memberships before then.
+    // `notOrganizations` holds lowercased owners GitHub has no organization for.
     static func rows(
-        sources: RepoSources, memberships: Memberships?, defaultFolder: String, judging: Bool = true, login: String? = nil
+        sources: RepoSources, memberships: Memberships?, defaultFolder: String, judging: Bool = true, login: String? = nil,
+        notOrganizations: Set<String> = []
     ) -> [OrgRow] {
         let trusted = memberships.flatMap { judging && isComplete($0, sources: sources) ? $0 : nil }
         let saved = sources.orgs.map { org in
-            OrgRow(
+            let isOwnLogin = login.map { $0.caseInsensitiveCompare(org.owner) == .orderedSame } ?? false
+            return OrgRow(
                 owner: org.owner, folderPath: org.folderPath, enabled: org.enabled, clones: org.clones, isSaved: true,
                 notMember: trusted.map { !$0.contains(org.owner) } ?? false, isMember: memberships?.contains(org.owner) ?? false,
                 ssoHidden: memberships?.hides(org.owner) ?? false,
-                isOwnLogin: login.map { $0.caseInsensitiveCompare(org.owner) == .orderedSame } ?? false
+                isOwnLogin: isOwnLogin, notOrganization: isOwnLogin || notOrganizations.contains(org.id)
             )
         }
         guard let memberships else { return saved }

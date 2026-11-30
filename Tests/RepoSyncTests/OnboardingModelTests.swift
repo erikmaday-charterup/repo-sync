@@ -11,6 +11,7 @@ private final class FakeSettings: OnboardingSettings {
     var setup: SetupReport?
     var memberships: Memberships?
     var githubLogin: String?
+    var notOrganizations: Set<String> = []
     var whatsNewShown = false
     var localRepos: [RepoRef] = []
     var plans: [String: MovePlan] = [:]
@@ -22,6 +23,8 @@ private final class FakeSettings: OnboardingSettings {
     var moved: [MovePlan] = []
 
     func exclude(path: String) { exclusions.insert(path) }
+
+    func noteNotOrganization(_ owner: String) { notOrganizations.insert(owner.lowercased()) }
 
     func unexclude(path: String) {
         exclusions.remove(path)
@@ -591,6 +594,27 @@ final class OnboardingModelTests: XCTestCase {
 
         XCTAssertEqual(model.orgRepos.map(\.org), ["eng", "web"])
         model.close()
+    }
+
+    // A user account typed into an older version's list answers 404, so it's left out here and its Settings row says why.
+    func testAnOwnerGitHubHasNoOrganizationForIsLeftOutOfChooseRepos() async throws {
+        let http = FixtureTransport()
+        stubThreeOrgs(http)
+        http.respond(reposURL("pat"), status: 404)
+        settings.notOrganizations = ["sam"]
+        let model = await settingsModel(
+            RepoSources(
+                orgs: ["eng", "pat", "sam"].map { OrgFolder(owner: $0, folderPath: code, enabled: true, clones: false) }, other: nil
+            ),
+            http: http
+        )
+
+        XCTAssertEqual(model.orgRepos.map(\.org), ["eng"])
+        XCTAssertEqual(settings.notOrganizations, ["pat", "sam"])
+        XCTAssertFalse(http.requests.contains(reposURL("sam")))
+        model.finishRepos()
+        XCTAssertEqual(settings.sources.orgs.map(\.clones), [true, false, false])
+        XCTAssertEqual(model.notCloning, [])
     }
 
     func testTheOrgCheckboxDoesNothingWhenNothingWouldClone() async throws {

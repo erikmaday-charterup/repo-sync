@@ -95,12 +95,19 @@ final class OrganizationRowsTests: XCTestCase {
     // MARK: Subtitles
 
     func testOwnersThatArentYourOrgsSayReposKeepSyncingAndNothingIsCloned() throws {
-        let rows = OrganizationRows.rows(sources: sources, memberships: memberships, defaultFolder: personal, login: "someone")
+        let rows = OrganizationRows.rows(sources: sources, memberships: memberships, defaultFolder: personal)
         let stranger = try row("someone", in: rows)
 
         XCTAssertTrue(stranger.notMember)
         XCTAssertEqual(stranger.subtitle, "Not one of your organizations. Repos already here keep syncing. Nothing new is cloned.")
-        XCTAssertFalse(stranger.offersChoosingRepos)
+    }
+
+    func testYourOwnAccountSaysItIsntAnOrganization() throws {
+        let rows = OrganizationRows.rows(sources: sources, memberships: memberships, defaultFolder: personal, login: "someone")
+        let own = try row("someone", in: rows)
+
+        XCTAssertEqual(own.subtitle, "GitHub has no organization by this name, so nothing is cloned for it. Repos already here keep syncing.")
+        XCTAssertFalse(own.offersChoosingRepos)
     }
 
     func testATickedOrgThatDoesntCloneSaysSoAndOffersCloning() throws {
@@ -477,8 +484,18 @@ final class OrganizationRowsTests: XCTestCase {
                 "Couldn't get your organizations from GitHub, so some may be missing."
             )
         }
+    }
+
+    // A fine-grained token lists no orgs at all, so an empty list says nothing about the orgs you ticked, cloning or not.
+    func testAnEmptyListIsCompleteOnlyWhenNoOrgIsTicked() throws {
         let nothingClones = OrganizationRows.stoppingCloning("old-org", in: OrganizationRows.stoppingCloning("eng-org", in: cloning))
-        XCTAssertTrue(OrganizationRows.isComplete(Memberships(logins: [], ssoHidden: []), sources: nothingClones))
+        let empty = Memberships(logins: [], ssoHidden: [])
+        let rows = OrganizationRows.rows(sources: nothingClones, memberships: empty, defaultFolder: code)
+
+        XCTAssertFalse(OrganizationRows.isComplete(empty, sources: nothingClones))
+        XCTAssertEqual(rows.map(\.notMember), [false, false])
+        XCTAssertEqual(rows.map(\.subtitle), [OrganizationRows.notCloningSubtitle, OrganizationRows.notCloningSubtitle])
+        XCTAssertTrue(OrganizationRows.isComplete(empty, sources: OrganizationRows.unticking("old-org", in: OrganizationRows.unticking("eng-org", in: cloning))))
     }
 
     func testNothingIsSaidAboutMembershipsUntilWhatsNewIsDecided() throws {
@@ -494,7 +511,43 @@ final class OrganizationRowsTests: XCTestCase {
         let row = try leftRow(Memberships(logins: ["eng-org"], ssoHidden: []), sources: sources, login: "JDoe")
 
         XCTAssertTrue(row.isOwnLogin)
-        XCTAssertEqual(row.subtitle, OrganizationRows.notMemberSubtitle)
+        XCTAssertEqual(row.subtitle, OrganizationRows.notOrganizationNote)
         XCTAssertFalse(row.offersChoosingRepos)
+    }
+
+    // MARK: Owners that aren't organizations
+
+    // A user account typed into 1.0.1's list has no organization repos, so nothing is said about memberships or cloning for it.
+    func testAnOwnerGitHubHasNoOrganizationForSaysSoAndOffersNoCloning() throws {
+        let sources = RepoSources(
+            orgs: [
+                OrgFolder(owner: "pat", folderPath: code, enabled: true),
+                OrgFolder(owner: "Sam", folderPath: code, enabled: true, clones: false),
+                OrgFolder(owner: "eng-org", folderPath: code, enabled: true)
+            ],
+            other: nil
+        )
+        let rows = OrganizationRows.rows(
+            sources: sources, memberships: Memberships(logins: ["eng-org"], ssoHidden: []), defaultFolder: code, notOrganizations: ["pat", "sam"]
+        )
+
+        for owner in ["pat", "Sam"] {
+            let row = try row(owner, in: rows)
+            XCTAssertTrue(row.notOrganization)
+            XCTAssertEqual(row.subtitle, OrganizationRows.notOrganizationNote)
+            XCTAssertFalse(row.offersStoppingCloning)
+            XCTAssertFalse(row.offersChoosingRepos)
+            XCTAssertTrue(row.removable)
+        }
+        XCTAssertNil(try row("eng-org", in: rows).subtitle)
+    }
+
+    func testItSaysSoBeforeMembershipsAreKnownOrJudged() throws {
+        let sources = RepoSources(orgs: [OrgFolder(owner: "pat", folderPath: code, enabled: true)], other: nil)
+
+        for judging in [true, false] {
+            let rows = OrganizationRows.rows(sources: sources, memberships: nil, defaultFolder: code, judging: judging, notOrganizations: ["pat"])
+            XCTAssertEqual(try row("pat", in: rows).subtitle, OrganizationRows.notOrganizationNote)
+        }
     }
 }

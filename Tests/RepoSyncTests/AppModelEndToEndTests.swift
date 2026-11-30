@@ -349,7 +349,8 @@ final class AppModelEndToEndTests: XCTestCase {
 
     private func row(_ owner: String, in model: AppModel) throws -> OrgRow {
         let rows = OrganizationRows.rows(
-            sources: model.sources, memberships: model.memberships, defaultFolder: world.path("Code"), judging: model.judgesMemberships
+            sources: model.sources, memberships: model.memberships, defaultFolder: world.path("Code"), judging: model.judgesMemberships,
+            login: model.githubLogin, notOrganizations: model.notOrganizations
         )
         return try XCTUnwrap(rows.first { $0.owner == owner })
     }
@@ -408,6 +409,64 @@ final class AppModelEndToEndTests: XCTestCase {
         XCTAssertEqual(mirror, ["acme-web", "acme-partner"])
         XCTAssertNil(try row("acme-partner", in: model).subtitle)
         XCTAssertTrue(world.exists("Code/shared"))
+    }
+
+    // An open Settings pane redraws when What's new is decided, so its rows can start saying who you're not a member of.
+    func testDecidingWhatsNewRedrawsWhatJudgesMemberships() async throws {
+        try world.makeOrigin("acme-web", "storefront")
+        try world.makeOrigin("acme-data", "billing")
+        _ = try world.folder("Code")
+        world.save(RepoSources(orgs: [org("acme-web", "Code")], other: nil))
+        let model = try await world.launch()
+        await model.loadMemberships()
+        XCTAssertFalse(model.judgesMemberships)
+        var changes = 0
+        let watching = model.objectWillChange.sink { changes += 1 }
+
+        model.whatsNewShown = true
+
+        XCTAssertGreaterThan(changes, 0)
+        XCTAssertTrue(model.judgesMemberships)
+        XCTAssertTrue(world.defaults.bool(forKey: AppModel.Key.whatsNewShown))
+        watching.cancel()
+    }
+
+    // MARK: Owners that aren't organizations
+
+    // 1.0.1 took any name in its list; a user account there has no organization repos, cloning or not.
+    func testUserAccountsIn101sListAreSaidNotToBeOrganizationsAndNeverFail() async throws {
+        try world.makeOrigin("acme-web", "storefront")
+        _ = try world.folder("Code")
+        world.defaults.set(world.path("Code"), forKey: AppModel.Key.folderPath)
+        world.defaults.set(RepoFilter.organizations.rawValue, forKey: AppModel.Key.filter)
+        world.defaults.set("acme-web, pat, sam", forKey: AppModel.Key.organizations)
+        world.defaults.set(["acme-web", "pat"], forKey: AppModel.Key.cloneOrgs)
+        let model = try await world.launch()
+        let migrated = model.sources
+
+        XCTAssertEqual(try XCTUnwrap(model.history.first).failed, [])
+        XCTAssertEqual(model.notOrganizations, ["pat"])
+        XCTAssertNil(model.orgProblems["pat"])
+
+        await model.loadMemberships()
+        model.whatsNewShown = true
+
+        XCTAssertEqual(model.notOrganizations, ["pat", "sam"])
+        XCTAssertEqual(model.sources, migrated)
+        for owner in ["pat", "sam"] {
+            let row = try row(owner, in: model)
+            XCTAssertEqual(row.subtitle, OrganizationRows.notOrganizationNote)
+            XCTAssertFalse(row.offersStoppingCloning)
+            XCTAssertFalse(row.offersChoosingRepos)
+        }
+
+        let onboarding = OnboardingModel.live(settings: model, start: .repos)
+        onboarding.begin()
+        for _ in 0..<400 where onboarding.orgRepos.isEmpty || onboarding.orgRepos.contains(where: { $0.state == .loading }) {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertEqual(onboarding.orgRepos.map(\.org), ["acme-web"])
+        onboarding.close()
     }
 
     // MARK: Repos left in an older folder

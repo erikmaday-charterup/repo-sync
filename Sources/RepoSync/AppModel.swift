@@ -95,6 +95,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var missingFolders: Set<String> = []
     // nil until gh lists your orgs.
     @Published private(set) var memberships: Memberships?
+    // Lowercased owners in the rows that GitHub has no organization for, like a user account.
+    @Published private(set) var notOrganizations: Set<String> = []
     @Published private(set) var isLoadingMemberships = false
     @Published private(set) var pendingMove: PendingMove?
     // The org whose move is being worked out, and the folder it would move to.
@@ -210,6 +212,7 @@ final class AppModel: ObservableObject {
         // Preview never reads the person's own settings, so its renders only show sample names.
         let legacy = folders.repos.map { LegacySettings(folderPath: $0.path, filter: .allGitHub, organizations: "", cloneOrgs: []) }
             ?? SourcesStorage.legacy(in: defaults)
+        whatsNewShown = defaults.bool(forKey: Key.whatsNewShown)
         let storedInterval = defaults.integer(forKey: Key.intervalMinutes)
         intervalMinutes = Self.intervalChoices.contains(storedInterval) ? storedInterval : 60
         let stored = mode == .preview ? nil : SourcesStorage.load(defaults: defaults)
@@ -364,12 +367,27 @@ final class AppModel: ObservableObject {
         }
         guard let client = await githubClient() else { return }
         do {
-            memberships = try await client.organizationsNamingHidden()
+            let loaded = try await client.organizationsNamingHidden()
+            memberships = loaded
+            await checkOrganizations(notIn: loaded, client: client)
         } catch GitHubError.unauthorized {
             githubRejectedLogin()
         } catch {
             log("Couldn't list your GitHub organizations: \(error)")
         }
+    }
+
+    // A ticked owner you're not a member of may be a user account, which has no organization repos to clone or choose.
+    private func checkOrganizations(notIn memberships: Memberships, client: GitHubClient) async {
+        let owners = sources.orgs.filter { $0.enabled && !memberships.contains($0.owner) }.map(\.owner)
+        for owner in owners {
+            guard let isOrganization = try? await client.isOrganization(owner) else { continue }
+            notOrganizations = NotOrganizations.noting(owner, isOrganization: isOrganization, in: notOrganizations)
+        }
+    }
+
+    func noteNotOrganization(_ owner: String) {
+        notOrganizations = NotOrganizations.noting(owner, isOrganization: false, in: notOrganizations)
     }
 
     // Rows say nothing about memberships until What's new has been decided, or won't be shown for these memberships.
@@ -591,9 +609,9 @@ final class AppModel: ObservableObject {
     // A folder from before the update counts, even when nothing in it was set to sync.
     var hasSources: Bool { !sources.orgs.isEmpty || sources.other != nil || firstFolder != nil }
 
-    var whatsNewShown: Bool {
-        get { defaults.bool(forKey: Key.whatsNewShown) }
-        set { if !isPreview { defaults.set(newValue, forKey: Key.whatsNewShown) } }
+    // Published, so an open Settings pane learns when What's new was decided.
+    @Published var whatsNewShown: Bool {
+        didSet { if !isPreview { defaults.set(whatsNewShown, forKey: Key.whatsNewShown) } }
     }
 
     func scanRepos() async -> [RepoRef] {
@@ -879,6 +897,7 @@ final class AppModel: ObservableObject {
         isCloning = false
         if let cloneRun {
             apply(cloneRun)
+            notOrganizations = NotOrganizations.updated(notOrganizations, listed: cloneRun.result.listings.keys, notFound: cloneRun.result.notOrganizations)
         } else if !sources.cloneTargets().isEmpty, let problem = setupProblem {
             cloneProblem = problem.failedTitle
         }

@@ -227,4 +227,17 @@ final class HistoryTests: XCTestCase {
         XCTAssertFalse(after.isNotable(after: older))
         XCTAssertTrue(after.isNotable(after: current))
     }
+
+    // The whole history is written again after every run, so 1.0.1's run must still read as 1.0.1's after the next launch.
+    func testARunSavedBy101StaysSoWhenTheHistoryIsSavedAgain() throws {
+        let before = try savedBy101(failed: [FailedRepo(name: "api", reason: "The repos folder is missing")])
+        let after = since101(failed: [FailedRepo(name: "api", reason: "Its folder is missing", path: "/Code/api")])
+
+        let resaved = try JSONDecoder().decode([SyncRun].self, from: JSONEncoder().encode([after, before]))
+
+        XCTAssertTrue(resaved[1].savedBy101)
+        XCTAssertFalse(resaved[0].savedBy101)
+        XCTAssertFalse(resaved[0].isNotable(after: resaved[1]))
+        XCTAssertEqual(resaved[1].failed.map(\.name), ["api"])
+    }
 }
