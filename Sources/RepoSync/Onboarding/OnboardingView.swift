@@ -112,6 +112,18 @@ struct Placeholder<Content: View>: View {
     }
 }
 
+struct StepBox<Content: View>: View {
+    var padding: CGFloat = 14
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        content
+            .padding(padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: OnboardingLayout.boxCornerRadius).fill(Color.primary.opacity(0.045)))
+    }
+}
+
 // MARK: Action bar
 
 private struct ActionBar: View {
