@@ -238,7 +238,7 @@ enum OrganizationRows {
                 other: sources.other
             )
         }
-        return updating(row.owner, in: sources) { org in
+        return sources.updatingOrg(row.owner) { org in
             var ticked = org
             ticked.enabled = true
             ticked.clones = false
@@ -251,7 +251,7 @@ enum OrganizationRows {
     }
 
     static func unticking(_ owner: String, in sources: RepoSources) -> RepoSources {
-        updating(owner, in: sources) { org in
+        sources.updatingOrg(owner) { org in
             var unticked = org
             unticked.enabled = false
             return unticked
@@ -259,7 +259,7 @@ enum OrganizationRows {
     }
 
     static func cloningNewRepos(_ owner: String, in sources: RepoSources) -> RepoSources {
-        updating(owner, in: sources) { org in
+        sources.updatingOrg(owner) { org in
             var cloning = org
             cloning.clones = true
             return cloning
@@ -291,7 +291,7 @@ enum OrganizationRows {
                 other: sources.other
             )
         }
-        return updating(owner, in: sources) { org in
+        return sources.updatingOrg(owner) { org in
             var moved = org
             moved.folderPath = RepoPaths.normalized(folder)
             moved.leftIn = left
@@ -301,7 +301,7 @@ enum OrganizationRows {
 
     // Folders still holding an org's repos keep syncing for it; an org that isn't saved has nothing to keep.
     static func keepingLeft(_ folders: [String], of owner: String, in sources: RepoSources) -> RepoSources {
-        updating(owner, in: sources) { org in
+        sources.updatingOrg(owner) { org in
             var kept = org
             var seen = Set([RepoPaths.key(org.folderPath)] + org.leftIn.map(RepoPaths.key))
             kept.leftIn = org.leftIn + folders.map(RepoPaths.normalized).filter { seen.insert(RepoPaths.key($0)).inserted }
@@ -331,7 +331,7 @@ enum OrganizationRows {
     }
 
     static func stoppingCloning(_ owner: String, in sources: RepoSources) -> RepoSources {
-        updating(owner, in: sources) { org in
+        sources.updatingOrg(owner) { org in
             var stopped = org
             stopped.clones = false
             return stopped
@@ -384,10 +384,5 @@ enum OrganizationRows {
             guard overHTTPS, setupProblem == nil else { return (accessRefused, nil) }
             return ("\(accessRefused) \(usesGhLogin)", SetupItem.gitLogin.command)
         }
-    }
-
-    private static func updating(_ owner: String, in sources: RepoSources, _ change: (OrgFolder) -> OrgFolder) -> RepoSources {
-        let id = owner.lowercased()
-        return RepoSources(orgs: sources.orgs.map { $0.id == id ? change($0) : $0 }, other: sources.other)
     }
 }

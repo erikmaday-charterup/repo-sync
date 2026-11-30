@@ -46,6 +46,12 @@ struct RepoSources: Codable, Equatable {
     // Folders that differ only by case or a trailing slash count once.
     var distinctFolderCount: Int { Set(folders.map(RepoPaths.key)).count }
 
+    // The org with this owner changed, everything else as it was.
+    func updatingOrg(_ owner: String, _ change: (OrgFolder) -> OrgFolder) -> RepoSources {
+        let id = owner.lowercased()
+        return RepoSources(orgs: orgs.map { $0.id == id ? change($0) : $0 }, other: other)
+    }
+
     func syncs(owner: String, inFolder folder: String) -> Bool {
         if let org = orgs.first(where: { $0.owner.caseInsensitiveCompare(owner) == .orderedSame }) {
             return org.enabled

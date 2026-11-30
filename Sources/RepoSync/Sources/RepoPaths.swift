@@ -20,6 +20,11 @@ enum RepoPaths {
         normalized(path).lowercased()
     }
 
+    // Paths that share a key keep the first value.
+    static func keyed<Value>(_ values: [String: Value]) -> [String: Value] {
+        Dictionary(values.map { (key($0.key), $0.value) }, uniquingKeysWith: { first, _ in first })
+    }
+
     static func path(of name: String, in folder: String) -> String {
         URL(fileURLWithPath: normalized(folder), isDirectory: true).appendingPathComponent(name, isDirectory: true).path
     }

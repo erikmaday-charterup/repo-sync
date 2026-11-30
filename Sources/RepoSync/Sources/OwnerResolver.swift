@@ -38,7 +38,7 @@ extension ResolvedOwner {
 enum OwnerResolver {
     // A repo is looked up when an owner listing its name isn't its known owner, unless it was already checked against every such owner.
     static func candidates(local: [RepoRef], listings: [String: [GitHubRepo]], cached: [String: ResolvedOwner]) -> [RepoRef] {
-        let cachedByKey = keyed(cached)
+        let cachedByKey = RepoPaths.keyed(cached)
         let listedOwners = owners(in: listings)
         return local.filter { repo in
             guard let owners = listedOwners[repo.name.lowercased()] else { return false }
@@ -65,15 +65,11 @@ enum OwnerResolver {
     }
 
     static func merge(cached: [String: ResolvedOwner], resolved: [String: ResolvedOwner]) -> [String: ResolvedOwner] {
-        keyed(cached).merging(keyed(resolved)) { _, new in new }
+        RepoPaths.keyed(cached).merging(RepoPaths.keyed(resolved)) { _, new in new }
     }
 
     // Lowercased owners listing each lowercased name.
     private static func owners(in listings: [String: [GitHubRepo]]) -> [String: [String]] {
         Dictionary(listings.values.flatMap { $0 }.map { ($0.name.lowercased(), [$0.owner.lowercased()]) }, uniquingKeysWith: { $0 + $1 })
-    }
-
-    private static func keyed(_ owners: [String: ResolvedOwner]) -> [String: ResolvedOwner] {
-        Dictionary(owners.map { (RepoPaths.key($0.key), $0.value) }, uniquingKeysWith: { first, _ in first })
     }
 }

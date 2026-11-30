@@ -39,8 +39,8 @@ enum MovePlanner {
         worktreesInside: [String: Int] = [:], blocked: [String: String] = [:]
     ) -> MovePlan {
         let targetKey = RepoPaths.key(folder)
-        let insideByKey = Dictionary(worktreesInside.map { (RepoPaths.key($0.key), $0.value) }, uniquingKeysWith: { first, _ in first })
-        let blockedByKey = Dictionary(blocked.map { (RepoPaths.key($0.key), $0.value) }, uniquingKeysWith: { first, _ in first })
+        let insideByKey = RepoPaths.keyed(worktreesInside)
+        let blockedByKey = RepoPaths.keyed(blocked)
         let candidates = repos.filter { repo in
             repo.owner.caseInsensitiveCompare(org) == .orderedSame && RepoPaths.key(repo.folder) != targetKey
         }

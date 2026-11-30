@@ -49,7 +49,7 @@ enum SyncEngine {
 
     static func applying(_ resolvedOwners: [String: ResolvedOwner], to repos: [RepoRef]) -> [RepoRef] {
         guard !resolvedOwners.isEmpty else { return repos }
-        let ownerByKey = Dictionary(resolvedOwners.map { (RepoPaths.key($0.key), $0.value) }, uniquingKeysWith: { first, _ in first })
+        let ownerByKey = RepoPaths.keyed(resolvedOwners)
         return repos.map { repo in
             let resolved = ownerByKey[RepoPaths.key(repo.url.path)].flatMap { $0.applies(to: repo.owner) ? $0.owner : nil }
             return RepoRef(

@@ -72,10 +72,7 @@ extension AppModel {
     // A ticked org with repos outside the new folder asks first; anything else changes right away. Returns the planning, if any.
     @discardableResult
     func changeFolder(of owner: String, to folder: String) -> Task<Void, Never>? {
-        guard mode.allowsFolder(folder) else {
-            log("Sandbox: refused \(folder), which is outside the sandbox folder")
-            return nil
-        }
+        guard folderAllowed(folder) else { return nil }
         guard OrganizationRows.needsMovePlan(owner: owner, to: folder, in: sources) else {
             cancelPlanning()
             changeFolderInPlace(of: owner, to: folder)
@@ -146,7 +143,7 @@ extension AppModel {
     }
 
     func setFolder(of owner: String, to folder: String) {
-        guard mode.allowsFolder(folder) else { return log("Sandbox: refused \(folder), which is outside the sandbox folder") }
+        guard folderAllowed(folder) else { return }
         let current = sources.orgs.first { $0.id == owner.lowercased() }?.folderPath
         guard current.map({ RepoPaths.key($0) != RepoPaths.key(folder) }) ?? true else { return }
         changeFolderInPlace(of: owner, to: folder)
@@ -283,10 +280,14 @@ extension AppModel {
         if let start { panel.directoryURL = start }
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
-        guard mode.allowsFolder(url.path) else {
-            log("Sandbox: refused \(url.path), which is outside the sandbox folder")
-            return nil
+        return folderAllowed(url.path) ? url.path : nil
+    }
+
+    private func folderAllowed(_ folder: String) -> Bool {
+        guard mode.allowsFolder(folder) else {
+            log("Sandbox: refused \(folder), which is outside the sandbox folder")
+            return false
         }
-        return url.path
+        return true
     }
 }

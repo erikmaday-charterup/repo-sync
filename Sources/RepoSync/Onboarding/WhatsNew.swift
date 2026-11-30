@@ -134,7 +134,7 @@ enum WhatsNew {
 // Ticks and folders picked in onboarding, kept apart from the settings until the step's Continue.
 enum OrgDraft {
     static func ticking(_ owner: String, _ ticked: Bool, in draft: RepoSources) -> RepoSources {
-        updating(owner, in: draft) { org in
+        draft.updatingOrg(owner) { org in
             var changed = org
             changed.enabled = ticked
             return changed
@@ -142,16 +142,11 @@ enum OrgDraft {
     }
 
     static func choosingFolder(_ folder: String, for owner: String, in draft: RepoSources) -> RepoSources {
-        updating(owner, in: draft) { org in
+        draft.updatingOrg(owner) { org in
             var changed = org
             changed.folderPath = RepoPaths.normalized(folder)
             return changed
         }
-    }
-
-    private static func updating(_ owner: String, in draft: RepoSources, _ change: (OrgFolder) -> OrgFolder) -> RepoSources {
-        let id = owner.lowercased()
-        return RepoSources(orgs: draft.orgs.map { $0.id == id ? change($0) : $0 }, other: draft.other)
     }
 }
 
