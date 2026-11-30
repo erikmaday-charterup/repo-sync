@@ -23,6 +23,13 @@ struct MoveRow: View {
     var style = Style.pane
 
     var body: some View {
+        switch style {
+        case .pane: row.frame(minHeight: 18).padding(.horizontal, 16).padding(.vertical, 3)
+        case .card: row.padding(.horizontal, 12).padding(.vertical, 3)
+        }
+    }
+
+    private var row: some View {
         HStack(spacing: 8) {
             Text(name)
                 .font(.system(size: 13))
@@ -40,9 +47,6 @@ struct MoveRow: View {
                     .help(detail)
             }
         }
-        .frame(minHeight: style == .pane ? 18 : nil)
-        .padding(.horizontal, style == .pane ? 16 : 12)
-        .padding(.vertical, 3)
     }
 }
 
