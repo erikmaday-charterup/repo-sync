@@ -238,7 +238,7 @@ final class WhatsNewTests: XCTestCase {
     private func choice(_ name: String, selected: Bool = true, here: Bool = false, archived: Bool = false, sizeKB: Int = 100) -> RepoChoice {
         RepoChoice(
             repo: GitHubRepo(name: name, cloneURL: URL(string: "https://github.com/eng/\(name).git")!, sizeKB: sizeKB, archived: archived, owner: "eng"),
-            selected: selected, alreadyHere: here
+            selected: selected, alreadyHere: here, path: "\(code)/\(name)"
         )
     }
 

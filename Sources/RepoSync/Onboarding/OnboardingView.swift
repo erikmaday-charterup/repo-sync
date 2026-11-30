@@ -302,7 +302,10 @@ private struct WhatsNewStep: View {
                         )
                     }
                 }
+                // Once Continue is pressed it's no longer true, and the space is kept so nothing jumps.
                 Text(WhatsNew.smallPrint).font(.system(size: 12)).foregroundStyle(.secondary)
+                    .opacity(onboarding.isPlanningMoves ? 0 : 1)
+                    .accessibilityHidden(onboarding.isPlanningMoves)
             }
         }
     }
@@ -385,6 +388,8 @@ private struct OrgChoiceRow: View {
                     reopensPanel: false, select: choose
                 )
             }
+            // Continue saved these choices, so they can't change while it checks for repos to move.
+            .disabled(onboarding.isPlanningMoves)
             if subtitle != nil || ssoHidden {
                 VStack(alignment: .leading, spacing: 2) {
                     if let subtitle {
@@ -546,7 +551,7 @@ private struct OrgReposList: View {
                     OrgReposRow(org: org)
                     if org.expanded && org.state == .loaded {
                         ForEach(org.choices) { choice in
-                            RepoChoiceRow(org: org.org, choice: choice)
+                            RepoChoiceRow(org: org.org, folder: org.folder, choice: choice)
                         }
                     }
                 }
@@ -572,6 +577,7 @@ private struct OrgReposRow: View {
                 .fixedSize()
                 TriStateCheckbox(selection: org.selection, enabled: canTick, label: org.org) { onboarding.toggleOrg(org.org) }
                     .fixedSize()
+                    .disabled(!canTick)
                 // Clicking the rest of the row opens it too; the two controls keep their own clicks.
                 HStack(spacing: 8) {
                     Text(org.org).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
@@ -634,6 +640,7 @@ private struct OrgReposRow: View {
 private struct RepoChoiceRow: View {
     @EnvironmentObject private var onboarding: OnboardingModel
     let org: String
+    let folder: String
     let choice: RepoChoice
 
     var body: some View {
@@ -652,6 +659,9 @@ private struct RepoChoiceRow: View {
                 .font(.system(size: 11.5))
                 .foregroundStyle(choice.isSelectable && !choice.alreadyHere ? .secondary : .tertiary)
                 .monospacedDigit()
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .help(choice.takenBy == nil ? "" : ChooseRepos.clashHelp(choice, folder: folder))
         }
         .padding(.leading, 40)
         .padding(.trailing, 12)
@@ -938,6 +948,13 @@ private struct ActionBar: View {
         HStack(spacing: 10) {
             leading
             Spacer()
+            if let folder = onboarding.planningFolder {
+                Text(OrganizationRows.checking(folder))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
             primary
         }
         .controlSize(.large)

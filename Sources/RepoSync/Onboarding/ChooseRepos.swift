@@ -59,6 +59,34 @@ struct OrgRepos: Identifiable, Equatable {
     }
 }
 
+// What's on disk for one org's rows, read the way the clone planner reads it.
+struct ChoiceDisk: Equatable {
+    // Name key to where the org's own repo is, or to an entry in its folder that isn't a GitHub repo, which is never cloned over.
+    var here: [String: String] = [:]
+    // Name key to the owner of a different repo holding that name in the org's folder.
+    var takenBy: [String: String] = [:]
+
+    // `folders` is the org's folder then the ones it left; `entries` are the names in its folder.
+    static func reading(owner: String, folders: [String], repos: [RepoRef], entries: Set<String>) -> ChoiceDisk {
+        guard let folder = folders.first else { return ChoiceDisk() }
+        let folderKey = RepoPaths.key(folder)
+        let rank = { (repo: RepoRef) -> Int in folders.firstIndex { RepoPaths.key($0) == RepoPaths.key(repo.folder) } ?? folders.count }
+        let own = repos.filter { $0.owner.caseInsensitiveCompare(owner) == .orderedSame }.sorted { rank($0) < rank($1) }
+        let inFolder = repos.filter { RepoPaths.key($0.folder) == folderKey }
+        var here: [String: String] = [:]
+        for repo in own where here[RepoName.key(repo.name)] == nil { here[RepoName.key(repo.name)] = repo.url.path }
+        let reposInFolder = RepoName.keys(inFolder.map(\.name))
+        for entry in entries where !reposInFolder.contains(RepoName.key(entry)) && here[RepoName.key(entry)] == nil {
+            here[RepoName.key(entry)] = RepoPaths.path(of: entry, in: folder)
+        }
+        var takenBy: [String: String] = [:]
+        for repo in inFolder where here[RepoName.key(repo.name)] == nil && takenBy[RepoName.key(repo.name)] == nil {
+            takenBy[RepoName.key(repo.name)] = repo.owner
+        }
+        return ChoiceDisk(here: here, takenBy: takenBy)
+    }
+}
+
 enum ChooseRepos {
     static let title = "Choose repos"
     static let intro = "Untick anything you don't want. You can change this later in Settings."
@@ -149,8 +177,13 @@ enum ChooseRepos {
 
     static func trailing(_ choice: RepoChoice) -> String {
         if choice.alreadyHere { return choice.selected ? alreadyHere : wontSync }
+        if let owner = choice.takenBy { return "Name used by \(owner)" }
         if choice.repo.archived { return archived }
         return RepoSize.text(kilobytes: choice.repo.sizeKB)
+    }
+
+    static func clashHelp(_ choice: RepoChoice, folder: String) -> String {
+        "\(RepoPaths.path(of: choice.repo.name, in: folder).abbreviatingHome) is a different repo with the same name. Give one of them its own folder in Settings."
     }
 
     // Orgs whose repos weren't shown when the step finished, so they sync without cloning for now.

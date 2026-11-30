@@ -44,10 +44,14 @@ struct RepoChoice: Identifiable, Equatable {
     let repo: GitHubRepo
     var selected: Bool
     let alreadyHere: Bool
+    // Where it is when it's here, which can be a folder its org left, or where it would be cloned.
+    let path: String
+    // The owner of a different repo holding its name in the folder, so it can't be cloned there.
+    var takenBy: String?
 
     var id: String { repo.name }
-    // The clone planner never clones archived repos, so only ones already in the folder can be ticked.
-    var isSelectable: Bool { alreadyHere || !repo.archived }
+    // The clone planner never clones archived repos or over another repo, so only ones already here can be ticked then.
+    var isSelectable: Bool { alreadyHere || (!repo.archived && takenBy == nil) }
     // Ticking it clones it, since it isn't here yet.
     var clones: Bool { isSelectable && !alreadyHere }
 }
@@ -66,6 +70,7 @@ protocol OnboardingSettings: AnyObject {
     func unexclude(path: String)
     func requestSync()
     func scanRepos() async -> [RepoRef]
+    func scanRepos(adding folders: [String]) async -> [RepoRef]
     func movePlan(for owner: String, to folder: String) async -> MovePlan
     func setFolder(of owner: String, to folder: String)
     func leave(_ plan: MovePlan)
@@ -111,6 +116,8 @@ final class OnboardingModel: ObservableObject {
     // Keyed by lowercased owner.
     @Published private(set) var repoCounts: [String: Int] = [:]
     @Published private(set) var isPlanningMoves = false
+    // The folder Continue is checking for repos to move, while it does.
+    @Published private(set) var planningFolder: String?
 
     @Published private(set) var pendingMoves: [MovePlan] = []
     @Published private(set) var isMoving = false
@@ -139,8 +146,15 @@ final class OnboardingModel: ObservableObject {
     private var orgsTask: Task<Void, Never>?
     private var countTasks: [Task<Void, Never>] = []
     private var movesTask: Task<Void, Never>?
+    // Folder changes Continue saved but hasn't applied or asked about yet, and moves it found that aren't shown yet.
+    private var foldersToPlan: [FolderTarget] = []
+    private var plannedMoves: [MovePlan] = []
     private var reposTask: Task<Void, Never>?
     private var orgTasks: [String: Task<Void, Never>] = [:]
+    // Keyed by org id, so trying one org again never drops another's.
+    private var retryTasks: [String: Task<Void, Never>] = [:]
+    // The repos in the folders being chosen for, read once per visit to the step.
+    private var scanTask: Task<[RepoRef], Never>?
 
     init(
         settings: OnboardingSettings,
@@ -194,14 +208,20 @@ final class OnboardingModel: ObservableObject {
         return folderConfigured ? .repos : .folder
     }
 
-    nonisolated static func choices(for repos: [GitHubRepo], present: Set<String>, excluded: Set<String>, known: Set<String>?) -> [RepoChoice] {
+    // `excluded` and `known` hold paths; a repo that's here is looked up where it is, one that isn't where it would be cloned.
+    nonisolated static func choices(
+        for repos: [GitHubRepo], folder: String, disk: ChoiceDisk, excluded: Set<String>, known: Set<String>?
+    ) -> [RepoChoice] {
         repos
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             .map { repo in
-                let alreadyHere = present.containsRepo(repo.name)
-                let removedBefore = !alreadyHere && known?.containsRepo(repo.name) == true
-                let selected = !excluded.containsRepo(repo.name) && (alreadyHere || (!repo.archived && !removedBefore))
-                return RepoChoice(repo: repo, selected: selected, alreadyHere: alreadyHere)
+                let key = RepoName.key(repo.name)
+                let herePath = disk.here[key]
+                let path = herePath ?? RepoPaths.path(of: repo.name, in: folder)
+                let takenBy = herePath == nil ? disk.takenBy[key] : nil
+                let removedBefore = herePath == nil && known.map { RepoPaths.contains($0, path) } == true
+                let selected = !RepoPaths.contains(excluded, path) && (herePath != nil || (!repo.archived && takenBy == nil && !removedBefore))
+                return RepoChoice(repo: repo, selected: selected, alreadyHere: herePath != nil, path: path, takenBy: takenBy)
             }
     }
 
@@ -269,6 +289,19 @@ final class OnboardingModel: ObservableObject {
         movesTask?.cancel()
         cancelCounts()
         cancelRepos()
+        keepChosenFolders()
+    }
+
+    // Continue saved the ticks, so closing keeps the folders chosen with them; repos not moved yet stay where they are and keep syncing.
+    private func keepChosenFolders() {
+        let waiting = isMoving ? Array(pendingMoves.dropFirst()) : pendingMoves
+        for plan in plannedMoves + waiting { settings.leave(plan) }
+        for target in foldersToPlan where target.changesFolder { settings.setFolder(of: target.owner, to: target.folder) }
+        plannedMoves = []
+        foldersToPlan = []
+        pendingMoves = isMoving ? Array(pendingMoves.prefix(1)) : []
+        planningFolder = nil
+        isPlanningMoves = false
     }
 
     // Closing the window during What's new counts as Not now, so it's shown once.
@@ -458,20 +491,29 @@ final class OnboardingModel: ObservableObject {
         choosing = commit.choosing
         history.removeAll()
         isPlanningMoves = true
+        foldersToPlan = commit.folders
+        plannedMoves = []
+        planningFolder = foldersToPlan.first { $0.checksMoves }?.folder
         movesTask = Task { [weak self] in
             guard let self else { return }
-            var plans: [MovePlan] = []
-            for target in commit.folders {
+            while let target = self.foldersToPlan.first {
                 if target.checksMoves {
+                    self.planningFolder = target.folder
                     let plan = await self.settings.movePlan(for: target.owner, to: target.folder)
                     guard !Task.isCancelled else { return }
                     if !plan.moving.isEmpty || !plan.staying.isEmpty {
-                        plans.append(plan)
+                        self.plannedMoves.append(plan)
+                        self.foldersToPlan.removeFirst()
                         continue
                     }
                 }
                 if target.changesFolder { self.settings.setFolder(of: target.owner, to: target.folder) }
+                self.foldersToPlan.removeFirst()
             }
+            guard !Task.isCancelled else { return }
+            let plans = self.plannedMoves
+            self.plannedMoves = []
+            self.planningFolder = nil
             self.isPlanningMoves = false
             self.showsMoveStep = !plans.isEmpty
             self.pendingMoves = plans
@@ -535,8 +577,8 @@ final class OnboardingModel: ObservableObject {
 
     func retry(_ org: String) {
         guard let target = targets[org.lowercased()] else { return }
-        reposTask?.cancel()
-        reposTask = Task { [weak self] in
+        retryTasks[target.id]?.cancel()
+        retryTasks[target.id] = Task { [weak self] in
             guard let client = await self?.makeClient() else {
                 guard let self, !Task.isCancelled else { return }
                 self.loginRejected()
@@ -564,14 +606,14 @@ final class OnboardingModel: ObservableObject {
         move(to: cloning ? .cloning : .done)
     }
 
+    // A repo is excluded or included where it is, which for one left in an older folder isn't the org's folder.
     private func applyChoices(_ org: OrgRepos) {
         for choice in org.choices where choice.isSelectable {
-            let path = RepoPaths.path(of: choice.repo.name, in: org.folder)
-            let excluded = RepoPaths.contains(settings.exclusions, path)
+            let excluded = RepoPaths.contains(settings.exclusions, choice.path)
             if !choice.selected {
-                if !excluded { settings.exclude(path: path) }
-            } else if excluded || (!choice.alreadyHere && settings.knownPaths.map { RepoPaths.contains($0, path) } == true) {
-                settings.unexclude(path: path)
+                if !excluded { settings.exclude(path: choice.path) }
+            } else if excluded || (!choice.alreadyHere && settings.knownPaths.map { RepoPaths.contains($0, choice.path) } == true) {
+                settings.unexclude(path: choice.path)
             }
         }
     }
@@ -597,6 +639,7 @@ final class OnboardingModel: ObservableObject {
             )
         }
         guard !list.isEmpty else { return }
+        _ = scanned(for: list)
         reposTask = Task { [weak self] in
             guard let client = await self?.makeClient() else {
                 guard let self, !Task.isCancelled else { return }
@@ -608,16 +651,26 @@ final class OnboardingModel: ObservableObject {
         }
     }
 
+    private func scanned(for targets: [OrgFolder]) -> Task<[RepoRef], Never> {
+        if let scanTask { return scanTask }
+        let folders = targets.flatMap { [$0.folderPath] + $0.leftIn }
+        let task = Task { [settings] in await settings.scanRepos(adding: folders) }
+        scanTask = task
+        return task
+    }
+
     // Each org loads on its own, so one that fails or is slow leaves the others usable.
     private func load(_ target: OrgFolder, client: GitHubClient) {
         let id = target.id
         orgTasks[id]?.cancel()
         setState(.loading, of: id)
+        let scan = scanned(for: [target])
         orgTasks[id] = Task { [weak self] in
             do {
                 let repos = try await client.repos(org: target.owner)
+                let local = await scan.value
                 guard let self, !Task.isCancelled else { return }
-                let choices = self.choices(for: repos, in: target)
+                let choices = self.choices(for: repos, in: target, local: local)
                 self.update(id) { org in
                     var loaded = org
                     loaded.choices = choices
@@ -638,17 +691,13 @@ final class OnboardingModel: ObservableObject {
         }
     }
 
-    // Repos in the org's folder, or left in an older one, are already here and never cloned again.
-    private func choices(for repos: [GitHubRepo], in target: OrgFolder) -> [RepoChoice] {
-        let present = ([target.folderPath] + target.leftIn).reduce(into: Set<String>()) { names, folder in
-            names.formUnion(AppModel.folderEntries(in: URL(fileURLWithPath: folder, isDirectory: true)))
-        }
-        return Self.choices(
-            for: repos,
-            present: present,
-            excluded: Set(RepoPaths.names(in: target.folderPath, of: settings.exclusions)),
-            known: settings.knownPaths.map { Set(RepoPaths.names(in: target.folderPath, of: $0)) }
+    // The org's repos wherever they are, in its folder or left in an older one, are already here and never cloned again.
+    private func choices(for repos: [GitHubRepo], in target: OrgFolder, local: [RepoRef]) -> [RepoChoice] {
+        let disk = ChoiceDisk.reading(
+            owner: target.owner, folders: [target.folderPath] + target.leftIn, repos: local,
+            entries: AppModel.folderEntries(in: URL(fileURLWithPath: target.folderPath, isDirectory: true))
         )
+        return Self.choices(for: repos, folder: target.folderPath, disk: disk, excluded: settings.exclusions, known: settings.knownPaths)
     }
 
     private func setState(_ state: ReposLoadState, of id: String) {
@@ -668,6 +717,10 @@ final class OnboardingModel: ObservableObject {
         reposTask?.cancel()
         orgTasks.values.forEach { $0.cancel() }
         orgTasks = [:]
+        retryTasks.values.forEach { $0.cancel() }
+        retryTasks = [:]
+        scanTask?.cancel()
+        scanTask = nil
     }
 
     // No token from gh, or GitHub refused it, so go back to the checklist that says what to run.
@@ -697,7 +750,7 @@ final class OnboardingModel: ObservableObject {
 
     func showPreview(
         memberships: Memberships? = nil, draft: RepoSources? = nil, localRepos: [RepoRef] = [], repoCounts: [String: Int] = [:],
-        orgRepos: [OrgRepos] = [], moves: [MovePlan] = [], notCloning: [String] = [], choosing: [String]? = nil
+        orgRepos: [OrgRepos] = [], moves: [MovePlan] = [], notCloning: [String] = [], choosing: [String]? = nil, planningFolder: String? = nil
     ) {
         if let memberships {
             self.memberships = memberships
@@ -710,5 +763,7 @@ final class OnboardingModel: ObservableObject {
         pendingMoves = moves
         self.notCloning = notCloning
         if let choosing { self.choosing = choosing }
+        self.planningFolder = planningFolder
+        isPlanningMoves = planningFolder != nil
     }
 }

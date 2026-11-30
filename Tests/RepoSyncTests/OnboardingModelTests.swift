@@ -13,6 +13,8 @@ private final class FakeSettings: OnboardingSettings {
     var whatsNewShown = false
     var localRepos: [RepoRef] = []
     var plans: [String: MovePlan] = [:]
+    // Owners whose plan takes a while, so a test can act while it's worked out.
+    var slowPlans: Set<String> = []
     var syncRequests = 0
     var folderChanges: [String] = []
     var left: [MovePlan] = []
@@ -29,8 +31,11 @@ private final class FakeSettings: OnboardingSettings {
 
     func scanRepos() async -> [RepoRef] { localRepos }
 
+    func scanRepos(adding folders: [String]) async -> [RepoRef] { localRepos }
+
     func movePlan(for owner: String, to folder: String) async -> MovePlan {
-        plans[owner.lowercased()] ?? MovePlan(org: owner, from: [], to: folder, moving: [], staying: [])
+        if slowPlans.contains(owner.lowercased()) { try? await Task.sleep(nanoseconds: 5_000_000_000) }
+        return plans[owner.lowercased()] ?? MovePlan(org: owner, from: [], to: folder, moving: [], staying: [])
     }
 
     func setFolder(of owner: String, to folder: String) {
@@ -474,6 +479,108 @@ final class OnboardingModelTests: XCTestCase {
         model.close()
     }
 
+    private func localRepo(_ owner: String, _ name: String, in folder: String) throws -> RepoRef {
+        try FileManager.default.createDirectory(atPath: folder + "/" + name, withIntermediateDirectories: true)
+        return RepoRef(name: name, url: URL(fileURLWithPath: folder + "/" + name), owner: owner, folder: folder)
+    }
+
+    private func settingsModel(_ sources: RepoSources, http: FixtureTransport, choosing: [String]? = nil) async -> OnboardingModel {
+        settings.sources = sources
+        let model = makeNetworkedModel(start: .repos, http: http, choosing: choosing)
+        model.begin()
+        await waitUntil { !model.orgRepos.isEmpty && !model.orgRepos.contains { $0.state == .loading } }
+        return model
+    }
+
+    func testUntickingARepoLeftInAnOlderFolderExcludesItWhereItIs() async throws {
+        settings.localRepos = [try localRepo("web", "site", in: code)]
+        let http = FixtureTransport()
+        stubThreeOrgs(http)
+        let model = await settingsModel(
+            RepoSources(orgs: [OrgFolder(owner: "web", folderPath: infra, enabled: true, leftIn: [code])], other: nil), http: http
+        )
+
+        XCTAssertEqual(try org("web", in: model).choices.map(\.alreadyHere), [false, true])
+        model.setSelected(false, repo: "site", in: "web")
+        model.finishRepos()
+
+        XCTAssertEqual(settings.exclusions, [code + "/site"])
+    }
+
+    func testARepoExcludedInAnOlderFolderStartsUntickedAndStaysExcludedThere() async throws {
+        settings.localRepos = [try localRepo("web", "site", in: code)]
+        settings.exclusions = [code + "/site"]
+        let http = FixtureTransport()
+        stubThreeOrgs(http)
+        let model = await settingsModel(
+            RepoSources(orgs: [OrgFolder(owner: "web", folderPath: infra, enabled: true, leftIn: [code])], other: nil), http: http
+        )
+
+        XCTAssertEqual(try org("web", in: model).choices.map(\.selected), [true, false])
+        XCTAssertEqual(try org("web", in: model).choices.map(ChooseRepos.trailing), ["1 MB", "Won't sync"])
+        model.finishRepos()
+
+        XCTAssertEqual(settings.exclusions, [code + "/site"])
+    }
+
+    func testAnotherOrgsRepoWithTheSameNameIsntAlreadyHereAndSaysWhoseItIs() async throws {
+        settings.localRepos = [try localRepo("data", "site", in: code)]
+        let http = FixtureTransport()
+        stubThreeOrgs(http)
+        let model = await settingsModel(
+            RepoSources(
+                orgs: [OrgFolder(owner: "web", folderPath: code, enabled: true), OrgFolder(owner: "data", folderPath: code, enabled: true)],
+                other: nil
+            ),
+            http: http, choosing: ["web"]
+        )
+
+        let web = try org("web", in: model)
+        XCTAssertEqual(web.choices.map(\.repo.name), ["cms", "site"])
+        XCTAssertEqual(web.choices.map(\.alreadyHere), [false, false])
+        XCTAssertEqual(web.choices.map(\.isSelectable), [true, false])
+        XCTAssertEqual(web.choices.map(\.selected), [true, false])
+        XCTAssertEqual(web.choices.map(ChooseRepos.trailing), ["1 MB", "Name used by data"])
+        XCTAssertEqual(web.hereCount, 0)
+        XCTAssertEqual(ChooseRepos.summary(model.orgRepos), "1 of 1 ticked · about 1 MB")
+        XCTAssertEqual(
+            ChooseRepos.clashHelp(try XCTUnwrap(web.choices.last), folder: code),
+            "\(code.abbreviatingHome)/site is a different repo with the same name. Give one of them its own folder in Settings."
+        )
+        model.finishRepos()
+
+        XCTAssertEqual(settings.exclusions, [])
+    }
+
+    func testTryingTwoOrgsAgainQuicklyLoadsBoth() async throws {
+        let http = FixtureTransport()
+        stubThreeOrgs(http, failing: "data")
+        let model = await chooseReposModel(ticking: ["data", "web"], http: http, folders: ["web": infra])
+        http.respond(reposURL("web"), status: 500)
+        model.retry("web")
+        await waitUntil { (try? self.org("web", in: model).state) == .failed(OnboardingModel.reposUnreachable) }
+        stubThreeOrgs(http)
+
+        model.retry("data")
+        model.retry("web")
+        await waitUntil { model.orgRepos.allSatisfy { $0.state == .loaded } }
+
+        XCTAssertEqual(model.orgRepos.map(\.state), [.loaded, .loaded])
+        model.close()
+    }
+
+    func testTheOrgCheckboxDoesNothingWhenNothingWouldClone() async throws {
+        let model = try await everythingHereModel()
+        let before = model.orgRepos
+
+        model.toggleOrg("web")
+        model.toggleOrg("web")
+
+        XCTAssertEqual(model.orgRepos, before)
+        model.finishRepos()
+        XCTAssertEqual(settings.exclusions, [])
+    }
+
     private func everythingHereModel() async throws -> OnboardingModel {
         for name in ["site", "cms"] { try FileManager.default.createDirectory(atPath: code + "/" + name, withIntermediateDirectories: true) }
         settings.sources = RepoSources(orgs: [OrgFolder(owner: "web", folderPath: code, enabled: true)], other: nil)
@@ -686,28 +793,32 @@ final class OnboardingModelTests: XCTestCase {
 
     // MARK: Repo choices
 
-    func testArchivedStartUnselected() {
-        let choices = OnboardingModel.choices(
-            for: [repo("old-thing", archived: true), repo("pricing")], present: [], excluded: [], known: nil
+    private func choices(
+        _ repos: [GitHubRepo], here: [String] = [], takenBy: [String: String] = [:], excluded: [String] = [], known: [String]? = nil
+    ) -> [RepoChoice] {
+        let folder = "/f"
+        let disk = ChoiceDisk(here: Dictionary(uniqueKeysWithValues: here.map { (RepoName.key($0), "/f/\($0)") }), takenBy: takenBy)
+        return OnboardingModel.choices(
+            for: repos, folder: folder, disk: disk, excluded: Set(excluded.map { "/f/\($0)" }), known: known.map { Set($0.map { "/f/\($0)" }) }
         )
+    }
+
+    func testArchivedStartUnselected() {
+        let choices = choices([repo("old-thing", archived: true), repo("pricing")])
         XCTAssertEqual(choices.map(\.repo.name), ["old-thing", "pricing"])
         XCTAssertEqual(choices.map(\.selected), [false, true])
     }
 
     func testAlreadyHereStartsSelected() {
-        let choices = OnboardingModel.choices(
-            for: [repo("pricing"), repo("legacy", archived: true)], present: ["pricing", "legacy"], excluded: [], known: nil
-        )
+        let choices = choices([repo("pricing"), repo("legacy", archived: true)], here: ["pricing", "legacy"])
         XCTAssertEqual(choices.map(\.repo.name), ["legacy", "pricing"])
         XCTAssertEqual(choices.map(\.alreadyHere), [true, true])
         XCTAssertEqual(choices.map(\.selected), [true, true])
     }
 
     func testExcludedAndPreviouslyDeletedStartUnselected() {
-        let choices = OnboardingModel.choices(
-            for: [repo("excluded-here"), repo("deleted"), repo("new-one")],
-            present: ["excluded-here"],
-            excluded: ["excluded-here"],
+        let choices = choices(
+            [repo("excluded-here"), repo("deleted"), repo("new-one")], here: ["excluded-here"], excluded: ["excluded-here"],
             known: ["excluded-here", "deleted"]
         )
         XCTAssertEqual(choices.map(\.repo.name), ["deleted", "excluded-here", "new-one"])
@@ -715,12 +826,36 @@ final class OnboardingModelTests: XCTestCase {
     }
 
     func testFolderDifferingOnlyInCaseIsAlreadyHere() {
-        let choices = OnboardingModel.choices(
-            for: [repo("Here"), repo("Gone"), repo("Skipped")], present: ["here"], excluded: ["skipped"], known: ["gone", "here"]
-        )
+        let choices = choices([repo("Here"), repo("Gone"), repo("Skipped")], here: ["here"], excluded: ["skipped"], known: ["gone", "here"])
 
         XCTAssertEqual(choices.map(\.alreadyHere), [false, true, false])
         XCTAssertEqual(choices.map(\.selected), [false, true, false])
+        XCTAssertEqual(choices.map(\.path), ["/f/Gone", "/f/here", "/f/Skipped"])
+    }
+
+    func testANameAnotherOwnersRepoHoldsCantBeTicked() {
+        let choices = choices([repo("site"), repo("cms")], takenBy: ["site": "data"])
+
+        XCTAssertEqual(choices.map(\.takenBy), [nil, "data"])
+        XCTAssertEqual(choices.map(\.isSelectable), [true, false])
+        XCTAssertEqual(choices.map(\.selected), [true, false])
+    }
+
+    // The clone planner's view: the org's repos anywhere count, another owner's repo in its folder clashes, and a plain folder keeps its name.
+    func testTheDiskIsReadByOwnerLikeTheClonePlanner() {
+        let old = "/Old"
+        let repos = [
+            RepoRef(name: "api", url: URL(fileURLWithPath: old + "/api"), owner: "Web", folder: old),
+            RepoRef(name: "api", url: URL(fileURLWithPath: "/f/api"), owner: "web", folder: "/f"),
+            RepoRef(name: "site", url: URL(fileURLWithPath: old + "/site"), owner: "web", folder: old),
+            RepoRef(name: "docs", url: URL(fileURLWithPath: "/f/docs"), owner: "data", folder: "/f"),
+            RepoRef(name: "tools", url: URL(fileURLWithPath: "/Other/tools"), owner: "web", folder: "/Other")
+        ]
+
+        let disk = ChoiceDisk.reading(owner: "web", folders: ["/f", old], repos: repos, entries: ["api", "docs", "notes", "Site"])
+
+        XCTAssertEqual(disk.here, ["api": "/f/api", "site": old + "/site", "notes": "/f/notes", "tools": "/Other/tools"])
+        XCTAssertEqual(disk.takenBy, ["docs": "data"])
     }
 
     func testOrganizationListParses() {
@@ -862,16 +997,73 @@ final class OnboardingModelTests: XCTestCase {
         XCTAssertEqual(model.step, .done)
     }
 
-    func testClosingTheWindowWhileContinuePlansStopsThere() async {
-        let model = await whatsNewModel(saved: migrated)
+    // Continue already saved the ticks, so closing keeps the folders chosen with them and moves nothing.
+    func testClosingTheWindowWhileContinuePlansKeepsTheChosenFoldersAndMovesNothing() async {
+        settings.plans["web"] = webPlan()
+        settings.slowPlans = ["eng"]
+        let saved = RepoSources(
+            orgs: [OrgFolder(owner: "web", folderPath: code, enabled: true), OrgFolder(owner: "eng", folderPath: code, enabled: true)], other: nil
+        )
+        let model = await whatsNewModel(saved: saved)
+        model.setFolder(infra, for: "web")
         model.setFolder(infra, for: "eng")
 
         model.continueWhatsNew()
-        model.close()
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(model.isPlanningMoves)
+        model.windowClosed()
         try? await Task.sleep(nanoseconds: 100_000_000)
 
-        XCTAssertEqual(settings.folderChanges, [])
+        XCTAssertEqual(settings.left, [webPlan()])
+        XCTAssertEqual(settings.folderChanges, ["eng → \(infra)"])
+        XCTAssertEqual(settings.moved, [])
         XCTAssertEqual(model.step, .whatsNew)
+        XCTAssertNil(model.planningFolder)
+        XCTAssertFalse(model.isPlanningMoves)
+    }
+
+    func testClosingTheWindowRightAfterContinueKeepsEveryChosenFolder() async {
+        let saved = RepoSources(
+            orgs: [OrgFolder(owner: "web", folderPath: code, enabled: true), OrgFolder(owner: "eng", folderPath: code, enabled: true)], other: nil
+        )
+        let model = await whatsNewModel(saved: saved)
+        model.setFolder(infra, for: "web")
+        model.setFolder(infra, for: "eng")
+
+        model.continueWhatsNew()
+        model.windowClosed()
+        try? await Task.sleep(nanoseconds: 100_000_000)
+
+        XCTAssertEqual(settings.folderChanges, ["web → \(infra)", "eng → \(infra)"])
+        XCTAssertEqual(model.step, .whatsNew)
+    }
+
+    func testClosingTheWindowOnTheMoveStepLeavesTheReposWhereTheyAre() async {
+        settings.plans["web"] = webPlan()
+        let model = await whatsNewModel(saved: migrated)
+        model.setTicked("web", true)
+        model.setFolder(infra, for: "web")
+        model.continueWhatsNew()
+        await waitUntil { model.step == .move }
+
+        model.windowClosed()
+
+        XCTAssertEqual(settings.left, [webPlan()])
+        XCTAssertEqual(settings.moved, [])
+        XCTAssertEqual(model.pendingMoves, [])
+    }
+
+    func testWhileContinuePlansItSaysWhichFolderItsChecking() async {
+        let model = await whatsNewModel(saved: migrated)
+        model.setFolder(infra, for: "eng")
+        XCTAssertNil(model.planningFolder)
+
+        model.continueWhatsNew()
+        XCTAssertEqual(model.planningFolder, infra)
+        await waitUntil { model.step != .whatsNew }
+
+        XCTAssertNil(model.planningFolder)
+        XCTAssertFalse(model.isPlanningMoves)
     }
 
     func testClosingTheWindowDuringAMoveDoesntGoOnToChoosingRepos() async {

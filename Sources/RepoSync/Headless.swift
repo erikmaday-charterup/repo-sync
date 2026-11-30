@@ -100,6 +100,15 @@ enum Headless {
             exclusions: [sample.folder("Code/docs"), sample.folder("Code/infra/docs"), sample.folder("Code/legacy-api")]
         )
         render("settings-organizations-problems", SettingsPane(maxHeight: 1400))
+        model.showPreviewOrganizations(
+            sample.withReposLeft, memberships: sample.memberships, problems: [:], repoCount: 117, repos: sample.reposLeftInWork,
+            planning: MovePlanning(owner: "acme-infrastructure", folder: sample.folder("Work/infra"))
+        )
+        render("settings-organizations-planning-left", SettingsPane(maxHeight: 1400))
+        model.showPreviewOrganizations(sample.sources, memberships: nil, problems: [:], repoCount: 117, repos: [], loadingMemberships: true)
+        render("settings-organizations-loading", SettingsPane(maxHeight: 1400))
+        model.showPreviewOrganizations(sample.withReposLeft, memberships: nil, problems: [:], repoCount: 117, repos: sample.reposLeftInWork)
+        render("settings-organizations-incomplete", SettingsPane(maxHeight: 1400))
         let statuses = model.statuses
         model.showPreviewStatuses(sample.blockedStatuses, repos: sample.blockedRepos)
         model.pane = .main
@@ -115,6 +124,8 @@ enum Headless {
         render("move-repos-few", MoveReposPane(org: sample.smallMove.plan.org))
         model.showPreviewMove(sample.nothingMoves)
         render("move-repos-none", MoveReposPane(org: sample.nothingMoves.plan.org))
+        model.showPreviewMove(sample.leftBehind)
+        render("move-repos-left-behind", MoveReposPane(org: sample.leftBehind.plan.org))
         model.showPreviewMove(sample.smallMove)
         model.showPreviewProgress(done: 39, total: 78)
         render("move-repos-syncing", MoveReposPane(org: sample.smallMove.plan.org))
@@ -167,6 +178,19 @@ enum Headless {
             ssoHidden: ["acme-research"]
         )
 
+        // acme-engineering left repos in ~/Work, and acme-legacy is an organization you've left, which no longer clones.
+        var withReposLeft: RepoSources {
+            let left = withALeftFolder
+            let orgs = left.orgs + [OrgFolder(owner: "acme-legacy", folderPath: folder("Code"), enabled: true)]
+            return OrganizationRows.stoppingCloning(notIn: memberships, in: RepoSources(orgs: orgs, other: left.other))
+        }
+
+        var reposLeftInWork: [RepoRef] {
+            (1...13).map { String(format: "service-%02d", $0) }.map { name in
+                RepoRef(name: name, url: URL(fileURLWithPath: folder("Work/\(name)"), isDirectory: true), owner: "acme-engineering", folder: folder("Work"))
+            }
+        }
+
         let problems: [String: OrgProblem] = ["acme-infrastructure": .ssoRequired(nil)]
 
         private var blockedNames: [String] {
@@ -214,6 +238,15 @@ enum Headless {
                 staying: [(name: "shared-ci", reason: MovePlanner.nameTaken(in: folder("Code/infra"))), (name: "archive", reason: MovePlanner.anotherDrive)]
             )
             return PendingMove(plan: plan)
+        }
+
+        // "Move them" on a row whose repos were left in an older folder; the org's folder stays as it is.
+        var leftBehind: PendingMove {
+            let plan = MovePlan(
+                org: "acme-infrastructure", from: [folder("Work")], to: folder("Code/infra"),
+                moving: [item("terraform-modules", worktrees: 2), item("vpc-config")], staying: []
+            )
+            return PendingMove(plan: plan, changesFolder: false)
         }
 
         var smallMove: PendingMove {
@@ -675,6 +708,10 @@ enum Headless {
             localRepos: sample.localRepos, repoCounts: ["acme-sales": 31]
         )
         render("whats-new-not-cloning", whatsNew, .whatsNew, flow: .whatsNew)
+        model.showPreviewOrganizations(sample.migrated, memberships: sample.memberships, problems: [:], repoCount: 86)
+        whatsNew.showPreview(memberships: sample.memberships, draft: sample.whatsNewDraft, localRepos: sample.localRepos,
+                             repoCounts: ["acme-infrastructure": 14, "acme-sales": 31], planningFolder: sample.folder("Code/infra"))
+        render("whats-new-planning", whatsNew, .whatsNew, flow: .whatsNew)
         whatsNew.showPreview(memberships: sample.memberships, moves: [sample.smallMove], choosing: ["acme-infrastructure"])
         render("whats-new-move", whatsNew, .move, flow: .whatsNew)
         whatsNew.showPreview(memberships: sample.memberships, moves: [sample.longMove], choosing: ["acme-infrastructure"])
@@ -739,14 +776,21 @@ enum Headless {
         }
 
         private func org(_ name: String, _ names: [String], folder relative: String = "Code", here: Set<String> = [], archived: Set<String> = [],
-                         unticked: Set<String> = [], state: ReposLoadState = .loaded, expanded: Bool = false) -> OrgRepos {
+                         unticked: Set<String> = [], taken: [String: String] = [:], state: ReposLoadState = .loaded,
+                         expanded: Bool = false) -> OrgRepos {
             let repos = names.enumerated().map { index, repo in
                 GitHubRepo(
                     name: repo, cloneURL: URL(string: "https://github.com/\(name)/\(repo).git")!,
                     sizeKB: [131, 47_100, 207_000, 131, 4_200, 131][index % 6], archived: archived.contains(repo), owner: name
                 )
             }
-            let choices = OnboardingModel.choices(for: repos, present: here, excluded: unticked, known: nil)
+            let path = folder(relative)
+            let disk = ChoiceDisk(
+                here: Dictionary(uniqueKeysWithValues: here.map { (RepoName.key($0), RepoPaths.path(of: $0, in: path)) }), takenBy: taken
+            )
+            let choices = OnboardingModel.choices(
+                for: repos, folder: path, disk: disk, excluded: Set(unticked.map { RepoPaths.path(of: $0, in: path) }), known: nil
+            )
             return OrgRepos(org: name, folder: folder(relative), state: state, choices: state == .loaded ? choices : [], expanded: expanded)
         }
 
@@ -781,7 +825,7 @@ enum Headless {
 
         var oneOrg: [OrgRepos] {
             [org("acme-infrastructure", Array(infrastructureNames.prefix(7)), folder: "Code/infra", here: ["shared-ci"],
-                 archived: ["legacy-ansible"], unticked: ["vpc-config", "dns-records"], expanded: true)]
+                 archived: ["legacy-ansible"], unticked: ["vpc-config", "dns-records"], taken: ["k8s-manifests": "acme-engineering"], expanded: true)]
         }
 
         var loading: [OrgRepos] {
