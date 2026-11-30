@@ -903,15 +903,6 @@ struct HoverRow<Content: View>: View {
     }
 }
 
-// Between rows in a card, inset to line up with the card's rows.
-struct RowDivider: View {
-    var inset: CGFloat = 10
-
-    var body: some View {
-        Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 0.5).padding(.horizontal, inset)
-    }
-}
-
 struct Hairline: View {
     var body: some View {
         Rectangle()

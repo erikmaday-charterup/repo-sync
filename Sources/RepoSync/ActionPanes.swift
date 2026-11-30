@@ -485,41 +485,6 @@ struct MoveReposPane: View {
     }
 }
 
-// The menu's move pane lines rows up at 16 with a fixed height; the onboarding window's move list sits in a card.
-struct MoveRow: View {
-    enum Style {
-        case pane, card
-    }
-
-    let name: String
-    let detail: String?
-    var quiet = false
-    var style = Style.pane
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Text(name)
-                .font(.system(size: 13))
-                .foregroundStyle(quiet ? .secondary : .primary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .layoutPriority(1)
-            Spacer(minLength: 8)
-            if let detail {
-                Text(detail)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .help(detail)
-            }
-        }
-        .frame(minHeight: style == .pane ? 18 : nil)
-        .padding(.horizontal, style == .pane ? 16 : 12)
-        .padding(.vertical, 3)
-    }
-}
-
 // MARK: Stashes
 
 struct RestorePane: View {

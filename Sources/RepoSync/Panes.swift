@@ -737,20 +737,6 @@ private struct SourceRowHeader: View {
     }
 }
 
-// GitHub's steps for approving gh's login for an organization, with the command under the step that runs it.
-struct SingleSignOnSteps: View {
-    let size: CGFloat
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(OrganizationRows.ssoSteps, id: \.self) { step in
-                Text(step).font(.system(size: size)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if step == OrganizationRows.ssoSteps[2] { CopyableCommand(command: OrganizationRows.ssoCommand).padding(.vertical, 2) }
-            }
-        }
-    }
-}
-
 // A row's notes get the row's full width under its name and folder menu, lined up with the name.
 struct RowNotes<Content: View>: View {
     static var indent: CGFloat { 22 }
