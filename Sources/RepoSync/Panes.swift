@@ -464,27 +464,23 @@ struct SettingsPane: View {
 
     private var accessTitle: String {
         if model.isCheckingAccess { return "Checking" }
-        switch model.access {
-        case .unknown: return "Not checked yet"
-        case .working: return "Working"
-        case .refused: return "Failed"
-        case .unreachable: return "Couldn't reach GitHub"
-        }
+        return AccessStatusText.settings(model.access)
     }
 
     private var accessSymbol: String {
         switch model.access {
         case .working: return "checkmark.circle"
         case .unknown: return "circle.dashed"
-        case .refused, .unreachable: return "xmark.circle"
+        case .refused: return "xmark.circle"
+        case .unreachable: return "wifi.slash"
         }
     }
 
     private var accessColor: Color {
         switch model.access {
         case .working: return .green
-        case .unknown: return .secondary
-        case .refused, .unreachable: return .red
+        case .unknown, .unreachable: return .secondary
+        case .refused: return .red
         }
     }
 

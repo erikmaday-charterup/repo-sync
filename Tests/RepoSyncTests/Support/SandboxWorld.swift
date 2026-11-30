@@ -56,6 +56,15 @@ final class SandboxWorld {
         FileManager.default.createFile(atPath: marker.path, contents: nil)
     }
 
+    func setOffline(_ offline: Bool) {
+        let marker = root.appendingPathComponent(SandboxGitHub.offlineMarker)
+        if offline {
+            FileManager.default.createFile(atPath: marker.path, contents: nil)
+        } else {
+            try? FileManager.default.removeItem(at: marker)
+        }
+    }
+
     func advanceOrigin(_ org: String, _ name: String) throws {
         let seed = root.appendingPathComponent("seeds/\(org)/\(name)")
         let bare = SandboxGitHub.origins(in: root).appendingPathComponent(org).appendingPathComponent("\(name).git")

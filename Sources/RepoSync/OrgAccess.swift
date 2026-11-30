@@ -143,9 +143,9 @@ extension OrgAccess {
         }
     }
 
-    // Owners of ticked orgs with a problem, spelled as in the settings.
+    // Owners of ticked orgs with a problem to fix, spelled as in the settings; being offline isn't one.
     static func troubledOrgs(_ problems: [String: OrgProblem], in sources: RepoSources) -> [String] {
-        sources.orgs.filter { $0.enabled && problems[$0.id] != nil }.map(\.owner)
+        sources.orgs.filter { org in problems[org.id].map { org.enabled && $0 != .unreachable } ?? false }.map(\.owner)
     }
 
     static func missingFolderFailures(_ folders: [String], unreadable: [String] = []) -> [FailedRepo] {

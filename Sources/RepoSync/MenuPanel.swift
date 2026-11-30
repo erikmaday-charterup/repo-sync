@@ -46,7 +46,7 @@ private struct MainPane: View {
                     RepoLists()
                 }
                 .animation(.easeOut(duration: 0.2), value: model.offDefault.map(\.id))
-                .opacity(model.access.isWorking || model.access == .unknown ? 1 : 0.55)
+                .opacity(model.accessRefused ? 0.55 : 1)
             }
             Hairline()
             Footer()
@@ -65,7 +65,7 @@ private struct SyncHeader: View {
                 HStack(alignment: .center, spacing: 24) {
                     Stat(label: "Last sync", value: model.isSyncing ? "In progress" : RelativeTime.ago(model.lastSync, now: context.date))
                     Stat(label: "Next sync", value: model.isSyncing ? "–" : RelativeTime.until(model.nextSync, now: context.date))
-                    Stat(label: "GitHub", value: githubText, tint: githubTint)
+                    Stat(label: "GitHub", value: AccessStatusText.header(model.access), tint: githubTint)
                     Spacer(minLength: 0)
                     SyncButton()
                 }
@@ -78,20 +78,9 @@ private struct SyncHeader: View {
         }
     }
 
-    private var githubText: String {
-        switch model.access {
-        case .unknown: return "Not checked"
-        case .working: return "Connected"
-        case .refused: return "Failed"
-        case .unreachable: return "Unreachable"
-        }
-    }
-
     private var githubTint: Color {
-        switch model.access {
-        case .refused, .unreachable: return .red
-        default: return .primary
-        }
+        if case .refused = model.access { return .red }
+        return .primary
     }
 }
 
@@ -184,11 +173,11 @@ private struct AccessBanner: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        if let guidance {
-            BannerBox(stopped: guidance.syncStopped) {
+        if let guidance = model.accessGuidance {
+            BannerBox(stopped: guidance.syncStopped && !guidance.isOffline) {
                 Text(guidance.message)
                     .font(.system(size: 12))
-                    .foregroundStyle(guidance.syncStopped ? Color.red : Color.primary)
+                    .foregroundStyle(guidance.syncStopped && !guidance.isOffline ? Color.red : Color.primary)
                     .fixedSize(horizontal: false, vertical: true)
                 if guidance.command != nil || guidance.offersSetup {
                     HStack(spacing: 8) {
@@ -203,7 +192,7 @@ private struct AccessBanner: View {
             }
         }
         // When everything stopped, the line above already says so.
-        if guidance?.syncStopped != true, !notices.isEmpty {
+        if model.accessGuidance?.syncStopped != true, !notices.isEmpty {
             BannerBox(stopped: true) {
                 ForEach(notices, id: \.self) { notice in
                     Text(notice).font(.system(size: 12)).foregroundStyle(Color.red).fixedSize(horizontal: false, vertical: true)
@@ -215,14 +204,6 @@ private struct AccessBanner: View {
                 Text(gone).font(.system(size: 12)).foregroundStyle(Color.primary).fixedSize(horizontal: false, vertical: true)
             }
         }
-    }
-
-    private var guidance: AccessGuidance? {
-        AccessGuidance.make(
-            folderMissing: model.folderMissing, folderCount: model.sources.distinctFolderCount, unreadable: model.allUnreadableFolders,
-            access: model.access, problem: model.setupProblem,
-            overHTTPS: model.accessCheckedOverHTTPS
-        )
     }
 
     private var notices: [String] {

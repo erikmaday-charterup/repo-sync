@@ -1,6 +1,11 @@
 import AppKit
 import Foundation
+import Network
 import ServiceManagement
+
+enum MenuBadge: Equatable {
+    case failure, attention
+}
 
 @MainActor
 final class AppModel: ObservableObject {
@@ -69,7 +74,9 @@ final class AppModel: ObservableObject {
     }
     @Published var openAtLogin: Bool = false
 
+    // The last run that pulled or checked something; a run that stopped doesn't move it.
     @Published var lastSync: Date?
+    @Published var schedule = SyncSchedule()
     @Published var isSyncing = false
     @Published var progress = (done: 0, total: 0)
     @Published var statuses: [RepoStatus] = []
@@ -140,6 +147,7 @@ final class AppModel: ObservableObject {
     var syncTask: Task<Void, Never>?
     var discoveryTask: Task<Void, Never>?
     private var timer: Timer?
+    private var networkMonitor: NWPathMonitor?
     var repos: [RepoRef] = []
     // The folders `repos` were last scanned from.
     var scannedFolders: [String] = []
@@ -266,7 +274,17 @@ final class AppModel: ObservableObject {
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.syncIfDue() }
+            Task { @MainActor [weak self] in self?.macDidWake() }
+        }
+        // The sandbox's GitHub is a folder, so only the live app watches the network.
+        if mode.isLive {
+            let monitor = NWPathMonitor()
+            monitor.pathUpdateHandler = { [weak self] path in
+                guard path.status == .satisfied else { return }
+                Task { @MainActor [weak self] in self?.networkBecameAvailable() }
+            }
+            monitor.start(queue: .main)
+            networkMonitor = monitor
         }
 
         startup = Task {
@@ -274,6 +292,24 @@ final class AppModel: ObservableObject {
             syncIfDue()
         }
         Task { await checkForUpdate() }
+    }
+
+    func macDidWake(at now: Date = Date()) {
+        schedule = schedule.woke(at: now)
+        checkSyncDue(after: SyncSchedule.wakeDelay)
+    }
+
+    func networkBecameAvailable(at now: Date = Date()) {
+        guard schedule.isOffline else { return }
+        schedule = schedule.networkCameBack(at: now)
+        checkSyncDue(after: SyncSchedule.networkSettleDelay)
+    }
+
+    private func checkSyncDue(after seconds: TimeInterval) {
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            self?.syncIfDue()
+        }
     }
 
     // MARK: Derived
@@ -299,10 +335,11 @@ final class AppModel: ObservableObject {
         sources.folders.isEmpty ? [firstFolder].compactMap { $0 } : sources.folders
     }
 
-    var nextSync: Date? {
+    var nextSync: Date? { nextSync(at: Date()) }
+
+    func nextSync(at now: Date) -> Date? {
         guard !sources.folders.isEmpty else { return nil }
-        guard let lastSync else { return Date() }
-        return lastSync.addingTimeInterval(TimeInterval(intervalMinutes * 60))
+        return schedule.next(lastSync: lastSync, interval: TimeInterval(intervalMinutes * 60), now: now)
     }
 
     var needsAttention: [RepoStatus] {
@@ -317,12 +354,32 @@ final class AppModel: ObservableObject {
         live.filter(\.isOffDefault)
     }
 
+    // The dot on the menu bar icon: red when something needs fixing, orange when repos need a look.
+    var menuBadge: MenuBadge? {
+        if hasFailure { return .failure }
+        if !needsAttention.isEmpty || hasPendingDeletions || setupProblem != nil { return .attention }
+        return nil
+    }
+
     var hasFailure: Bool {
         if folderMissing || setupProblem == .git { return true }
-        if case .refused = access { return true }
-        if case .unreachable = access { return true }
+        if accessRefused { return true }
         if !troubledOrgs.isEmpty || !missingFolderPaths.isEmpty { return true }
         return statuses.contains { if case .failed = $0.outcome { return true } else { return false } }
+    }
+
+    // Lists dim while git's login is refused; offline they stay as the last sync left them.
+    var accessRefused: Bool {
+        if case .refused = access { return true }
+        return false
+    }
+
+    // What the menu says above the lists when something keeps Repo Sync from syncing or cloning.
+    var accessGuidance: AccessGuidance? {
+        AccessGuidance.make(
+            folderMissing: folderMissing, folderCount: sources.distinctFolderCount, unreadable: allUnreadableFolders,
+            access: access, problem: setupProblem, overHTTPS: accessCheckedOverHTTPS
+        )
     }
 
     var troubledOrgs: [String] { OrgAccess.troubledOrgs(orgProblems, in: sources) }

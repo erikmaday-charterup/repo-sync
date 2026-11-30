@@ -2,8 +2,8 @@ import Foundation
 
 @MainActor
 extension AppModel {
-    func syncIfDue() {
-        guard !isSyncing, let nextSync, nextSync <= Date() else { return }
+    func syncIfDue(now: Date = Date()) {
+        guard !isSyncing, let due = nextSync(at: now), due <= now else { return }
         syncNow(trigger: .schedule)
     }
 
@@ -56,9 +56,9 @@ extension AppModel {
             accessReport = report
             guard !report.allFailed else {
                 log("Sync stopped before pulling: \(accessDescription)")
-                let reason: String
-                if case .unreachable = report.overall { reason = StopReason.unreachable } else { reason = StopReason.accessFailed }
-                stopRun(started: started, trigger: trigger, reason: reason)
+                let offline: Bool
+                if case .unreachable = report.overall { offline = true } else { offline = false }
+                stopRun(started: started, trigger: trigger, reason: offline ? StopReason.unreachable : StopReason.accessFailed, offline: offline)
                 return
             }
         case .nothingToCheck:
@@ -104,6 +104,7 @@ extension AppModel {
         let targets = syncable.filter { !blockedPaths.contains(RepoPaths.key($0.url.path)) }
         guard !targets.isEmpty else {
             lastSync = started
+            schedule = schedule.attempted(at: started, offline: false)
             statuses = RepoStatuses.sorted(blocked.statuses)
             if !cloned.isEmpty || !otherFailures.isEmpty {
                 record(SyncRun(
@@ -158,6 +159,7 @@ extension AppModel {
 
         statuses = RepoStatuses.sorted(results + blocked.statuses)
         lastSync = started
+        schedule = schedule.attempted(at: started, offline: false)
         record(SyncRun(
             started: started,
             duration: Date().timeIntervalSince(started),
@@ -174,8 +176,9 @@ extension AppModel {
         await loadLive()
     }
 
-    private func stopRun(started: Date, trigger: SyncTrigger, reason: String) {
-        lastSync = started
+    // A stopped run isn't a sync, so the last sync stays; an offline one retries soon.
+    private func stopRun(started: Date, trigger: SyncTrigger, reason: String, offline: Bool = false) {
+        schedule = schedule.attempted(at: started, offline: offline)
         cloneProblem = reason
         var run = SyncRun(
             started: started, duration: Date().timeIntervalSince(started), trigger: trigger,
@@ -227,7 +230,10 @@ extension AppModel {
             folderEntries: Self.folderEntries,
             localRepos: { [unowned self] in await SyncEngine.scan(folders: sources.folders) },
             syncedRepos: { [unowned self] in repos.filter { !$0.excluded } },
-            checkAccess: { await SyncEngine.checkAccess(using: $0) },
+            checkAccess: { [mode] repo in
+                guard case .sandbox(let root) = mode else { return await SyncEngine.checkAccess(using: repo) }
+                return await SandboxGitHub.checkAccess(using: repo, root: root)
+            },
             readToken: { [unowned self] in await ghStatus.token() },
             loginRejected: { [unowned self] in githubRejectedLogin() },
             makeCoordinator: { [unowned self] token in

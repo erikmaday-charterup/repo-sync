@@ -49,6 +49,19 @@ extension AppModel {
         self.folderMissing = folderMissing
     }
 
+    // A sync that couldn't reach GitHub at `attempt`, after the last one that did at `lastSync`.
+    func showPreviewOffline(lastSync: Date, attempt: Date) {
+        access = .unreachable(detail: SandboxGitHub.offlineDetail)
+        self.lastSync = lastSync
+        schedule = SyncSchedule().attempted(at: attempt, offline: true)
+    }
+
+    func showPreviewOnline(lastSync: Date) {
+        access = .working
+        self.lastSync = lastSync
+        schedule = SyncSchedule()
+    }
+
     func showPreviewUpdate(_ update: AvailableUpdate?, failed: Bool) {
         availableUpdate = update
         updateFailed = failed

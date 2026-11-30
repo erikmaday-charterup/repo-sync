@@ -8,6 +8,9 @@ enum SandboxGitHub {
     static let archivedMarker = "repo-sync-archived"
     // In an org's folder, it leaves the org out of your memberships while its repos still list, like an org you've left.
     static let notMemberMarker = "repo-sync-not-member"
+    // In the sandbox folder, it makes the stand-in GitHub unreachable, like a Mac that's offline.
+    static let offlineMarker = "repo-sync-offline"
+    static let offlineDetail = "Could not resolve host: github.com"
 
     private static let githubPrefix = "https://github.com/"
     private static let githubURLPrefixes = [githubPrefix, "git@github.com:", "ssh://git@github.com/"]
@@ -49,9 +52,18 @@ enum SandboxGitHub {
         gitHasLogin: { true }
     )
 
+    static func isOffline(root: URL) -> Bool {
+        FileManager.default.fileExists(atPath: root.appendingPathComponent(offlineMarker).path)
+    }
+
+    static func checkAccess(using repo: RepoRef, root: URL) async -> AccessState {
+        isOffline(root: root) ? .unreachable(detail: offlineDetail) : await SyncEngine.checkAccess(using: repo)
+    }
+
     static func transport(root: URL) -> HTTPTransport {
         { request in
             guard let url = request.url else { throw GitHubError.malformed }
+            guard !isOffline(root: root) else { throw URLError(.notConnectedToInternet) }
             let (status, body) = response(for: url, root: root)
             guard let http = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil) else {
                 throw GitHubError.malformed

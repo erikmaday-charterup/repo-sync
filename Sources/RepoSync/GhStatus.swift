@@ -159,9 +159,33 @@ struct GhStatus {
     }
 }
 
+// One word or two for git's access to GitHub, the same in the menu's header and in Settings.
+enum AccessStatusText {
+    static let refused = "Login refused"
+    static let offline = "Offline"
+
+    static func header(_ access: AccessState) -> String {
+        switch access {
+        case .unknown: return "Not checked"
+        case .working: return "Connected"
+        case .refused: return refused
+        case .unreachable: return offline
+        }
+    }
+
+    static func settings(_ access: AccessState) -> String {
+        switch access {
+        case .unknown: return "Not checked yet"
+        case .working: return "Working"
+        case .refused: return refused
+        case .unreachable: return offline
+        }
+    }
+}
+
 // What the panel says above the repo list when something keeps Repo Sync from syncing or cloning.
 struct AccessGuidance: Equatable {
-    static let unreachable = "Couldn't reach GitHub, so nothing was pulled. Check your connection, then sync again."
+    static let offline = "Offline. Repo Sync will sync when it can reach GitHub."
     static let refused = "GitHub access failed, so nothing was pulled."
     static let refusedOverHTTPS = "GitHub refused git's login, so nothing was pulled. This makes git use gh's login:"
 
@@ -169,6 +193,8 @@ struct AccessGuidance: Equatable {
     let command: String?
     let offersSetup: Bool
     let syncStopped: Bool
+    // Not a failure: shown without alarm, and the sync tries again by itself.
+    var isOffline = false
 
     static func folderMissing(count: Int) -> String {
         count > 1 ? "Your repos folders are missing. Choose them again in Settings." : "Your repos folder is missing. Choose it again in Settings."
@@ -192,7 +218,7 @@ struct AccessGuidance: Equatable {
         }
         switch access {
         case .unreachable:
-            return AccessGuidance(message: unreachable, command: nil, offersSetup: false, syncStopped: true)
+            return AccessGuidance(message: offline, command: nil, offersSetup: false, syncStopped: true, isOffline: true)
         case .refused:
             if let problem {
                 return AccessGuidance(message: problem.panelMessage(syncStopped: true), command: problem.command, offersSetup: true, syncStopped: true)

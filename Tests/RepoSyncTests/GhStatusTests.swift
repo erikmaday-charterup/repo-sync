@@ -173,10 +173,11 @@ final class GhStatusTests: XCTestCase {
             problem: .ghLogin, overHTTPS: true
         ))
 
-        XCTAssertEqual(guidance.message, "Couldn't reach GitHub, so nothing was pulled. Check your connection, then sync again.")
+        XCTAssertEqual(guidance.message, "Offline. Repo Sync will sync when it can reach GitHub.")
         XCTAssertNil(guidance.command)
         XCTAssertFalse(guidance.offersSetup)
         XCTAssertTrue(guidance.syncStopped)
+        XCTAssertTrue(guidance.isOffline)
     }
 
     func testChecklistProblemSaysWhatToRun() throws {
@@ -229,6 +230,15 @@ final class GhStatusTests: XCTestCase {
         XCTAssertEqual(AppModel.StopReason.folderMissing(count: 1, unreadable: ["/a", "/b"]), AccessGuidance.unreadable(["/a", "/b"]))
         XCTAssertEqual(AppModel.StopReason.folderMissing(count: 1), "Your repos folder is missing")
         XCTAssertEqual(AppModel.StopReason.folderMissing(count: 2), "Your repos folders are missing")
+    }
+
+    func testTheHeaderAndSettingsUseTheSameWordsForAccess() {
+        XCTAssertEqual(AccessStatusText.header(.refused(detail: "Permission denied (publickey)")), "Login refused")
+        XCTAssertEqual(AccessStatusText.settings(.refused(detail: "Permission denied (publickey)")), "Login refused")
+        XCTAssertEqual(AccessStatusText.header(.unreachable(detail: "Could not resolve host")), "Offline")
+        XCTAssertEqual(AccessStatusText.settings(.unreachable(detail: "Could not resolve host")), "Offline")
+        XCTAssertEqual(AccessStatusText.header(.working), "Connected")
+        XCTAssertEqual(AccessStatusText.settings(.working), "Working")
     }
 
     func testCredentialOutputNeedsANonEmptyPassword() {

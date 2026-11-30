@@ -95,12 +95,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateIcon() {
         let badge: NSColor?
-        if model.hasFailure {
-            badge = .systemRed
-        } else if !model.needsAttention.isEmpty || model.hasPendingDeletions || model.setupProblem != nil {
-            badge = .systemOrange
-        } else {
-            badge = nil
+        switch model.menuBadge {
+        case .failure: badge = .systemRed
+        case .attention: badge = .systemOrange
+        case nil: badge = nil
         }
         statusItem.button?.image = MenuBarIcon.image(badge: badge)
     }
