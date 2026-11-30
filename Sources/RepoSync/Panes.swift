@@ -340,16 +340,20 @@ struct SettingsPane: View {
         OrganizationRows.rows(sources: model.sources, memberships: model.memberships, defaultFolder: model.defaultFolder)
     }
 
+    // gh not checked yet counts as still loading, since the listing waits for it.
+    private var organizationsFooter: String {
+        let note = OrganizationRows.listNote(memberships: model.memberships, isLoading: model.isLoadingMemberships || model.setup == nil)
+        let count = OrganizationRows.footer(repoCount: model.repoCount, folderCount: model.sources.distinctFolderCount)
+        return [note, count].compactMap { $0 }.joined(separator: " ")
+    }
+
     private var groups: some View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsGroup(title: "GitHub account", footer: "Repo Sync borrows gh's GitHub login and never changes your gh or git setup.") {
                 accountRows
             }
 
-            SettingsGroup(
-                title: "Organizations",
-                footer: OrganizationRows.footer(repoCount: model.repoCount, folderCount: model.sources.distinctFolderCount)
-            ) {
+            SettingsGroup(title: "Organizations", footer: organizationsFooter) {
                 ForEach(orgRows) { row in
                     OrgSettingsRow(row: row, choices: OrganizationRows.folderChoices(in: model.sources, current: row.folderPath))
                     RowDivider()
@@ -578,11 +582,20 @@ private struct OrgSettingsRow: View {
                 FolderMenu(current: row.folderPath, choices: choices, dimmed: !row.enabled, owner: row.owner) { folder in
                     model.changeFolder(of: row.owner, to: folder)
                 }
+                // Another folder change would drop the move being worked out.
+                .disabled(model.planningMove != nil)
             }
             .frame(minHeight: 32)
             if hasDetails {
                 RowNotes {
+                    if let planning { RowNote(text: OrganizationRows.checking(planning.folder), color: .secondary) }
                     if let subtitle = row.subtitle { RowNote(text: subtitle, color: .secondary) }
+                    if let reposLeft {
+                        RowNote(text: OrganizationRows.stillIn(reposLeft), color: .secondary)
+                        TextButton(title: OrganizationRows.moveThem(count: reposLeft.count)) { model.moveLeftRepos(of: row.owner) }
+                            .padding(.leading, -6)
+                            .disabled(model.planningMove != nil)
+                    }
                     if offersChoosingRepos {
                         TextButton(title: OrganizationRows.chooseReposToClone) { chooseRepos() }.padding(.leading, -6)
                     }
@@ -605,8 +618,16 @@ private struct OrgSettingsRow: View {
     }
 
     private var hasDetails: Bool {
-        row.subtitle != nil || offersChoosingRepos || row.removable || showsSingleSignOn || accessNote != nil || folderIsMissing
-            || !missingLeftFolders.isEmpty
+        planning != nil || row.subtitle != nil || reposLeft != nil || offersChoosingRepos || row.removable || showsSingleSignOn
+            || accessNote != nil || folderIsMissing || !missingLeftFolders.isEmpty
+    }
+
+    private var planning: MovePlanning? {
+        model.planningMove.flatMap { $0.owner.caseInsensitiveCompare(row.owner) == .orderedSame ? $0 : nil }
+    }
+
+    private var reposLeft: LeftRepos? {
+        model.reposLeft(of: row.owner)
     }
 
     // An org GitHub won't list for now can't load in Choose repos either.

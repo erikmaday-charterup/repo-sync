@@ -32,7 +32,8 @@ Settings has one row per organization, with a checkbox and a folder.
 - A ticked organization's repos sync. Several organizations can share a folder.
 - Ticking an organization only syncs the repos already on your Mac. Cloning starts once you've looked through its repos in Choose repos and pressed the button. After that, new repos are cloned into its folder.
 - **Other GitHub repos** keeps repos outside those organizations pulled in one folder, like personal repos and forks. They are never cloned.
-- Changing an organization's folder offers to move its repos there. Nothing moves until you confirm, and it only moves repos on the same drive. Repos that can't move stay where they are and keep syncing.
+- Changing an organization's folder offers to move its repos there. Nothing moves until you confirm, and it only moves repos on the same drive. Repos that can't move, or that you leave, stay where they are and keep syncing, and the organization's row offers to move them later.
+- An organization you're no longer in keeps syncing the repos already here but stops cloning new ones.
 - If GitHub hides an organization's repos behind single sign-on, or refuses git's login for it, its row says so and what to do. The menu and Sync history show it too.
 
 ### Updating from an older version

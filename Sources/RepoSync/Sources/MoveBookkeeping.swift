@@ -3,6 +3,13 @@ import Foundation
 // A move waiting for the person in the move pane.
 struct PendingMove: Equatable {
     let plan: MovePlan
+    // False when the org's folder stays as it is and only repos left in older folders would move.
+    var changesFolder = true
+}
+
+struct MovePlanning: Equatable {
+    let owner: String
+    let folder: String
 }
 
 struct MoveResult: Equatable {

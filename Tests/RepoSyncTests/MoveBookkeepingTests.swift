@@ -136,6 +136,13 @@ final class MoveBookkeepingTests: XCTestCase {
         XCTAssertEqual(MovePaneCopy.leaveNote(plan).plain, "If you leave them, they keep syncing where they are, and infra-org's folder still changes to ~/Code/infra.")
     }
 
+    // Moving repos left behind earlier changes no folder, so leaving them again only keeps them where they are.
+    func testLeavingReposLeftBehindEarlierChangesNoFolder() {
+        let plan = MovePlan(org: "infra-org", from: [code], to: infra, moving: [item("deploy")], staying: [])
+
+        XCTAssertEqual(MovePaneCopy.leaveNote(plan, changesFolder: false).plain, "If you leave them, they keep syncing where they are.")
+    }
+
     func testLeadCountsEveryRepoOfTheOrgOutsideTheNewFolder() {
         let plan = MovePlan(
             org: "infra-org", from: [code], to: infra, moving: (1...13).map { item("repo-\($0)") },

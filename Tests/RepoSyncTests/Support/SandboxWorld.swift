@@ -49,6 +49,11 @@ final class SandboxWorld {
         if archived { FileManager.default.createFile(atPath: bare.appendingPathComponent(SandboxGitHub.archivedMarker).path, contents: nil) }
     }
 
+    func leaveOrg(_ org: String) {
+        let marker = SandboxGitHub.origins(in: root).appendingPathComponent(org).appendingPathComponent(SandboxGitHub.notMemberMarker)
+        FileManager.default.createFile(atPath: marker.path, contents: nil)
+    }
+
     func advanceOrigin(_ org: String, _ name: String) throws {
         let seed = root.appendingPathComponent("seeds/\(org)/\(name)")
         let bare = SandboxGitHub.origins(in: root).appendingPathComponent(org).appendingPathComponent("\(name).git")

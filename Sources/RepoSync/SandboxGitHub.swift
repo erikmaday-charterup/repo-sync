@@ -6,6 +6,8 @@ enum SandboxGitHub {
     static let token = "sandbox-token"
     static let originsFolderName = "origins"
     static let archivedMarker = "repo-sync-archived"
+    // In an org's folder, it leaves the org out of your memberships while its repos still list, like an org you've left.
+    static let notMemberMarker = "repo-sync-not-member"
 
     private static let githubPrefix = "https://github.com/"
     private static let githubURLPrefixes = [githubPrefix, "git@github.com:", "ssh://git@github.com/"]
@@ -65,7 +67,9 @@ enum SandboxGitHub {
         case 1 where parts[0] == "user":
             return json(["login": login])
         case 3 where parts == ["user", "memberships", "orgs"]:
-            return json(orgs(in: root).enumerated().map { ["organization": ["login": $0.element, "id": organizationID(at: $0.offset)]] })
+            let all = orgs(in: root)
+            let member = all.indices.filter { !isNotMember(all[$0], root: root) }
+            return json(member.map { ["organization": ["login": all[$0], "id": organizationID(at: $0)]] })
         case 2 where parts[0] == "organizations":
             let all = orgs(in: root)
             guard let id = Int(parts[1]), let index = all.indices.first(where: { organizationID(at: $0) == id }) else { return notFound }
@@ -90,6 +94,10 @@ enum SandboxGitHub {
     private static func json(_ object: Any) -> (status: Int, body: Data) {
         guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return (500, Data()) }
         return (200, data)
+    }
+
+    private static func isNotMember(_ org: String, root: URL) -> Bool {
+        FileManager.default.fileExists(atPath: origins(in: root).appendingPathComponent(org).appendingPathComponent(notMemberMarker).path)
     }
 
     private static func orgs(in root: URL) -> [String] {

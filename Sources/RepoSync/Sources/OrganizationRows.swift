@@ -41,6 +41,12 @@ struct OrgRow: Equatable, Identifiable {
     var removable: Bool { isSaved && notMember }
 }
 
+// An org's repos still in folders it left, so its row can offer to move them.
+struct LeftRepos: Equatable {
+    let folders: [String]
+    let count: Int
+}
+
 struct ExcludedRepo: Equatable {
     let path: String
     let name: String
@@ -90,6 +96,27 @@ enum OrganizationRows {
     static let unreachable = "Couldn't reach GitHub for this organization, so its repos weren't pulled."
     static let usesGhLogin = "This makes git use gh's login:"
     static let chooseFolder = "Choose folder…"
+    static let listLoading = "Getting your organizations from GitHub…"
+    static let listIncomplete = "Couldn't get your organizations from GitHub, so some may be missing."
+
+    static func checking(_ folder: String) -> String {
+        "Checking \(RepoPaths.normalized(folder).abbreviatingHome)…"
+    }
+
+    static func stillIn(_ left: LeftRepos) -> String {
+        let repos = left.count == 1 ? "1 repo is" : "\(left.count) repos are"
+        return "\(repos) still in \(MoveSummary.folders(left.folders))."
+    }
+
+    static func moveThem(count: Int) -> String {
+        count == 1 ? "Move it" : "Move them"
+    }
+
+    // Until memberships are known the rows are only the saved ones, so the list may be missing some.
+    static func listNote(memberships: Memberships?, isLoading: Bool) -> String? {
+        guard memberships == nil else { return nil }
+        return isLoading ? listLoading : listIncomplete
+    }
 
     static func folderMenuLabel(_ owner: String) -> String {
         "Folder for \(owner)"
@@ -217,6 +244,29 @@ enum OrganizationRows {
             kept.leftIn = org.leftIn + folders.map(RepoPaths.normalized).filter { seen.insert(RepoPaths.key($0)).inserted }
             return kept
         }
+    }
+
+    // A ticked org's repos in the folders it left; missing folders have their own note.
+    static func reposLeft(of owner: String, in sources: RepoSources, repos: [RepoRef]) -> LeftRepos? {
+        guard let org = sources.orgs.first(where: { $0.id == owner.lowercased() }), org.enabled else { return nil }
+        let leftKeys = Set(org.leftIn.map(RepoPaths.key)).subtracting([RepoPaths.key(org.folderPath)])
+        let left = repos.filter { $0.owner.caseInsensitiveCompare(owner) == .orderedSame && leftKeys.contains(RepoPaths.key($0.folder)) }
+        guard !left.isEmpty else { return nil }
+        let folders = org.leftIn.filter { folder in left.contains { RepoPaths.key($0.folder) == RepoPaths.key(folder) } }
+        return LeftRepos(folders: folders.map(RepoPaths.normalized), count: left.count)
+    }
+
+    // GitHub lists an org's public repos to anyone, so an org you're no longer in stops cloning until you choose its repos again.
+    static func stoppingCloning(notIn memberships: Memberships, in sources: RepoSources) -> RepoSources {
+        RepoSources(
+            orgs: sources.orgs.map { org in
+                guard org.clones, !memberships.contains(org.owner) else { return org }
+                var stopped = org
+                stopped.clones = false
+                return stopped
+            },
+            other: sources.other
+        )
     }
 
     // The repos stay on disk; they just stop syncing.

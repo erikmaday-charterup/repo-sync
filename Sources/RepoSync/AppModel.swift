@@ -95,7 +95,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var missingFolders: Set<String> = []
     // nil until gh lists your orgs.
     @Published private(set) var memberships: Memberships?
+    @Published private(set) var isLoadingMemberships = false
     @Published private(set) var pendingMove: PendingMove?
+    // The org whose move is being worked out, and the folder it would move to.
+    @Published private(set) var planningMove: MovePlanning?
     // Why the latest sync couldn't look for new repos, for the onboarding cloning step.
     @Published private(set) var cloneProblem: String?
     @Published private(set) var availableUpdate: AvailableUpdate?
@@ -132,6 +135,7 @@ final class AppModel: ObservableObject {
     private var isCheckingForUpdate = false
     private var resolvedOwners: [String: String] = [:]
     private var planningTask: Task<Void, Never>?
+    private var membershipLoads = 0
     // The first folder last configured, kept while nothing is ticked so names and the old keys still have a folder.
     private var lastFolder: String?
     private let ghStatus: GhStatus
@@ -321,7 +325,6 @@ final class AppModel: ObservableObject {
 
     // MARK: Actions
 
-    // Like before organizations had folders: every GitHub repo in the chosen folder syncs.
     // Picking a folder in the open panel is the person granting it, so it may be read from then on.
     func pickFolder(message: String, startingAt start: URL?) -> String? {
         let panel = NSOpenPanel()
@@ -347,10 +350,24 @@ final class AppModel: ObservableObject {
     }
 
     func loadMemberships() async {
-        guard setup?.isReady == true, let client = await githubClient() else { return }
+        guard setup?.isReady == true else { return }
+        membershipLoads += 1
+        isLoadingMemberships = true
+        defer {
+            membershipLoads -= 1
+            isLoadingMemberships = membershipLoads > 0
+        }
+        guard let client = await githubClient() else { return }
         do {
             let listed = try await client.organizationsNamingHidden()
-            memberships = Memberships(logins: listed.logins, ssoHidden: listed.ssoHidden)
+            let known = Memberships(logins: listed.logins, ssoHidden: listed.ssoHidden)
+            memberships = known
+            let stopped = OrganizationRows.stoppingCloning(notIn: known, in: sources)
+            if stopped != sources {
+                let owners = sources.orgs.filter { $0.clones && !known.contains($0.owner) }.map(\.owner)
+                log("Stopped cloning for organizations you're not in: \(owners.joined(separator: ", "))")
+                sources = stopped
+            }
         } catch GitHubError.unauthorized {
             githubRejectedLogin()
         } catch {
@@ -373,20 +390,44 @@ final class AppModel: ObservableObject {
             log("Sandbox: refused \(folder), which is outside the sandbox folder")
             return nil
         }
-        planningTask?.cancel()
         guard OrganizationRows.needsMovePlan(owner: owner, to: folder, in: sources) else {
+            cancelPlanning()
             changeFolderInPlace(of: owner, to: folder)
             return nil
         }
+        return planMove(of: owner, to: folder, changesFolder: true) { [self] in changeFolderInPlace(of: owner, to: folder) }
+    }
+
+    // Offers to move a ticked org's repos out of the folders it left and into its own; a "Leave them" earlier can be revisited.
+    @discardableResult
+    func moveLeftRepos(of owner: String) -> Task<Void, Never>? {
+        guard let org = sources.orgs.first(where: { $0.id == owner.lowercased() }), org.enabled else { return nil }
+        return planMove(of: org.owner, to: org.folderPath, changesFolder: false) {}
+    }
+
+    // nothingToMove runs when the plan finds none of the org's repos outside the folder.
+    private func planMove(of owner: String, to folder: String, changesFolder: Bool, nothingToMove: @escaping () -> Void) -> Task<Void, Never> {
+        cancelPlanning()
         let planning = Task {
             let plan = await movePlan(for: owner, to: folder)
             guard !Task.isCancelled else { return }
-            guard !plan.moving.isEmpty || !plan.staying.isEmpty else { return changeFolderInPlace(of: owner, to: folder) }
-            pendingMove = PendingMove(plan: plan)
+            planningMove = nil
+            guard !plan.moving.isEmpty || !plan.staying.isEmpty else { return nothingToMove() }
+            pendingMove = PendingMove(plan: plan, changesFolder: changesFolder)
             pane = .moveRepos(org: owner)
         }
+        planningMove = MovePlanning(owner: owner, folder: folder)
         planningTask = planning
         return planning
+    }
+
+    private func cancelPlanning() {
+        planningTask?.cancel()
+        planningMove = nil
+    }
+
+    func reposLeft(of owner: String) -> LeftRepos? {
+        OrganizationRows.reposLeft(of: owner, in: sources, repos: repos)
     }
 
     // This org's repos in the configured folders that would move to the folder.
@@ -519,7 +560,12 @@ final class AppModel: ObservableObject {
     }
 
     func scanRepos() async -> [RepoRef] {
-        await SyncEngine.scan(folders: sources.folders, resolvedOwners: resolvedOwners)
+        await scanRepos(adding: [])
+    }
+
+    // The configured folders and any being set up, like the folders picked in onboarding before they're saved.
+    func scanRepos(adding folders: [String]) async -> [RepoRef] {
+        await SyncEngine.scan(folders: sources.folders + folders, resolvedOwners: resolvedOwners)
     }
 
     var onboardingDismissed: Bool {
@@ -1355,11 +1401,14 @@ final class AppModel: ObservableObject {
 
     func showPreviewOrganizations(
         _ sources: RepoSources, memberships: Memberships?, problems: [String: OrgProblem], repoCount: Int, missingFolders: [String] = [],
-        exclusions: Set<String> = []
+        exclusions: Set<String> = [], repos: [RepoRef]? = nil, planning: MovePlanning? = nil, loadingMemberships: Bool = false
     ) {
         self.sources = sources
         self.exclusions = exclusions
         self.memberships = memberships
+        if let repos { self.repos = repos }
+        planningMove = planning
+        isLoadingMemberships = loadingMemberships
         orgProblems = problems
         self.repoCount = repoCount
         self.missingFolders = Set(missingFolders.map(RepoPaths.key))
