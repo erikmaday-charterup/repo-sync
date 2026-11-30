@@ -116,6 +116,8 @@ final class AppModel: ObservableObject {
     }
 
     let defaults: UserDefaults
+    // The launch's first scan and sync, so a test can wait for it.
+    private(set) var startup: Task<Void, Never>?
     private var timer: Timer?
     private var discoveryTask: Task<Void, Never>?
     private var repos: [RepoRef] = []
@@ -151,7 +153,7 @@ final class AppModel: ObservableObject {
     private var isPreview: Bool { mode == .preview }
 
     // Preview and sandbox keep their state, history, log and repos apart from the real ones and never reach GitHub, check for updates or register at login.
-    init(mode: RunMode = .live) {
+    init(mode: RunMode = .live, sandboxSettingsSuite: String = RunMode.sandboxSettingsSuite) {
         let fileManager = FileManager.default
         self.mode = mode
         let folders = mode.folders(
@@ -175,9 +177,9 @@ final class AppModel: ObservableObject {
         case .sandbox(let root):
             // A rebuilt sandbox has no support folder yet, so its first launch starts from empty settings and onboarding.
             if !fileManager.fileExists(atPath: support.path) {
-                UserDefaults.standard.removePersistentDomain(forName: RunMode.sandboxSettingsSuite)
+                UserDefaults.standard.removePersistentDomain(forName: sandboxSettingsSuite)
             }
-            defaults = UserDefaults(suiteName: RunMode.sandboxSettingsSuite)!
+            defaults = UserDefaults(suiteName: sandboxSettingsSuite)!
             ghStatus = SandboxGitHub.ghStatus
             githubTransport = SandboxGitHub.transport(root: root)
             Git.environment = SandboxGitHub.gitEnvironment(Git.environment, root: root)
@@ -243,9 +245,9 @@ final class AppModel: ObservableObject {
             Task { @MainActor [weak self] in self?.syncIfDue() }
         }
 
-        Task {
+        startup = Task {
             await refreshRepos()
-            syncIfDue()
+            await syncIfDue()?.value
         }
         Task { await checkForUpdate() }
     }
@@ -368,20 +370,27 @@ final class AppModel: ObservableObject {
         sources = OrganizationRows.settingOther(enabled: enabled, folder: folder, in: sources)
     }
 
-    // A ticked org with repos outside the new folder asks first; anything else changes right away.
-    func changeFolder(of owner: String, to folder: String) {
-        guard mode.allowsFolder(folder) else { return log("Sandbox: refused \(folder), which is outside the sandbox folder") }
+    // A ticked org with repos outside the new folder asks first; anything else changes right away. Returns the planning, if any.
+    @discardableResult
+    func changeFolder(of owner: String, to folder: String) -> Task<Void, Never>? {
+        guard mode.allowsFolder(folder) else {
+            log("Sandbox: refused \(folder), which is outside the sandbox folder")
+            return nil
+        }
         planningTask?.cancel()
         guard OrganizationRows.needsMovePlan(owner: owner, to: folder, in: sources) else {
-            return changeFolderInPlace(of: owner, to: folder)
+            changeFolderInPlace(of: owner, to: folder)
+            return nil
         }
-        planningTask = Task {
+        let planning = Task {
             let plan = await movePlan(for: owner, to: folder)
             guard !Task.isCancelled else { return }
             guard !plan.moving.isEmpty || !plan.staying.isEmpty else { return changeFolderInPlace(of: owner, to: folder) }
             pendingMove = PendingMove(plan: plan)
             pane = .moveRepos(org: owner)
         }
+        planningTask = planning
+        return planning
     }
 
     // This org's repos in the configured folders that would move to the folder.
@@ -446,10 +455,11 @@ final class AppModel: ObservableObject {
         pane = .settings
     }
 
-    func moveRepos() {
-        guard let move = pendingMove else { return }
+    @discardableResult
+    func moveRepos() -> Task<Void, Never>? {
+        guard let move = pendingMove else { return nil }
         pendingMove = nil
-        self.move(move.plan)
+        return self.move(move.plan)
     }
 
     // The org's folder changes and the repos stay where they are, still syncing for it.
@@ -716,9 +726,10 @@ final class AppModel: ObservableObject {
 
     // MARK: Sync
 
-    func syncIfDue() {
-        guard !isSyncing, let nextSync, nextSync <= Date() else { return }
-        syncNow(trigger: .schedule)
+    @discardableResult
+    func syncIfDue() -> Task<Void, Never>? {
+        guard !isSyncing, let nextSync, nextSync <= Date() else { return nil }
+        return syncNow(trigger: .schedule)
     }
 
     // Starts a sync now, or right after the one in flight so it sees settings changed meanwhile.
@@ -726,15 +737,17 @@ final class AppModel: ObservableObject {
         if followUpSync.request(whileSyncing: isSyncing) { syncNow() }
     }
 
-    func syncNow(trigger: SyncTrigger = .manual) {
-        guard mode.syncs, !isSyncing, !sources.folders.isEmpty, actionGate.requestSync(isActing: isActing, trigger: trigger) else { return }
+    // Returns the sync, follow-up included; nil when none started.
+    @discardableResult
+    func syncNow(trigger: SyncTrigger = .manual) -> Task<Void, Never>? {
+        guard mode.syncs, !isSyncing, !sources.folders.isEmpty, actionGate.requestSync(isActing: isActing, trigger: trigger) else { return nil }
         isSyncing = true
         progress = (0, 0)
-        Task {
+        return Task {
             await runSync(trigger: trigger)
             isSyncing = false
             pruneLeftFolders()
-            if followUpSync.finishSync() { syncNow() }
+            if followUpSync.finishSync() { await syncNow()?.value }
         }
     }
 
@@ -1245,7 +1258,7 @@ final class AppModel: ObservableObject {
             if actionGate.takeDeferredDiscovery() { await refreshRepos() } else { await loadLive() }
             movingPaths = []
             isActing = false
-            if let trigger = actionGate.actionFinished() { syncNow(trigger: trigger) }
+            if let trigger = actionGate.actionFinished() { await syncNow(trigger: trigger)?.value }
         }
     }
 

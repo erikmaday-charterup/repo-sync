@@ -1,0 +1,121 @@
+import Foundation
+import XCTest
+@testable import RepoSync
+
+// A throwaway sandbox for driving a real AppModel: orgs on the stand-in GitHub, folders of clones and a settings suite of its own.
+@MainActor
+final class SandboxWorld {
+    let root: URL
+    let settings: TestDefaults
+    private let previousEnvironment: [String: String]
+
+    var defaults: UserDefaults { settings.defaults }
+    var support: URL { root.appendingPathComponent("support", isDirectory: true) }
+
+    // In the package's .build folder rather than the temp folder, which is under /private, where Foundation standardizes a path
+    // differently once it no longer exists, so a moved repo's old path stops matching what was saved for it.
+    private static let base = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(".build/end-to-end", isDirectory: true)
+
+    init() throws {
+        let made = Self.base.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)
+        // FolderScope compares real paths, so the root is one even when the checkout's path goes through a symlink.
+        guard let real = realpath(made.path, nil) else { throw CocoaError(.fileNoSuchFile) }
+        defer { free(real) }
+        root = URL(fileURLWithPath: String(cString: real), isDirectory: true)
+        settings = TestDefaults("AppModelEndToEnd")
+        previousEnvironment = Git.environment
+        Git.environment = SandboxGitHub.gitEnvironment(previousEnvironment, root: root)
+    }
+
+    func folder(_ relative: String) throws -> URL {
+        let url = root.appendingPathComponent(relative, isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    func path(_ relative: String) -> String {
+        root.appendingPathComponent(relative, isDirectory: true).path
+    }
+
+    func makeOrigin(_ org: String, _ name: String, archived: Bool = false) throws {
+        let seed = try folder("seeds/\(org)/\(name)")
+        try git(["init", "-q", "-b", "main"], in: seed)
+        try git(["commit", "-q", "--allow-empty", "-m", "Start \(name)"], in: seed)
+        let bare = SandboxGitHub.origins(in: root).appendingPathComponent(org).appendingPathComponent("\(name).git")
+        try git(["clone", "-q", "--bare", seed.path, bare.path], in: root)
+        if archived { FileManager.default.createFile(atPath: bare.appendingPathComponent(SandboxGitHub.archivedMarker).path, contents: nil) }
+    }
+
+    func advanceOrigin(_ org: String, _ name: String) throws {
+        let seed = root.appendingPathComponent("seeds/\(org)/\(name)")
+        let bare = SandboxGitHub.origins(in: root).appendingPathComponent(org).appendingPathComponent("\(name).git")
+        try git(["commit", "-q", "--allow-empty", "-m", "Change \(name)"], in: seed)
+        try git(["push", "-q", bare.path, "main"], in: seed)
+    }
+
+    // The clone's origin is a github.com URL, which the sandbox's git environment sends to the stand-in GitHub.
+    @discardableResult
+    func clone(_ org: String, _ name: String, into relativeFolder: String) throws -> URL {
+        let destination = try folder(relativeFolder).appendingPathComponent(name, isDirectory: true)
+        try git(["clone", "-q", "https://github.com/\(org)/\(name).git", destination.path], in: root)
+        return destination
+    }
+
+    // A repo whose origin isn't in any org on the stand-in GitHub, like a personal one.
+    func makePersonalRepo(_ owner: String, _ name: String, in relativeFolder: String) throws {
+        let repo = try folder("\(relativeFolder)/\(name)")
+        try git(["init", "-q", "-b", "main"], in: repo)
+        try git(["commit", "-q", "--allow-empty", "-m", "Start \(name)"], in: repo)
+        try git(["remote", "add", "origin", "https://github.com/\(owner)/\(name).git"], in: repo)
+    }
+
+    func entries(in relativeFolder: String) -> Set<String> {
+        Set((try? FileManager.default.contentsOfDirectory(atPath: path(relativeFolder))) ?? [])
+    }
+
+    func exists(_ relative: String) -> Bool {
+        FileManager.default.fileExists(atPath: path(relative))
+    }
+
+    func save(_ sources: RepoSources) {
+        SourcesStorage.save(sources, defaults: defaults)
+    }
+
+    // The support folder is made first, as make-sandbox.sh does, so the launch keeps the settings seeded here.
+    func launch() async throws -> AppModel {
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        let model = AppModel(mode: .sandbox(root: root), sandboxSettingsSuite: settings.name)
+        await model.startup?.value
+        return model
+    }
+
+    @discardableResult
+    func git(_ arguments: [String], in directory: URL) throws -> String {
+        let process = Process()
+        process.executableURL = Git.executable
+        process.arguments = ["-C", directory.path] + arguments
+        process.environment = Git.environment
+        process.standardInput = FileHandle.nullDevice
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = output
+        // waitUntilExit spins the main run loop in 50 ms steps, so the exit is awaited with a semaphore.
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
+        try process.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        exited.wait()
+        let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard process.terminationStatus == 0 else { throw TestRepos.GitFailure(arguments: arguments, output: text) }
+        return text
+    }
+
+    func cleanup() {
+        Git.environment = previousEnvironment
+        settings.remove()
+        try? FileManager.default.removeItem(at: root)
+        rmdir(Self.base.path)
+    }
+}

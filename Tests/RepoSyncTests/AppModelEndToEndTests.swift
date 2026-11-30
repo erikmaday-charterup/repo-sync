@@ -1,0 +1,251 @@
+import XCTest
+@testable import RepoSync
+
+// Drives a real AppModel in sandbox mode: its own settings suite and folder, and git and the GitHub API answered by the stand-in GitHub.
+@MainActor
+final class AppModelEndToEndTests: XCTestCase {
+    private var world: SandboxWorld!
+
+    override func setUp() async throws {
+        try await super.setUp()
+        world = try SandboxWorld()
+    }
+
+    override func tearDown() async throws {
+        world.cleanup()
+        world = nil
+        try await super.tearDown()
+    }
+
+    // How 1.0.1 wrote state.json.
+    private struct Legacy101State: Encodable {
+        let lastSync: Date?
+        let statuses: [RepoStatus]
+        let access: AccessState
+        let knownRepos: Set<String>?
+        let pendingDeletions: [String]
+    }
+
+    private func org(_ owner: String, _ folder: String, clones: Bool = true) -> OrgFolder {
+        OrgFolder(owner: owner, folderPath: world.path(folder), enabled: true, clones: clones)
+    }
+
+    private func names(_ statuses: [RepoStatus]) -> [String] {
+        statuses.map(\.name).sorted()
+    }
+
+    private func outcomes(_ model: AppModel) -> [String: RepoOutcome] {
+        Dictionary(model.statuses.map { ($0.path, $0.outcome) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private func githubRepos(_ owner: String) async throws -> [GitHubRepo] {
+        try await GitHubClient(token: SandboxGitHub.token, transport: SandboxGitHub.transport(root: world.root)).repos(org: owner)
+    }
+
+    // MARK: Update from 1.0.1
+
+    func testUpdateFrom101ClonesOnlyWhat101WouldAndOffersWhatsNew() async throws {
+        for name in ["storefront", "api", "new-tool", "gone-repo", "skip-me"] { try world.makeOrigin("acme-web", name) }
+        try world.makeOrigin("acme-web", "old-site", archived: true)
+        for name in ["billing", "etl"] { try world.makeOrigin("acme-data", name) }
+        for name in ["storefront", "api"] { try world.clone("acme-web", name, into: "Code") }
+        try world.clone("acme-data", "billing", into: "Code")
+        try world.makePersonalRepo("jdoe", "dotfiles", in: "Code")
+        try world.advanceOrigin("acme-web", "api")
+
+        world.defaults.set(world.path("Code"), forKey: AppModel.Key.folderPath)
+        world.defaults.set(RepoFilter.organizations.rawValue, forKey: AppModel.Key.filter)
+        world.defaults.set("acme-web, acme-data", forKey: AppModel.Key.organizations)
+        world.defaults.set(["acme-web"], forKey: AppModel.Key.cloneOrgs)
+        world.defaults.set(["skip-me"], forKey: AppModel.Key.exclusions)
+        let known: Set<String> = ["storefront", "api", "billing", "gone-repo"]
+        try FileManager.default.createDirectory(at: world.support, withIntermediateDirectories: true)
+        try JSONEncoder().encode(Legacy101State(
+            lastSync: Date().addingTimeInterval(-2 * 60 * 60), statuses: [], access: .working, knownRepos: known, pendingDeletions: []
+        )).write(to: world.support.appendingPathComponent("state.json"))
+        let present = world.entries(in: "Code")
+        let legacyPlan = LegacyClonePlanner.plan(
+            orgRepos: try await githubRepos("acme-web"), present: present, known: known, excluded: ["skip-me"]
+        )
+
+        let model = try await world.launch()
+
+        XCTAssertEqual(model.sources, RepoSources(orgs: [org("acme-web", "Code"), org("acme-data", "Code", clones: false)], other: nil))
+        let run = try XCTUnwrap(model.history.first)
+        XCTAssertNil(run.stopped)
+        XCTAssertEqual(run.trigger, .schedule)
+        XCTAssertEqual(run.cloned.sorted(), legacyPlan.toClone.map(\.name).sorted())
+        XCTAssertEqual(run.cloned, ["new-tool"])
+        XCTAssertEqual(run.pulled.map(\.name), ["api"])
+        XCTAssertEqual(run.failed.map(\.name), [])
+        XCTAssertEqual(world.entries(in: "Code"), present.union(["new-tool"]))
+        XCTAssertEqual(model.pendingDeletionPaths, [world.path("Code/gone-repo")])
+        XCTAssertEqual(names(model.statuses), ["api", "billing", "new-tool", "storefront"])
+        XCTAssertEqual(outcomes(model)[world.path("Code/api")], .pulled(commits: 1))
+
+        XCTAssertEqual(world.defaults.string(forKey: AppModel.Key.folderPath), world.path("Code"))
+        XCTAssertEqual(world.defaults.stringArray(forKey: AppModel.Key.cloneOrgs), ["acme-web"])
+        XCTAssertEqual(world.defaults.stringArray(forKey: AppModel.Key.exclusions), ["skip-me"])
+
+        XCTAssertFalse(model.whatsNewShown)
+        await model.loadMemberships()
+        XCTAssertEqual(model.memberships?.all.sorted(), ["acme-data", "acme-web"])
+        XCTAssertTrue(WhatsNew.shouldShow(shown: model.whatsNewShown, hasSources: model.hasSources, memberships: model.memberships?.all))
+    }
+
+    // MARK: Two orgs, two folders
+
+    func testTwoOrgsInTwoFoldersCloneAndPullInTheirOwnFolders() async throws {
+        for name in ["storefront", "api"] { try world.makeOrigin("acme-web", name) }
+        for name in ["billing", "etl"] { try world.makeOrigin("acme-data", name) }
+        try world.clone("acme-web", "storefront", into: "Code")
+        _ = try world.folder("Data")
+        world.save(RepoSources(orgs: [org("acme-web", "Code"), org("acme-data", "Data")], other: nil))
+
+        let model = try await world.launch()
+
+        XCTAssertEqual(world.entries(in: "Code"), ["storefront", "api"])
+        XCTAssertEqual(world.entries(in: "Data"), ["billing", "etl"])
+        let first = try XCTUnwrap(model.history.first)
+        XCTAssertEqual(first.clonedPaths.sorted(), [world.path("Code/api"), world.path("Data/billing"), world.path("Data/etl")])
+        XCTAssertEqual(Set(model.statuses.map(\.path)), [
+            world.path("Code/storefront"), world.path("Code/api"), world.path("Data/billing"), world.path("Data/etl")
+        ])
+        XCTAssertTrue(model.statuses.allSatisfy { $0.outcome == .current })
+
+        try world.advanceOrigin("acme-web", "storefront")
+        try world.advanceOrigin("acme-data", "billing")
+        await model.syncNow()?.value
+
+        let second = try XCTUnwrap(model.history.first)
+        XCTAssertEqual(second.cloned, [])
+        XCTAssertEqual(second.pulled.map(\.name), ["billing", "storefront"])
+        XCTAssertEqual(second.pulled.compactMap(\.path).sorted(), [world.path("Code/storefront"), world.path("Data/billing")])
+        XCTAssertEqual(world.entries(in: "Code"), ["storefront", "api"])
+        XCTAssertEqual(world.entries(in: "Data"), ["billing", "etl"])
+    }
+
+    // MARK: Moving an org to its own folder
+
+    private static let webRepos = ["storefront", "api"]
+    private static let dataRepos = ["billing", "etl", "reports", "secrets"]
+
+    // Both orgs clone into Code, as after an update from 1.0.1; then one org's repo is excluded, another deleted, and the org moved.
+    private func moveToOwnFolder(_ owner: String, to destination: String) async throws -> AppModel {
+        for name in Self.webRepos { try world.makeOrigin("acme-web", name) }
+        for name in Self.dataRepos { try world.makeOrigin("acme-data", name) }
+        _ = try world.folder("Code")
+        world.save(RepoSources(orgs: [org("acme-web", "Code"), org("acme-data", "Code")], other: nil))
+        let model = try await world.launch()
+        XCTAssertEqual(world.entries(in: "Code"), Set(Self.webRepos + Self.dataRepos))
+
+        let excluded = owner == "acme-web" ? "api" : "secrets"
+        let deleted = owner == "acme-web" ? "storefront" : "reports"
+        model.exclude(path: world.path("Code/\(excluded)"))
+        try FileManager.default.removeItem(atPath: world.path("Code/\(deleted)"))
+        await model.syncNow()?.value
+        XCTAssertEqual(model.pendingDeletionPaths, [world.path("Code/\(deleted)")])
+        XCTAssertFalse(world.exists("Code/\(deleted)"))
+
+        await model.changeFolder(of: owner, to: world.path(destination))?.value
+        let plan = try XCTUnwrap(model.pendingMove?.plan)
+        let staying = (owner == "acme-web" ? Self.webRepos : Self.dataRepos).filter { $0 != deleted }
+        XCTAssertEqual(plan.moving.map(\.repo.name).sorted(), staying.sorted())
+        XCTAssertTrue(plan.staying.isEmpty)
+        await model.moveRepos()?.value
+        return model
+    }
+
+    func testMovingAnOrgKeepsExclusionsAndClonesNothingExcludedOrDeleted() async throws {
+        let model = try await moveToOwnFolder("acme-data", to: "Work/data")
+
+        XCTAssertEqual(world.entries(in: "Work/data"), ["billing", "etl", "secrets"])
+        XCTAssertEqual(world.entries(in: "Code"), ["storefront", "api"])
+        var data = org("acme-data", "Work/data")
+        // Code keeps the known record of the deleted reports, so the org stays left there until its deletion is answered.
+        data.leftIn = [world.path("Code")]
+        XCTAssertEqual(model.sources, RepoSources(orgs: [org("acme-web", "Code"), data], other: nil))
+        XCTAssertEqual(model.exclusions, [world.path("Work/data/secrets")])
+        XCTAssertEqual(model.pendingDeletionPaths, [world.path("Work/data/reports")])
+        let afterMove = try XCTUnwrap(model.history.first)
+        XCTAssertEqual(afterMove.trigger, .manual)
+        XCTAssertEqual(afterMove.cloned, [])
+        XCTAssertEqual(afterMove.failed.map(\.name), [])
+        XCTAssertEqual(Set(model.statuses.map(\.path)), [
+            world.path("Code/storefront"), world.path("Code/api"), world.path("Work/data/billing"), world.path("Work/data/etl")
+        ])
+
+        model.excludeDeleted(path: world.path("Work/data/reports"))
+        await model.syncNow()?.value
+
+        XCTAssertEqual(try XCTUnwrap(model.history.first).cloned, [])
+        XCTAssertEqual(model.pendingDeletionPaths, [])
+        XCTAssertEqual(model.exclusions, [world.path("Work/data/secrets"), world.path("Work/data/reports")])
+        XCTAssertEqual(model.sources.orgs.map(\.folderPath), [world.path("Code"), world.path("Work/data")])
+        XCTAssertEqual(world.entries(in: "Work/data"), ["billing", "etl", "secrets"])
+        XCTAssertEqual(world.entries(in: "Code"), ["storefront", "api"])
+    }
+
+    // MARK: Downgrade after a move
+
+    private func assert101ClonesNothing(file: StaticString = #filePath, line: UInt = #line) async throws {
+        let folder = try XCTUnwrap(world.defaults.string(forKey: AppModel.Key.folderPath), file: file, line: line)
+        let cloneOrgs = world.defaults.stringArray(forKey: AppModel.Key.cloneOrgs) ?? []
+        let excluded = Set(world.defaults.stringArray(forKey: AppModel.Key.exclusions) ?? [])
+        let data = try Data(contentsOf: world.support.appendingPathComponent("state.json"))
+        let state = try JSONDecoder().decode(LegacyPersistedState.self, from: data)
+        var orgRepos: [GitHubRepo] = []
+        for owner in cloneOrgs { orgRepos += try await githubRepos(owner) }
+        let present = Set((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [])
+
+        let plan = LegacyClonePlanner.plan(orgRepos: orgRepos, present: present, known: state.knownRepos, excluded: excluded)
+
+        XCTAssertEqual(plan.toClone.map(\.name), [], "1.0.1 reads \(folder) cloning \(cloneOrgs)", file: file, line: line)
+    }
+
+    func testAfterMovingTheSecondOrg101ClonesNothing() async throws {
+        _ = try await moveToOwnFolder("acme-data", to: "Work/data")
+
+        XCTAssertEqual(world.defaults.string(forKey: AppModel.Key.folderPath), world.path("Code"))
+        XCTAssertEqual(world.defaults.stringArray(forKey: AppModel.Key.cloneOrgs), ["acme-web"])
+        try await assert101ClonesNothing()
+    }
+
+    func testAfterMovingTheFirstOrg101ClonesNothing() async throws {
+        _ = try await moveToOwnFolder("acme-web", to: "Work/web")
+
+        try await assert101ClonesNothing()
+    }
+
+    // MARK: Exclusions
+
+    func testAnExcludedRepoIsNeverClonedOrPulled() async throws {
+        for name in ["storefront", "api", "new-tool"] { try world.makeOrigin("acme-web", name) }
+        for name in ["storefront", "api"] { try world.clone("acme-web", name, into: "Code") }
+        world.save(RepoSources(orgs: [org("acme-web", "Code")], other: nil))
+        SourcesStorage.saveExclusions([world.path("Code/new-tool")], defaults: world.defaults)
+
+        let model = try await world.launch()
+
+        XCTAssertEqual(try XCTUnwrap(model.history.first).cloned, [])
+        XCTAssertFalse(world.exists("Code/new-tool"))
+        XCTAssertEqual(names(model.statuses), ["api", "storefront"])
+
+        let api = URL(fileURLWithPath: world.path("Code/api"))
+        model.exclude(path: api.path)
+        let head = try world.git(["rev-parse", "HEAD"], in: api)
+        let tracking = try world.git(["rev-parse", "origin/main"], in: api)
+        try world.advanceOrigin("acme-web", "api")
+        try world.advanceOrigin("acme-web", "storefront")
+        await model.syncNow()?.value
+
+        let run = try XCTUnwrap(model.history.first)
+        XCTAssertEqual(run.cloned, [])
+        XCTAssertEqual(run.pulled.map(\.name), ["storefront"])
+        XCTAssertEqual(names(model.statuses), ["storefront"])
+        XCTAssertEqual(try world.git(["rev-parse", "HEAD"], in: api), head)
+        XCTAssertEqual(try world.git(["rev-parse", "origin/main"], in: api), tracking)
+        XCTAssertFalse(world.exists("Code/new-tool"))
+        XCTAssertEqual(world.defaults.stringArray(forKey: AppModel.Key.pathExclusions), [api.path, world.path("Code/new-tool")].sorted())
+    }
+}
