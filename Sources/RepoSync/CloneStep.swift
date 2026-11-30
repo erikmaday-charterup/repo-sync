@@ -16,7 +16,9 @@ struct CloneStepSettings {
     let known: Set<String>?
     let exclusions: Set<String>
     let pending: [String]
-    let resolvedOwners: [String: String]
+    let resolvedOwners: [String: ResolvedOwner]
+    // Paths of repos that synced from folders that are missing now.
+    var lastSeen: Set<String> = []
 }
 
 struct CloneRun {
@@ -83,7 +85,9 @@ struct CloneStep {
         let disk = CloneDisk(
             entries: Dictionary(uniqueKeysWithValues: folders.map { ($0, folderEntries(Self.url($0))) }),
             repos: await localRepos(),
-            resolvedOwners: initial.resolvedOwners
+            resolvedOwners: initial.resolvedOwners,
+            unread: initial.folders.filter { !folderExists(Self.url($0)) },
+            lastSeen: initial.lastSeen
         )
 
         onStart()

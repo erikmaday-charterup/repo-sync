@@ -32,6 +32,14 @@ struct CloneBookkeeping: Equatable {
     }
 }
 
+enum LastSeen {
+    // Paths of repos that synced from a configured folder that's missing now, kept until the folder is back or no longer configured.
+    // `missing` holds folder keys.
+    static func kept<Paths: Sequence>(_ previous: Set<String>, synced: Paths, missing: Set<String>) -> Set<String> where Paths.Element == String {
+        RepoPaths.union(previous, synced).filter { missing.contains(RepoPaths.key(RepoPaths.folder(of: $0))) }
+    }
+}
+
 struct FollowUpSync {
     private var requested = false
 

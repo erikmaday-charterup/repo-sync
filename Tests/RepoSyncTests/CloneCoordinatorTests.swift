@@ -311,8 +311,59 @@ final class CloneCoordinatorTests: XCTestCase {
         XCTAssertEqual(cloneCalls, [], "a known repo on a missing drive is never cloned a second time")
     }
 
+    private func runPlanning(
+        _ names: [String], disk: CloneDisk, known: Set<String>?, leftIn: [String] = []
+    ) async -> (result: CloneStepResult, cloned: [String]) {
+        var cloned: [String] = []
+        let coordinator = CloneCoordinator(
+            listRepos: { _ in names.map { self.repo($0) } },
+            clone: { repo, _ in cloned.append(repo.name); return .cloned }
+        )
+        let target = OrgFolder(owner: "test-org", folderPath: Self.code, enabled: true, leftIn: leftIn)
+        let result = await coordinator.run(targets: [target], disk: disk, known: known, excluded: []) { _, _ in }
+        return (result, cloned)
+    }
+
+    func testAKnownRepoLeftInAFolderWhoseOriginCouldntBeReadIsNeitherClonedNorDeleted() async {
+        let old = "/Users/someone/Old"
+        let disk = CloneDisk(entries: [Self.code: [], old: ["api"]], repos: [])
+
+        let run = await runPlanning(["api", "new"], disk: disk, known: [path("api", in: old)], leftIn: [old])
+
+        XCTAssertEqual(run.cloned, ["new"])
+        XCTAssertEqual(run.result.deleted, [])
+    }
+
+    func testAnotherOwnersRepoWithTheNameInALeftFolderDoesntStopTheClone() async {
+        let old = "/Users/someone/Old"
+        let disk = CloneDisk(entries: [Self.code: [], old: ["site"]], repos: [local("site", owner: "other-org", in: old)])
+
+        let run = await runPlanning(["site"], disk: disk, known: [path("site", in: old)], leftIn: [old])
+
+        XCTAssertEqual(run.cloned, ["site"])
+    }
+
+    func testAKnownRepoInAConfiguredFolderThatWasntReadIsNeitherClonedNorDeleted() async {
+        let drive = "/Volumes/Drive/Code"
+        let disk = CloneDisk(entries: [Self.code: []], repos: [], unread: [drive])
+
+        let run = await runPlanning(["tools", "new"], disk: disk, known: [path("tools", in: drive)])
+
+        XCTAssertEqual(run.cloned, ["new"])
+        XCTAssertEqual(run.result.deleted, [])
+    }
+
+    func testARepoLastSeenInAFolderThatWasntReadIsNotCloned() async {
+        let drive = "/Volumes/Drive/Personal"
+        let disk = CloneDisk(entries: [Self.code: []], repos: [], unread: [drive], lastSeen: [path("tools", in: drive)])
+
+        let run = await runPlanning(["tools", "new"], disk: disk, known: [])
+
+        XCTAssertEqual(run.cloned, ["new"])
+    }
+
     private func transferRun(
-        folder: String, entries: Set<String> = [], cached: [String: String] = [:],
+        folder: String, entries: Set<String> = [], cached: [String: ResolvedOwner] = [:],
         fullName: @escaping (String, String) async throws -> String
     ) async -> (result: CloneStepResult, cloned: [String]) {
         var cloned: [String] = []
@@ -337,7 +388,7 @@ final class CloneCoordinatorTests: XCTestCase {
         XCTAssertEqual(sharedFolder.cloned, ["infra-new"])
         XCTAssertEqual(ownFolder.result.failed, [])
         XCTAssertEqual(sharedFolder.result.failed, [])
-        XCTAssertEqual(ownFolder.result.resolvedOwners, ["/work/eng/deploy": "infra"])
+        XCTAssertEqual(ownFolder.result.resolvedOwners.mapValues(\.owner), ["/work/eng/deploy": "infra"])
     }
 
     func testAFailedTransferLookupNeverClonesTheRepoASecondTime() async {
@@ -353,7 +404,7 @@ final class CloneCoordinatorTests: XCTestCase {
 
     func testTheTransferLookupAsksForTheOwnerInOriginNotTheCachedOne() async {
         var lookups: [String] = []
-        _ = await transferRun(folder: "/work/infra", cached: ["/work/eng/deploy": "data"]) { owner, name in
+        _ = await transferRun(folder: "/work/infra", cached: ["/work/eng/deploy": ResolvedOwner(owner: "data")]) { owner, name in
             lookups.append("\(owner)/\(name)")
             return "infra/\(name)"
         }
@@ -363,7 +414,7 @@ final class CloneCoordinatorTests: XCTestCase {
 
     func testACachedOwnerCountsWithoutALookup() async {
         var lookups = 0
-        let run = await transferRun(folder: "/work/infra", cached: ["/work/eng/deploy": "infra"]) { _, name in
+        let run = await transferRun(folder: "/work/infra", cached: ["/work/eng/deploy": ResolvedOwner(owner: "infra")]) { _, name in
             lookups += 1
             return "infra/\(name)"
         }

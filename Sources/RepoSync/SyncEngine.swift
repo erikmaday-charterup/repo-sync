@@ -32,7 +32,7 @@ enum SyncEngine {
 
     // MARK: Discovery
 
-    static func discover(sources: RepoSources, resolvedOwners: [String: String], excluded: Set<String>) async -> [RepoRef] {
+    static func discover(sources: RepoSources, resolvedOwners: [String: ResolvedOwner], excluded: Set<String>) async -> [RepoRef] {
         let excludedKeys = Set(excluded.map(RepoPaths.key))
         return await scan(folders: sources.folders, resolvedOwners: resolvedOwners).compactMap { repo -> RepoRef? in
             guard sources.syncs(owner: repo.owner, inFolder: repo.folder) else { return nil }
@@ -43,16 +43,17 @@ enum SyncEngine {
     }
 
     // Every repo in the folders with its real owner: the resolved one when a transfer was followed, else the one its origin names.
-    static func scan(folders: [String], resolvedOwners: [String: String]) async -> [RepoRef] {
+    static func scan(folders: [String], resolvedOwners: [String: ResolvedOwner]) async -> [RepoRef] {
         applying(resolvedOwners, to: await scan(folders: folders))
     }
 
-    static func applying(_ resolvedOwners: [String: String], to repos: [RepoRef]) -> [RepoRef] {
+    static func applying(_ resolvedOwners: [String: ResolvedOwner], to repos: [RepoRef]) -> [RepoRef] {
         guard !resolvedOwners.isEmpty else { return repos }
         let ownerByKey = Dictionary(resolvedOwners.map { (RepoPaths.key($0.key), $0.value) }, uniquingKeysWith: { first, _ in first })
         return repos.map { repo in
-            RepoRef(
-                name: repo.name, url: repo.url, owner: ownerByKey[RepoPaths.key(repo.url.path)] ?? repo.owner, folder: repo.folder,
+            let resolved = ownerByKey[RepoPaths.key(repo.url.path)].flatMap { $0.applies(to: repo.owner) ? $0.owner : nil }
+            return RepoRef(
+                name: repo.name, url: repo.url, owner: resolved ?? repo.owner, folder: repo.folder,
                 excluded: repo.excluded, usesHTTPS: repo.usesHTTPS
             )
         }
@@ -80,16 +81,29 @@ enum SyncEngine {
         return found.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    // A linked worktree's .git is a file, so only directories holding a .git directory count as repos.
+    private static let gitDirectoryPrefix = "gitdir:"
+    private static let worktreesFolder = "worktrees"
+
+    // A linked worktree's .git is a file pointing into its repo's worktrees folder; any other .git file, like a separate git dir's, is a repo.
     private static func repoCandidates(in folder: URL) -> [URL] {
         guard let entries = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey]) else {
             return []
         }
         return entries.filter { url in
-            !Cloner.isInProgressClone(url.lastPathComponent)
-                && (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-                && (try? url.appendingPathComponent(".git", isDirectory: true).resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            guard !Cloner.isInProgressClone(url.lastPathComponent), (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
+                return false
+            }
+            let git = url.appendingPathComponent(".git", isDirectory: false)
+            guard let isDirectory = try? git.resourceValues(forKeys: [.isDirectoryKey]).isDirectory else { return false }
+            return isDirectory || !isLinkedWorktree(gitFile: (try? String(contentsOf: git, encoding: .utf8)) ?? "")
         }
+    }
+
+    static func isLinkedWorktree(gitFile: String) -> Bool {
+        guard let line = gitFile.split(whereSeparator: \.isNewline).first, line.hasPrefix(gitDirectoryPrefix) else { return false }
+        let target = line.dropFirst(gitDirectoryPrefix.count).trimmingCharacters(in: .whitespaces)
+        let parts = target.split(separator: "/")
+        return parts.count >= 2 && parts[parts.count - 2] == worktreesFolder
     }
 
     static func githubOwner(of remote: String) -> String? {

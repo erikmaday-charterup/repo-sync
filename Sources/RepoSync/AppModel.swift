@@ -135,7 +135,9 @@ final class AppModel: ObservableObject {
     private var actionGate = ActionGate()
     private var menuOpensSinceResult = 0
     private var isCheckingForUpdate = false
-    private var resolvedOwners: [String: String] = [:]
+    private var resolvedOwners: [String: ResolvedOwner] = [:]
+    // Paths of repos that synced from configured folders that are missing now, so none of them is cloned again meanwhile.
+    private var lastSeen: Set<String> = []
     private var planningTask: Task<Void, Never>?
     private var membershipLoads = 0
     // The first folder last configured, kept while nothing is ticked so names and the old keys still have a folder.
@@ -275,7 +277,7 @@ final class AppModel: ObservableObject {
     private var legacyMirror: LegacyMirror {
         LegacyMirror.of(
             sources: sources, lastFolder: lastFolder, exclusions: exclusions, knownPaths: knownPaths, pendingDeletionPaths: pendingDeletionPaths,
-            syncedPaths: statuses.map(\.path) + repos.map(\.url.path)
+            syncedPaths: statuses.map(\.path) + repos.map(\.url.path) + lastSeen.sorted()
         )
     }
 
@@ -995,7 +997,7 @@ final class AppModel: ObservableObject {
         pendingDeletionPaths = bookkeeping.pendingDeletionPaths
     }
 
-    private func followTransfers(_ resolved: [String: String]) async {
+    private func followTransfers(_ resolved: [String: ResolvedOwner]) async {
         guard !resolved.isEmpty else { return }
         resolvedOwners = OwnerResolver.merge(cached: resolvedOwners, resolved: resolved)
         saveState()
@@ -1007,7 +1009,7 @@ final class AppModel: ObservableObject {
             settings: { [unowned self] in
                 CloneStepSettings(
                     folders: sources.folders, orgs: syncedOrgs, targets: sources.cloneTargets(), known: knownPaths, exclusions: exclusions,
-                    pending: pendingDeletionPaths, resolvedOwners: resolvedOwners
+                    pending: pendingDeletionPaths, resolvedOwners: resolvedOwners, lastSeen: lastSeen
                 )
             },
             folderExists: CloneStep.directoryExists,
@@ -1066,10 +1068,12 @@ final class AppModel: ObservableObject {
             missingFolders = []
             folderMissing = false
             leftRepos = [:]
+            lastSeen = []
             return
         }
         missingFolders = Set(folders.filter { !CloneStep.directoryExists(URL(fileURLWithPath: $0)) }.map(RepoPaths.key))
         folderMissing = missingFolders.count == Set(folders.map(RepoPaths.key)).count
+        lastSeen = LastSeen.kept(lastSeen, synced: statuses.map(\.path) + repos.map(\.url.path), missing: missingFolders)
         repos = await SyncEngine.discover(sources: scanned, resolvedOwners: resolvedOwners, excluded: exclusions)
         scannedFolders = folders
         pruneLeftFolders()
@@ -1476,12 +1480,14 @@ final class AppModel: ObservableObject {
         knownPaths = records.known
         pendingDeletionPaths = records.pending
         resolvedOwners = state.resolvedOwners
+        lastSeen = state.lastSeen
     }
 
     private func saveState() {
         let state = PersistedState.saving(
             lastSync: lastSync, statuses: statuses, access: access, accessChecked: accessChecked,
-            knownPaths: knownPaths, pendingDeletionPaths: pendingDeletionPaths, legacy: legacyMirror, resolvedOwners: resolvedOwners
+            knownPaths: knownPaths, pendingDeletionPaths: pendingDeletionPaths, legacy: legacyMirror, resolvedOwners: resolvedOwners,
+            lastSeen: lastSeen
         )
         if let data = try? JSONEncoder().encode(state) {
             try? data.write(to: stateURL, options: .atomic)

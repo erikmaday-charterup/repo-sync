@@ -43,7 +43,7 @@ final class PersistedStateTests: XCTestCase {
         let state = PersistedState.saving(
             lastSync: nil, statuses: [], access: .working, accessChecked: nil,
             knownPaths: known, pendingDeletionPaths: pending, legacy: legacy(known: known, pending: pending),
-            resolvedOwners: ["/Users/me/Code/api": "infra"]
+            resolvedOwners: ["/Users/me/Code/api": ResolvedOwner(owner: "infra", origin: "eng")]
         )
 
         let decoded = try JSONDecoder().decode(PersistedState.self, from: JSONEncoder().encode(state))
@@ -52,7 +52,7 @@ final class PersistedStateTests: XCTestCase {
         XCTAssertEqual(decoded.pendingDeletions, ["web"])
         XCTAssertEqual(decoded.knownPaths, ["/Users/me/Code/api", "/Users/me/Code/web", "/Users/me/Ops/ops"])
         XCTAssertEqual(decoded.pendingDeletionPaths, ["/Users/me/Code/web", "/Users/me/Ops/gone"])
-        XCTAssertEqual(decoded.resolvedOwners, ["/Users/me/Code/api": "infra"])
+        XCTAssertEqual(decoded.resolvedOwners, ["/Users/me/Code/api": ResolvedOwner(owner: "infra", origin: "eng")])
     }
 
     func testOldDecoderReadsNewState() throws {
@@ -63,7 +63,7 @@ final class PersistedStateTests: XCTestCase {
             access: .working, accessChecked: pulled,
             knownPaths: ["/Users/me/Code/api", "/Users/me/Code/gone"], pendingDeletionPaths: ["/Users/me/Code/gone"],
             legacy: legacy(known: ["/Users/me/Code/api", "/Users/me/Code/gone"], pending: ["/Users/me/Code/gone"]),
-            resolvedOwners: ["/Users/me/Code/api": "infra"]
+            resolvedOwners: ["/Users/me/Code/api": ResolvedOwner(owner: "infra", origin: "eng")]
         )
 
         let legacy = try JSONDecoder().decode(LegacyPersistedState.self, from: JSONEncoder().encode(state))

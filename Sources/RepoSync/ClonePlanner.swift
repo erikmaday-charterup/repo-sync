@@ -49,20 +49,34 @@ struct CloneDisk: Equatable {
     private let entriesByFolder: [String: Set<String>]
     let repos: [RepoRef]
     // Owners of transferred repos, keyed by path.
-    let resolvedOwners: [String: String]
+    let resolvedOwners: [String: ResolvedOwner]
+    // Keys of configured folders that couldn't be read, like one on a drive that isn't plugged in.
+    private let unreadKeys: Set<String>
+    // Paths of repos that synced from those folders when they were last read.
+    let lastSeen: Set<String>
 
-    init(entries: [String: Set<String>], repos: [RepoRef], resolvedOwners: [String: String] = [:]) {
+    init(
+        entries: [String: Set<String>], repos: [RepoRef], resolvedOwners: [String: ResolvedOwner] = [:], unread: [String] = [],
+        lastSeen: Set<String> = []
+    ) {
         self.init(
             entriesByFolder: Dictionary(entries.map { (RepoPaths.key($0.key), $0.value) }, uniquingKeysWith: { $0.union($1) }),
             repos: repos,
-            resolvedOwners: resolvedOwners
+            resolvedOwners: resolvedOwners,
+            unreadKeys: Set(unread.map(RepoPaths.key)),
+            lastSeen: lastSeen
         )
     }
 
-    private init(entriesByFolder: [String: Set<String>], repos: [RepoRef], resolvedOwners: [String: String]) {
+    private init(
+        entriesByFolder: [String: Set<String>], repos: [RepoRef], resolvedOwners: [String: ResolvedOwner], unreadKeys: Set<String>,
+        lastSeen: Set<String>
+    ) {
         self.entriesByFolder = entriesByFolder
         self.repos = repos
         self.resolvedOwners = resolvedOwners
+        self.unreadKeys = unreadKeys
+        self.lastSeen = lastSeen
     }
 
     var ownedRepos: [RepoRef] {
@@ -78,8 +92,15 @@ struct CloneDisk: Equatable {
         entriesByFolder[RepoPaths.key(folder)] != nil
     }
 
-    func resolving(_ owners: [String: String]) -> CloneDisk {
-        CloneDisk(entriesByFolder: entriesByFolder, repos: repos, resolvedOwners: OwnerResolver.merge(cached: resolvedOwners, resolved: owners))
+    func resolving(_ owners: [String: ResolvedOwner]) -> CloneDisk {
+        CloneDisk(
+            entriesByFolder: entriesByFolder, repos: repos, resolvedOwners: OwnerResolver.merge(cached: resolvedOwners, resolved: owners),
+            unreadKeys: unreadKeys, lastSeen: lastSeen
+        )
+    }
+
+    func wasUnread(_ folder: String) -> Bool {
+        unreadKeys.contains(RepoPaths.key(folder))
     }
 
     func entryPaths<Folders: Sequence>(in folders: Folders) -> Set<String> where Folders.Element == String {
@@ -109,6 +130,7 @@ extension ClonePlanner {
         unconfirmed: Set<String> = []
     ) -> FolderClonePlan {
         let owned = disk.ownedRepos
+        let unplaced = unplacedNames(disk: disk, known: known)
         var claimed: [String: [String: String]] = [:]
         var jobs: [CloneJob] = []
         var deleted = Set<String>()
@@ -128,7 +150,7 @@ extension ClonePlanner {
 
             let orgPlan = plan(
                 orgRepos: repos,
-                present: Set(orgsRepos).union(unowned).union(unconfirmed).union(left.unreadable),
+                present: Set(orgsRepos).union(unowned).union(unconfirmed).union(left.unplaced).union(unplaced),
                 occupiedBy: occupiedBy,
                 known: known.map { Set(RepoPaths.names(in: folder, of: $0)).union(left.gone.keys) },
                 excluded: Set(RepoPaths.names(in: folder, of: excluded))
@@ -144,21 +166,32 @@ extension ClonePlanner {
         return FolderClonePlan(jobs: jobs, deleted: deleted, clashes: clashes)
     }
 
-    // Known repos in folders the org left repos in: gone ones (name to path) are deletions, and ones on a folder that wasn't read count as present.
-    private static func leftBehind(_ target: OrgFolder, disk: CloneDisk, known: Set<String>?) -> (gone: [String: String], unreadable: Set<String>) {
+    // Known repos in folders the org left repos in: gone ones (name to path) are deletions. Ones on a folder that wasn't read, or still
+    // there with no owner the scan could read, count as present; one the scan found under another owner is that owner's.
+    private static func leftBehind(_ target: OrgFolder, disk: CloneDisk, known: Set<String>?) -> (gone: [String: String], unplaced: Set<String>) {
+        let scannedPaths = Set(disk.repos.map { RepoPaths.key($0.url.path) })
         var gone: [String: String] = [:]
-        var unreadable = Set<String>()
+        var unplaced = Set<String>()
         for folder in target.leftIn where RepoPaths.key(folder) != RepoPaths.key(target.folderPath) {
             for path in known ?? [] {
                 guard let name = RepoPaths.name(of: path, in: folder) else { continue }
                 if !disk.hasEntries(in: folder) {
-                    unreadable.insert(name)
-                } else if !disk.entries(in: folder).containsRepo(name) && gone[name] == nil {
-                    gone[name] = path
+                    unplaced.insert(name)
+                } else if !disk.entries(in: folder).containsRepo(name) {
+                    if gone[name] == nil { gone[name] = path }
+                } else if !scannedPaths.contains(RepoPaths.key(path)) {
+                    unplaced.insert(name)
                 }
             }
         }
-        return (gone, unreadable)
+        return (gone, unplaced)
+    }
+
+    // Repos known or last seen in a configured folder that wasn't read count as present for every org, so none is cloned a second time.
+    private static func unplacedNames(disk: CloneDisk, known: Set<String>?) -> Set<String> {
+        Set((known ?? []).union(disk.lastSeen).compactMap { path in
+            disk.wasUnread(RepoPaths.folder(of: path)) ? URL(fileURLWithPath: RepoPaths.normalized(path)).lastPathComponent : nil
+        })
     }
 
     static func clashReason(name: String, org: String, folder: String) -> String {

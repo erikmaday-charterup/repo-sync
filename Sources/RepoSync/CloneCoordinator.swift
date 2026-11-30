@@ -13,7 +13,7 @@ struct CloneStepResult {
     // Why an org's listing failed, keyed by lowercased owner.
     var listingProblems: [String: OrgProblem] = [:]
     // Owners of transferred repos found while planning, keyed by path.
-    var resolvedOwners: [String: String] = [:]
+    var resolvedOwners: [String: ResolvedOwner] = [:]
 }
 
 struct CloneCoordinator {
@@ -53,8 +53,8 @@ struct CloneCoordinator {
         let listingFailures = failed.count
         let candidates = listed.isEmpty || fullName == nil
             ? [] : OwnerResolver.candidates(local: disk.repos, listings: listings, cached: disk.resolvedOwners)
-        var resolved: [String: String] = [:]
-        if let fullName, !candidates.isEmpty { resolved = await OwnerResolver.resolve(candidates, lookup: fullName) }
+        var resolved: [String: ResolvedOwner] = [:]
+        if let fullName, !candidates.isEmpty { resolved = await OwnerResolver.resolve(candidates, listings: listings, lookup: fullName) }
         let unconfirmed = candidates.filter { resolved[RepoPaths.key($0.url.path)] == nil }.map(\.name)
         let plan = ClonePlanner.plan(
             listings: listed, disk: disk.resolving(resolved), known: known, excluded: excluded, unconfirmed: Set(unconfirmed)

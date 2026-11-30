@@ -202,18 +202,20 @@ struct PersistedState: Codable {
     var pendingDeletions: [String] = []
     var knownPaths: Set<String>?
     var pendingDeletionPaths: [String] = []
-    var resolvedOwners: [String: String] = [:]
+    var resolvedOwners: [String: ResolvedOwner] = [:]
+    var lastSeen: Set<String> = []
 }
 
 extension PersistedState {
     private enum CodingKeys: String, CodingKey {
-        case lastSync, statuses, access, accessChecked, knownRepos, pendingDeletions, knownPaths, pendingDeletionPaths, resolvedOwners
+        case lastSync, statuses, access, accessChecked, knownRepos, pendingDeletions, knownPaths, pendingDeletionPaths, resolvedOwners, lastSeen
     }
 
     // An older version decides what not to re-clone from the name fields, so they're always written.
     static func saving(
         lastSync: Date?, statuses: [RepoStatus], access: AccessState, accessChecked: Date?,
-        knownPaths: Set<String>?, pendingDeletionPaths: [String], legacy: LegacyMirror, resolvedOwners: [String: String]
+        knownPaths: Set<String>?, pendingDeletionPaths: [String], legacy: LegacyMirror, resolvedOwners: [String: ResolvedOwner],
+        lastSeen: Set<String> = []
     ) -> PersistedState {
         PersistedState(
             lastSync: lastSync, statuses: statuses, access: access, accessChecked: accessChecked,
@@ -221,7 +223,8 @@ extension PersistedState {
             pendingDeletions: legacy.pendingDeletions,
             knownPaths: knownPaths,
             pendingDeletionPaths: pendingDeletionPaths,
-            resolvedOwners: resolvedOwners
+            resolvedOwners: resolvedOwners,
+            lastSeen: lastSeen
         )
     }
 
@@ -245,7 +248,8 @@ extension PersistedState {
         pendingDeletions = try container.decodeIfPresent([String].self, forKey: .pendingDeletions) ?? []
         knownPaths = try container.decodeIfPresent(Set<String>.self, forKey: .knownPaths)
         pendingDeletionPaths = try container.decodeIfPresent([String].self, forKey: .pendingDeletionPaths) ?? []
-        resolvedOwners = try container.decodeIfPresent([String: String].self, forKey: .resolvedOwners) ?? [:]
+        resolvedOwners = try container.decodeIfPresent([String: ResolvedOwner].self, forKey: .resolvedOwners) ?? [:]
+        lastSeen = try container.decodeIfPresent(Set<String>.self, forKey: .lastSeen) ?? []
     }
 }
 

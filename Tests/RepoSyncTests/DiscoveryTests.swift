@@ -75,6 +75,27 @@ final class DiscoveryTests: XCTestCase {
         XCTAssertEqual(found.map(\.name), ["app"])
     }
 
+    func testARepoWhoseGitDirectoryLivesElsewhereIsStillARepo() async throws {
+        let repo = sandbox.folder.appendingPathComponent("split")
+        let gitDirectory = sandbox.root.appendingPathComponent("git-dirs/split.git")
+        try FileManager.default.createDirectory(at: gitDirectory.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try sandbox.git(["init", "-q", "--separate-git-dir", gitDirectory.path, repo.path], in: sandbox.root)
+        try sandbox.git(["remote", "add", "origin", "https://github.com/eng/split.git"], in: repo)
+        let sources = RepoSources(orgs: orgs([("eng", sandbox.folder)]), other: nil)
+
+        let found = await SyncEngine.discover(sources: sources, resolvedOwners: [:], excluded: [])
+
+        XCTAssertEqual(found.map(\.name), ["split"])
+    }
+
+    func testOnlyAGitFilePointingIntoAWorktreesFolderMarksALinkedWorktree() {
+        XCTAssertTrue(SyncEngine.isLinkedWorktree(gitFile: "gitdir: /Users/me/Code/app/.git/worktrees/app-feature\n"))
+        XCTAssertTrue(SyncEngine.isLinkedWorktree(gitFile: "gitdir: ../app/.git/worktrees/feature"))
+        XCTAssertFalse(SyncEngine.isLinkedWorktree(gitFile: "gitdir: /Users/me/git-dirs/split.git\n"))
+        XCTAssertFalse(SyncEngine.isLinkedWorktree(gitFile: "gitdir: ../.git/modules/lib"))
+        XCTAssertFalse(SyncEngine.isLinkedWorktree(gitFile: "not a git file"))
+    }
+
     func testAFolderListedTwiceDoesNotDuplicateRepos() async throws {
         try makeRepo("api", owner: "eng", in: sandbox.folder)
         let sources = RepoSources(
@@ -105,7 +126,7 @@ final class DiscoveryTests: XCTestCase {
 
         let withoutCache = await SyncEngine.discover(sources: sources, resolvedOwners: [:], excluded: [])
         let withCache = await SyncEngine.discover(
-            sources: sources, resolvedOwners: [RepoPaths.normalized(repo.path): "new-name"], excluded: []
+            sources: sources, resolvedOwners: [RepoPaths.normalized(repo.path): ResolvedOwner(owner: "new-name")], excluded: []
         )
 
         XCTAssertEqual(withoutCache.map(\.name), [])

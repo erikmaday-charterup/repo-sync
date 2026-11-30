@@ -26,7 +26,7 @@ final class MoveBookkeepingTests: XCTestCase {
             knownPaths: [code + "/deploy", code + "/broken", code + "/web", code + "/gone"],
             pendingDeletionPaths: [code + "/gone"],
             exclusions: [code + "/Deploy/"],
-            resolvedOwners: [code + "/deploy": "infra-org", code + "/web": "infra-org"]
+            resolvedOwners: [code + "/deploy": ResolvedOwner(owner: "infra-org"), code + "/web": ResolvedOwner(owner: "infra-org")]
         )
     }
 
@@ -46,7 +46,7 @@ final class MoveBookkeepingTests: XCTestCase {
         XCTAssertEqual(updated.knownPaths, [infra + "/deploy", code + "/broken", infra + "/web", code + "/gone"])
         XCTAssertEqual(updated.pendingDeletionPaths, [code + "/gone"])
         XCTAssertEqual(updated.exclusions, [infra + "/deploy"])
-        XCTAssertEqual(updated.resolvedOwners, [infra + "/deploy": "infra-org", infra + "/web": "infra-org"])
+        XCTAssertEqual(updated.resolvedOwners.mapValues(\.owner), [infra + "/deploy": "infra-org", infra + "/web": "infra-org"])
     }
 
     func testNothingKnownStaysNothingKnown() {

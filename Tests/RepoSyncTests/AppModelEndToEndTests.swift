@@ -259,6 +259,36 @@ final class AppModelEndToEndTests: XCTestCase {
         try await assert101ClonesNothing()
     }
 
+    // MARK: A folder on a drive that isn't plugged in
+
+    func testAnOrgsRepoInAnOtherReposFolderThatGoesMissingIsNeverClonedAgain() async throws {
+        for name in ["storefront", "tools"] { try world.makeOrigin("acme-web", name) }
+        try world.clone("acme-web", "storefront", into: "Code")
+        try world.clone("acme-web", "tools", into: "Personal")
+        world.save(RepoSources(orgs: [org("acme-web", "Code")], other: OtherRepos(enabled: true, folderPath: world.path("Personal"))))
+        // As the app writes them for 1.0.1 whenever the sources are saved.
+        world.defaults.set(world.path("Code"), forKey: AppModel.Key.folderPath)
+        world.defaults.set(["acme-web"], forKey: AppModel.Key.cloneOrgs)
+        let model = try await world.launch()
+        XCTAssertEqual(try XCTUnwrap(model.history.first).cloned, [])
+        XCTAssertEqual(names(model.statuses), ["storefront", "tools"])
+
+        try FileManager.default.moveItem(atPath: world.path("Personal"), toPath: world.path("Unplugged"))
+        model.syncNow()
+        await world.settle(model)
+
+        XCTAssertEqual(try XCTUnwrap(model.history.first).cloned, [])
+        XCTAssertFalse(world.exists("Code/tools"))
+        try await assert101ClonesNothing()
+
+        let relaunched = try await world.launch()
+        relaunched.syncNow()
+        await world.settle(relaunched)
+
+        XCTAssertFalse(world.exists("Code/tools"))
+        try await assert101ClonesNothing()
+    }
+
     // MARK: Exclusions
 
     func testAnExcludedRepoIsNeverClonedOrPulled() async throws {

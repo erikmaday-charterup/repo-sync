@@ -187,6 +187,20 @@ final class DowngradeTests: XCTestCase {
         XCTAssertEqual(plan.deleted, ["tools"])
     }
 
+    // The Other folder is on a drive that isn't plugged in, so its repos aren't found; what synced from it last is remembered.
+    func testACloningOrgsRepoInAnOtherReposFolderThatIsMissingIsNotClonedIntoTheFirstFolder() throws {
+        defaults.set(["acme-engineering"], forKey: "cloneOrgs")
+        let sources = RepoSources(orgs: [org("acme-engineering", code)], other: OtherRepos(enabled: true, folderPath: work))
+        let lastSeen = LastSeen.kept([], synced: [code + "/api", work + "/tools"], missing: [RepoPaths.key(work)])
+
+        let plan = try planAfterDowngrade(
+            sources: sources, state: state(known: [code + "/api"]), disk: [code: ["api"]],
+            github: ["acme-engineering": ["api", "tools"]], synced: [code + "/api"] + lastSeen.sorted()
+        )
+
+        XCTAssertEqual(plan.toClone, [])
+    }
+
     func testACloningOrgsRepoKeptInTheFolderOfAnOrgThatOnlySyncsIsNotClonedIntoTheFirstFolder() throws {
         defaults.set(["acme-engineering"], forKey: "cloneOrgs")
         let sources = RepoSources(orgs: [org("acme-engineering", code), org("acme-sales", work, clones: false)], other: nil)

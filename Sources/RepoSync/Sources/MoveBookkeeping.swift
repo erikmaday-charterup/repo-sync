@@ -23,7 +23,7 @@ struct MovePathState {
     var knownPaths: Set<String>?
     var pendingDeletionPaths: [String]
     var exclusions: Set<String>
-    var resolvedOwners: [String: String]
+    var resolvedOwners: [String: ResolvedOwner]
 }
 
 enum MoveBookkeeping {

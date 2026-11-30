@@ -15,6 +15,7 @@ private final class StepHarness {
     var entries: Set<String> = []
     var entriesByFolder: [URL: Set<String>] = [:]
     var localRepos: [RepoRef] = []
+    var lastSeen: Set<String> = []
 
     var orgs = ["test-org"]
     var syncedRepos = [RepoRef(name: "here", url: codeFolder.appendingPathComponent("here"), owner: "test-org", folder: codeFolder.path)]
@@ -40,7 +41,8 @@ private final class StepHarness {
         CloneStep(
             settings: { [unowned self] in
                 CloneStepSettings(
-                    folders: folders, orgs: orgs, targets: targets, known: known, exclusions: exclusions, pending: pending, resolvedOwners: [:]
+                    folders: folders, orgs: orgs, targets: targets, known: known, exclusions: exclusions, pending: pending, resolvedOwners: [:],
+                    lastSeen: lastSeen
                 )
             },
             folderExists: { [unowned self] in existingFolders.contains($0) },
@@ -568,5 +570,20 @@ final class CloneStepTests: XCTestCase {
         XCTAssertEqual(harness.cloned, ["api"])
         XCTAssertEqual(run.bookkeeping?.pendingDeletionPaths, [])
         XCTAssertEqual(run.bookkeeping?.knownPaths?.contains(harness.path("ops", in: StepHarness.otherFolder)), true)
+    }
+
+    func testARepoInAnotherRowsFolderOnADriveThatIsntPluggedInIsNotCloned() async throws {
+        let drive = URL(fileURLWithPath: "/Volumes/Drive/Personal")
+        harness.folders = [StepHarness.codeFolder.path, drive.path]
+        harness.targets = [OrgFolder(owner: "eng", folderPath: StepHarness.codeFolder.path, enabled: true)]
+        harness.known = [harness.path("tools", in: drive)]
+        harness.lastSeen = [harness.path("notes", in: drive)]
+        harness.orgRepos = [harness.repo("tools", owner: "eng"), harness.repo("notes", owner: "eng"), harness.repo("new", owner: "eng")]
+
+        let cloneRun = await harness.step.cloneNewRepos()
+        let run = try XCTUnwrap(cloneRun)
+
+        XCTAssertEqual(harness.cloned, ["new"])
+        XCTAssertEqual(run.bookkeeping?.pendingDeletionPaths, [])
     }
 }
