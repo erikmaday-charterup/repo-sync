@@ -2,8 +2,6 @@ import Foundation
 
 @MainActor
 extension AppModel {
-    // MARK: Onboarding
-
     // A folder from before the update counts, even when nothing in it was set to sync.
     var hasSources: Bool { !sources.orgs.isEmpty || sources.other != nil || firstFolder != nil }
 

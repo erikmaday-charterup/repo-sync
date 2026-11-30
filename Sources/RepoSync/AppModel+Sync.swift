@@ -2,8 +2,6 @@ import Foundation
 
 @MainActor
 extension AppModel {
-    // MARK: Sync
-
     func syncIfDue() {
         guard !isSyncing, let nextSync, nextSync <= Date() else { return }
         syncNow(trigger: .schedule)

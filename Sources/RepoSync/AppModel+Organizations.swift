@@ -3,8 +3,6 @@ import Foundation
 
 @MainActor
 extension AppModel {
-    // MARK: Organizations
-
     var defaultFolder: String {
         firstFolder ?? onboardingHome.appendingPathComponent(OnboardingModel.defaultFolderName, isDirectory: true).path
     }
@@ -266,8 +264,6 @@ extension AppModel {
     func usesHTTPS(owner: String) -> Bool {
         repos.contains { $0.owner.caseInsensitiveCompare(owner) == .orderedSame && $0.usesHTTPS }
     }
-
-    // MARK: Actions
 
     // Picking a folder in the open panel is the person granting it, so it may be read from then on.
     func pickFolder(message: String, startingAt start: URL?) -> String? {

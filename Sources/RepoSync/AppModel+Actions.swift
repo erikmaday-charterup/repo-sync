@@ -2,8 +2,6 @@ import Foundation
 
 @MainActor
 extension AppModel {
-    // MARK: Back to main, stashes and worktrees
-
     func openBackToMainAll() {
         pane = .backToMainAll
     }

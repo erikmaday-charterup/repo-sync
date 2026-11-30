@@ -20,7 +20,7 @@ enum RepoPaths {
         normalized(path).lowercased()
     }
 
-    // Paths that share a key keep the first value.
+    // Paths that share a key keep one of their values; which one follows the dictionary's order, so it isn't defined.
     static func keyed<Value>(_ values: [String: Value]) -> [String: Value] {
         Dictionary(values.map { (key($0.key), $0.value) }, uniquingKeysWith: { first, _ in first })
     }

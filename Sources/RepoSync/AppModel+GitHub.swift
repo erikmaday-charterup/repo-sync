@@ -3,8 +3,6 @@ import Foundation
 
 @MainActor
 extension AppModel {
-    // MARK: git and gh
-
     @discardableResult
     func checkSetup(probingGitLogin: Bool = false) async -> SetupReport {
         isCheckingSetup = true

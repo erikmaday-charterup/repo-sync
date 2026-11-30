@@ -2,8 +2,6 @@ import Foundation
 
 @MainActor
 extension AppModel {
-    // MARK: Persistence and logging
-
     var accessDescription: String { Self.describe(access) }
 
     static func describe(_ state: AccessState) -> String {

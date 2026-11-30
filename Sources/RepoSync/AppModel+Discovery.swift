@@ -2,8 +2,6 @@ import Foundation
 
 @MainActor
 extension AppModel {
-    // MARK: Discovery
-
     // Preview never scans folders, so its renders only ever show the samples.
     func settingsChanged() {
         guard !isPreview else { return }
