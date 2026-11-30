@@ -41,7 +41,7 @@ private struct OrgReposList: View {
         ScrollView {
             LazyVStack(spacing: 0) {
                 ForEach(Array(onboarding.orgRepos.enumerated()), id: \.element.id) { index, org in
-                    if index > 0 { Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 0.5) }
+                    if index > 0 { RowDivider(inset: 0) }
                     OrgReposRow(org: org)
                     if org.expanded && org.state == .loaded {
                         ForEach(org.choices) { choice in

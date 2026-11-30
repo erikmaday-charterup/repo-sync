@@ -61,7 +61,7 @@ struct ChecklistStep: View {
                 VStack(spacing: 0) {
                     ForEach(SetupItem.allCases) { item in
                         if item != SetupItem.allCases.first {
-                            Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 0.5).padding(.horizontal, 14)
+                            RowDivider(inset: 14)
                         }
                         ChecklistRow(item: item)
                     }
@@ -276,7 +276,7 @@ struct DoneStep: View {
                             .toggleStyle(.switch)
                             .controlSize(.small)
                     }
-                    Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 0.5).padding(.horizontal, 14)
+                    RowDivider(inset: 14)
                     row("Sync every") {
                         Picker("Sync every", selection: $model.intervalMinutes) {
                             ForEach(AppModel.intervalChoices, id: \.self) { Text(IntervalTitle.text($0)).tag($0) }

@@ -16,7 +16,7 @@ struct FolderStep: View {
                             ssoHidden: onboarding.memberships?.hides(org.owner) == true,
                             toggle: { onboarding.setTicked(org.owner, $0) }, choose: { onboarding.setFolder($0, for: org.owner) }
                         )
-                        RowDivider()
+                        RowDivider(inset: 12)
                     }
                     otherRow
                 }
@@ -49,7 +49,7 @@ struct WhatsNewStep: View {
             OrgsContent {
                 OrgCard {
                     ForEach(Array(onboarding.whatsNewRows.enumerated()), id: \.element.id) { index, row in
-                        if index > 0 { RowDivider() }
+                        if index > 0 { RowDivider(inset: 12) }
                         OrgChoiceRow(
                             label: row.owner, folder: row.folderPath, enabled: row.enabled, subtitle: row.subtitle, ssoHidden: row.ssoHidden,
                             toggle: { onboarding.setTicked(row.owner, $0) }, choose: { onboarding.setFolder($0, for: row.owner) }
@@ -103,12 +103,6 @@ private struct OrgCard<Content: View>: View {
     }
 }
 
-private struct RowDivider: View {
-    var body: some View {
-        Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 0.5).padding(.horizontal, 12)
-    }
-}
-
 private struct OrgChoiceRow: View {
     @EnvironmentObject private var onboarding: OnboardingModel
     let label: String
@@ -159,12 +153,7 @@ struct SingleSignOnHelp: View {
                 if let url { NSWorkspace.shared.open(url) } else { showsSteps.toggle() }
             }
             .padding(.leading, -6)
-            if showsSteps {
-                ForEach(OrganizationRows.ssoSteps, id: \.self) { step in
-                    Text(step).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    if step == OrganizationRows.ssoSteps[2] { CopyableCommand(command: OrganizationRows.ssoCommand).padding(.vertical, 2) }
-                }
-            }
+            if showsSteps { SingleSignOnSteps(size: 11.5) }
         }
     }
 }
@@ -201,16 +190,16 @@ struct MoveStep: View {
                     if shown < plan.moving.count { TextButton(title: MovePaneCopy.showAll) { showsAll = true } }
                 }
                 ForEach(plan.moving.prefix(shown)) { item in
-                    MoveStepRow(name: item.repo.name, detail: MovePaneCopy.worktrees(item.worktreesInside))
+                    MoveRow(name: item.repo.name, detail: MovePaneCopy.worktrees(item.worktreesInside), style: .card)
                 }
                 if shown < plan.moving.count {
-                    MoveStepRow(name: MovePaneCopy.more(plan.moving.count - shown), detail: nil, quiet: true)
+                    MoveRow(name: MovePaneCopy.more(plan.moving.count - shown), detail: nil, quiet: true, style: .card)
                 }
             }
             if !plan.staying.isEmpty {
                 MoveSection(title: MovePaneCopy.stayingTitle(plan)) { EmptyView() }
                 ForEach(Array(plan.staying.enumerated()), id: \.offset) { _, entry in
-                    MoveStepRow(name: entry.name, detail: entry.reason)
+                    MoveRow(name: entry.name, detail: entry.reason, style: .card)
                 }
             }
         }
@@ -230,23 +219,5 @@ private struct MoveSection<Trailing: View>: View {
         .padding(.horizontal, 12)
         .padding(.top, 6)
         .padding(.bottom, 2)
-    }
-}
-
-private struct MoveStepRow: View {
-    let name: String
-    let detail: String?
-    var quiet = false
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Text(name).font(.system(size: 13)).foregroundStyle(quiet ? .secondary : .primary).lineLimit(1).truncationMode(.middle).layoutPriority(1)
-            Spacer(minLength: 8)
-            if let detail {
-                Text(detail).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).help(detail)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 3)
     }
 }

@@ -533,12 +533,6 @@ private struct SettingsGroup<Content: View>: View {
     }
 }
 
-private struct RowDivider: View {
-    var body: some View {
-        Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 0.5).padding(.horizontal, 10)
-    }
-}
-
 private struct SettingsRow<Control: View>: View {
     let label: String
     let truncatesLabel: Bool
@@ -671,15 +665,7 @@ private struct OrgSettingsRow: View {
         } else if showsSingleSignOn {
             RowNote(text: OrganizationRows.ssoNote, color: .orange)
             TextButton(title: OrganizationRows.howToFix) { howToFix() }.padding(.leading, -6)
-            if showsSteps {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(OrganizationRows.ssoSteps, id: \.self) { step in
-                        RowNote(text: step, color: .secondary)
-                        if step == OrganizationRows.ssoSteps[2] { CopyableCommand(command: OrganizationRows.ssoCommand).padding(.vertical, 2) }
-                    }
-                }
-                .padding(.top, 2)
-            }
+            if showsSteps { SingleSignOnSteps(size: 11).padding(.top, 2) }
         } else if let accessNote {
             RowNote(text: accessNote.message, color: .orange)
             if let command = accessNote.command { CopyableCommand(command: command).padding(.top, 2) }
@@ -748,6 +734,20 @@ private struct SourceRowHeader: View {
             .disabled(locked)
         }
         .frame(minHeight: 32)
+    }
+}
+
+// GitHub's steps for approving gh's login for an organization, with the command under the step that runs it.
+struct SingleSignOnSteps: View {
+    let size: CGFloat
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(OrganizationRows.ssoSteps, id: \.self) { step in
+                Text(step).font(.system(size: size)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if step == OrganizationRows.ssoSteps[2] { CopyableCommand(command: OrganizationRows.ssoCommand).padding(.vertical, 2) }
+            }
+        }
     }
 }
 

@@ -485,10 +485,16 @@ struct MoveReposPane: View {
     }
 }
 
-private struct MoveRow: View {
+// The menu's move pane lines rows up at 16 with a fixed height; the onboarding window's move list sits in a card.
+struct MoveRow: View {
+    enum Style {
+        case pane, card
+    }
+
     let name: String
     let detail: String?
     var quiet = false
+    var style = Style.pane
 
     var body: some View {
         HStack(spacing: 8) {
@@ -508,8 +514,8 @@ private struct MoveRow: View {
                     .help(detail)
             }
         }
-        .frame(minHeight: 18)
-        .padding(.horizontal, 16)
+        .frame(minHeight: style == .pane ? 18 : nil)
+        .padding(.horizontal, style == .pane ? 16 : 12)
         .padding(.vertical, 3)
     }
 }
