@@ -37,11 +37,10 @@ struct RepoSources: Codable, Equatable {
     var other: OtherRepos?
 
     var folders: [String] {
-        var result: [String] = []
+        var seen = Set<String>()
         let enabled = orgs.filter(\.enabled)
         let paths = enabled.map(\.folderPath) + (other.flatMap { $0.enabled ? [$0.folderPath] : nil } ?? []) + enabled.flatMap(\.leftIn)
-        for path in paths where !result.contains(path) { result.append(path) }
-        return result
+        return paths.filter { seen.insert(RepoPaths.key($0)).inserted }
     }
 
     // Folders that differ only by case or a trailing slash count once.

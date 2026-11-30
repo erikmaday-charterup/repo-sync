@@ -147,7 +147,7 @@ final class AppModelEndToEndTests: XCTestCase {
         try FileManager.default.removeItem(atPath: world.path("Code/\(deleted)"))
         model.syncNow()
         await world.settle(model)
-        XCTAssertEqual(model.pendingDeletionPaths, [world.path("Code/\(deleted)")])
+        XCTAssertEqual(model.pendingDeletionPaths.map(RepoPaths.key), [RepoPaths.key(world.path("Code/\(deleted)"))])
         XCTAssertFalse(world.exists("Code/\(deleted)"))
 
         await model.changeFolder(of: owner, to: world.path(destination))?.value
@@ -189,6 +189,20 @@ final class AppModelEndToEndTests: XCTestCase {
         XCTAssertEqual(model.sources.orgs.map(\.folderPath), [world.path("Code"), world.path("Work/data")])
         XCTAssertEqual(world.entries(in: "Work/data"), ["billing", "etl", "secrets"])
         XCTAssertEqual(world.entries(in: "Code"), ["storefront", "api"])
+    }
+
+    // The temp folder's real path is under /private, which Foundation used to spell differently once a moved repo's old path was gone.
+    func testMovingAnOrgInTheTempFolderKeepsItsExclusionsAndDeletions() async throws {
+        await world.cleanup()
+        world = try SandboxWorld(inTemporaryFolder: true)
+        XCTAssertTrue(world.root.path.hasPrefix("/private/"))
+
+        let model = try await moveToOwnFolder("acme-data", to: "Work/data")
+
+        XCTAssertEqual(world.entries(in: "Work/data"), ["billing", "etl", "secrets"])
+        XCTAssertEqual(model.exclusions.map(RepoPaths.key), [RepoPaths.key(world.path("Work/data/secrets"))])
+        XCTAssertEqual(model.pendingDeletionPaths.map(RepoPaths.key), [RepoPaths.key(world.path("Work/data/reports"))])
+        XCTAssertEqual(try XCTUnwrap(model.history.first).cloned, [])
     }
 
     // Onboarding's Move step waits for the move's task, so the sync after the move mustn't hold it.

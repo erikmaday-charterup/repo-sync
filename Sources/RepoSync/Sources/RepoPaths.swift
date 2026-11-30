@@ -1,8 +1,17 @@
 import Foundation
 
 enum RepoPaths {
+    private static let privateFolder = "/private"
+    private static let foldersUnderPrivate = ["/tmp", "/var", "/etc"]
+
+    // /tmp, /var and /etc live in /private; the short spelling is used whether or not the path exists, so the disk is never read.
     static func normalized(_ path: String) -> String {
-        URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.path
+        let standard = URL(fileURLWithPath: path, isDirectory: true).standardized.path
+        let underPrivate = foldersUnderPrivate.contains { folder in
+            let full = privateFolder + folder
+            return standard == full || standard.hasPrefix(full + "/")
+        }
+        return underPrivate ? String(standard.dropFirst(privateFolder.count)) : standard
     }
 
     // Mac folders are case-insensitive by default, so paths compare without case.

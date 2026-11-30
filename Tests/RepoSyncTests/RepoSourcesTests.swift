@@ -34,6 +34,18 @@ final class RepoSourcesTests: XCTestCase {
         XCTAssertEqual(sources.folders, ["/a", "/c"])
     }
 
+    func testFoldersSpelledTwoWaysListOnceAsFirstSpelled() {
+        let twice = RepoSources(
+            orgs: [
+                OrgFolder(owner: "eng", folderPath: "/Users/me/Code", enabled: true),
+                OrgFolder(owner: "data", folderPath: "/Users/me/code/", enabled: true, leftIn: ["/Users/me/CODE"])
+            ],
+            other: OtherRepos(enabled: true, folderPath: "/Users/me/Code/")
+        )
+
+        XCTAssertEqual(twice.folders, ["/Users/me/Code"])
+    }
+
     func testCloneTargetsAreEnabledOrgsThatClone() {
         XCTAssertEqual(sources.cloneTargets().map(\.owner), ["Eng", "data"])
     }

@@ -13,13 +13,15 @@ final class SandboxWorld {
     var defaults: UserDefaults { settings.defaults }
     var support: URL { root.appendingPathComponent("support", isDirectory: true) }
 
-    // In the package's .build folder rather than the temp folder, which is under /private, where Foundation standardizes a path
-    // differently once it no longer exists, so a moved repo's old path stops matching what was saved for it.
-    private static let base = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    // In the package's .build folder, unless a test asks for the temp folder, whose real path is under /private.
+    private static let buildBase = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(".build/end-to-end", isDirectory: true)
+    private let base: URL
 
-    init() throws {
-        let made = Self.base.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    init(inTemporaryFolder: Bool = false) throws {
+        base = inTemporaryFolder
+            ? FileManager.default.temporaryDirectory.appendingPathComponent("RepoSyncEndToEnd", isDirectory: true) : Self.buildBase
+        let made = base.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)
         // FolderScope compares real paths, so the root is one even when the checkout's path goes through a symlink.
         guard let real = realpath(made.path, nil) else { throw CocoaError(.fileNoSuchFile) }
@@ -137,7 +139,7 @@ final class SandboxWorld {
         }
         models.removeAll()
         try? FileManager.default.removeItem(at: root)
-        rmdir(Self.base.path)
+        rmdir(base.path)
         Git.environment = previousEnvironment
         settings.remove()
     }
