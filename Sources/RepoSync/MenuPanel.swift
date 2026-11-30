@@ -219,7 +219,8 @@ private struct AccessBanner: View {
 
     private var guidance: AccessGuidance? {
         AccessGuidance.make(
-            folderMissing: model.folderMissing, folderCount: model.sources.distinctFolderCount, access: model.access, problem: model.setupProblem,
+            folderMissing: model.folderMissing, folderCount: model.sources.distinctFolderCount, unreadable: model.allUnreadableFolders,
+            access: model.access, problem: model.setupProblem,
             overHTTPS: model.accessCheckedOverHTTPS
         )
     }

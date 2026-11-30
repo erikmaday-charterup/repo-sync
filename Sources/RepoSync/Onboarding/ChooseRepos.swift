@@ -69,6 +69,8 @@ struct ChoiceDisk: Equatable {
     var inTheWay: Set<String> = []
     // Name keys of repos known or last seen in a configured folder that can't be read now, which the next sync leaves alone.
     var inMissingFolder: Set<String> = []
+    // The ones among them whose folder is there but can't be read.
+    var inUnreadableFolder: Set<String> = []
 
     // `folders` is the org's folder then the ones it left; `entries` are the names in its folder.
     static func reading(owner: String, folders: [String], repos: [RepoRef], entries: Set<String>) -> ChoiceDisk {
@@ -104,6 +106,7 @@ enum ChooseRepos {
     static let alreadyHere = "Already here"
     static let folderInTheWay = "Folder in the way"
     static let inMissingFolder = "In a missing folder"
+    static let inUnreadableFolder = "In a folder Repo Sync can't read"
     static let wontSync = "Won't sync"
     static let archived = "Archived"
     static let noRepos = "No repos"
@@ -188,7 +191,7 @@ enum ChooseRepos {
 
     static func trailing(_ choice: RepoChoice) -> String {
         if choice.alreadyHere { return choice.selected ? alreadyHere : wontSync }
-        if choice.inMissingFolder { return inMissingFolder }
+        if choice.inMissingFolder { return choice.inUnreadableFolder ? inUnreadableFolder : inMissingFolder }
         if let owner = choice.takenBy ?? choice.claimedBy { return "Name used by \(owner)" }
         if choice.inTheWay { return folderInTheWay }
         if choice.repo.archived { return archived }

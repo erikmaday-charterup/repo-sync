@@ -340,6 +340,49 @@ final class AppModelEndToEndTests: XCTestCase {
         )
     }
 
+    // The likeliest real case: one folder under Desktop or Documents, and Don't Allow was answered.
+    func testWhenTheOnlyFolderCantBeReadTheMenuAndHistorySayHowToAllowIt() async throws {
+        try world.makeOrigin("acme-web", "storefront")
+        try world.clone("acme-web", "storefront", into: "Code")
+        world.save(RepoSources(orgs: [org("acme-web", "Code")], other: nil))
+        let model = try await world.launch()
+        let code = world.path("Code")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: code)
+        addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: code) }
+
+        model.syncNow()
+        await world.settle(model)
+
+        let expected = OrganizationRows.unreadableFolder(code)
+        XCTAssertTrue(model.folderMissing)
+        XCTAssertEqual(model.allUnreadableFolders, [code])
+        XCTAssertEqual(
+            AccessGuidance.make(
+                folderMissing: model.folderMissing, folderCount: model.sources.distinctFolderCount, unreadable: model.allUnreadableFolders,
+                access: model.access, problem: model.setupProblem, overHTTPS: true
+            )?.message,
+            expected
+        )
+        XCTAssertEqual(try XCTUnwrap(model.history.first).stopped, expected)
+    }
+
+    // An organization you're in that only syncs, renamed on GitHub, gets the rename hint too.
+    func testARenamedOrganizationThatOnlySyncsIsMentioned() async throws {
+        try world.makeOrigin("acme-web", "storefront")
+        let old = SandboxGitHub.origins(in: world.root).appendingPathComponent("acme-old", isDirectory: true)
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        _ = try world.folder("Code")
+        world.save(RepoSources(orgs: [org("acme-web", "Code"), org("acme-old", "Code", clones: false)], other: nil))
+        let model = try await world.launch()
+        await model.loadMemberships()
+        XCTAssertTrue(model.listedOwners.contains("acme-old"))
+
+        try FileManager.default.removeItem(at: old)
+        await model.loadMemberships()
+
+        XCTAssertEqual(model.goneOrganizations, ["acme-old"])
+    }
+
     // Code is also acme-data's folder, so only acme-web's own names follow it into its new folder.
     func testForgettingAMissingLeftFolderCarriesOnlyTheOrgsOwnNames() async throws {
         for name in Self.webRepos { try world.makeOrigin("acme-web", name) }

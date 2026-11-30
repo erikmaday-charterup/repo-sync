@@ -52,6 +52,7 @@ struct RepoChoice: Identifiable, Equatable {
     var inTheWay = false
     // Known or last seen in a configured folder that can't be read now.
     var inMissingFolder = false
+    var inUnreadableFolder = false
     // An earlier org cloning into the same folder gets the name first.
     var claimedBy: String?
     // It was here and was deleted, so it's asked about rather than cloned unless it's ticked.
@@ -83,6 +84,7 @@ protocol OnboardingSettings: AnyObject {
     func scanRepos() async -> [RepoRef]
     func scanRepos(adding folders: [String]) async -> [RepoRef]
     func namesInMissingFolders() -> Set<String>
+    func namesInUnreadableFolders() -> Set<String>
     func movePlan(for owner: String, to folder: String) async -> MovePlan
     func setFolder(of owner: String, to folder: String)
     func leave(_ plan: MovePlan)
@@ -240,6 +242,7 @@ final class OnboardingModel: ObservableObject {
                 var choice = RepoChoice(
                     repo: repo, selected: false, alreadyHere: !elsewhere, path: path, takenBy: elsewhere ? disk.takenBy[key] : nil,
                     inTheWay: elsewhere && disk.inTheWay.contains(key), inMissingFolder: elsewhere && disk.inMissingFolder.contains(key),
+                    inUnreadableFolder: elsewhere && disk.inUnreadableFolder.contains(key),
                     removedBefore: elsewhere && known.map { known in knownAt.contains { RepoPaths.contains(known, $0) } } == true
                 )
                 choice.selected = !RepoPaths.contains(excluded, path) && (choice.alreadyHere || (choice.isSelectable && !choice.removedBefore))
@@ -661,7 +664,9 @@ final class OnboardingModel: ObservableObject {
         cancelRepos()
         let list = reposTargets()
         let listedIDs = Set(list.map(\.id))
-        leftOut = flow == .newInstall || choosing != nil ? [] : settings.sources.orgs.filter { $0.enabled && !listedIDs.contains($0.id) }.map(\.owner)
+        let login = settings.githubLogin?.lowercased()
+        leftOut = flow == .newInstall || choosing != nil
+            ? [] : settings.sources.orgs.filter { $0.enabled && !listedIDs.contains($0.id) && $0.id != login }.map(\.owner)
         targets = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         listedRepos = list.map { target in
             OrgRepos(
@@ -732,6 +737,7 @@ final class OnboardingModel: ObservableObject {
             entries: AppModel.folderEntries(in: URL(fileURLWithPath: target.folderPath, isDirectory: true))
         )
         disk.inMissingFolder = RepoName.keys(settings.namesInMissingFolders())
+        disk.inUnreadableFolder = RepoName.keys(settings.namesInUnreadableFolders())
         return Self.choices(
             for: repos, folder: target.folderPath, disk: disk, excluded: settings.exclusions, known: settings.knownPaths,
             leftIn: OrganizationRows.leftFolders(of: target)

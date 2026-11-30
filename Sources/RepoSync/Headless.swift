@@ -74,6 +74,10 @@ enum Headless {
         model.showPreviewSetup(readySetup, login: "jdoe")
         model.showPreviewAccess(access, folderMissing: true)
         render("main-folder-missing")
+        let plain = OrganizationSample().plain
+        model.showPreviewOrganizations(plain, memberships: nil, problems: [:], repoCount: 86, unreadableFolders: plain.folders)
+        render("main-only-folder-unreadable")
+        model.showPreviewOrganizations(plain, memberships: nil, problems: [:], repoCount: 86)
         model.showPreviewAccess(access)
         let release = Release(tag: "v1.1.0", htmlURL: URL(string: "https://github.com/\(Updater.owner)/\(Updater.repo)/releases/tag/v1.1.0")!, zipAssetID: 1)
         model.showPreviewUpdate(AppModel.AvailableUpdate(version: Version("1.1.0")!, release: release), failed: true)

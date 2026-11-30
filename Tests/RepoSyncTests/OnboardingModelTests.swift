@@ -30,6 +30,10 @@ private final class FakeSettings: OnboardingSettings {
 
     func namesInMissingFolders() -> Set<String> { inMissingFolders }
 
+    var inUnreadableFolders: Set<String> = []
+
+    func namesInUnreadableFolders() -> Set<String> { inUnreadableFolders }
+
     func unexclude(path: String) {
         unexcluded.append(path)
         exclusions.remove(path)
@@ -644,6 +648,18 @@ final class OnboardingModelTests: XCTestCase {
         model.close()
     }
 
+    // Your own account is never named as an organization GitHub doesn't have.
+    func testYourOwnAccountIsNotNamedWhenChooseReposIsEmpty() async throws {
+        settings.githubLogin = "JDoe"
+        settings.sources = RepoSources(orgs: [OrgFolder(owner: "jdoe", folderPath: code, enabled: true, clones: false)], other: nil)
+        let model = makeNetworkedModel(start: .repos, http: FixtureTransport())
+        model.begin()
+
+        XCTAssertEqual(model.orgRepos, [])
+        XCTAssertEqual(model.leftOut, [])
+        model.close()
+    }
+
     // Ticking a repo deleted where the org left it clones it, so the deletion is forgotten.
     func testTickingARepoDeletedFromALeftFolderForgetsTheDeletion() async throws {
         settings.knownPaths = [code + "/site"]
@@ -976,6 +992,12 @@ final class OnboardingModelTests: XCTestCase {
         XCTAssertFalse(tools.isSelectable)
         XCTAssertFalse(tools.clones)
         XCTAssertEqual(ChooseRepos.trailing(tools), "In a missing folder")
+
+        let unreadable = OnboardingModel.choices(
+            for: [repo("tools")], folder: "/f", disk: ChoiceDisk(inMissingFolder: ["tools"], inUnreadableFolder: ["tools"]), excluded: [], known: nil
+        )
+        XCTAssertFalse(unreadable[0].isSelectable)
+        XCTAssertEqual(ChooseRepos.trailing(unreadable[0]), "In a folder Repo Sync can't read")
         XCTAssertEqual(choices[0].selected, true)
     }
 

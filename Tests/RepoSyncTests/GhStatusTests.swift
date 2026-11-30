@@ -218,6 +218,15 @@ final class GhStatusTests: XCTestCase {
             "Your repos folders are missing. Choose them again in Settings."
         )
         XCTAssertEqual(AccessGuidance.folderMissing(count: 0), "Your repos folder is missing. Choose it again in Settings.")
+        XCTAssertEqual(
+            AccessGuidance.make(folderMissing: true, unreadable: ["/Users/me/Desktop/Code"], access: .working, problem: nil, overHTTPS: true)?.message,
+            "Repo Sync can't read /Users/me/Desktop/Code. Allow access in System Settings > Privacy & Security > Files and Folders."
+        )
+        XCTAssertEqual(
+            AccessGuidance.make(folderMissing: true, folderCount: 3, unreadable: ["/a", "/b"], access: .working, problem: nil, overHTTPS: true)?.message,
+            "Repo Sync can't read 2 folders. Allow access in System Settings > Privacy & Security > Files and Folders."
+        )
+        XCTAssertEqual(AppModel.StopReason.folderMissing(count: 1, unreadable: ["/a", "/b"]), AccessGuidance.unreadable(["/a", "/b"]))
         XCTAssertEqual(AppModel.StopReason.folderMissing(count: 1), "Your repos folder is missing")
         XCTAssertEqual(AppModel.StopReason.folderMissing(count: 2), "Your repos folders are missing")
     }

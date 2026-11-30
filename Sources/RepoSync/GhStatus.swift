@@ -174,9 +174,18 @@ struct AccessGuidance: Equatable {
         count > 1 ? "Your repos folders are missing. Choose them again in Settings." : "Your repos folder is missing. Choose it again in Settings."
     }
 
-    static func make(folderMissing: Bool, folderCount: Int = 1, access: AccessState, problem: SetupItem?, overHTTPS: Bool) -> AccessGuidance? {
+    // One folder that can't be read, or several, with how to allow it.
+    static func unreadable(_ folders: [String]) -> String {
+        folders.count == 1 ? OrganizationRows.unreadableFolder(folders[0]) : "Repo Sync can't read \(folders.count) folders. \(OrganizationRows.allowFolderAccess)"
+    }
+
+    // `unreadable` are configured folders that are there but can't be read; when none of the folders can be read, how to allow them is said.
+    static func make(
+        folderMissing: Bool, folderCount: Int = 1, unreadable: [String] = [], access: AccessState, problem: SetupItem?, overHTTPS: Bool
+    ) -> AccessGuidance? {
         if folderMissing {
-            return AccessGuidance(message: Self.folderMissing(count: folderCount), command: nil, offersSetup: false, syncStopped: true)
+            let message = unreadable.isEmpty ? Self.folderMissing(count: folderCount) : Self.unreadable(unreadable)
+            return AccessGuidance(message: message, command: nil, offersSetup: false, syncStopped: true)
         }
         if problem == .git {
             return AccessGuidance(message: SetupItem.git.panelMessage(syncStopped: true), command: nil, offersSetup: true, syncStopped: true)
@@ -203,7 +212,7 @@ struct AccessGuidance: Equatable {
     static func goneNotice(_ owners: [String]) -> String? {
         guard let owner = owners.first else { return nil }
         return owners.count == 1
-            ? OrganizationRows.goneOrganization(owner)
+            ? "GitHub can't find \(owner) anymore. If it was renamed, add the new name in Settings."
             : "GitHub can't find \(owners.count) organizations anymore. If they were renamed, add the new names in Settings."
     }
 
@@ -220,11 +229,7 @@ struct AccessGuidance: Equatable {
                 ? "\(RepoPaths.normalized(folder).abbreviatingHome) is missing, so its repos aren't syncing. Choose it again in Settings."
                 : "\(missing.count) folders are missing, so their repos aren't syncing. Choose them again in Settings.")
         }
-        if let folder = unreadable.first {
-            lines.append(unreadable.count == 1
-                ? OrganizationRows.unreadableFolder(folder)
-                : "Repo Sync can't read \(unreadable.count) folders. \(OrganizationRows.allowFolderAccess)")
-        }
+        if !unreadable.isEmpty { lines.append(Self.unreadable(unreadable)) }
         return lines
     }
 }

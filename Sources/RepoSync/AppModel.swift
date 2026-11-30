@@ -21,8 +21,10 @@ final class AppModel: ObservableObject {
     }
 
     enum StopReason {
-        static func folderMissing(count: Int) -> String {
-            count > 1 ? "Your repos folders are missing" : "Your repos folder is missing"
+        // A folder that's there but can't be read says how to allow it.
+        static func folderMissing(count: Int, unreadable: [String] = []) -> String {
+            guard unreadable.isEmpty else { return AccessGuidance.unreadable(unreadable) }
+            return count > 1 ? "Your repos folders are missing" : "Your repos folder is missing"
         }
         static let accessFailed = "GitHub access failed"
         static let unreachable = "Couldn't reach GitHub"
@@ -326,6 +328,9 @@ final class AppModel: ObservableObject {
 
     var unreadableFolderPaths: [String] { sources.missingRowFolders(unreadableFolders) }
 
+    // Every configured folder that's there but can't be read, left folders included, for when none can be read.
+    var allUnreadableFolders: [String] { sources.folders.filter { unreadableFolders.contains(RepoPaths.key($0)) } }
+
     var goneOrganizations: [String] { OrganizationRows.gone(sources, notOrganizations: notOrganizations, listedOwners: listedOwners) }
 
     var notPulledRows: [NotPulledRow] {
@@ -381,6 +386,12 @@ final class AppModel: ObservableObject {
             memberships = loaded
             notOrganizations = checked.reduce(notOrganizations) { owners, check in
                 check.isOrganization.map { NotOrganizations.noting(check.owner, isOrganization: $0, in: owners) } ?? owners
+            }
+            // Members' orgs and confirmed ones are organizations, so a later 404 for one means it was renamed or deleted.
+            let confirmed = Set((loaded.all + checked.filter { $0.isOrganization == true }.map(\.owner)).map { $0.lowercased() })
+            if !confirmed.isSubset(of: listedOwners) {
+                listedOwners.formUnion(confirmed)
+                saveState()
             }
         } catch GitHubError.unauthorized {
             githubRejectedLogin()
@@ -628,6 +639,12 @@ final class AppModel: ObservableObject {
     // Names of repos known or last seen in a configured folder that's missing now; the clone planner leaves them alone.
     func namesInMissingFolders() -> Set<String> {
         Set(RepoPaths.union(knownPaths ?? [], lastSeen).filter { missingFolders.contains(RepoPaths.key(RepoPaths.folder(of: $0))) }.map {
+            URL(fileURLWithPath: RepoPaths.normalized($0)).lastPathComponent
+        })
+    }
+
+    func namesInUnreadableFolders() -> Set<String> {
+        Set(RepoPaths.union(knownPaths ?? [], lastSeen).filter { unreadableFolders.contains(RepoPaths.key(RepoPaths.folder(of: $0))) }.map {
             URL(fileURLWithPath: RepoPaths.normalized($0)).lastPathComponent
         })
     }
@@ -888,7 +905,9 @@ final class AppModel: ObservableObject {
         case .folderMissing:
             folderMissing = true
             log("Sync stopped: every repos folder is missing (\(sources.folders.joined(separator: ", ")))")
-            stopRun(started: started, trigger: trigger, reason: StopReason.folderMissing(count: sources.distinctFolderCount))
+            stopRun(
+                started: started, trigger: trigger, reason: StopReason.folderMissing(count: sources.distinctFolderCount, unreadable: allUnreadableFolders)
+            )
             return
         case .checked(let report):
             adopt(report)

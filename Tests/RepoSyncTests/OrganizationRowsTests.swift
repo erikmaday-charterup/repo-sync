@@ -573,7 +573,7 @@ final class OrganizationRowsTests: XCTestCase {
             sources: sources, memberships: nil, defaultFolder: code, notOrganizations: ["acme-old", "pat"], listedOwners: ["acme-old"]
         )
 
-        XCTAssertEqual(try row("acme-old", in: rows).subtitle, "GitHub can't find acme-old anymore. If it was renamed, add the new name in Settings.")
+        XCTAssertEqual(try row("acme-old", in: rows).subtitle, "GitHub can't find acme-old anymore. If it was renamed, add the new name here.")
         XCTAssertEqual(try row("pat", in: rows).subtitle, OrganizationRows.notOrganizationNote)
         XCTAssertEqual(OrganizationRows.gone(sources, notOrganizations: ["acme-old", "pat"], listedOwners: ["acme-old"]), ["acme-old"])
     }
