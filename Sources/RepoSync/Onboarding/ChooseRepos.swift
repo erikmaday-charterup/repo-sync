@@ -202,7 +202,8 @@ enum ChooseRepos {
         return choice.inTheWay ? "\(path) is already there and isn't this repo, so it can't be cloned there." : nil
     }
 
-    // Orgs in the order the clone planner takes them: the first org cloning into a folder gets each name, as the next sync gives it.
+    // Orgs in the order the clone planner takes them: the first org that could clone a name into a folder decides it, ticked or not,
+    // since exclusions are by path and the folder has one path for the name.
     static func claiming(_ orgs: [OrgRepos]) -> [OrgRepos] {
         var claimed: [String: [String: String]] = [:]
         return orgs.map { org in
@@ -214,7 +215,7 @@ enum ChooseRepos {
                 return updated
             }
             guard changed.state == .loaded else { return changed }
-            for choice in changed.choices where choice.clones && choice.selected {
+            for choice in changed.choices where choice.clones {
                 claimed[folderKey, default: [:]][RepoName.key(choice.repo.name)] = claimed[folderKey]?[RepoName.key(choice.repo.name)] ?? org.org
             }
             return changed

@@ -220,18 +220,21 @@ struct PersistedState: Codable {
     var pendingDeletionPaths: [String] = []
     var resolvedOwners: [String: ResolvedOwner] = [:]
     var lastSeen: Set<String> = []
+    // Lowercased owners whose repo listing has worked, so a later 404 means the organization was renamed or deleted.
+    var listedOwners: Set<String> = []
 }
 
 extension PersistedState {
     private enum CodingKeys: String, CodingKey {
         case lastSync, statuses, access, accessChecked, knownRepos, pendingDeletions, knownPaths, pendingDeletionPaths, resolvedOwners, lastSeen
+        case listedOwners
     }
 
     // An older version decides what not to re-clone from the name fields, so they're always written.
     static func saving(
         lastSync: Date?, statuses: [RepoStatus], access: AccessState, accessChecked: Date?,
         knownPaths: Set<String>?, pendingDeletionPaths: [String], legacy: LegacyMirror, resolvedOwners: [String: ResolvedOwner],
-        lastSeen: Set<String> = []
+        lastSeen: Set<String> = [], listedOwners: Set<String> = []
     ) -> PersistedState {
         PersistedState(
             lastSync: lastSync, statuses: statuses, access: access, accessChecked: accessChecked,
@@ -240,7 +243,8 @@ extension PersistedState {
             knownPaths: knownPaths,
             pendingDeletionPaths: pendingDeletionPaths,
             resolvedOwners: resolvedOwners,
-            lastSeen: lastSeen
+            lastSeen: lastSeen,
+            listedOwners: listedOwners
         )
     }
 
@@ -254,23 +258,35 @@ extension PersistedState {
         )
     }
 
+    // Field by field, clone records first, so one bad field never drops the records that keep deleted repos from coming back.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        lastSync = try container.decodeIfPresent(Date.self, forKey: .lastSync)
-        statuses = try container.decode([RepoStatus].self, forKey: .statuses)
-        access = try container.decode(AccessState.self, forKey: .access)
-        accessChecked = try container.decodeIfPresent(Date.self, forKey: .accessChecked)
-        knownRepos = try container.decodeIfPresent(Set<String>.self, forKey: .knownRepos)
-        pendingDeletions = try container.decodeIfPresent([String].self, forKey: .pendingDeletions) ?? []
-        knownPaths = try container.decodeIfPresent(Set<String>.self, forKey: .knownPaths)
-        pendingDeletionPaths = try container.decodeIfPresent([String].self, forKey: .pendingDeletionPaths) ?? []
-        resolvedOwners = try container.decodeIfPresent([String: ResolvedOwner].self, forKey: .resolvedOwners) ?? [:]
-        lastSeen = try container.decodeIfPresent(Set<String>.self, forKey: .lastSeen) ?? []
+        knownPaths = try? container.decodeIfPresent(Set<String>.self, forKey: .knownPaths)
+        pendingDeletionPaths = (try? container.decodeIfPresent([String].self, forKey: .pendingDeletionPaths)) ?? []
+        knownRepos = try? container.decodeIfPresent(Set<String>.self, forKey: .knownRepos)
+        pendingDeletions = (try? container.decodeIfPresent([String].self, forKey: .pendingDeletions)) ?? []
+        lastSync = try? container.decodeIfPresent(Date.self, forKey: .lastSync)
+        statuses = ((try? container.decodeIfPresent([Lossy<RepoStatus>].self, forKey: .statuses)) ?? []).compactMap(\.value)
+        access = (try? container.decodeIfPresent(AccessState.self, forKey: .access)) ?? .unknown
+        accessChecked = try? container.decodeIfPresent(Date.self, forKey: .accessChecked)
+        resolvedOwners = ((try? container.decodeIfPresent([String: Lossy<ResolvedOwner>].self, forKey: .resolvedOwners)) ?? [:])
+            .compactMapValues(\.value)
+        lastSeen = (try? container.decodeIfPresent(Set<String>.self, forKey: .lastSeen)) ?? []
+        listedOwners = (try? container.decodeIfPresent(Set<String>.self, forKey: .listedOwners)) ?? []
     }
 }
 
 enum RepoCount {
     static func text(_ count: Int) -> String {
         count == 1 ? "1 repo" : "\(count) repos"
+    }
+}
+
+// Decodes to nil instead of throwing, so one bad element is skipped rather than failing everything around it.
+struct Lossy<Value: Decodable>: Decodable {
+    let value: Value?
+
+    init(from decoder: Decoder) throws {
+        value = try? Value(from: decoder)
     }
 }

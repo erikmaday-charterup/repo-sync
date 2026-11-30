@@ -984,10 +984,34 @@ final class OnboardingModelTests: XCTestCase {
         XCTAssertEqual(ChooseRepos.trailing(orgs[1].choices[1]), "Name used by eng")
         XCTAssertNil(orgs[2].choices[0].claimedBy)
 
+        // Exclusions are by path, so the earlier org's choice decides the name either way.
         let untickedFirst = ChooseRepos.claiming([orgs[0].setting("site", selected: false), orgs[1], orgs[2]])
 
-        XCTAssertEqual(untickedFirst.map(\.cloneCount), [1, 2, 1])
-        XCTAssertNil(untickedFirst[1].choices[1].claimedBy)
+        XCTAssertEqual(untickedFirst.map(\.cloneCount), [1, 1, 1])
+        XCTAssertEqual(untickedFirst[1].choices[1].claimedBy, "eng")
+    }
+
+    // Unticking one org's copy of a name two orgs list in a shared folder clones neither, and nothing reads as a clash.
+    func testUntickingASharedNameClonesNothingThere() async throws {
+        let http = FixtureTransport()
+        http.respond(reposURL("eng"), body: reposBody("eng", ["site", "api"]))
+        http.respond(reposURL("web"), body: reposBody("web", ["site", "cms"]))
+        let model = await settingsModel(
+            RepoSources(orgs: ["eng", "web"].map { OrgFolder(owner: $0, folderPath: code, enabled: true, clones: false) }, other: nil), http: http
+        )
+
+        model.setSelected(false, repo: "site", in: "eng")
+        XCTAssertEqual(model.orgRepos.map(\.cloneCount), [1, 1])
+        model.finishRepos()
+
+        XCTAssertEqual(settings.exclusions, [code + "/site"])
+        XCTAssertFalse(settings.unexcluded.contains(code + "/site"))
+        let listings = [("eng", ["site", "api"]), ("web", ["site", "cms"])].map { owner, names in
+            (target: OrgFolder(owner: owner, folderPath: code, enabled: true), repos: names.map { repo($0, owner: owner) })
+        }
+        let plan = ClonePlanner.plan(listings: listings, disk: CloneDisk(entries: [code: []], repos: []), known: [], excluded: settings.exclusions)
+        XCTAssertEqual(plan.jobs.map(\.path).sorted(), [code + "/api", code + "/cms"])
+        XCTAssertEqual(plan.clashes, [])
     }
 
     func testOrganizationListParses() {

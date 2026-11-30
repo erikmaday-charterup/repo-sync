@@ -94,6 +94,29 @@ final class AppModelEndToEndTests: XCTestCase {
         XCTAssertTrue(WhatsNew.shouldShow(shown: model.whatsNewShown, hasSources: model.hasSources, memberships: model.memberships?.all))
     }
 
+    // A state file that can't be read at all is kept beside it before anything overwrites it, and 1.0.1's settings stay as they were.
+    func testAnUnreadableStateFileIsKeptAsideAndLogged() async throws {
+        try world.makeOrigin("acme-web", "storefront")
+        try world.clone("acme-web", "storefront", into: "Code")
+        world.defaults.set(world.path("Code"), forKey: AppModel.Key.folderPath)
+        world.defaults.set(RepoFilter.organizations.rawValue, forKey: AppModel.Key.filter)
+        world.defaults.set("acme-web", forKey: AppModel.Key.organizations)
+        world.defaults.set(["acme-web"], forKey: AppModel.Key.cloneOrgs)
+        try FileManager.default.createDirectory(at: world.support, withIntermediateDirectories: true)
+        let garbage = Data("not json at all".utf8)
+        try garbage.write(to: world.support.appendingPathComponent("state.json"))
+
+        let model = try await world.launch()
+
+        let kept = try FileManager.default.contentsOfDirectory(atPath: world.support.path).filter { $0.hasPrefix("state.json.unreadable-") }
+        XCTAssertEqual(kept.count, 1)
+        let name = try XCTUnwrap(kept.first)
+        XCTAssertEqual(try Data(contentsOf: world.support.appendingPathComponent(name)), garbage)
+        XCTAssertTrue(try String(contentsOf: model.logURL, encoding: .utf8).contains(name))
+        XCTAssertEqual(world.defaults.string(forKey: AppModel.Key.folderPath), world.path("Code"))
+        XCTAssertEqual(world.defaults.stringArray(forKey: AppModel.Key.cloneOrgs), ["acme-web"])
+    }
+
     // MARK: Two orgs, two folders
 
     func testTwoOrgsInTwoFoldersCloneAndPullInTheirOwnFolders() async throws {

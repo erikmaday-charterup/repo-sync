@@ -97,6 +97,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var memberships: Memberships?
     // Lowercased owners in the rows that GitHub has no organization for, like a user account.
     @Published private(set) var notOrganizations: Set<String> = []
+    // Lowercased owners whose repo listing has worked, so a later 404 means a renamed or deleted organization.
+    @Published private(set) var listedOwners: Set<String> = []
     @Published private(set) var isLoadingMemberships = false
     @Published private(set) var pendingMove: PendingMove?
     // The org whose move is being worked out, and the folder it would move to.
@@ -1514,8 +1516,8 @@ final class AppModel: ObservableObject {
     }
 
     private func loadState() {
-        guard let data = try? Data(contentsOf: stateURL),
-              let state = try? JSONDecoder().decode(PersistedState.self, from: data) else { return }
+        guard let data = try? Data(contentsOf: stateURL) else { return }
+        guard let state = try? JSONDecoder().decode(PersistedState.self, from: data) else { return keepUnreadableState(data) }
         lastSync = state.lastSync
         statuses = state.statuses
         access = state.access
@@ -1525,13 +1527,26 @@ final class AppModel: ObservableObject {
         pendingDeletionPaths = records.pending
         resolvedOwners = state.resolvedOwners
         lastSeen = state.lastSeen
+        listedOwners = state.listedOwners
+    }
+
+    // The next save overwrites state.json, so a file that can't be read is kept beside it first.
+    private func keepUnreadableState(_ data: Data) {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let name = "\(stateURL.lastPathComponent).unreadable-\(formatter.string(from: Date()))"
+        let copy = stateURL.deletingLastPathComponent().appendingPathComponent(name)
+        let saved = (try? data.write(to: copy, options: .withoutOverwriting)) != nil
+        log(saved ? "Couldn't read state.json, so it was kept as \(name) and the app started without it"
+            : "Couldn't read state.json, and couldn't keep a copy as \(name)")
     }
 
     private func saveState() {
         let state = PersistedState.saving(
             lastSync: lastSync, statuses: statuses, access: access, accessChecked: accessChecked,
             knownPaths: knownPaths, pendingDeletionPaths: pendingDeletionPaths, legacy: legacyMirror, resolvedOwners: resolvedOwners,
-            lastSeen: lastSeen
+            lastSeen: lastSeen, listedOwners: listedOwners
         )
         if let data = try? JSONEncoder().encode(state) {
             try? data.write(to: stateURL, options: .atomic)

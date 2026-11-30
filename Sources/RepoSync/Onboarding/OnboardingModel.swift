@@ -612,7 +612,9 @@ final class OnboardingModel: ObservableObject {
     func finishRepos() {
         guard canFinishRepos else { return }
         if flow == .newInstall { settings.sources = NewInstall.committing(draft) }
-        for org in orgRepos where org.state == .loaded { applyChoices(org) }
+        let loadedOrgs = orgRepos.filter { $0.state == .loaded }
+        let unticked = loadedOrgs.flatMap(\.choices).filter { $0.isSelectable && !$0.selected }.map(\.path)
+        for org in loadedOrgs { applyChoices(org, keepingExcluded: unticked) }
         let cloning = cloneCount > 0
         notCloning = ChooseRepos.notCloning(orgRepos)
         startedCloning = cloning
@@ -627,12 +629,13 @@ final class OnboardingModel: ObservableObject {
     }
 
     // A repo is excluded or included where it is, which for one left in an older folder isn't the org's folder.
-    private func applyChoices(_ org: OrgRepos) {
+    // A path some row leaves unticked stays excluded, whatever another row with the same path says.
+    private func applyChoices(_ org: OrgRepos, keepingExcluded unticked: [String]) {
         for choice in org.choices where choice.isSelectable {
             let excluded = RepoPaths.contains(settings.exclusions, choice.path)
             if !choice.selected {
                 if !excluded { settings.exclude(path: choice.path) }
-            } else if excluded || choice.removedBefore {
+            } else if (excluded || choice.removedBefore) && !RepoPaths.contains(unticked, choice.path) {
                 settings.unexclude(path: choice.path)
             }
         }

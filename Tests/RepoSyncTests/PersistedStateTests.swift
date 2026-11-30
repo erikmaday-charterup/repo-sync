@@ -125,4 +125,55 @@ final class PersistedStateTests: XCTestCase {
         XCTAssertEqual(status.lastPulled, Date(timeIntervalSinceReferenceDate: 700_000_000))
         XCTAssertEqual(Set(encoded.keys), ["name", "path", "outcome", "lastPulled"])
     }
+
+    // MARK: One bad field never takes the others down
+
+    private func stateJSON(resolvedOwners: String, lastSeen: String = "[]", statuses: String = "[]") -> Data {
+        Data("""
+        {"statuses":\(statuses),"access":{"working":{}},"knownRepos":["api","gone"],"pendingDeletions":["gone"],
+        "knownPaths":["/Users/me/Code/api","/Users/me/Code/gone"],"pendingDeletionPaths":["/Users/me/Code/gone"],
+        "resolvedOwners":\(resolvedOwners),"lastSeen":\(lastSeen)}
+        """.utf8)
+    }
+
+    private func assertCloneRecordsKept(_ state: PersistedState, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(state.knownPaths, ["/Users/me/Code/api", "/Users/me/Code/gone"], file: file, line: line)
+        XCTAssertEqual(state.pendingDeletionPaths, ["/Users/me/Code/gone"], file: file, line: line)
+        XCTAssertEqual(state.knownRepos, ["api", "gone"], file: file, line: line)
+        XCTAssertEqual(state.pendingDeletions, ["gone"], file: file, line: line)
+    }
+
+    func testAMalformedResolvedOwnerIsSkippedAndTheRestLoads() throws {
+        let data = stateJSON(
+            resolvedOwners: #"{"/Users/me/Code/api":{"origin":"eng"},"/Users/me/Code/web":{"owner":"infra","origin":"eng"}}"#,
+            lastSeen: #"{"unexpected":true}"#, statuses: #"[{"name":"api"}]"#
+        )
+
+        let state = try JSONDecoder().decode(PersistedState.self, from: data)
+
+        assertCloneRecordsKept(state)
+        XCTAssertEqual(state.resolvedOwners, ["/Users/me/Code/web": ResolvedOwner(owner: "infra", origin: "eng")])
+        XCTAssertEqual(state.lastSeen, [])
+        XCTAssertEqual(state.statuses, [])
+        XCTAssertEqual(state.access, .working)
+    }
+
+    func testResolvedOwnersSavedAsPlainNamesStillLoad() throws {
+        let state = try JSONDecoder().decode(PersistedState.self, from: stateJSON(resolvedOwners: #"{"/Users/me/Code/api":"infra","/x":7}"#))
+
+        assertCloneRecordsKept(state)
+        XCTAssertEqual(state.resolvedOwners, ["/Users/me/Code/api": ResolvedOwner(owner: "infra")])
+    }
+
+    func testABadAccessOrStatusFieldKeepsTheCloneRecords() throws {
+        let json = """
+        {"statuses":"broken","access":"broken","knownRepos":["api","gone"],"pendingDeletions":["gone"],
+        "knownPaths":["/Users/me/Code/api","/Users/me/Code/gone"],"pendingDeletionPaths":["/Users/me/Code/gone"]}
+        """
+
+        let state = try JSONDecoder().decode(PersistedState.self, from: Data(json.utf8))
+
+        assertCloneRecordsKept(state)
+        XCTAssertEqual(state.access, .unknown)
+    }
 }
