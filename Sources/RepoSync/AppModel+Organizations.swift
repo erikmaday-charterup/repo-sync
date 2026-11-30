@@ -280,7 +280,12 @@ extension AppModel {
         if let start { panel.directoryURL = start }
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
-        return folderAllowed(url.path) ? url.path : nil
+        return pickedFolder(url)
+    }
+
+    // What the open panel picked, refused when a sandbox run picks a folder outside its sandbox folder.
+    func pickedFolder(_ url: URL) -> String? {
+        folderAllowed(url.path) ? url.path : nil
     }
 
     private func folderAllowed(_ folder: String) -> Bool {

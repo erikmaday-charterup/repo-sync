@@ -43,6 +43,28 @@ final class AppModelEndToEndTests: XCTestCase {
         try await GitHubClient(token: SandboxGitHub.token, transport: SandboxGitHub.transport(root: world.root)).repos(org: owner)
     }
 
+    // MARK: Sandbox folders
+
+    func testSandboxRefusesFoldersOutsideItsFolder() async throws {
+        try world.makeOrigin("acme-web", "api")
+        world.save(RepoSources(orgs: [org("acme-web", "Code")], other: nil))
+        let model = try await world.launch()
+        let sources = model.sources
+        let outside = "/Users/Shared/RepoSyncOutsideSandbox"
+
+        XCTAssertNil(model.changeFolder(of: "acme-web", to: outside + "/changed"))
+        XCTAssertEqual(model.sources, sources)
+        model.setFolder(of: "acme-web", to: outside + "/set")
+        XCTAssertEqual(model.sources, sources)
+        XCTAssertNil(model.pickedFolder(URL(fileURLWithPath: outside + "/picked", isDirectory: true)))
+        XCTAssertEqual(model.pickedFolder(URL(fileURLWithPath: world.path("Work"), isDirectory: true)), world.path("Work"))
+
+        let log = try String(contentsOf: model.logURL, encoding: .utf8)
+        for path in ["/changed", "/set", "/picked"].map({ outside + $0 }) {
+            XCTAssertTrue(log.contains("Sandbox: refused \(path), which is outside the sandbox folder"), path)
+        }
+    }
+
     // MARK: Update from 1.0.1
 
     func testUpdateFrom101ClonesOnlyWhat101WouldAndOffersWhatsNew() async throws {
