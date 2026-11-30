@@ -246,3 +246,16 @@ enum ChooseRepos {
         return "\(who) aren't cloning yet because their repos couldn't load. Choose their repos later in Settings."
     }
 }
+
+enum RepoSize {
+    private static let unit = 1000.0
+
+    // Whole megabytes and one decimal for gigabytes, like "98 MB" and "2.1 GB".
+    static func text(kilobytes: Int) -> String {
+        let bytes = Double(kilobytes) * 1024
+        let megabytes = bytes / unit / unit
+        if megabytes < 1 { return "\(Int((bytes / unit).rounded())) KB" }
+        if megabytes < unit { return "\(Int(megabytes.rounded())) MB" }
+        return String(format: "%.1f GB", megabytes / unit)
+    }
+}
