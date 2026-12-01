@@ -21,7 +21,9 @@ struct FolderStep: View {
                     otherRow
                 }
             }
-            if let error = onboarding.folderError {
+            if let hint = onboarding.folderHint {
+                Text(hint).font(.system(size: 12)).foregroundStyle(.secondary)
+            } else if let error = onboarding.folderError {
                 WarningText(text: error, color: .red)
             }
         }
@@ -32,7 +34,7 @@ struct FolderStep: View {
         let folder = other?.folderPath ?? onboarding.draft.orgs.first?.folderPath ?? ""
         OrgChoiceRow(
             label: OrganizationRows.otherReposLabel, folder: folder, enabled: other?.enabled == true,
-            subtitle: OrganizationRows.otherSubtitle(other), ssoHidden: false,
+            subtitle: NewInstall.otherSubtitle(other), ssoHidden: false,
             toggle: { onboarding.setOtherRepos(enabled: $0, folder: folder) },
             choose: { onboarding.setOtherRepos(enabled: other?.enabled == true, folder: $0) }
         )

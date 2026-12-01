@@ -208,6 +208,17 @@ final class WhatsNewTests: XCTestCase {
         XCTAssertTrue(NewInstall.canContinue(OrganizationRows.settingOther(enabled: true, folder: code, in: draft)))
     }
 
+    func testSetupExplainsOtherReposWhetherOrNotTheyAreTicked() {
+        let line = "Personal repos and forks already in this folder. Kept pulled, never cloned."
+        XCTAssertEqual(NewInstall.otherSubtitle(OtherRepos(enabled: false, folderPath: code)), line)
+        XCTAssertEqual(NewInstall.otherSubtitle(OtherRepos(enabled: true, folderPath: code)), line)
+        XCTAssertEqual(NewInstall.otherSubtitle(nil), line)
+    }
+
+    func testSetupAsksWhichOrganizationsAndWhere() {
+        XCTAssertEqual(NewInstall.title, "Which organizations, and where?")
+    }
+
     func testInOneOrgItStartsTicked() {
         let draft = NewInstall.draft(memberships: Memberships(logins: ["eng"], ssoHidden: []), folder: code)
 

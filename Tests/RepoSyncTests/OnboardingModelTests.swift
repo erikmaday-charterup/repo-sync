@@ -272,14 +272,20 @@ final class OnboardingModelTests: XCTestCase {
         XCTAssertEqual(Set(model.draft.orgs.map(\.folderPath)), [code])
         XCTAssertEqual(model.draft.other, OtherRepos(enabled: false, folderPath: code))
         XCTAssertFalse(model.canContinueFolder)
+        XCTAssertEqual(model.folderHint, "Tick at least one to continue.")
         model.confirmFolder()
         XCTAssertEqual(model.step, .folder)
 
         model.setOtherRepos(enabled: true, folder: code)
         XCTAssertTrue(model.canContinueFolder)
+        XCTAssertNil(model.folderHint)
         model.setOtherRepos(enabled: false, folder: code)
+        XCTAssertEqual(model.folderHint, "Tick at least one to continue.")
         model.setTicked("eng", true)
         XCTAssertTrue(model.canContinueFolder)
+        XCTAssertNil(model.folderHint)
+        model.setTicked("eng", false)
+        XCTAssertEqual(model.folderHint, "Tick at least one to continue.")
         model.close()
     }
 
@@ -288,6 +294,7 @@ final class OnboardingModelTests: XCTestCase {
 
         XCTAssertEqual(model.draft.orgs, [OrgFolder(owner: "eng", folderPath: code, enabled: true)])
         XCTAssertTrue(model.canContinueFolder)
+        XCTAssertNil(model.folderHint)
         model.close()
     }
 

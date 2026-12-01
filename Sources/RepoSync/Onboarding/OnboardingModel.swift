@@ -258,6 +258,7 @@ final class OnboardingModel: ObservableObject {
     var canGoBack: Bool { !history.isEmpty && step != .cloning && step != .done }
 
     var canContinueFolder: Bool { orgsState == .loaded && NewInstall.canContinue(draft) }
+    var folderHint: String? { orgsState == .loaded ? NewInstall.hint(draft) : nil }
 
     var whatsNewRows: [WhatsNewRow] {
         guard let memberships else { return [] }
