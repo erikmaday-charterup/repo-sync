@@ -231,6 +231,46 @@ final class GhStatusTests: XCTestCase {
         XCTAssertEqual(guidance.command, OrganizationRows.ssoCommand)
     }
 
+    private static let sshSingleSignOnStderr = """
+        Warning: Permanently added 'github.com' (ED25519) to the list of known hosts.
+        ERROR: The 'acme' organization has enabled or enforced SAML SSO. To access this repository, you must use the HTTPS remote with a personal access token or SSH key and password authorized for this organization.
+        fatal: Could not read from remote repository.
+        """
+
+    func testSingleSignOnOverSSHSaysToAuthorizeTheKeyNotGhsLogin() throws {
+        let guidance = try refused(Self.sshSingleSignOnStderr, overHTTPS: false)
+
+        XCTAssertEqual(
+            guidance.message,
+            "GitHub refused git's SSH key for an organization with single sign-on, so nothing was pulled. Authorize the key for it on github.com under Settings, SSH and GPG keys, Configure SSO, then sync again."
+        )
+        XCTAssertNil(guidance.command)
+        XCTAssertFalse(guidance.message.contains("gh auth refresh"))
+        XCTAssertFalse(guidance.command?.contains("gh auth refresh") ?? false)
+        XCTAssertTrue(guidance.forCloning.message.hasSuffix("then press Try again."))
+        XCTAssertFalse(guidance.forCloning.message.contains("gh's login"))
+    }
+
+    func testSingleSignOnOverHTTPSStillGetsGhsFix() throws {
+        let guidance = try refused(Self.sshSingleSignOnStderr, overHTTPS: true)
+
+        XCTAssertEqual(guidance.message, AccessGuidance.refusedSingleSignOn)
+        XCTAssertEqual(guidance.command, "gh auth refresh -h github.com")
+    }
+
+    func testSettingsNoteForSingleSignOnFollowsTheTransport() throws {
+        let detail = SyncEngine.accessState(from: CommandResult(status: 128, stdout: "", stderr: Self.sshSingleSignOnStderr, timedOut: false))
+        let overSSH = try XCTUnwrap(AccessGuidance.settingsNote(access: detail, setupProblem: nil, overHTTPS: false))
+        XCTAssertEqual(
+            overSSH.message,
+            "GitHub refused git's SSH key for an organization with single sign-on, so nothing was pulled. Authorize the key for it on github.com under Settings, SSH and GPG keys, Configure SSO, then press Check now."
+        )
+        XCTAssertFalse(overSSH.message.contains("gh auth refresh"))
+        XCTAssertNil(overSSH.command)
+        let overHTTPS = try XCTUnwrap(AccessGuidance.settingsNote(access: detail, setupProblem: nil, overHTTPS: true))
+        XCTAssertEqual(overHTTPS.command, "gh auth refresh -h github.com")
+    }
+
     func testARefusedKeyIsFoundPastAnSSHWarning() throws {
         let guidance = try refused("""
             Warning: Permanently added 'github.com' (ED25519) to the list of known hosts.
@@ -360,7 +400,7 @@ final class GhStatusTests: XCTestCase {
             )
         )
         XCTAssertEqual(retrying.headline, "Couldn't reach GitHub, so nothing was cloned. Repo Sync tries again in a few minutes.")
-        XCTAssertEqual(retrying.body, "Nothing was cloned yet. You can also press Try again.")
+        XCTAssertEqual(retrying.body, "Nothing was cloned yet. Press Try again to retry now.")
 
         let failing = CloningStopCopy(
             problem: AppModel.StopReason.unreachable,

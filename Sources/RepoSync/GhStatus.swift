@@ -228,6 +228,8 @@ struct AccessGuidance: Equatable {
     static let refusedRequest = "GitHub refused git's request, \(stoppedPulling)."
     static let sshCheckCommand = "ssh -T git@github.com"
     static let refusedSingleSignOn = "GitHub refused git's login for an organization with single sign-on, \(stoppedPulling). This approves gh's login for it:"
+    static let refusedSingleSignOnKey = "GitHub refused git's SSH key for an organization with single sign-on, \(stoppedPulling). Authorize the key for it on github.com under Settings, SSH and GPG keys, Configure SSO, then sync again."
+    static let refusedSingleSignOnKeyInSettings = "GitHub refused git's SSH key for an organization with single sign-on, \(stoppedPulling). Authorize the key for it on github.com under Settings, SSH and GPG keys, Configure SSO, then press Check now."
     static let refusedOverHTTPS = "GitHub refused git's login, \(stoppedPulling). This makes git use gh's login:"
 
 
@@ -290,7 +292,7 @@ struct AccessGuidance: Equatable {
             if let problem {
                 return AccessGuidance(message: problem.panelMessage(syncStopped: true), command: problem.command, offersSetup: true, syncStopped: true)
             }
-            return refusedByGit(detail: detail, overHTTPS: overHTTPS, keyMessage: refusedKey)
+            return refusedByGit(detail: detail, overHTTPS: overHTTPS, keyMessage: refusedKey, singleSignOnKeyMessage: refusedSingleSignOnKey)
         case .working, .unknown:
             guard let problem else { return nil }
             return AccessGuidance(message: problem.panelMessage(syncStopped: false), command: problem.command, offersSetup: true, syncStopped: false)
@@ -298,10 +300,12 @@ struct AccessGuidance: Equatable {
     }
 
     // The key sentence only when git said the key was refused, the gh login fix only for a login git was asked for; otherwise what git said.
-    private static func refusedByGit(detail: String, overHTTPS: Bool, keyMessage: String) -> AccessGuidance {
+    private static func refusedByGit(detail: String, overHTTPS: Bool, keyMessage: String, singleSignOnKeyMessage: String) -> AccessGuidance {
         switch RefusalKind.of(detail) {
         case .key:
             return AccessGuidance(message: keyMessage, command: sshCheckCommand, offersSetup: false, syncStopped: true)
+        case .singleSignOn where !overHTTPS:
+            return AccessGuidance(message: singleSignOnKeyMessage, command: nil, offersSetup: false, syncStopped: true)
         case .singleSignOn:
             return AccessGuidance(message: refusedSingleSignOn, command: OrganizationRows.ssoCommand, offersSetup: false, syncStopped: true)
         // A login git saved earlier, for example in the keychain, can outlive the GitHub token behind it.
@@ -315,7 +319,7 @@ struct AccessGuidance: Equatable {
     // Under Settings' access row; the account row above says what to do about gh, so this only speaks for git's own login.
     static func settingsNote(access: AccessState, setupProblem: SetupItem?, overHTTPS: Bool) -> AccessGuidance? {
         guard setupProblem == nil, case .refused(let detail) = access else { return nil }
-        return refusedByGit(detail: detail, overHTTPS: overHTTPS, keyMessage: refusedKeyInSettings)
+        return refusedByGit(detail: detail, overHTTPS: overHTTPS, keyMessage: refusedKeyInSettings, singleSignOnKeyMessage: refusedSingleSignOnKeyInSettings)
     }
 
     // One line each for the menu when only part of what's configured isn't syncing; the rows in Settings say why.
@@ -351,7 +355,7 @@ struct CloningStopCopy: Equatable {
     static let tryAgain = "Try again"
     static let fixBody = "Nothing was cloned. Fix this, then press Try again."
     static let offlineBody = "Nothing was cloned yet. Press Try again once you're online."
-    static let retryBody = "Nothing was cloned yet. You can also press Try again."
+    static let retryBody = "Nothing was cloned yet. Press Try again to retry now."
     static let reachFailureBody = "Nothing was cloned yet. Press Try again once GitHub can be reached."
     static let waitBody = "Nothing was cloned yet. Wait a minute, then press Try again."
 
