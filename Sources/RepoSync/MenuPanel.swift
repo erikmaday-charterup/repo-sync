@@ -31,25 +31,84 @@ struct MenuPanelFrame: ViewModifier {
     }
 }
 
+// The main pane fits the screen it opens on: the lists scroll, and the header and footer stay in view.
+enum PanelHeight {
+    // The popover's arrow and a gap above the bottom of the screen.
+    static let screenMargin: CGFloat = 40
+    static let minimumList: CGFloat = 120
+    // MenuPanelFrame's top and bottom padding.
+    static let framePadding: CGFloat = 22
+
+    static func limit(visibleScreenHeight: CGFloat) -> CGFloat {
+        visibleScreenHeight - screenMargin
+    }
+
+    // nil when nothing limits the panel, so the lists don't scroll.
+    static func listCap(limit: CGFloat?, fixed: CGFloat) -> CGFloat? {
+        limit.map { max(minimumList, $0 - fixed) }
+    }
+}
+
+private struct PanelHeightLimitKey: EnvironmentKey {
+    static let defaultValue: CGFloat? = nil
+}
+
+extension EnvironmentValues {
+    var panelHeightLimit: CGFloat? {
+        get { self[PanelHeightLimitKey.self] }
+        set { self[PanelHeightLimitKey.self] = newValue }
+    }
+}
+
+private struct MeasuredHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+private extension View {
+    func readingHeight(_ update: @escaping (CGFloat) -> Void) -> some View {
+        background(GeometryReader { Color.clear.preference(key: MeasuredHeightKey.self, value: $0.size.height) })
+            .onPreferenceChange(MeasuredHeightKey.self, perform: update)
+    }
+}
+
 private struct MainPane: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.panelHeightLimit) private var heightLimit
+    @State private var headerHeight: CGFloat = 0
+    @State private var footerHeight: CGFloat = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !model.hasSources {
                 FinishSetupPrompt()
             } else {
-                AccessBanner()
-                SyncHeader()
-                ResultLine()
                 VStack(alignment: .leading, spacing: 0) {
-                    RepoLists()
+                    AccessBanner()
+                    SyncHeader()
+                    ResultLine()
                 }
-                .animation(.easeOut(duration: 0.2), value: model.offDefault.map(\.id))
-                .opacity(model.accessRefused ? 0.55 : 1)
+                .readingHeight { headerHeight = $0 }
+                lists
             }
-            Hairline()
-            Footer()
+            VStack(alignment: .leading, spacing: 0) {
+                Hairline()
+                Footer()
+            }
+            .readingHeight { footerHeight = $0 }
+        }
+    }
+
+    @ViewBuilder private var lists: some View {
+        let content = VStack(alignment: .leading, spacing: 0) {
+            RepoLists()
+        }
+        .animation(.easeOut(duration: 0.2), value: model.offDefault.map(\.id))
+        .opacity(model.accessRefused ? 0.55 : 1)
+        if let cap = PanelHeight.listCap(limit: heightLimit, fixed: headerHeight + footerHeight + PanelHeight.framePadding) {
+            FittedScroll(maxHeight: cap) { content }
+        } else {
+            content
         }
     }
 }
@@ -97,40 +156,19 @@ private struct SyncButton: View {
                     ProgressView().controlSize(.mini)
                 } else {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 12))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(hovering ? .primary : .secondary)
                 }
             }
             .frame(width: 26, height: 26)
-            .modifier(RefreshBackground(highlighted: hovering && !model.isSyncing))
+            .background(Circle().fill(Color.primary.opacity(hovering && !model.isSyncing ? 0.1 : 0.05)))
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .help(model.isSyncing ? "Syncing" : "Sync now")
+        .help(model.isSyncing ? "Syncing" : "Sync now (⌘R)")
         .accessibilityLabel(model.isSyncing ? "Syncing" : "Sync now")
         .keyboardShortcut("r", modifiers: .command)
         .onHover { hovering = $0 }
-    }
-}
-
-// Liquid Glass needs the macOS 26 SDK; older toolchains and systems get a plain hover circle.
-private struct RefreshBackground: ViewModifier {
-    let highlighted: Bool
-
-    func body(content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
-            content.glassEffect(.regular.interactive(), in: Circle())
-        } else {
-            plain(content)
-        }
-        #else
-        plain(content)
-        #endif
-    }
-
-    private func plain(_ content: Content) -> some View {
-        content.background(Circle().fill(Color.primary.opacity(highlighted ? 0.06 : 0)))
     }
 }
 
@@ -163,7 +201,7 @@ private struct Stat: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(label).font(.system(size: 11)).foregroundStyle(.tertiary)
+            Text(label).font(.system(size: 11)).foregroundStyle(.secondary)
             Text(value).font(.system(size: 13)).foregroundStyle(tint).monospacedDigit()
         }
     }
@@ -174,11 +212,13 @@ private struct AccessBanner: View {
 
     var body: some View {
         if let guidance = model.accessGuidance {
-            BannerBox(stopped: guidance.syncStopped && !guidance.isOffline) {
-                Text(guidance.message)
-                    .font(.system(size: 12))
-                    .foregroundStyle(guidance.syncStopped && !guidance.isOffline ? Color.red : Color.primary)
-                    .fixedSize(horizontal: false, vertical: true)
+            let stopped = guidance.syncStopped && !guidance.isOffline
+            BannerBox(stopped: stopped) {
+                if stopped {
+                    WarningText(text: guidance.message, color: .red)
+                } else {
+                    Text(guidance.message).font(.system(size: 12)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+                }
                 if guidance.command != nil || guidance.offersSetup {
                     HStack(spacing: 8) {
                         if let command = guidance.command { CopyableCommand(command: command) }
@@ -195,7 +235,7 @@ private struct AccessBanner: View {
         if model.accessGuidance?.syncStopped != true, !notices.isEmpty {
             BannerBox(stopped: true) {
                 ForEach(notices, id: \.self) { notice in
-                    Text(notice).font(.system(size: 12)).foregroundStyle(Color.red).fixedSize(horizontal: false, vertical: true)
+                    WarningText(text: notice, color: .red)
                 }
             }
         }
@@ -233,13 +273,26 @@ enum BackToMainLabel {
         "Back to \(defaultBranch)"
     }
 
+    static func one(name: String, defaultBranch: String) -> String {
+        "\(name) back to \(defaultBranch)"
+    }
+
     static func all(count: Int, defaultBranches: [String]) -> String {
         "All \(count) back to \(sharedName(defaultBranches))"
     }
 
-    // One repo is covered by its row's button, so the link appears from two.
-    static func showsAll(count: Int) -> Bool {
-        count > 1
+    struct SectionLink: Equatable {
+        let title: String
+        // The one repo the link moves, which goes straight to it as its row's button does.
+        let onlyPath: String?
+    }
+
+    // The section's visible way in, from one repo that can go back.
+    static func sectionLink(_ plan: BackToMainPlan?) -> SectionLink? {
+        let eligible = plan.map { $0.ready + $0.needsChoice } ?? []
+        guard let first = eligible.first else { return nil }
+        guard eligible.count > 1 else { return SectionLink(title: one(name: first.name, defaultBranch: first.defaultBranch), onlyPath: first.path) }
+        return SectionLink(title: all(count: eligible.count, defaultBranches: eligible.map(\.defaultBranch)), onlyPath: nil)
     }
 
     static func paneTitle(defaultBranches: [String]) -> String {
@@ -280,6 +333,88 @@ enum MenuListCopy {
     }
 }
 
+// What needs the person comes first; what's parked comes after.
+enum MenuSection: Hashable {
+    case notPulled, deleted, stashed, offMain
+
+    static let order: [MenuSection] = [.notPulled, .deleted, .stashed, .offMain]
+}
+
+// A row's hover icons, also in its right-click menu and as VoiceOver actions, so neither the pointer nor sight is needed to reach them.
+enum MenuRowAction: Equatable {
+    case backToMain(defaultBranch: String)
+    case openInTerminal
+    case showInFinder
+    case removeWorktree
+
+    static let notPulled: [MenuRowAction] = [.openInTerminal, .showInFinder]
+    static let worktree: [MenuRowAction] = [.openInTerminal, .showInFinder, .removeWorktree]
+
+    static func offMain(_ item: BackToMainItem?) -> [MenuRowAction] {
+        switch item?.status {
+        case .ready?, .needsChoice?: return [.backToMain(defaultBranch: item?.defaultBranch ?? "main")] + notPulled
+        default: return notPulled
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .backToMain(let defaultBranch): return BackToMainLabel.row(defaultBranch: defaultBranch)
+        case .openInTerminal: return "Open in Terminal"
+        case .showInFinder: return "Show in Finder"
+        case .removeWorktree: return "Remove worktree…"
+        }
+    }
+
+    // Changing a repo waits for a sync or another action to finish; opening it never does.
+    var waitsForIdle: Bool {
+        switch self {
+        case .backToMain, .removeWorktree: return true
+        case .openInTerminal, .showInFinder: return false
+        }
+    }
+}
+
+private struct MenuRowActions: ViewModifier {
+    @EnvironmentObject private var model: AppModel
+    let actions: [MenuRowAction]
+    let path: String
+
+    func body(content: Content) -> some View {
+        content
+            .contextMenu {
+                ForEach(actions, id: \.title) { action in
+                    Button(action.title) { perform(action) }.disabled(!isAvailable(action))
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityActions {
+                ForEach(actions.filter(isAvailable), id: \.title) { action in
+                    Button(action.title) { perform(action) }
+                }
+            }
+    }
+
+    private func isAvailable(_ action: MenuRowAction) -> Bool {
+        !action.waitsForIdle || !(model.isSyncing || model.isActing)
+    }
+
+    private func perform(_ action: MenuRowAction) {
+        switch action {
+        case .backToMain: model.backToMain(path: path)
+        case .openInTerminal: model.openInTerminal(path)
+        case .showInFinder: model.showInFinder(path)
+        case .removeWorktree: model.pane = .removeWorktree(path: path)
+        }
+    }
+}
+
+private extension View {
+    func menuRowActions(_ actions: [MenuRowAction], path: String) -> some View {
+        modifier(MenuRowActions(actions: actions, path: path))
+    }
+}
+
 private struct RepoLists: View {
     @EnvironmentObject private var model: AppModel
 
@@ -292,48 +427,53 @@ private struct RepoLists: View {
         let items = Dictionary((plan.map { $0.ready + $0.needsChoice + $0.blocked } ?? []).map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         let hints = model.folderHints
 
-        if !stashes.isEmpty {
-            SectionLabel("Stashed")
-            ForEach(stashes) { StashRow(stash: $0, folderHint: hints.hint(for: $0.repoPath)) }
-        }
-
-        if !deleted.isEmpty {
-            SectionLabel("Deleted")
-            ForEach(deleted, id: \.self) { DeletedRow(path: $0) }
-        }
-
-        if !attention.isEmpty {
-            SectionLabel("Not pulled")
-            ForEach(attention) { row in
-                switch row {
-                case .repo(let status): AttentionRow(status: status, folderHint: hints.hint(for: status.path))
-                case .org(let owner, let count, let reason): BlockedOrgRow(owner: owner, count: count, reason: reason)
-                }
-            }
-        }
-
-        if !offDefault.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                SectionLabel(BackToMainLabel.offTitle(defaultBranches: offDefault.map(\.defaultBranch))) {
-                    if let plan, BackToMainLabel.showsAll(count: plan.eligibleCount) {
-                        TextButton(title: BackToMainLabel.all(count: plan.eligibleCount, defaultBranches: (plan.ready + plan.needsChoice).map(\.defaultBranch))) {
-                            model.openBackToMainAll()
+        ForEach(MenuSection.order, id: \.self) { section in
+            switch section {
+            case .notPulled:
+                if !attention.isEmpty {
+                    SectionLabel("Not pulled")
+                    ForEach(attention) { row in
+                        switch row {
+                        case .repo(let status): AttentionRow(status: status, folderHint: hints.hint(for: status.path))
+                        case .org(let owner, let count, let reason): BlockedOrgRow(owner: owner, count: count, reason: reason)
                         }
-                        .disabled(model.isSyncing || model.isActing)
-                        .padding(.trailing, -6)
                     }
                 }
-                ForEach(offDefault) { repo in
+            case .deleted:
+                if !deleted.isEmpty {
+                    SectionLabel("Deleted")
+                    ForEach(deleted, id: \.self) { DeletedRow(path: $0) }
+                }
+            case .stashed:
+                if !stashes.isEmpty {
+                    SectionLabel("Stashed")
+                    ForEach(stashes) { StashRow(stash: $0, folderHint: hints.hint(for: $0.repoPath)) }
+                }
+            case .offMain:
+                if !offDefault.isEmpty {
                     VStack(alignment: .leading, spacing: 0) {
-                        RepoRow(name: repo.name, folderHint: hints.hint(for: repo.path), path: repo.path, branch: repo.branch, item: items[repo.path])
-                        ForEach(Array(repo.worktrees.enumerated()), id: \.element.id) { index, tree in
-                            WorktreeRow(tree: tree, isLast: index == repo.worktrees.count - 1)
+                        SectionLabel(BackToMainLabel.offTitle(defaultBranches: offDefault.map(\.defaultBranch))) {
+                            if let link = BackToMainLabel.sectionLink(plan) {
+                                TextButton(title: link.title) {
+                                    if let path = link.onlyPath { model.backToMain(path: path) } else { model.openBackToMainAll() }
+                                }
+                                .disabled(model.isSyncing || model.isActing)
+                                .padding(.trailing, -6)
+                            }
+                        }
+                        ForEach(offDefault) { repo in
+                            VStack(alignment: .leading, spacing: 0) {
+                                RepoRow(name: repo.name, folderHint: hints.hint(for: repo.path), path: repo.path, branch: repo.branch, item: items[repo.path])
+                                ForEach(Array(repo.worktrees.enumerated()), id: \.element.id) { index, tree in
+                                    WorktreeRow(tree: tree, isLast: index == repo.worktrees.count - 1)
+                                }
+                            }
+                            .transition(.opacity.combined(with: .move(edge: .top)))
                         }
                     }
                     .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
-            .transition(.opacity.combined(with: .move(edge: .top)))
         }
 
         if attention.isEmpty && offDefault.isEmpty && deleted.isEmpty && model.repoCount > 0 {
@@ -385,7 +525,7 @@ struct SectionLabel<Trailing: View>: View {
 
 extension SectionLabel {
     private var title: some View {
-        Text(text).font(.system(size: 12)).foregroundStyle(.tertiary).lineLimit(1)
+        Text(text).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -458,12 +598,6 @@ private struct ResultLine: View {
     }
 }
 
-struct FailureMark: View {
-    var body: some View {
-        Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(.orange)
-    }
-}
-
 // One line for an org whose repos all failed its access check; the Repos window still lists each repo.
 private struct BlockedOrgRow: View {
     let owner: String
@@ -509,6 +643,7 @@ private struct AttentionRow: View {
                     .lineLimit(2)
             }
         }
+        .menuRowActions(MenuRowAction.notPulled, path: status.path)
     }
 
     private var dotColor: Color {
@@ -585,6 +720,7 @@ private struct RepoRow: View {
                 }
             }
         }
+        .menuRowActions(MenuRowAction.offMain(item), path: path)
     }
 
     @ViewBuilder private var hoverActions: some View {
@@ -647,6 +783,7 @@ private struct WorktreeRow: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .help(tree.path)
+        .menuRowActions(MenuRowAction.worktree, path: tree.path)
     }
 }
 
@@ -761,9 +898,11 @@ private struct UpdateRow: View {
 
     var body: some View {
         HStack {
-            Text(title)
-                .font(.system(size: 12))
-                .foregroundStyle(failed && !installing ? Color.red : Color.secondary)
+            if failed && !installing {
+                WarningText(text: title, color: .red)
+            } else {
+                Text(title).font(.system(size: 12)).foregroundStyle(.secondary)
+            }
             Spacer()
             Button("Update", action: install)
                 .controlSize(.small)
@@ -788,9 +927,9 @@ struct FooterItem: View {
         Button(action: action) {
             HoverRow(verticalPadding: 2) { _ in
                 HStack {
-                    Text(title).font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text(title).font(.system(size: 12)).foregroundStyle(.primary)
                     Spacer()
-                    Text(shortcut).font(.system(size: 12)).foregroundStyle(.tertiary)
+                    Text(shortcut).font(.system(size: 12)).foregroundStyle(.secondary)
                 }
             }
         }
@@ -886,9 +1025,7 @@ struct HoverRow<Content: View>: View {
 
 struct Hairline: View {
     var body: some View {
-        Rectangle()
-            .fill(Color.primary.opacity(0.06))
-            .frame(height: 0.5)
+        HairlineRule(opacity: 0.06)
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
     }

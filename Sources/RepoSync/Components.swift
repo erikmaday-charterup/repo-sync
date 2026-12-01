@@ -2,12 +2,45 @@ import SwiftUI
 
 // Views both the menu and the onboarding window use.
 
+// One device pixel tall, so it shows on a 1x display as well as a Retina one.
+struct HairlineRule: View {
+    let opacity: Double
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        Rectangle().fill(Color.primary.opacity(opacity)).frame(height: 1 / max(displayScale, 1))
+    }
+}
+
 // Between rows in a card, inset to line up with the card's rows.
 struct RowDivider: View {
     var inset: CGFloat = 10
 
     var body: some View {
-        Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 0.5).padding(.horizontal, inset)
+        HairlineRule(opacity: 0.07).padding(.horizontal, inset)
+    }
+}
+
+struct FailureMark: View {
+    var color: Color = .orange
+    var size: CGFloat = 11
+
+    var body: some View {
+        Image(systemName: "exclamationmark.triangle.fill").font(.system(size: size)).foregroundStyle(color).accessibilityLabel("Warning")
+    }
+}
+
+// A warning reads in the normal text color; the mark beside it carries the color, so color is never the only sign.
+struct WarningText: View {
+    let text: String
+    var color: Color = .orange
+    var size: CGFloat = 12
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            FailureMark(color: color, size: size - 1)
+            Text(text).font(.system(size: size)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 

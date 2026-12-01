@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var model: AppModel!
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
+    private let panelScreen = PanelScreen()
     private var iconUpdates: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -36,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.action = #selector(togglePanel)
         if case .sandbox(let root) = mode { statusItem.button?.toolTip = "Repo Sync sandbox: \(root.path)" }
 
-        let hosting = NSHostingController(rootView: MenuPanel().environmentObject(model))
+        let hosting = NSHostingController(rootView: MenuPanelHost(screen: panelScreen, model: model))
         hosting.sizingOptions = .preferredContentSize
         popover.contentViewController = hosting
         popover.behavior = .transient
@@ -75,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showPanel() {
         guard let button = statusItem.button, !popover.isShown else { return }
+        fitPanel(to: button)
         NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     }
@@ -88,9 +90,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.pane = .main
         model.menuOpened()
         model.refreshLive()
+        fitPanel(to: button)
         NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
+    }
+
+    // The screen whose menu bar was clicked limits how tall the panel can grow.
+    private func fitPanel(to button: NSStatusBarButton) {
+        panelScreen.heightLimit = button.window?.screen.map { PanelHeight.limit(visibleScreenHeight: $0.visibleFrame.height) }
     }
 
     private func updateIcon() {
@@ -101,6 +109,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case nil: badge = nil
         }
         statusItem.button?.image = MenuBarIcon.image(badge: badge)
+    }
+}
+
+@MainActor
+final class PanelScreen: ObservableObject {
+    @Published var heightLimit: CGFloat?
+}
+
+struct MenuPanelHost: View {
+    @ObservedObject var screen: PanelScreen
+    let model: AppModel
+
+    var body: some View {
+        MenuPanel().environmentObject(model).environment(\.panelHeightLimit, screen.heightLimit)
     }
 }
 

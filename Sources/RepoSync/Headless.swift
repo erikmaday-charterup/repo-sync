@@ -554,6 +554,20 @@ enum Headless {
             return BackToMainPlan(ready: ready, needsChoice: plan.needsChoice, blocked: plan.blocked)
         }
 
+        // Many stashes, repos off main and repos not pulled, far more than fit on a screen.
+        var busyMenu: (live: [RepoLive], stashes: [RepoSyncStash], statuses: [RepoStatus], plan: BackToMainPlan) {
+            let names = (1...25).map { String(format: "service-%02d", $0) }
+            let live = names.map { RepoLive(name: $0, path: path($0), branch: "feature/\($0)-cleanup", defaultBranch: "main", worktrees: []) }
+            let stashes = (1...10).map { index in
+                stash(names[index], "feature/\(names[index])-cleanup", hash: "b\(index)", hoursAgo: Double(index * 20), files: ["src/main.swift"])
+            }
+            let statuses = ["billing-service", "pricing", "reporting"].map { name in
+                RepoStatus(name: name, path: path(name), outcome: .skipped(reason: "Uncommitted changes on main", behind: 2), lastPulled: nil)
+            }
+            let ready = names.map { BackToMainItem(name: $0, path: path($0), branch: "feature/\($0)-cleanup", defaultBranch: "main", status: .ready) }
+            return (live, stashes, statuses, BackToMainPlan(ready: ready, needsChoice: [], blocked: []))
+        }
+
         var planAfterRun: BackToMainPlan {
             let before = plan
             return BackToMainPlan(ready: [], needsChoice: before.needsChoice.filter { $0.name == "web-app" }, blocked: before.blocked)
@@ -835,7 +849,19 @@ enum Headless {
         renderCloning("5-cloning-stopped-offline")
         model.showPreviewCloneProblem(nil)
         model.showPreviewOnline(lastSync: lastSync)
+
+        // A machine left running for months, on a screen with room for 640 points: the lists scroll, the header and footer stay.
+        let busy = ActionSample().busyMenu
+        let statuses = model.statuses
+        model.showPreviewActions(
+            live: busy.live, repoCount: 120, lastSync: lastSync, stashes: busy.stashes, restoreModes: [:], worktrees: [], plan: busy.plan, result: nil
+        )
+        model.showPreviewStatuses(busy.statuses)
         model.pane = .main
+        snapshot(MenuPanel().environmentObject(model).environment(\.panelHeightLimit, 640), appearance: appearance,
+                 to: outDir.appendingPathComponent("main-long-\(suffix).png"))
+        model.showPreviewStatuses(statuses)
+        showMenuSample(model)
     }
 
     // Generic names only, like the other samples.

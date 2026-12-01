@@ -21,9 +21,21 @@ final class BackToMainLabelTests: XCTestCase {
         XCTAssertEqual(BackToMainLabel.paneTitle(defaultBranches: ["main", "master"]), "All back to the default branch")
     }
 
-    func testAllLinkNeedsAtLeastTwoRepos() {
-        XCTAssertFalse(BackToMainLabel.showsAll(count: 0))
-        XCTAssertFalse(BackToMainLabel.showsAll(count: 1))
-        XCTAssertTrue(BackToMainLabel.showsAll(count: 2))
+    // The section's link is the visible way in, so one repo off main gets its own.
+    func testTheSectionLinkShowsFromOneRepo() throws {
+        func item(_ name: String, _ status: BackToMainStatus = .ready) -> BackToMainItem {
+            BackToMainItem(name: name, path: "/Users/jdoe/Code/\(name)", branch: "feature/\(name)", defaultBranch: "main", status: status)
+        }
+        XCTAssertNil(BackToMainLabel.sectionLink(BackToMainPlan(ready: [], needsChoice: [], blocked: [item("api", .blocked(reason: "Merging"))])))
+
+        let one = try XCTUnwrap(BackToMainLabel.sectionLink(BackToMainPlan(ready: [item("api")], needsChoice: [], blocked: [])))
+        XCTAssertEqual(one.title, "api back to main")
+        XCTAssertEqual(one.onlyPath, "/Users/jdoe/Code/api")
+
+        let two = try XCTUnwrap(BackToMainLabel.sectionLink(BackToMainPlan(
+            ready: [item("api")], needsChoice: [item("web", .needsChoice(files: []))], blocked: []
+        )))
+        XCTAssertEqual(two.title, "All 2 back to main")
+        XCTAssertNil(two.onlyPath)
     }
 }
