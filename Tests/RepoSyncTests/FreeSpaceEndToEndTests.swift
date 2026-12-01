@@ -52,6 +52,14 @@ final class FreeSpaceEndToEndTests: XCTestCase {
         await onboarding.refreshFreeSpace()
         XCTAssertNil(onboarding.freeSpaceWarning)
         XCTAssertEqual(reads.folders.count, 2)
+
+        // A folder that can't be read for a moment keeps its last reading rather than losing the line.
+        reads.availableBytes = 409_600
+        await onboarding.refreshFreeSpace()
+        XCTAssertNotNil(onboarding.freeSpaceWarning)
+        reads.unreadable = true
+        await onboarding.refreshFreeSpace()
+        XCTAssertNotNil(onboarding.freeSpaceWarning)
         onboarding.close()
     }
 }
@@ -62,6 +70,7 @@ private final class SpaceReads: @unchecked Sendable {
     private var available: Int64
     private var asked: [String] = []
     private var main = false
+    private var cantRead = false
 
     init(availableBytes: Int64) {
         available = availableBytes
@@ -70,6 +79,11 @@ private final class SpaceReads: @unchecked Sendable {
     var availableBytes: Int64 {
         get { lock.lock(); defer { lock.unlock() }; return available }
         set { lock.lock(); available = newValue; lock.unlock() }
+    }
+
+    var unreadable: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return cantRead }
+        set { lock.lock(); cantRead = newValue; lock.unlock() }
     }
 
     var folders: [String] {
@@ -89,6 +103,7 @@ private final class SpaceReads: @unchecked Sendable {
         defer { lock.unlock() }
         asked.append(folder)
         if Thread.isMainThread { main = true }
+        if cantRead { return nil }
         return VolumeSpace(volume: "/", availableBytes: available)
     }
 }

@@ -296,7 +296,8 @@ final class OnboardingModel: ObservableObject {
     private func readFreeSpace(_ folders: [String]) async {
         let read = freeSpace
         let readings = await Task.detached(priority: .utility) { folders.map { (folder: $0, space: read($0)) } }.value
-        for reading in readings { volumeSpaces[RepoPaths.key(reading.folder)] = reading.space }
+        // A folder that can't be read now keeps its last reading, as a preview's given readings do.
+        for reading in readings { if let space = reading.space { volumeSpaces[RepoPaths.key(reading.folder)] = space } }
     }
 
     // Back from the done step would apply the chosen repos again.
