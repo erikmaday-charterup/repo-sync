@@ -63,3 +63,16 @@ extension FolderCheck {
         return .gone
     }
 }
+
+// A path as one shell word: under home it starts with ~, and anything else is single-quoted when it needs to be.
+enum ShellWord {
+    private static let plain = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-+@%,:")
+
+    static func path(_ path: String, home: String = FileManager.default.homeDirectoryForCurrentUser.path) -> String {
+        if path.unicodeScalars.allSatisfy(plain.contains) {
+            if path.hasPrefix(home + "/") { return "~" + path.dropFirst(home.count) }
+            return path
+        }
+        return "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+}

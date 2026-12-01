@@ -639,7 +639,9 @@ enum Headless {
                 StashEntry(name: "waiting", stash: stash("admin-portal", "feature/audit-log", hash: "a8", hoursAgo: 0.1, files: ["src/audit/AuditLog.tsx"]),
                            mode: .waiting(folder: "admin-portal")),
                 StashEntry(name: "worktree-drive", stash: stash("api", "old/experiment", hash: "a10", hoursAgo: 80, files: ["internal/cache/cache.go"]),
-                           mode: .inWorktree(branch: "old/experiment", path: "/Volumes/Backup/api-archive"))
+                           mode: .inWorktree(branch: "old/experiment", path: "/Volumes/Backup/api-archive")),
+                StashEntry(name: "worktree-cant-tell", stash: stash("web-app", "demo/q3-review", hash: "a11", hoursAgo: 52, files: ["src/demo/Review.tsx"]),
+                           mode: .inWorktree(branch: "demo/q3-review", path: path("team-share/web-app-demo")))
             ]
         }
 

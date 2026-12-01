@@ -109,8 +109,14 @@ enum ActionSummary {
 
     static func cleanedUp(_ result: WorktreeCleanUp) -> (summary: String, failed: Bool) {
         let kept = result.kept > 0 ? " Kept \(result.kept) whose commits are on no branch." : ""
-        guard result.cleared > 0 else { return ("Nothing was cleared: the worktrees changed while this was open." + kept, true) }
-        return (clearedStale(count: result.cleared) + kept, false)
+        let failed = result.failures.count
+        guard result.cleared > 0 else {
+            guard failed > 0 else { return ("Nothing was cleared: the worktrees changed while this was open." + kept, true) }
+            let entries = failed == 1 ? "1 worktree entry" : "\(failed) worktree entries"
+            return ("Couldn't clear \(entries). Repo Sync's log says why." + kept, true)
+        }
+        guard failed > 0 else { return (clearedStale(count: result.cleared) + kept, false) }
+        return (clearedStale(count: result.cleared) + " Couldn't clear \(failed); Repo Sync's log says why." + kept, true)
     }
 
     static func clearedStale(count: Int) -> String {

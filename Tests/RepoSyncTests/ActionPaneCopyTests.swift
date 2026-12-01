@@ -88,7 +88,7 @@ final class ActionPaneCopyTests: XCTestCase {
             ActionPaneCopy.restoreLead(branch: "feature/shared", absence: .cantTell).plain,
             "This was stashed from feature/shared, which is checked out in a worktree folder Repo Sync can't find."
         )
-        XCTAssertEqual(ActionPaneCopy.restoreNextStep(.cantTell), "If it's on a drive or share, connect it, then restore here.")
+        XCTAssertEqual(ActionPaneCopy.restoreNextStep(.cantTell), "If it's on a drive or share, connect it and check again.")
     }
 
     func testRemoveWorktreeNamesTheWorktreeAndWhatStays() {
@@ -124,8 +124,8 @@ final class ActionPaneCopyTests: XCTestCase {
         XCTAssertEqual(ActionPaneCopy.clearEntry, "Clear entry")
         XCTAssertEqual(WorktreeListing.cantTellHelp, ActionPaneCopy.cantTell)
         XCTAssertEqual(
-            ActionPaneCopy.unkeptCommits(head: "c3d9e04b2a", repo: "docs-site").plain,
-            "This folder is gone, but its last commits are on no branch, so clearing the entry would lose them. Keep them with git branch <name> c3d9e04 in docs-site first."
+            ActionPaneCopy.unkeptCommits,
+            "This folder is gone, but its last commits are on no branch, so clearing the entry would lose them."
         )
     }
 
@@ -184,5 +184,64 @@ final class ActionPaneCopyTests: XCTestCase {
             BackToMainLabel.lead(defaultBranches: ["main", "master"]),
             "Each repo's folder goes back to the default branch and gets pulled. Worktrees stay as they are."
         )
+    }
+
+    // MARK: Commands the person runs when Repo Sync won't clear an entry
+
+    private func absent(branch: String = "demo/q3-review", head: String = "2f7a1c4d9e", headIsKept: Bool = true, folderCheck: FolderCheck = .unsure,
+                        connected: Bool = true, locked: String? = nil) -> WorktreeDetails {
+        WorktreeDetails(
+            repoName: "web-app", repoPath: "/Users/jdoe/Code/web-app",
+            worktree: Worktree(path: "/Users/jdoe/Code/team-share/web-app-demo", branch: branch, head: head, locked: locked, prunable: true),
+            changes: [], ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: headIsKept, lastCommit: nil,
+            driveConnected: connected, readError: nil, folderCheck: folderCheck
+        )
+    }
+
+    func testShellWordsAbbreviateHomeAndQuoteOnlyWhenNeeded() {
+        let home = "/Users/jdoe"
+        XCTAssertEqual(ShellWord.path("/Users/jdoe/Code/web-app", home: home), "~/Code/web-app")
+        XCTAssertEqual(ShellWord.path("/Users/jdoe2/Code/web-app", home: home), "/Users/jdoe2/Code/web-app")
+        XCTAssertEqual(ShellWord.path("/Users/jdoe/My Code/web-app", home: home), "'/Users/jdoe/My Code/web-app'")
+        XCTAssertEqual(ShellWord.path("/Volumes/Backup/jdoe's/api", home: home), "'/Volumes/Backup/jdoe'\\''s/api'")
+        XCTAssertEqual(ShellWord.path("/Volumes/Backup/api$x", home: home), "'/Volumes/Backup/api$x'")
+    }
+
+    func testCommandsUseTheRealPaths() {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        XCTAssertEqual(
+            ActionPaneCopy.removeEntryCommand(repo: "/Volumes/Work/web-app", path: "/Volumes/Work/web-app-demo"),
+            "git -C /Volumes/Work/web-app worktree remove /Volumes/Work/web-app-demo"
+        )
+        XCTAssertEqual(ActionPaneCopy.removeEntryCommand(repo: home + "/Code/web-app", path: home + "/Code/x"), "git -C ~/Code/web-app worktree remove ~/Code/x")
+        XCTAssertEqual(ActionPaneCopy.keepCommitsCommand(repo: "/Volumes/Work/infra", head: "8b21f4e9c0"), "git -C /Volumes/Work/infra branch keep-8b21f4e 8b21f4e")
+    }
+
+    func testCantTellOffersTheRemoveCommandButNeverForCommitsNoBranchKeeps() throws {
+        let branch = try XCTUnwrap(ActionPaneCopy.absentCommand(absent()))
+        XCTAssertEqual(branch.lead, "If you're sure it's gone, this clears the entry; the branch stays:")
+        XCTAssertEqual(branch.command, ActionPaneCopy.removeEntryCommand(repo: "/Users/jdoe/Code/web-app", path: "/Users/jdoe/Code/team-share/web-app-demo"))
+
+        let kept = try XCTUnwrap(ActionPaneCopy.absentCommand(absent(branch: "detached")))
+        XCTAssertEqual(kept.lead, "If you're sure it's gone, this clears the entry; its commits stay:")
+        XCTAssertTrue(kept.command.contains("worktree remove"))
+
+        for entry in [absent(branch: "detached", headIsKept: false), absent(branch: "detached", headIsKept: false, folderCheck: .gone)] {
+            let unkept = try XCTUnwrap(ActionPaneCopy.absentCommand(entry))
+            XCTAssertEqual(unkept.lead, "Its last commits are on no branch. Give them one first, then check again:")
+            XCTAssertEqual(unkept.command, ActionPaneCopy.keepCommitsCommand(repo: "/Users/jdoe/Code/web-app", head: "2f7a1c4d9e"))
+            XCTAssertFalse(unkept.command.contains("worktree remove"))
+        }
+
+        XCTAssertNil(ActionPaneCopy.absentCommand(absent(folderCheck: .gone)), "Clear entry is offered instead")
+        XCTAssertNil(ActionPaneCopy.absentCommand(absent(connected: false)), "connecting the drive is the way forward")
+    }
+
+    func testRestoreWithAWorktreeRepoSyncCantFindGivesTheCommand() {
+        let step = ActionPaneCopy.restoreCommand(repo: "/Volumes/Work/web-app", path: "/Volumes/Work/web-app-demo")
+        XCTAssertEqual(step.lead, "If you're sure it's gone, this clears the entry so you can restore here; the branch stays:")
+        XCTAssertEqual(step.command, "git -C /Volumes/Work/web-app worktree remove /Volumes/Work/web-app-demo")
+        XCTAssertEqual(ActionPaneCopy.restoreNextStep(.cantTell), "If it's on a drive or share, connect it and check again.")
+        XCTAssertEqual(ActionPaneCopy.connectAndCheck, "If it's on a drive or share, connect it and check again.")
     }
 }

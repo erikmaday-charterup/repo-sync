@@ -113,7 +113,7 @@ enum ActionPaneCopy {
     static func restoreNextStep(_ absence: WorktreeAbsence) -> String {
         switch absence {
         case .folderGone: return "Clear the entry in \(ReposWindow.title) > Worktrees, then restore here."
-        case .cantTell: return "If it's on a drive or share, connect it, then restore here."
+        case .cantTell: return connectAndCheck
         case .driveNotConnected: return "Connect the drive, then restore here."
         }
     }
@@ -121,6 +121,36 @@ enum ActionPaneCopy {
     static let cantTell = "Repo Sync can't tell if this folder is gone or on a drive or share that isn't connected, so it leaves the entry alone."
 
     static let clearEntry = "Clear entry"
+    static let checkAgain = "Check again"
+    static let connectAndCheck = "If it's on a drive or share, connect it and check again."
+    static let unkeptCommits = "This folder is gone, but its last commits are on no branch, so clearing the entry would lose them."
+
+    static func removeEntryCommand(repo: String, path: String) -> String {
+        "git -C \(ShellWord.path(repo)) worktree remove \(ShellWord.path(path))"
+    }
+
+    // A name the person can paste as is; the commit's own short hash keeps it from clashing.
+    static func keepCommitsCommand(repo: String, head: String) -> String {
+        let short = head.prefix(7)
+        return "git -C \(ShellWord.path(repo)) branch keep-\(short) \(short)"
+    }
+
+    // What the person can run themselves when Repo Sync won't clear the entry, or nil when it offers Clear entry or there's nothing to run.
+    static func absentCommand(_ details: WorktreeDetails) -> (lead: String, command: String)? {
+        guard let absence = WorktreeAbsence(details), !WorktreeListing.canClear(details) else { return nil }
+        if case .driveNotConnected = absence { return nil }
+        if WorktreeListing.losesCommits(details) {
+            return ("Its last commits are on no branch. Give them one first, then check again:",
+                    keepCommitsCommand(repo: details.repoPath, head: details.worktree.head))
+        }
+        guard absence == .cantTell else { return nil }
+        let stays = details.worktree.branch == WorktreeActions.detached ? "its commits stay" : "the branch stays"
+        return ("If you're sure it's gone, this clears the entry; \(stays):", removeEntryCommand(repo: details.repoPath, path: details.worktree.path))
+    }
+
+    static func restoreCommand(repo: String, path: String) -> (lead: String, command: String) {
+        ("If you're sure it's gone, this clears the entry so you can restore here; the branch stays:", removeEntryCommand(repo: repo, path: path))
+    }
 
     static func absentWorktree(_ absence: WorktreeAbsence, branch: String, repo: String, locked: Bool = false) -> Phrase {
         let detached = branch == WorktreeActions.detached
@@ -143,13 +173,6 @@ enum ActionPaneCopy {
         case .cantTell:
             return Phrase(.text(cantTell))
         }
-    }
-
-    static func unkeptCommits(head: String, repo: String) -> Phrase {
-        Phrase(
-            .text("This folder is gone, but its last commits are on no branch, so clearing the entry would lose them. Keep them with "),
-            .code("git branch <name> \(head.prefix(7))"), .text(" in \(repo) first.")
-        )
     }
 
     static func restoreButton(_ mode: RestoreMode) -> String {
@@ -598,6 +621,11 @@ struct RestorePane: View {
             FileList(files: stash.files)
             if let absence = WorktreeAbsence.of(mode, repoPath: stash.repoPath, in: model.worktreeDetails) {
                 PaneHint(Phrase(.text(ActionPaneCopy.restoreNextStep(absence))))
+                if absence == .cantTell {
+                    let step = ActionPaneCopy.restoreCommand(repo: stash.repoPath, path: path)
+                    PaneCommand(lead: step.lead, command: step.command)
+                }
+                if absence != .folderGone { CheckAgain().disabled(busy) }
             }
         case .newBranch(let suggested, _):
             Text("New branch")
@@ -754,11 +782,18 @@ struct RemoveWorktreeContent: View {
         case .absent(let absence):
             PathBox(path: path)
             if WorktreeListing.losesCommits(details) && absence == .folderGone {
-                PaneHint(ActionPaneCopy.unkeptCommits(head: details.worktree.head, repo: details.repoName))
+                PaneHint(Phrase(.text(ActionPaneCopy.unkeptCommits)))
             } else {
                 PaneHint(ActionPaneCopy.absentWorktree(
                     absence, branch: details.worktree.branch, repo: details.repoName, locked: details.worktree.locked != nil
                 ))
+            }
+            if absence == .cantTell { PaneHint(Phrase(.text(ActionPaneCopy.connectAndCheck))) }
+            if let step = ActionPaneCopy.absentCommand(details) {
+                PaneCommand(lead: step.lead, command: step.command)
+            }
+            if !WorktreeListing.canClear(details) {
+                CheckAgain().disabled(busy)
             }
             PaneButtons {
                 if WorktreeListing.canClear(details) {
@@ -831,6 +866,29 @@ private struct PaneLead: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
+    }
+}
+
+private struct PaneCommand: View {
+    let lead: String
+    let command: String
+
+    var body: some View {
+        PaneHint(Phrase(.text(lead)))
+        CopyableCommand(command: command, wraps: true)
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+    }
+}
+
+// Reads the worktrees again, for when a drive or share was connected or the person cleared or branched it themselves.
+private struct CheckAgain: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        TextButton(title: ActionPaneCopy.checkAgain) { model.refreshLive() }
+            .padding(.leading, 10)
+            .padding(.top, 4)
     }
 }
 

@@ -112,9 +112,15 @@ final class ActionHistoryTests: XCTestCase {
             ActionSummary.cleanedUp(WorktreeCleanUp(cleared: 1, kept: 1)).summary,
             "Cleared 1 worktree entry whose folder was gone. Kept 1 whose commits are on no branch."
         )
-        let nothing = ActionSummary.cleanedUp(WorktreeCleanUp(cleared: 0, failures: ["/x/a: boom"]))
-        XCTAssertEqual(nothing.summary, "Nothing was cleared: the worktrees changed while this was open.")
-        XCTAssertTrue(nothing.failed)
+        let changed = ActionSummary.cleanedUp(WorktreeCleanUp(cleared: 0))
+        XCTAssertEqual(changed.summary, "Nothing was cleared: the worktrees changed while this was open.")
+        XCTAssertTrue(changed.failed)
+        let failed = ActionSummary.cleanedUp(WorktreeCleanUp(cleared: 0, failures: ["/x/a: boom", "/x/b: boom"]))
+        XCTAssertEqual(failed.summary, "Couldn't clear 2 worktree entries. Repo Sync's log says why.")
+        XCTAssertTrue(failed.failed)
+        let some = ActionSummary.cleanedUp(WorktreeCleanUp(cleared: 1, failures: ["/x/a: boom"]))
+        XCTAssertEqual(some.summary, "Cleared 1 worktree entry whose folder was gone. Couldn't clear 1; Repo Sync's log says why.")
+        XCTAssertTrue(some.failed)
         XCTAssertEqual(
             ActionSummary.cleanedUp(WorktreeCleanUp(cleared: 0, kept: 2)).summary,
             "Nothing was cleared: the worktrees changed while this was open. Kept 2 whose commits are on no branch."
