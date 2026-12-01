@@ -125,6 +125,13 @@ extension AppModel {
         actionResult = nil
     }
 
+    // The result line shows it until the second menu open after this.
+    func showResult(_ summary: String, failed: Bool) {
+        actionResult = summary
+        actionResultFailed = failed
+        menuOpensSinceResult = 0
+    }
+
     // The result stays through the first menu open after it was set and clears on the second.
     func menuOpened() {
         guard actionResult != nil else { return }
@@ -190,9 +197,7 @@ extension AppModel {
     // Shows why a confirmed action didn't run, so a click never ends with nothing visible.
     private func endWithoutAction(_ reason: String) {
         movingPaths = []
-        actionResult = reason
-        actionResultFailed = true
-        menuOpensSinceResult = 0
+        showResult(reason, failed: true)
         pane = .main
         if !isSyncing { refreshLive() }
     }
@@ -218,9 +223,7 @@ extension AppModel {
             let run = ActionRun(started: started, summary: summary, failed: failed)
             actionHistory = actionHistoryStore.appending(run, to: actionHistory, limit: Self.historyLimit)
             actionHistoryStore.save(actionHistory)
-            actionResult = summary
-            actionResultFailed = failed
-            menuOpensSinceResult = 0
+            showResult(summary, failed: failed)
             if pane == .backToMainAll { pane = .main }
             if actionGate.takeDeferredDiscovery() { await refreshRepos() } else { await loadLive() }
             movingPaths = []

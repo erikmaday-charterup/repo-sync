@@ -56,6 +56,16 @@ final class SandboxWorld {
         FileManager.default.createFile(atPath: marker.path, contents: nil)
     }
 
+    // Clones whose folder name contains `marker` wait in git's post-checkout hook, written in full, until they're stopped.
+    func holdClones(containing marker: String) throws {
+        let template = try SlowClones.makeTemplate(in: root, marker: marker)
+        Git.environment = SlowClones.environment(Git.environment, template: template)
+    }
+
+    func releaseClones() {
+        Git.environment = SandboxGitHub.gitEnvironment(previousEnvironment, root: root)
+    }
+
     // The network is down.
     func setOffline(_ on: Bool) {
         setMarker(SandboxGitHub.offlineMarker, on)

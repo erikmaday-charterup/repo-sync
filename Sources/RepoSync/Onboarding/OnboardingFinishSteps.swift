@@ -35,12 +35,19 @@ struct CloningStep: View {
     }
 
     @ViewBuilder private func progressContent(_ activity: CloneActivity) -> some View {
-        StepBody("You can close this window. Cloning keeps going, and the menu bar shows progress.")
+        StepBody(activity.stopped
+            ? StoppedCloningCopy.result(cloned: activity.clonedCount)
+            : "You can close this window. Cloning keeps going, and the menu bar shows progress.")
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(status(activity)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 8)
                 Text(count(activity)).monospacedDigit()
+                if model.canStopCloning {
+                    TextButton(title: StoppedCloningCopy.stop) { model.stopCloning() }
+                        .help(StoppedCloningCopy.stopHelp)
+                        .padding(.trailing, -6)
+                }
             }
             .font(.system(size: 12))
             .foregroundStyle(.secondary)
@@ -62,6 +69,8 @@ struct CloningStep: View {
     @ViewBuilder private func progressBar(_ activity: CloneActivity) -> some View {
         if model.isSyncing && model.isCloning && model.progress.total > 0 {
             ProgressView(value: Double(model.progress.done), total: Double(model.progress.total))
+        } else if activity.stopped && activity.total > 0 {
+            ProgressView(value: Double(activity.finishedCount), total: Double(activity.total))
         } else if model.isSyncing && activity.total == 0 {
             ProgressView().progressViewStyle(.linear)
         } else {
@@ -70,11 +79,14 @@ struct CloningStep: View {
     }
 
     private func status(_ activity: CloneActivity) -> String {
-        if model.isSyncing && model.isCloning { return activity.current.map { "Cloning \($0)" } ?? "Cloning" }
+        if model.isSyncing && model.isCloning {
+            if activity.stopped { return StoppedCloningCopy.stopping }
+            return activity.current.map { "Cloning \($0)" } ?? "Cloning"
+        }
         if model.isSyncing { return activity.total == 0 ? "Getting ready" : "Finishing up" }
         if activity.total == 0 { return "Nothing new to clone" }
-        let cloned = activity.finishedCount - activity.failedCount
-        let summary = cloned == 1 ? "Cloned 1 repo" : "Cloned \(cloned) repos"
+        let cloned = activity.clonedCount
+        let summary = activity.stopped ? StoppedCloningCopy.stopped : cloned == 1 ? "Cloned 1 repo" : "Cloned \(cloned) repos"
         return activity.failedCount == 0 ? summary : "\(summary). \(activity.failedCount) failed. See Sync history."
     }
 

@@ -49,6 +49,7 @@ enum Headless {
         for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             renderHiddenStates(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderRecovery(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            renderCloneStop(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
         }
         exit(0)
     }
@@ -747,6 +748,14 @@ enum Headless {
         model.showPreviewCloneActivity(activity)
         model.showPreviewProgress(done: 21, total: 74, cloning: true)
         render("5-cloning", onboarding, .cloning)
+        var stopping = activity
+        stopping.stop()
+        model.showPreviewCloneActivity(stopping)
+        render("5-cloning-stopping", onboarding, .cloning)
+        for name in sampleRepoNames.prefix(25).dropFirst(21) { stopping.finished(sample.folder("Code/\(name)"), outcome: .stopped) }
+        model.showPreviewCloneActivity(stopping)
+        model.showPreviewIdle()
+        render("5-cloning-stopped-by-you", onboarding, .cloning)
         model.showPreviewCloneProblem(AppModel.StopReason.accessFailed)
         render("5-cloning-stopped", onboarding, .cloning)
         model.showPreviewCloneProblem(nil)
@@ -838,6 +847,44 @@ enum Headless {
         model.showPreviewActing(done: 3, total: sample.longMove.moving.count)
         render("whats-new-move-moving", whatsNew, .move, flow: .whatsNew)
         model.showPreviewIdle()
+    }
+
+    // The menu while Stop ends the clones in flight, and the run it leaves.
+    @MainActor
+    private static func renderCloneStop(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        func render(_ name: String, _ pane: Pane = .main) {
+            model.pane = pane
+            snapshot(MenuPanel().environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        let history = model.history
+        let actions = model.actionHistory
+        let sample = OnboardingSample()
+        var activity = CloneActivity()
+        activity.begin(total: 74)
+        for name in sampleRepoNames.prefix(25) { activity.started(sample.folder("Code/\(name)")) }
+        for name in sampleRepoNames.prefix(21) { activity.finished(sample.folder("Code/\(name)"), outcome: .cloned) }
+        activity.stop()
+        model.showPreviewCloneActivity(activity)
+        model.showPreviewProgress(done: 21, total: 74, cloning: true)
+        render("cloning-stopping")
+
+        model.showPreviewIdle()
+        let cloned = Array(sampleRepoNames.prefix(21))
+        var run = SyncRun(
+            started: Date().addingTimeInterval(-90), duration: 64, trigger: .manual, repoCount: 21, cloned: cloned,
+            clonedPaths: cloned.map { sample.folder("Code/\($0)") }
+        )
+        run.stoppedCloning = true
+        model.loadPreviewHistory([run] + history, actions: actions)
+        model.showPreviewResult(run.summary)
+        render("main-clone-stopped")
+        render("history-clone-stopped", .history)
+        render("run-clone-stopped", .run(run.id))
+
+        model.loadPreviewHistory(history, actions: actions)
+        model.showPreviewResult(nil)
+        model.showPreviewCloneActivity(CloneActivity())
+        model.pane = .main
     }
 
     // Being offline, and each failure with the one next step it offers.

@@ -225,7 +225,8 @@ struct RunDetailPane: View {
         if let stopped = run.stopped { return "Stopped before pulling anything: \(stopped). \(started)" }
         let seconds = Int(run.duration.rounded())
         let duration = seconds == 1 ? "1 second" : "\(seconds) seconds"
-        return "Checked \(RepoCount.text(run.repoCount)) in \(duration). \(started)"
+        let checked = "Checked \(RepoCount.text(run.repoCount)) in \(duration). \(started)"
+        return run.stoppedCloning ? "\(run.summary) \(checked)" : checked
     }
 }
 
@@ -235,7 +236,7 @@ private struct RunDetails: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if run.stopped == nil && run.cloned.isEmpty && run.pulled.isEmpty && run.skipped.isEmpty && run.failed.isEmpty {
+            if run.stopped == nil && !run.stoppedCloning && run.cloned.isEmpty && run.pulled.isEmpty && run.skipped.isEmpty && run.failed.isEmpty {
                 Text("Nothing changed. Every repo was already current.")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)

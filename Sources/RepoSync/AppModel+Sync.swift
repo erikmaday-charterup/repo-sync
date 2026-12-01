@@ -69,14 +69,25 @@ extension AppModel {
         }
 
         let hadNothingToSync = repos.allSatisfy(\.excluded)
-        let cloneRun = await step.cloneNewRepos(access: accessReport, onStart: {
-            isCloning = true
-            progress = (0, 0)
-        }, progress: { [weak self] done, total in
-            self?.progress = (done, total)
-            if done == 0 { self?.cloneActivity.begin(total: total) }
-        })
+        let cloning = Task {
+            await step.cloneNewRepos(access: accessReport, onStart: {
+                isCloning = true
+                progress = (0, 0)
+            }, progress: { [weak self] done, total in
+                self?.progress = (done, total)
+                if done == 0 { self?.cloneActivity.begin(total: total) }
+            })
+        }
+        cloneTask = cloning
+        let cloneRun = await cloning.value
+        cloneTask = nil
         isCloning = false
+        let clonesStopped = cloneRun?.result.stopped == true
+        if let cloneRun, clonesStopped {
+            let summary = StoppedCloningCopy.result(cloned: cloneRun.result.cloned.count)
+            log(summary)
+            showResult(summary, failed: false)
+        }
         if let cloneRun {
             apply(cloneRun)
             notOrganizations = NotOrganizations.updated(notOrganizations, listed: cloneRun.result.listings.keys, notFound: cloneRun.result.notOrganizations)
@@ -121,10 +132,11 @@ extension AppModel {
             lastSync = started
             schedule = schedule.attempted(at: started, outcome: .reached)
             statuses = RepoStatuses.sorted(blocked.statuses)
-            if !cloned.isEmpty || !otherFailures.isEmpty {
+            if !cloned.isEmpty || !otherFailures.isEmpty || clonesStopped {
                 record(SyncRun(
                     started: started, duration: Date().timeIntervalSince(started), trigger: trigger,
-                    repoCount: 0, failed: otherFailures.sorted { $0.name < $1.name }, cloned: cloned, clonedPaths: clonedPaths
+                    repoCount: 0, failed: otherFailures.sorted { $0.name < $1.name }, cloned: cloned, clonedPaths: clonedPaths,
+                    stoppedCloning: clonesStopped
                 ))
             }
             saveState()
@@ -191,7 +203,8 @@ extension AppModel {
             skipped: run.skipped.sorted { $0.name < $1.name },
             failed: (run.failed + otherFailures).sorted { $0.name < $1.name },
             cloned: cloned,
-            clonedPaths: clonedPaths
+            clonedPaths: clonedPaths,
+            stoppedCloning: clonesStopped
         ))
         saveState()
         logSummary(duration: Date().timeIntervalSince(started))
@@ -329,5 +342,32 @@ extension AppModel {
             isCheckingAccess = false
             saveState()
         }
+    }
+}
+
+@MainActor
+extension AppModel {
+    // Cloning that Stop hasn't ended yet, for the progress line and the menu bar tooltip.
+    var clonesInProgress: Bool { isCloning && !cloneActivity.stopped }
+    var canStopCloning: Bool { clonesInProgress && progress.total > 0 }
+
+    // Ends the clones in flight without a trace and leaves the rest for the next sync; repos already here are never touched.
+    func stopCloning() {
+        guard canStopCloning, let cloneTask else { return }
+        log("Stopping cloning; the rest clone on the next sync")
+        cloneActivity.stop()
+        cloneTask.cancel()
+    }
+}
+
+enum StoppedCloningCopy {
+    static let stop = "Stop"
+    static let stopHelp = "Cancel the clones in progress. The rest clone on the next sync."
+    static let stopping = "Stopping"
+    static let stopped = "Stopped"
+
+    static func result(cloned: Int) -> String {
+        guard cloned > 0 else { return "Stopped. No repos cloned; they clone on the next sync." }
+        return "Stopped. \(RepoCount.text(cloned)) cloned; the rest clone on the next sync."
     }
 }

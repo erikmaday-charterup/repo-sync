@@ -131,6 +131,8 @@ struct SyncRun: Codable, Identifiable {
     var failed: [FailedRepo] = []
     var cloned: [String] = []
     var clonedPaths: [String] = []
+    // Stop was pressed while cloning, so the repos it didn't clone wait for the next sync; unlike `stopped`, the run still pulled.
+    var stoppedCloning = false
     // 1.0.1 saved runs without folders or clonedPaths, and worded its reasons differently.
     private(set) var savedBy101 = false
 
@@ -145,6 +147,7 @@ struct SyncRun: Codable, Identifiable {
 
     var summary: String {
         if let stopped { return stopped }
+        if stoppedCloning { return StoppedCloningCopy.result(cloned: cloned.count) }
         var parts: [String] = []
         if !cloned.isEmpty { parts.append("\(cloned.count) cloned") }
         if !pulled.isEmpty { parts.append("\(pulled.count) pulled") }
@@ -155,7 +158,7 @@ struct SyncRun: Codable, Identifiable {
 
     // A run is worth listing when something happened that the previous run didn't already show, so a failure that lasts is listed once.
     func isNotable(after previous: SyncRun?) -> Bool {
-        if stopped != nil || !cloned.isEmpty || !pulled.isEmpty { return true }
+        if stopped != nil || stoppedCloning || !cloned.isEmpty || !pulled.isEmpty { return true }
         guard previous?.savedBy101 == true else {
             if Set(failed.map(\.id)) != Set(previous?.failed.map(\.id) ?? []) { return true }
             return Set(skipped.map(\.key)) != Set(previous?.skipped.map(\.key) ?? [])
@@ -168,7 +171,7 @@ struct SyncRun: Codable, Identifiable {
 
 extension SyncRun {
     private enum CodingKeys: String, CodingKey {
-        case id, started, duration, trigger, repoCount, stopped, pulled, skipped, failed, cloned, clonedPaths
+        case id, started, duration, trigger, repoCount, stopped, pulled, skipped, failed, cloned, clonedPaths, stoppedCloning
     }
 
     init(from decoder: Decoder) throws {
@@ -184,6 +187,7 @@ extension SyncRun {
         failed = try container.decode([FailedRepo].self, forKey: .failed)
         cloned = try container.decodeIfPresent([String].self, forKey: .cloned) ?? []
         clonedPaths = try container.decodeIfPresent([String].self, forKey: .clonedPaths) ?? []
+        stoppedCloning = try container.decodeIfPresent(Bool.self, forKey: .stoppedCloning) ?? false
         savedBy101 = !container.contains(.clonedPaths)
     }
 
@@ -201,6 +205,7 @@ extension SyncRun {
         try container.encode(failed, forKey: .failed)
         try container.encode(cloned, forKey: .cloned)
         if !savedBy101 { try container.encode(clonedPaths, forKey: .clonedPaths) }
+        if stoppedCloning { try container.encode(stoppedCloning, forKey: .stoppedCloning) }
     }
 }
 

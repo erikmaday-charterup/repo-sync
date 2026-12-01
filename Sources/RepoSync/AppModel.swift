@@ -157,6 +157,8 @@ final class AppModel: ObservableObject {
     // The launch's first scan, the latest sync, and the scan after a settings change, so a test can wait for them.
     private(set) var startup: Task<Void, Never>?
     var syncTask: Task<Void, Never>?
+    // The clone step of the sync in flight, which Stop cancels.
+    var cloneTask: Task<CloneRun?, Never>?
     var discoveryTask: Task<Void, Never>?
     private var timer: Timer?
     private var networkMonitor: NWPathMonitor?

@@ -126,6 +126,11 @@ extension AppModel {
         cloneActivity = activity
     }
 
+    func showPreviewResult(_ result: String?, failed: Bool = false) {
+        actionResult = result
+        actionResultFailed = failed
+    }
+
     func loadPreviewHistory(_ runs: [SyncRun], actions: [ActionRun] = []) {
         history = runs
         actionHistory = actions

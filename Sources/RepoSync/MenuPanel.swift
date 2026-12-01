@@ -156,7 +156,10 @@ private struct SyncHeader: View {
                     SyncButton()
                 }
                 if model.isSyncing {
-                    SyncProgress(done: model.progress.done, total: model.progress.total, cloning: model.isCloning)
+                    SyncProgress(
+                        done: model.progress.done, total: model.progress.total, cloning: model.isCloning,
+                        stopping: model.isCloning && model.cloneActivity.stopped, stop: model.canStopCloning ? { model.stopCloning() } : nil
+                    )
                 }
             }
             .padding(.horizontal, 16)
@@ -202,6 +205,8 @@ private struct SyncProgress: View {
     let done: Int
     let total: Int
     var cloning = false
+    var stopping = false
+    var stop: (() -> Void)?
 
     var body: some View {
         HStack(spacing: 10) {
@@ -210,13 +215,23 @@ private struct SyncProgress: View {
                 Text("Checking GitHub")
             } else {
                 ProgressView(value: Double(done), total: Double(total)).progressViewStyle(.linear)
-                Text(cloning ? "Cloning \(done) of \(total)" : "\(done) of \(total)")
+                Text(label)
+            }
+            if let stop {
+                TextButton(title: StoppedCloningCopy.stop, action: stop)
+                    .help(StoppedCloningCopy.stopHelp)
+                    .padding(.trailing, -6)
             }
         }
         .font(.system(size: 11))
         .foregroundStyle(.secondary)
         .monospacedDigit()
         .controlSize(.small)
+    }
+
+    private var label: String {
+        if stopping { return StoppedCloningCopy.stopping }
+        return cloning ? "Cloning \(done) of \(total)" : "\(done) of \(total)"
     }
 }
 
