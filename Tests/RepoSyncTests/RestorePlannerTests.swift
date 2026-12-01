@@ -67,16 +67,16 @@ final class RestorePlannerTests: XCTestCase {
 
     func testMainDirtyWaits() {
         let usual = RestorePlanner.mode(for: stash(), facts: facts(mainDirty: true), commitsSinceStash: 0)
-        XCTAssertEqual(usual, .waiting(reason: "Waiting: checkout has uncommitted changes"))
+        XCTAssertEqual(usual, .waiting(folder: "checkout"))
         let moved = RestorePlanner.mode(for: stash(), facts: facts(tip: "other", mainDirty: true), commitsSinceStash: 1)
-        XCTAssertEqual(moved, .waiting(reason: "Waiting: checkout has uncommitted changes"))
+        XCTAssertEqual(moved, .waiting(folder: "checkout"))
     }
 
     func testWorktreeDirtyWaitsNamingTheWorktreeFolder() {
         let mode = RestorePlanner.mode(
             for: stash(), facts: facts(worktree: "/code/promo-tree", worktreeDirty: true), commitsSinceStash: 0
         )
-        XCTAssertEqual(mode, .waiting(reason: "Waiting: promo-tree has uncommitted changes"))
+        XCTAssertEqual(mode, .waiting(folder: "promo-tree"))
     }
 
     func testSuggestedNameDedupes() {

@@ -24,7 +24,7 @@ final class ActionPaneCopyTests: XCTestCase {
             ActionPaneCopy.backToMainHint(branch: "fix/date-parsing").plain,
             "Stashing keeps them in the Stashed list. Restore puts them back on fix/date-parsing."
         )
-        XCTAssertEqual(ActionPaneCopy.keepButton(branch: "fix/date-parsing"), "Keep on fix/date-parsing")
+        XCTAssertEqual(ActionPaneCopy.keepButton, "Stay on this branch")
     }
 
     func testRestoreLeads() {
@@ -57,8 +57,8 @@ final class ActionPaneCopyTests: XCTestCase {
             "feature/login-form is open in a worktree, so the 2 changed files go back in that folder."
         )
         XCTAssertEqual(
-            ActionPaneCopy.restoreLead(.waiting(reason: "Waiting: web-app has uncommitted changes"), stash: stash).plain,
-            "Waiting: web-app has uncommitted changes"
+            ActionPaneCopy.restoreLead(.waiting(folder: "web-app"), stash: stash).plain,
+            "web-app has uncommitted changes, so these can't go back yet. Commit or stash them, then restore."
         )
     }
 
@@ -79,7 +79,7 @@ final class ActionPaneCopyTests: XCTestCase {
 
     func testRestoreButtons() {
         XCTAssertEqual(ActionPaneCopy.restoreButton(.usual(branch: "b")), "Restore")
-        XCTAssertEqual(ActionPaneCopy.restoreButton(.waiting(reason: "r")), "Restore")
+        XCTAssertEqual(ActionPaneCopy.restoreButton(.waiting(folder: "r")), "Restore")
         XCTAssertEqual(ActionPaneCopy.restoreButton(.newBranch(suggested: "x", reason: .deleted)), "Restore on new branch")
         XCTAssertEqual(ActionPaneCopy.restoreButton(.inWorktree(branch: "b", path: "/p")), "Restore in its worktree folder")
     }

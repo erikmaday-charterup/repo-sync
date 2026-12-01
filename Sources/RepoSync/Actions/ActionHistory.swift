@@ -94,7 +94,7 @@ enum ActionSummary {
     }
 
     static func clearedStale(count: Int) -> String {
-        "Cleared \(count) stale worktree \(count == 1 ? "entry" : "entries")."
+        count == 1 ? "Cleared 1 worktree entry whose folder was gone." : "Cleared \(count) worktree entries whose folders were gone."
     }
 
     static func deletedStash(branch: String, repo: String) -> String {

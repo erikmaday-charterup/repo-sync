@@ -637,7 +637,7 @@ enum Headless {
                 StashEntry(name: "worktree-gone", stash: stash("docs-site", "feature/search", hash: "a7", hoursAgo: 30, files: ["content/search.md"]),
                            mode: .inWorktree(branch: "feature/search", path: path("docs-site-search"))),
                 StashEntry(name: "waiting", stash: stash("admin-portal", "feature/audit-log", hash: "a8", hoursAgo: 0.1, files: ["src/audit/AuditLog.tsx"]),
-                           mode: .waiting(reason: "Waiting: admin-portal has uncommitted changes"))
+                           mode: .waiting(folder: "admin-portal"))
             ]
         }
 

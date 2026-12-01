@@ -45,9 +45,7 @@ enum ActionPaneCopy {
         "and \(count) more"
     }
 
-    static func keepButton(branch: String) -> String {
-        "Keep on \(branch)"
-    }
+    static let keepButton = "Stay on this branch"
 
     static func backToMainLead(repo: String, branch: String) -> Phrase {
         Phrase(.text("\(repo) has uncommitted changes on "), .code(branch), .text("."))
@@ -79,9 +77,20 @@ enum ActionPaneCopy {
             return Phrase(.code(stashedBranch), .text(" no longer exists."))
         case .newBranch(_, .detached):
             return Phrase(.text("This was stashed from a detached commit, so it goes back on a new branch."))
-        case .waiting(let reason):
-            return Phrase(.text(reason))
+        case .waiting(let folder):
+            return Phrase(.text("\(folder) has uncommitted changes, so these can't go back yet. Commit or stash them, then restore."))
         }
+    }
+
+    static func waitingRow(folder: String) -> String {
+        "Can't restore yet: \(folder) has uncommitted changes"
+    }
+
+    static let inThisStash = "In this stash"
+
+    static func lockedWorktree(reason: String) -> Phrase {
+        let why = reason.isEmpty ? "Locked." : "Locked: \(reason)."
+        return Phrase(.text("\(why) Unlock it with "), .code("git worktree unlock"), .text(" to remove it."))
     }
 
     static func restoreLeadFolderGone(branch: String) -> Phrase {
@@ -130,7 +139,7 @@ enum MovePaneCopy {
     static let title = "Move repos"
     static let leave = "Leave them"
     static let showAll = "Show all"
-    static let note = "Close editors, terminals and Claude sessions open in these repos first. They'll lose track of the folder."
+    static let note = "Close editors, terminals and coding agents open in these repos first. They'll lose track of the folder."
     static let waitingForSync = "A sync is running. You can move these when it finishes."
     private static let collapsedNames = 2
 
@@ -403,10 +412,7 @@ struct BackToMainPane: View {
                 FileList(files: files)
                 PaneHint(ActionPaneCopy.backToMainHint(branch: item.branchLabel))
                 PaneButtons {
-                    Button { model.pane = .main } label: {
-                        Text(ActionPaneCopy.keepButton(branch: item.branchLabel)).lineLimit(1).truncationMode(.middle)
-                    }
-                    .help(ActionPaneCopy.keepButton(branch: item.branchLabel))
+                    Button(ActionPaneCopy.keepButton) { model.pane = .main }
                     Button(ActionPaneCopy.stashAndMoveBack) { model.backToMain(path: path, stash: true) }
                         .keyboardShortcut(.defaultAction)
                         .disabled(model.isSyncing || model.isActing)
@@ -523,7 +529,14 @@ struct RestorePane: View {
 
     @ViewBuilder private func details(mode: RestoreMode, stash: RepoSyncStash) -> some View {
         switch mode {
-        case .usual, .waiting:
+        case .usual:
+            FileList(files: stash.files)
+        case .waiting:
+            Text(ActionPaneCopy.inThisStash)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
             FileList(files: stash.files)
         case .inWorktree(_, let path):
             PathBox(path: path)
@@ -680,7 +693,7 @@ struct RemoveWorktreeContent: View {
             }
         case .blocked(let reason):
             PathBox(path: path)
-            PaneHint(Phrase(.text(reason)))
+            PaneHint(details.worktree.locked.map(ActionPaneCopy.lockedWorktree) ?? Phrase(.text(reason)))
             PaneButtons {
                 Button("Cancel", action: cancel)
                     .keyboardShortcut(.defaultAction)

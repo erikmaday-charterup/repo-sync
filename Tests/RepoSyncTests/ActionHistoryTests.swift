@@ -101,8 +101,8 @@ final class ActionHistoryTests: XCTestCase {
 
     func testWorktreeAndStashSummaries() {
         XCTAssertEqual(ActionSummary.removedWorktree(branch: "fix/a", repo: "api"), "Removed the fix/a worktree from api.")
-        XCTAssertEqual(ActionSummary.clearedStale(count: 1), "Cleared 1 stale worktree entry.")
-        XCTAssertEqual(ActionSummary.clearedStale(count: 4), "Cleared 4 stale worktree entries.")
+        XCTAssertEqual(ActionSummary.clearedStale(count: 1), "Cleared 1 worktree entry whose folder was gone.")
+        XCTAssertEqual(ActionSummary.clearedStale(count: 4), "Cleared 4 worktree entries whose folders were gone.")
         XCTAssertEqual(ActionSummary.deletedStash(branch: "fix/a", repo: "api"), "Deleted the stash from fix/a in api.")
         XCTAssertEqual(ActionSummary.worktreeChanged(folder: "api-fix"), "api-fix changed while this was open, so nothing was removed.")
     }

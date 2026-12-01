@@ -18,7 +18,7 @@ enum RestoreMode: Equatable {
     case usual(branch: String)
     case inWorktree(branch: String, path: String)
     case newBranch(suggested: String, reason: NewBranchReason)
-    case waiting(reason: String)
+    case waiting(folder: String)
 }
 
 enum RestoreOutcome: Equatable {
@@ -32,7 +32,7 @@ enum RestorePlanner {
     private static let goneReason = "This stash no longer exists"
 
     static func mode(for stash: RepoSyncStash, facts: RestoreFacts, commitsSinceStash: Int) -> RestoreMode {
-        if let folder = dirtyFolder(for: stash, facts: facts) { return .waiting(reason: waitingReason(folder: folder)) }
+        if let folder = dirtyFolder(for: stash, facts: facts) { return .waiting(folder: folder) }
         guard let branch = stash.branch else {
             return .newBranch(suggested: deduped(restoredSuffix, existing: facts.existingBranches), reason: .detached)
         }
@@ -174,10 +174,6 @@ enum RestorePlanner {
 
     private static func statusFailureReason(folder: String, message: String) -> String {
         "Couldn't check \(folder) for uncommitted changes: \(message)"
-    }
-
-    private static func waitingReason(folder: String) -> String {
-        "Waiting: \(folder) has uncommitted changes"
     }
 
     private static func dirtyReason(folder: String) -> String {

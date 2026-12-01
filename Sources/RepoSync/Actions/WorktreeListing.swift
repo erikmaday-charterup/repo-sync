@@ -90,6 +90,6 @@ enum WorktreeListing {
     }
 
     static func cleanUpTitle(stale: Int) -> String {
-        "Clean up \(stale) stale \(stale == 1 ? "entry" : "entries")"
+        stale == 1 ? "Clear 1 entry whose folder is gone" : "Clear \(stale) entries whose folders are gone"
     }
 }

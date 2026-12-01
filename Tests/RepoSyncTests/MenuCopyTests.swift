@@ -20,7 +20,7 @@ final class MenuCopyTests: XCTestCase {
     }
 
     func testARemovedRepoSaysWhichFolderItWasIn() {
-        XCTAssertEqual(MenuListCopy.removed(from: home + "/Code/infra/docs"), "was removed from ~/Code/infra.")
+        XCTAssertEqual(MenuListCopy.removed(from: home + "/Code/infra/docs"), "is gone from ~/Code/infra.")
     }
 
     func testEmptyHistorySaysWhatStartsTheFirstSync() {

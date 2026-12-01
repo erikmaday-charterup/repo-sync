@@ -12,6 +12,7 @@ enum SyncEngine {
     ]
 
     static let unreachableReason = "Couldn't reach GitHub"
+    static let repoNotFoundReason = "GitHub says this repo doesn't exist or you can't see it. Exclude it if you no longer need it."
 
     enum FailureKind {
         case auth, network, other
@@ -180,7 +181,7 @@ enum SyncEngine {
             case .network: return .failed(reason: unreachableReason)
             case .auth:
                 if fetch.stderr.lowercased().contains("repository not found") {
-                    return .failed(reason: "GitHub says this repo doesn't exist or you can't see it")
+                    return .failed(reason: repoNotFoundReason)
                 }
                 return .failed(reason: "GitHub refused access")
             case .other: return .failed(reason: firstLine(fetch.stderr))

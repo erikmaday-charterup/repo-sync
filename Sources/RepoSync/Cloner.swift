@@ -11,6 +11,7 @@ enum Cloner {
     private static let cloneTimeout: TimeInterval = 1800
     private static let receivingPrefix = "Receiving objects:"
     static let missingFolderMessage = "Its folder is missing"
+    static let timedOutReason = "Clone timed out. It tries again on the next sync."
 
     static func isInProgressClone(_ folderName: String) -> Bool {
         folderName.hasPrefix(".") && folderName.hasSuffix(inProgressSuffix)
@@ -35,7 +36,7 @@ enum Cloner {
         let result = await Git.run(["clone", "--progress", repo.cloneURL.absoluteString, partial.path], in: folder, timeout: cloneTimeout)
         guard result.ok else {
             try? fm.removeItem(at: partial)
-            return .failed(result.timedOut ? "Clone timed out" : SyncEngine.firstLine(failureMessage(result.stderr)))
+            return .failed(result.timedOut ? timedOutReason : SyncEngine.firstLine(failureMessage(result.stderr)))
         }
 
         if let percent = lastReceivingPercent(in: result.stderr) { progress?(percent) }

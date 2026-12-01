@@ -129,7 +129,6 @@ private struct MainPane: View {
             RepoLists()
         }
         .animation(.easeOut(duration: 0.2), value: model.offDefault.map(\.id))
-        .opacity(model.accessRefused ? 0.55 : 1)
         if let cap = PanelHeight.listCap(limit: heightLimit, fixed: headerHeight + footerHeight + PanelHeight.framePadding) {
             FittedScroll(maxHeight: cap) { content }
         } else {
@@ -363,7 +362,17 @@ enum MenuListCopy {
     }
 
     static func removed(from path: String) -> String {
-        "was removed from \(RepoPaths.folder(of: path).abbreviatingHome)."
+        "is gone from \(RepoPaths.folder(of: path).abbreviatingHome)."
+    }
+
+    static func allReposShortcut(count: Int) -> String {
+        "\(count) · ⌘O"
+    }
+
+    static let availableAfterSync = "Available when the sync finishes"
+
+    static func disabledHelp(_ busy: Bool) -> String {
+        busy ? availableAfterSync : ""
     }
 }
 
@@ -372,6 +381,11 @@ enum MenuSection: Hashable {
     case notPulled, deleted, stashed, offMain
 
     static let order: [MenuSection] = [.notPulled, .deleted, .stashed, .offMain]
+
+    // Restore and the other row actions keep working when access fails, so only the sections that depend on it fade.
+    var dimsWhenAccessRefused: Bool {
+        self == .notPulled || self == .offMain
+    }
 }
 
 // A row's hover icons, also in its right-click menu and as VoiceOver actions, so neither the pointer nor sight is needed to reach them.
@@ -472,7 +486,7 @@ private struct RepoLists: View {
         let hints = model.folderHints
 
         ForEach(MenuSection.order, id: \.self) { section in
-            switch section {
+            Group { switch section {
             case .notPulled:
                 if !attention.isEmpty {
                     SectionLabel("Not pulled")
@@ -505,6 +519,7 @@ private struct RepoLists: View {
                                     if let path = link.onlyPath { model.backToMain(path: path) } else { model.openBackToMainAll() }
                                 }
                                 .disabled(model.isSyncing || model.isActing)
+                                .help(MenuListCopy.disabledHelp(model.isSyncing || model.isActing))
                                 .padding(.trailing, -6)
                             }
                         }
@@ -521,7 +536,8 @@ private struct RepoLists: View {
                     }
                     .transition(.opacity.combined(with: .move(edge: .top)))
                 }
-            }
+            } }
+            .opacity(model.accessRefused && section.dimsWhenAccessRefused ? 0.55 : 1)
         }
         .onChange(of: closings) { _ in expanded = [] }
 
@@ -597,6 +613,7 @@ private struct StashRow: View {
                     Spacer(minLength: 8)
                     TextButton(title: "Restore") { model.pane = .restore(hash: stash.hash) }
                         .disabled(model.isSyncing || model.isActing)
+                        .help(MenuListCopy.disabledHelp(model.isSyncing || model.isActing))
                 }
                 detail
                     .font(.system(size: 12))
@@ -608,7 +625,7 @@ private struct StashRow: View {
     }
 
     private var detail: Text {
-        if case .waiting(let reason) = model.restoreModes[stash.hash] { return Text(reason) }
+        if case .waiting(let folder) = model.restoreModes[stash.hash] { return Text(ActionPaneCopy.waitingRow(folder: folder)) }
         let count = stash.files.count
         let rest = " · \(count) \(count == 1 ? "file" : "files") · \(RelativeTime.ago(stash.created, now: Date()).lowercased())"
         return Text(stash.branch ?? "detached").font(.system(size: 12, design: .monospaced)) + Text(rest)
@@ -730,11 +747,10 @@ private struct DeletedRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 6) {
-                Button("Exclude it") { model.exclude(path: path) }
-                Button("Clone it again") { model.recloneDeleted(path: path) }
+                TextButton(title: "Clone again") { model.recloneDeleted(path: path) }
+                TextButton(title: "Exclude") { model.exclude(path: path) }
             }
-            .controlSize(.small)
-            .padding(.leading, 14)
+            .padding(.leading, 8)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 5)
@@ -778,6 +794,7 @@ private struct RepoRow: View {
             case .ready, .needsChoice:
                 TextButton(title: BackToMainLabel.row(defaultBranch: item.defaultBranch)) { model.backToMain(path: path) }
                     .disabled(model.isSyncing || model.isActing)
+                    .help(MenuListCopy.disabledHelp(model.isSyncing || model.isActing))
             case .blocked(let reason):
                 Text(reason)
                     .font(.system(size: 12))
@@ -814,7 +831,7 @@ private struct WorktreeRow: View {
                 HStack(spacing: 4) {
                     RowActions(path: tree.path)
                     Color.clear.frame(width: 8, height: 1)
-                    IconButton(symbol: "trash", help: "Remove worktree") { model.pane = .removeWorktree(path: tree.path) }
+                    IconButton(symbol: "trash", help: model.isSyncing || model.isActing ? MenuListCopy.availableAfterSync : "Remove worktree") { model.pane = .removeWorktree(path: tree.path) }
                         .disabled(model.isSyncing || model.isActing)
                 }
             }
@@ -923,7 +940,7 @@ private struct Footer: View {
                 }
             }
             if model.hasSources && model.repoCount > 0 {
-                FooterItem(title: "All repos", shortcut: "\(model.repoCount)") {
+                FooterItem(title: "All repos", shortcut: MenuListCopy.allReposShortcut(count: model.repoCount)) {
                     PanelControl.close()
                     ReposWindow.show(model: model)
                 }
@@ -952,8 +969,8 @@ private struct UpdateRow: View {
             } else {
                 Text(title).font(.system(size: 12)).foregroundStyle(.secondary)
             }
-            Spacer()
-            Button("Update", action: install)
+            Spacer(minLength: 8)
+            Button(UpdateCopy.button(failed: failed && !installing), action: install)
                 .controlSize(.small)
                 .disabled(installing)
         }
@@ -962,8 +979,20 @@ private struct UpdateRow: View {
     }
 
     private var title: String {
+        UpdateCopy.title(version: version, installing: installing, failed: failed)
+    }
+}
+
+enum UpdateCopy {
+    static let failed = "Couldn't update. The download page is open in your browser."
+
+    static func title(version: Version, installing: Bool, failed: Bool) -> String {
         if installing { return "Updating…" }
-        return failed ? "Update failed" : "Update available: \(version.description)"
+        return failed ? Self.failed : "Update available: \(version.description)"
+    }
+
+    static func button(failed: Bool) -> String {
+        failed ? "Try again" : "Update"
     }
 }
 

@@ -37,7 +37,10 @@ extension AppModel {
         updateFailed = false
         Task {
             guard let updater = await makeUpdater() else {
+                log("Update to \(update.version) couldn't start: no GitHub login from gh")
+                updateFailed = true
                 isInstallingUpdate = false
+                NSWorkspace.shared.open(update.release.htmlURL)
                 return
             }
             do {
