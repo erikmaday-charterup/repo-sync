@@ -160,6 +160,8 @@ final class AppModel: ObservableObject {
     let defaults: UserDefaults
     // The launch's first scan, the latest sync, and the scan after a settings change, so a test can wait for them.
     private(set) var startup: Task<Void, Never>?
+    // Removes the partial clones an earlier run left; every sync waits for it.
+    private(set) var launchSweep: Task<Void, Never>?
     var syncTask: Task<Void, Never>?
     // The clone step of the sync in flight, which Stop cancels.
     var cloneTask: Task<CloneRun?, Never>?
@@ -329,7 +331,9 @@ final class AppModel: ObservableObject {
             networkMonitor = monitor
         }
 
+        launchSweep = Task { await sweepPartialClones() }
         startup = Task {
+            await launchSweep?.value
             await refreshRepos()
             syncIfDue()
         }

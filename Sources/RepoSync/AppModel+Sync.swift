@@ -31,6 +31,7 @@ extension AppModel {
     }
 
     private func runSync(trigger: SyncTrigger, cloning: Bool) async {
+        await launchSweep?.value
         await refreshRepos()
         let started = Date()
         cloneProblem = nil
@@ -331,6 +332,14 @@ extension AppModel {
             },
             log: { [unowned self] in log($0) }
         )
+    }
+
+    // Only in the configured folders, and never one whose clone is running, though nothing clones before the first sync.
+    func sweepPartialClones() async {
+        let folders = sources.folders
+        let inFlight = Set(cloneActivity.items.filter { $0.state == .cloning }.map(\.path))
+        let removed = await Task.detached(priority: .utility) { PartialCloneSweep.sweep(folders: folders, skipping: inFlight) }.value
+        for path in removed { log("Removed a partial clone left from an earlier run: \(path)") }
     }
 
     nonisolated static func folderEntries(in folder: URL) -> Set<String> {
