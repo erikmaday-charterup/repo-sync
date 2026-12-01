@@ -91,25 +91,38 @@ final class ActionPaneCopyTests: XCTestCase {
         XCTAssertEqual(ActionPaneCopy.restoreNextStep(.cantTell), "If it's on a drive or share, connect it, then restore here.")
     }
 
-    func testRemoveWorktreeWhenTheFolderIsAway() {
+    func testRemoveWorktreeNamesTheWorktreeAndWhatStays() {
         XCTAssertEqual(
-            ActionPaneCopy.absentWorktree(.folderGone),
-            "This folder is already gone. Clearing the entry removes it from the list; the branch stays."
+            ActionPaneCopy.absentWorktree(.folderGone, branch: "feature/search", repo: "docs-site").plain,
+            "This folder is gone or was moved. If you moved it, run git worktree repair in its new place instead. "
+                + "Clearing the entry removes it from the list; the branch feature/search stays in docs-site."
         )
         XCTAssertEqual(
-            ActionPaneCopy.absentWorktree(.driveNotConnected(drive: "Backup")),
-            "This worktree is on Backup, which isn't connected. Connect the drive to remove it."
+            ActionPaneCopy.absentWorktree(.folderGone, branch: "detached", repo: "infra").plain,
+            "This folder is gone or was moved. If you moved it, run git worktree repair in its new place instead. "
+                + "Clearing the entry removes it from the list; its commits stay in infra."
         )
         XCTAssertEqual(
-            ActionPaneCopy.absentWorktree(.driveNotConnected(drive: nil)),
-            "This worktree is on a drive that isn't connected. Connect the drive to remove it."
+            ActionPaneCopy.absentWorktree(.driveNotConnected(drive: "Backup"), branch: "old/experiment", repo: "api").plain,
+            "The old/experiment worktree in api is on Backup, which isn't connected. Connect the drive to remove it."
         )
-        XCTAssertEqual(ActionPaneCopy.clearEntry, "Clear entry")
         XCTAssertEqual(
-            ActionPaneCopy.absentWorktree(.cantTell),
+            ActionPaneCopy.absentWorktree(.driveNotConnected(drive: "Backup"), branch: "old/experiment", repo: "api", locked: true).plain,
+            "The old/experiment worktree in api is on Backup, which isn't connected, and it's locked. Connect the drive and unlock it to remove it."
+        )
+        XCTAssertEqual(
+            ActionPaneCopy.absentWorktree(.driveNotConnected(drive: nil), branch: "detached", repo: "api").plain,
+            "This detached worktree in api is on a drive that isn't connected. Connect the drive to remove it."
+        )
+        XCTAssertEqual(
+            ActionPaneCopy.absentWorktree(.cantTell, branch: "demo/q3-review", repo: "web-app").plain,
             "Repo Sync can't tell if this folder is gone or on a drive or share that isn't connected, so it leaves the entry alone."
         )
-        XCTAssertEqual(WorktreeListing.cantTellHelp, ActionPaneCopy.absentWorktree(.cantTell))
+    }
+
+    func testRemoveWorktreeWhenTheFolderIsAway() {
+        XCTAssertEqual(ActionPaneCopy.clearEntry, "Clear entry")
+        XCTAssertEqual(WorktreeListing.cantTellHelp, ActionPaneCopy.cantTell)
         XCTAssertEqual(
             ActionPaneCopy.unkeptCommits(head: "c3d9e04b2a", repo: "docs-site").plain,
             "This folder is gone, but its last commits are on no branch, so clearing the entry would lose them. Keep them with git branch <name> c3d9e04 in docs-site first."

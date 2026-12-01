@@ -94,7 +94,9 @@ enum ActionSummary {
     }
 
     static func clearedEntry(branch: String, repo: String) -> String {
-        "Cleared the \(branch) worktree entry from \(repo). The branch stays."
+        branch == WorktreeActions.detached
+            ? "Cleared a detached worktree entry from \(repo). Its commits stay in \(repo)."
+            : "Cleared the \(branch) worktree entry from \(repo). The branch stays."
     }
 
     static func entryChanged(folder: String) -> String {

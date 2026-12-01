@@ -103,6 +103,7 @@ final class ActionHistoryTests: XCTestCase {
         XCTAssertEqual(ActionSummary.removedWorktree(branch: "fix/a", repo: "api"), "Removed the fix/a worktree from api.")
         XCTAssertEqual(ActionSummary.clearedStale(count: 1), "Cleared 1 worktree entry whose folder was gone.")
         XCTAssertEqual(ActionSummary.clearedEntry(branch: "fix/a", repo: "api"), "Cleared the fix/a worktree entry from api. The branch stays.")
+        XCTAssertEqual(ActionSummary.clearedEntry(branch: "detached", repo: "api"), "Cleared a detached worktree entry from api. Its commits stay in api.")
         XCTAssertEqual(ActionSummary.entryChanged(folder: "api-fix"), "api-fix changed while this was open, so nothing was cleared.")
         XCTAssertEqual(ActionSummary.keptEntry(repo: "api"), "Nothing was cleared: this worktree in api has commits that are on no branch.")
         XCTAssertEqual(ActionSummary.cleanedUp(WorktreeCleanUp(cleared: 2)).summary, "Cleared 2 worktree entries whose folders were gone.")

@@ -34,7 +34,7 @@ struct FolderStep: View {
         let folder = other?.folderPath ?? onboarding.draft.orgs.first?.folderPath ?? ""
         OrgChoiceRow(
             label: OrganizationRows.otherReposLabel, folder: folder, enabled: other?.enabled == true,
-            subtitle: NewInstall.otherSubtitle(other), ssoHidden: false,
+            subtitle: NewInstall.otherReposLine, ssoHidden: false,
             toggle: { onboarding.setOtherRepos(enabled: $0, folder: folder) },
             choose: { onboarding.setOtherRepos(enabled: other?.enabled == true, folder: $0) }
         )

@@ -152,7 +152,7 @@ enum OrgDraft {
 
 enum NewInstall {
     static let title = "Which organizations, and where?"
-    static let body = "Pick the organizations to sync and a folder for each. Repo Sync leaves repos that are already there alone."
+    static let body = "Pick the organizations to sync and a folder for each. Repo Sync never moves or deletes repos that are already there."
 
     // With one org there's nothing to choose, so it starts ticked; with none, other repos are all there is.
     static func draft(memberships: Memberships, folder: String) -> RepoSources {
@@ -167,13 +167,9 @@ enum NewInstall {
         )
     }
 
+    // Shown ticked or not, since it's the one choice here a new person can't make without knowing what it is.
     static let otherReposLine = "Personal repos and forks already in this folder. Kept pulled, never cloned."
     static let tickHint = "Tick at least one to continue."
-
-    // Shown ticked or not, since it's the one choice here a new person can't make without knowing what it is.
-    static func otherSubtitle(_ other: OtherRepos?) -> String? {
-        otherReposLine
-    }
 
     static func hint(_ draft: RepoSources) -> String? {
         canContinue(draft) ? nil : tickHint

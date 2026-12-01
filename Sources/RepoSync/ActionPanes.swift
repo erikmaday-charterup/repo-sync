@@ -118,16 +118,32 @@ enum ActionPaneCopy {
         }
     }
 
-    static func absentWorktree(_ absence: WorktreeAbsence) -> String {
-        switch absence {
-        case .folderGone: return "This folder is already gone. Clearing the entry removes it from the list; the branch stays."
-        case .cantTell: return "Repo Sync can't tell if this folder is gone or on a drive or share that isn't connected, so it leaves the entry alone."
-        case .driveNotConnected(let drive?): return "This worktree is on \(drive), which isn't connected. Connect the drive to remove it."
-        case .driveNotConnected(nil): return "This worktree is on a drive that isn't connected. Connect the drive to remove it."
-        }
-    }
+    static let cantTell = "Repo Sync can't tell if this folder is gone or on a drive or share that isn't connected, so it leaves the entry alone."
 
     static let clearEntry = "Clear entry"
+
+    static func absentWorktree(_ absence: WorktreeAbsence, branch: String, repo: String, locked: Bool = false) -> Phrase {
+        let detached = branch == WorktreeActions.detached
+        switch absence {
+        case .folderGone:
+            let stays: [Phrase.Part] = detached
+                ? [.text("its commits stay in \(repo).")]
+                : [.text("the branch "), .code(branch), .text(" stays in \(repo).")]
+            return Phrase(parts: [
+                .text("This folder is gone or was moved. If you moved it, run "), .code("git worktree repair"),
+                .text(" in its new place instead. Clearing the entry removes it from the list; ")
+            ] + stays)
+        case .driveNotConnected(let drive):
+            let name: [Phrase.Part] = detached
+                ? [.text("This detached worktree in \(repo)")]
+                : [.text("The "), .code(branch), .text(" worktree in \(repo)")]
+            let place = drive.map { " is on \($0), which isn't connected" } ?? " is on a drive that isn't connected"
+            let next = locked ? ", and it's locked. Connect the drive and unlock it to remove it." : ". Connect the drive to remove it."
+            return Phrase(parts: name + [.text(place + next)])
+        case .cantTell:
+            return Phrase(.text(cantTell))
+        }
+    }
 
     static func unkeptCommits(head: String, repo: String) -> Phrase {
         Phrase(
@@ -740,7 +756,9 @@ struct RemoveWorktreeContent: View {
             if WorktreeListing.losesCommits(details) && absence == .folderGone {
                 PaneHint(ActionPaneCopy.unkeptCommits(head: details.worktree.head, repo: details.repoName))
             } else {
-                PaneHint(Phrase(.text(ActionPaneCopy.absentWorktree(absence))))
+                PaneHint(ActionPaneCopy.absentWorktree(
+                    absence, branch: details.worktree.branch, repo: details.repoName, locked: details.worktree.locked != nil
+                ))
             }
             PaneButtons {
                 if WorktreeListing.canClear(details) {

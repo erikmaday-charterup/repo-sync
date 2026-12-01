@@ -106,7 +106,7 @@ enum WorktreeListing {
         details.worktree.branch == WorktreeActions.detached && !details.headIsKept
     }
 
-    static let cantTellHelp = ActionPaneCopy.absentWorktree(.cantTell)
+    static let cantTellHelp = ActionPaneCopy.cantTell
 
     static func keptCount(_ all: [WorktreeDetails]) -> Int {
         all.filter { WorktreeAbsence($0) == .folderGone && $0.worktree.locked == nil && losesCommits($0) }.count
@@ -136,8 +136,8 @@ enum WorktreeListing {
         var text = shown == total
             ? "\(total) \(noun) in \(repos) \(repos == 1 ? "repo" : "repos")"
             : "Showing \(shown) of \(total) \(noun)"
-        let stale = staleCount(all)
-        if stale > 0 { text += " · \(stale == 1 ? "1 folder is" : "\(stale) folders are") gone" }
+        let gone = all.filter { WorktreeAbsence($0) == .folderGone && $0.worktree.locked == nil }.count
+        if gone > 0 { text += " · \(gone == 1 ? "1 folder is" : "\(gone) folders are") gone" }
         return text
     }
 

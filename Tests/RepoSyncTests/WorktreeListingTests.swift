@@ -106,6 +106,7 @@ final class WorktreeListingTests: XCTestCase {
         ]
         XCTAssertEqual(WorktreeListing.keptCount(all), 1)
         XCTAssertEqual(WorktreeListing.staleCount(all), 1)
+        XCTAssertEqual(WorktreeListing.footer(shown: 4, all: all), "4 worktrees in 1 repo · 2 folders are gone")
     }
 
     func testStaleCountLeavesOutLockedEntriesBecausePruneKeepsThem() {
