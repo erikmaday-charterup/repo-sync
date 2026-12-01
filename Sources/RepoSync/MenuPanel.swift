@@ -15,7 +15,7 @@ struct MenuPanel: View {
             case .backToMainOne(let path): BackToMainPane(path: path)
             case .restore(let hash): RestorePane(hash: hash)
             case .deleteStash(let hash): DeleteStashPane(hash: hash)
-            case .removeWorktree(let path): RemoveWorktreePane(path: path)
+            case .removeWorktree(let key): RemoveWorktreePane(key: key)
             }
         }
         .modifier(MenuPanelFrame())
@@ -405,7 +405,7 @@ enum MenuRowAction: Equatable {
     case backToMain(defaultBranch: String)
     case openInTerminal
     case showInFinder
-    case removeWorktree
+    case removeWorktree(repoPath: String)
     case exclude
 
     // A repo that failed can be left out for good; one that is only waiting on the person can't.
@@ -415,7 +415,9 @@ enum MenuRowAction: Equatable {
     }
 
     static let notPulled: [MenuRowAction] = [.openInTerminal, .showInFinder]
-    static let worktree: [MenuRowAction] = [.openInTerminal, .showInFinder, .removeWorktree]
+    static func worktree(repoPath: String) -> [MenuRowAction] {
+        [.openInTerminal, .showInFinder, .removeWorktree(repoPath: repoPath)]
+    }
 
     static func offMain(_ item: BackToMainItem?) -> [MenuRowAction] {
         switch item?.status {
@@ -447,7 +449,7 @@ enum MenuRowAction: Equatable {
         case .backToMain: model.backToMain(path: path)
         case .openInTerminal: model.openInTerminal(path)
         case .showInFinder: model.showInFinder(path)
-        case .removeWorktree: model.pane = .removeWorktree(path: path)
+        case .removeWorktree(let repoPath): model.pane = .removeWorktree(WorktreeKey(repoPath: repoPath, path: path))
         case .exclude: model.exclude(path: path)
         }
     }
@@ -552,7 +554,7 @@ private struct RepoLists: View {
                             VStack(alignment: .leading, spacing: 0) {
                                 RepoRow(name: repo.name, folderHint: hints.hint(for: repo.path), path: repo.path, branch: repo.branch, item: items[repo.path])
                                 ForEach(Array(repo.worktrees.enumerated()), id: \.element.id) { index, tree in
-                                    WorktreeRow(tree: tree, isLast: index == repo.worktrees.count - 1)
+                                    WorktreeRow(tree: tree, repoPath: repo.path, isLast: index == repo.worktrees.count - 1)
                                 }
                             }
                             .transition(.opacity.combined(with: .move(edge: .top)))
@@ -838,6 +840,7 @@ private struct RepoRow: View {
 private struct WorktreeRow: View {
     @EnvironmentObject private var model: AppModel
     let tree: Worktree
+    let repoPath: String
     let isLast: Bool
     @State private var hovering = false
 
@@ -856,7 +859,7 @@ private struct WorktreeRow: View {
                 HStack(spacing: 4) {
                     RowActions(path: tree.path)
                     Color.clear.frame(width: 8, height: 1)
-                    IconButton(symbol: "trash", help: MenuListCopy.help("Remove worktree", syncing: model.isSyncing, acting: model.isActing)) { model.pane = .removeWorktree(path: tree.path) }
+                    IconButton(symbol: "trash", help: MenuListCopy.help("Remove worktree", syncing: model.isSyncing, acting: model.isActing)) { model.pane = .removeWorktree(WorktreeKey(repoPath: repoPath, path: tree.path)) }
                         .disabled(model.isSyncing || model.isActing)
                 }
             }
@@ -874,7 +877,7 @@ private struct WorktreeRow: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .help(tree.path)
-        .menuRowActions(MenuRowAction.worktree, path: tree.path)
+        .menuRowActions(MenuRowAction.worktree(repoPath: repoPath), path: tree.path)
     }
 }
 

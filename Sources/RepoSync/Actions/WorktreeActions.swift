@@ -15,7 +15,14 @@ struct WorktreeDetails: Equatable, Identifiable {
     // false for a folder outside the repos folder, which is only read when the person acts on it.
     var inspected = true
 
-    var id: String { worktree.path }
+    var key: WorktreeKey { WorktreeKey(repoPath: repoPath, path: worktree.path) }
+    // Two repos can each have had a worktree at the same path, so the repo is part of what names one.
+    var id: WorktreeKey { key }
+}
+
+struct WorktreeKey: Hashable {
+    let repoPath: String
+    let path: String
 }
 
 enum WorktreeRemovalResult: Equatable {

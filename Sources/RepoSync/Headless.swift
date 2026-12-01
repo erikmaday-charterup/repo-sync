@@ -318,7 +318,7 @@ enum Headless {
         }
         render("delete-stash", .deleteStash(hash: sample.paneStashes[0].stash.hash))
         for entry in sample.worktrees {
-            render("remove-worktree-\(entry.name)", .removeWorktree(path: entry.details.worktree.path))
+            render("remove-worktree-\(entry.name)", .removeWorktree(entry.details.key))
         }
 
         renderWorktreesTab(model: model, appearance: appearance, suffix: suffix, outDir: outDir, sample: sample)
@@ -463,7 +463,7 @@ enum Headless {
         render("worktrees-tab", ReposView(scope: .worktrees).frame(width: 820, height: 560))
         for name in ["clean", "changes"] {
             guard let entry = sample.worktrees.first(where: { $0.name == name }) else { continue }
-            render("worktrees-remove-\(name)", RemoveWorktreeSheet(path: entry.details.worktree.path).background(Color(nsColor: .windowBackgroundColor)))
+            render("worktrees-remove-\(name)", RemoveWorktreeSheet(key: entry.details.key).background(Color(nsColor: .windowBackgroundColor)))
         }
 
         let previousHistory = model.history

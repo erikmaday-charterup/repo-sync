@@ -80,10 +80,11 @@ final class WorktreeListingTests: XCTestCase {
         XCTAssertEqual(WorktreeAbsence(details(prunable: true)), .folderGone)
         XCTAssertNil(WorktreeAbsence(details()))
         let all = [details(path: "/Volumes/Backup/api", prunable: true, connected: false), details(path: "/x/gone", prunable: true)]
-        XCTAssertEqual(WorktreeAbsence.of(path: "/x/gone", in: all), .folderGone)
-        XCTAssertEqual(WorktreeAbsence.of(.inWorktree(branch: "b", path: "/Volumes/Backup/api"), in: all), .driveNotConnected(drive: "Backup"))
-        XCTAssertNil(WorktreeAbsence.of(.usual(branch: "b"), in: all))
-        XCTAssertNil(WorktreeAbsence.of(path: "/x/elsewhere", in: all))
+        let repo = "/Users/someone/Code/api"
+        XCTAssertEqual(WorktreeAbsence.of(WorktreeKey(repoPath: repo, path: "/x/gone"), in: all), .folderGone)
+        XCTAssertEqual(WorktreeAbsence.of(.inWorktree(branch: "b", path: "/Volumes/Backup/api"), repoPath: repo, in: all), .driveNotConnected(drive: "Backup"))
+        XCTAssertNil(WorktreeAbsence.of(.usual(branch: "b"), repoPath: repo, in: all))
+        XCTAssertNil(WorktreeAbsence.of(WorktreeKey(repoPath: repo, path: "/x/elsewhere"), in: all))
     }
 
     func testStaleCountLeavesOutLockedEntriesBecausePruneKeepsThem() {
@@ -92,7 +93,7 @@ final class WorktreeListingTests: XCTestCase {
     }
 
     func testSinglePathNeedsExactlyOne() {
-        XCTAssertNil(WorktreeListing.singlePath([]))
+        XCTAssertNil(WorktreeListing.singlePath(Set<String>()))
         XCTAssertEqual(WorktreeListing.singlePath(["/a"]), "/a")
         XCTAssertNil(WorktreeListing.singlePath(["/a", "/b"]))
     }
@@ -106,5 +107,19 @@ final class WorktreeListingTests: XCTestCase {
         XCTAssertEqual(WorktreeListing.singlePath(["/a", "/b"], among: ["/b", "/c"]), "/b")
         XCTAssertNil(WorktreeListing.singlePath(["/a", "/b"], among: ["/a", "/b"]))
         XCTAssertNil(WorktreeListing.singlePath(["/a"], among: ["/b"]))
+    }
+
+    func testEntriesAtTheSamePathInTwoReposAreToldApartByRepo() {
+        let first = details(repo: "acme-api", path: "/x/wt", repoPath: "/code/acme-api", prunable: true)
+        let second = details(repo: "acme-web", path: "/x/wt", repoPath: "/code/acme-web", prunable: true, connected: false)
+        let all = [first, second]
+
+        XCTAssertNotEqual(first.key, second.key)
+        XCTAssertEqual(WorktreeListing.entry(second.key, in: all)?.repoName, "acme-web")
+        XCTAssertEqual(WorktreeListing.entry(first.key, in: all)?.repoName, "acme-api")
+        XCTAssertNil(WorktreeListing.entry(WorktreeKey(repoPath: "/code/other", path: "/x/wt"), in: all))
+        let mode = RestoreMode.inWorktree(branch: "b", path: "/x/wt")
+        XCTAssertEqual(WorktreeAbsence.of(mode, repoPath: "/code/acme-web", in: all), .driveNotConnected(drive: nil))
+        XCTAssertEqual(WorktreeAbsence.of(mode, repoPath: "/code/acme-api", in: all), .folderGone)
     }
 }

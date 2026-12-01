@@ -15,13 +15,13 @@ enum WorktreeAbsence: Equatable {
         }
     }
 
-    static func of(path: String, in all: [WorktreeDetails]) -> WorktreeAbsence? {
-        all.first { $0.worktree.path == path }.flatMap(WorktreeAbsence.init)
+    static func of(_ key: WorktreeKey, in all: [WorktreeDetails]) -> WorktreeAbsence? {
+        WorktreeListing.entry(key, in: all).flatMap(WorktreeAbsence.init)
     }
 
-    static func of(_ mode: RestoreMode, in all: [WorktreeDetails]) -> WorktreeAbsence? {
+    static func of(_ mode: RestoreMode, repoPath: String, in all: [WorktreeDetails]) -> WorktreeAbsence? {
         guard case .inWorktree(_, let path) = mode else { return nil }
-        return of(path: path, in: all)
+        return of(WorktreeKey(repoPath: repoPath, path: path), in: all)
     }
 
     var text: String {
@@ -95,12 +95,16 @@ enum WorktreeListing {
         all.filter(canClear).count
     }
 
-    static func singlePath(_ paths: Set<String>) -> String? {
+    static func entry(_ key: WorktreeKey, in all: [WorktreeDetails]) -> WorktreeDetails? {
+        all.first { $0.key == key }
+    }
+
+    static func singlePath<Key: Hashable>(_ paths: Set<Key>) -> Key? {
         paths.count == 1 ? paths.first : nil
     }
 
     // Only a worktree still shown can be the target; the selection may hold ones a filter has hidden.
-    static func singlePath(_ paths: Set<String>, among shown: [String]) -> String? {
+    static func singlePath<Key: Hashable>(_ paths: Set<Key>, among shown: [Key]) -> Key? {
         singlePath(paths.intersection(shown))
     }
 

@@ -40,6 +40,6 @@ final class MenuLayoutTests: XCTestCase {
         XCTAssertEqual(MenuRowAction.offMain(item(.needsChoice(files: []))).map(\.title), ["Back to main", "Open in Terminal", "Show in Finder"])
         XCTAssertEqual(MenuRowAction.offMain(item(.blocked(reason: "Merging"))).map(\.title), ["Open in Terminal", "Show in Finder"])
         XCTAssertEqual(MenuRowAction.offMain(nil).map(\.title), ["Open in Terminal", "Show in Finder"])
-        XCTAssertEqual(MenuRowAction.worktree.map(\.title), ["Open in Terminal", "Show in Finder", "Remove worktree…"])
+        XCTAssertEqual(MenuRowAction.worktree(repoPath: "/code/acme-api").map(\.title), ["Open in Terminal", "Show in Finder", "Remove worktree…"])
     }
 }

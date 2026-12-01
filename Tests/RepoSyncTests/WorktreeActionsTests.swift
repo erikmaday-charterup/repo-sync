@@ -446,7 +446,7 @@ final class WorktreeActionsTests: XCTestCase {
 
             XCTAssertEqual(WorktreeChanges(entry), absence == .folderGone ? .folderGone : .driveNotConnected, branch)
             XCTAssertEqual(WorktreeActions.removal(for: entry), .absent(absence), branch)
-            XCTAssertEqual(WorktreeAbsence.of(mode, in: world.all), absence, branch)
+            XCTAssertEqual(WorktreeAbsence.of(mode, repoPath: stash.repoPath, in: world.all), absence, branch)
             XCTAssertEqual(WorktreeListing.canClear(entry), absence == .folderGone, branch)
         }
         let here = try XCTUnwrap(world.all.first { $0.worktree.branch == "feature/here" })

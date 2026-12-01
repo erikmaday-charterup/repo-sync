@@ -14,20 +14,21 @@ private struct WorktreeRow: Identifiable {
         repoHint = hints.hint(for: details.repoPath)
     }
 
-    var id: String { details.worktree.path }
+    var id: WorktreeKey { details.key }
+    var path: String { details.worktree.path }
     var repo: String { details.repoName }
     var branch: String { details.worktree.branch }
     var lastCommit: Date { details.lastCommit ?? .distantPast }
 }
 
 private struct RemovalTarget: Identifiable {
-    let id: String
+    let id: WorktreeKey
 }
 
 struct WorktreesTab: View {
     @EnvironmentObject private var model: AppModel
     let query: String
-    @State private var selection = Set<String>()
+    @State private var selection = Set<WorktreeKey>()
     @State private var removing: RemovalTarget?
     @State private var sortOrder = [KeyPathComparator(\WorktreeRow.repo, comparator: .localizedStandard)]
 
@@ -91,8 +92,9 @@ struct WorktreesTab: View {
                     Text(message).foregroundStyle(.secondary)
                 }
             }
-            .contextMenu(forSelectionType: String.self) { paths in
-                if let path = WorktreeListing.singlePath(paths, among: shown.map(\.id)) {
+            .contextMenu(forSelectionType: WorktreeKey.self) { keys in
+                if let key = WorktreeListing.singlePath(keys, among: shown.map(\.id)) {
+                    let path = key.path
                     Button("Open in Terminal") { model.openInTerminal(path) }
                     Button("Show in Finder") { model.showInFinder(path) }
                     Button("Copy path") {
@@ -100,10 +102,10 @@ struct WorktreesTab: View {
                         NSPasteboard.general.setString(path, forType: .string)
                     }
                     Divider()
-                    Button("Remove worktree…") { removing = RemovalTarget(id: path) }
+                    Button("Remove worktree…") { removing = RemovalTarget(id: key) }
                 }
-            } primaryAction: { paths in
-                if let path = WorktreeListing.singlePath(paths, among: shown.map(\.id)) { model.openInTerminal(path) }
+            } primaryAction: { keys in
+                if let key = WorktreeListing.singlePath(keys, among: shown.map(\.id)) { model.openInTerminal(key.path) }
             }
 
             HStack(spacing: 12) {
@@ -122,7 +124,7 @@ struct WorktreesTab: View {
         }
         .onChange(of: query) { _ in selection = selection.intersection(shown.map(\.id)) }
         .sheet(item: $removing) { target in
-            RemoveWorktreeSheet(path: target.id)
+            RemoveWorktreeSheet(key: target.id)
         }
     }
 

@@ -544,7 +544,7 @@ struct RestorePane: View {
                         .fixedSize()
                     Button(ActionPaneCopy.restoreButton(mode)) { model.restore(hash: hash, newBranch: newBranchArgument(mode)) }
                         .keyboardShortcut(.defaultAction)
-                        .disabled(!canRestore(mode))
+                        .disabled(!canRestore(mode, repoPath: stash.repoPath))
                         .fixedSize()
                 }
             } else {
@@ -569,7 +569,7 @@ struct RestorePane: View {
         case .inWorktree(_, let path):
             PathBox(path: path)
             FileList(files: stash.files)
-            if let absence = WorktreeAbsence.of(mode, in: model.worktreeDetails) {
+            if let absence = WorktreeAbsence.of(mode, repoPath: stash.repoPath, in: model.worktreeDetails) {
                 PaneHint(Phrase(.text(ActionPaneCopy.restoreNextStep(absence))))
             }
         case .newBranch(let suggested, _):
@@ -590,7 +590,7 @@ struct RestorePane: View {
     private var busy: Bool { model.isSyncing || model.isActing }
 
     private func lead(mode: RestoreMode, stash: RepoSyncStash) -> Phrase {
-        if case .inWorktree(let branch, _) = mode, let absence = WorktreeAbsence.of(mode, in: model.worktreeDetails) {
+        if case .inWorktree(let branch, _) = mode, let absence = WorktreeAbsence.of(mode, repoPath: stash.repoPath, in: model.worktreeDetails) {
             return ActionPaneCopy.restoreLead(branch: branch, absence: absence)
         }
         return ActionPaneCopy.restoreLead(mode, stash: stash)
@@ -601,12 +601,12 @@ struct RestorePane: View {
         return (editedBranch ?? suggested).trimmingCharacters(in: .whitespaces)
     }
 
-    private func canRestore(_ mode: RestoreMode) -> Bool {
+    private func canRestore(_ mode: RestoreMode, repoPath: String) -> Bool {
         guard !busy else { return false }
         switch mode {
         case .usual: return true
         case .waiting: return false
-        case .inWorktree: return WorktreeAbsence.of(mode, in: model.worktreeDetails) == nil
+        case .inWorktree: return WorktreeAbsence.of(mode, repoPath: repoPath, in: model.worktreeDetails) == nil
         case .newBranch: return !(newBranchArgument(mode) ?? "").isEmpty
         }
     }
@@ -639,12 +639,12 @@ struct DeleteStashPane: View {
 
 struct RemoveWorktreePane: View {
     @EnvironmentObject private var model: AppModel
-    let path: String
+    let key: WorktreeKey
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PaneHeader(title: "Remove worktree", backTitle: "Back", back: .main)
-            RemoveWorktreeContent(path: path, cancel: { model.pane = .main }, confirm: { model.removeWorktree($0) }, clear: { model.clearWorktreeEntry($0) })
+            RemoveWorktreeContent(key: key, cancel: { model.pane = .main }, confirm: { model.removeWorktree($0) }, clear: { model.clearWorktreeEntry($0) })
         }
     }
 }
@@ -652,7 +652,7 @@ struct RemoveWorktreePane: View {
 struct RemoveWorktreeSheet: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var model: AppModel
-    let path: String
+    let key: WorktreeKey
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -661,7 +661,7 @@ struct RemoveWorktreeSheet: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 16)
                 .padding(.bottom, 8)
-            RemoveWorktreeContent(path: path, cancel: { dismiss() }, confirm: {
+            RemoveWorktreeContent(key: key, cancel: { dismiss() }, confirm: {
                 model.removeWorktree($0)
                 dismiss()
             }, clear: {
@@ -676,14 +676,14 @@ struct RemoveWorktreeSheet: View {
 
 struct RemoveWorktreeContent: View {
     @EnvironmentObject private var model: AppModel
-    let path: String
+    let key: WorktreeKey
     let cancel: () -> Void
     let confirm: (WorktreeDetails) -> Void
     let clear: (WorktreeDetails) -> Void
 
     var body: some View {
         Group {
-            if let details = model.worktreeDetails.first(where: { $0.worktree.path == path }) {
+            if let details = WorktreeListing.entry(key, in: model.worktreeDetails) {
                 content(details)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
@@ -693,8 +693,10 @@ struct RemoveWorktreeContent: View {
                 }
             }
         }
-        .task(id: path) { await model.inspectWorktree(path: path) }
+        .task(id: key) { await model.inspectWorktree(key) }
     }
+
+    private var path: String { key.path }
 
     @ViewBuilder private func content(_ details: WorktreeDetails) -> some View {
         let busy = model.isSyncing || model.isActing
