@@ -103,6 +103,8 @@ final class AppModel: ObservableObject {
     // Paths of repos seen in the clone folders, so one that disappears is reported instead of cloned again.
     @Published var knownPaths: Set<String>?
     @Published var pendingDeletionPaths: [String] = []
+    // Set when state.json was there but its clone records couldn't be read; syncs list and pull but clone nothing until Choose repos finishes.
+    @Published var cloneHold: CloneHold?
     // True when every configured folder is missing; one missing folder only stops what lives in it.
     @Published var folderMissing = false
     // Keys of configured folders that are missing or can't be read.
@@ -274,10 +276,11 @@ final class AppModel: ObservableObject {
         lastFolder = startingSources.folders.first ?? startingFolder
         exclusions = SourcesStorage.loadExclusions(defaults: defaults, firstFolder: Self.firstFolder(of: startingSources, lastFolder: startingFolder))
 
+        // History first, since a state file that can't be read is partly rebuilt from it.
+        loadHistory()
         loadState()
         // A saved state that couldn't reach GitHub gets a sync at launch, rather than a promise of one in a few minutes.
         if case .unreachable = access { schedule = schedule.attempted(at: .distantPast, outcome: .unreachable) }
-        loadHistory()
         actionHistory = actionHistoryStore.load()
         if sourcesRefused { log("Sandbox: refused the saved repo sources, which have a folder outside the sandbox folder") }
 
@@ -385,7 +388,7 @@ final class AppModel: ObservableObject {
     var legacyMirror: LegacyMirror {
         LegacyMirror.of(
             sources: sources, lastFolder: lastFolder, exclusions: exclusions, knownPaths: knownPaths, pendingDeletionPaths: pendingDeletionPaths,
-            syncedPaths: statuses.map(\.path) + repos.map(\.url.path) + lastSeen.sorted()
+            syncedPaths: statuses.map(\.path) + repos.map(\.url.path) + lastSeen.sorted(), heldNames: cloneHold?.listedNames
         )
     }
 
@@ -406,6 +409,11 @@ final class AppModel: ObservableObject {
     }
 
     var hasPendingDeletions: Bool { !pendingDeletionPaths.isEmpty }
+
+    var cloneHeld: Bool { cloneHold != nil }
+
+    // Only while some org clones, since the hold changes nothing otherwise.
+    var showsCloneHoldNote: Bool { cloneHeld && !sources.cloneTargets().isEmpty }
 
     var setupProblem: SetupItem? { setup?.firstProblem }
 

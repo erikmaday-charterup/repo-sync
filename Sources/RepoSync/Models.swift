@@ -237,19 +237,38 @@ struct PersistedState: Codable {
     var lastSeen: Set<String> = []
     // Lowercased owners whose repo listing has worked, so a later 404 means the organization was renamed or deleted.
     var listedOwners: Set<String> = []
+    var cloneHold: CloneHold?
+    // Read, never written: the file had clone records that couldn't be decoded.
+    var cloneRecordsLost = false
+}
+
+// Cloning waits for Choose repos after the record of deleted repos was lost. `listedNames` are the names the orgs listed meanwhile.
+struct CloneHold: Codable, Equatable {
+    var listedNames: Set<String> = []
+}
+
+extension CloneHold {
+    private enum CodingKeys: String, CodingKey {
+        case listedNames
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        listedNames = Set(((try? container.decodeIfPresent([Lossy<String>].self, forKey: .listedNames)) ?? []).compactMap(\.value))
+    }
 }
 
 extension PersistedState {
     private enum CodingKeys: String, CodingKey {
         case lastSync, statuses, access, accessChecked, knownRepos, pendingDeletions, knownPaths, pendingDeletionPaths, resolvedOwners, lastSeen
-        case listedOwners
+        case listedOwners, cloneHold
     }
 
     // An older version decides what not to re-clone from the name fields, so they're always written.
     static func saving(
         lastSync: Date?, statuses: [RepoStatus], access: AccessState, accessChecked: Date?,
         knownPaths: Set<String>?, pendingDeletionPaths: [String], legacy: LegacyMirror, resolvedOwners: [String: ResolvedOwner],
-        lastSeen: Set<String> = [], listedOwners: Set<String> = []
+        lastSeen: Set<String> = [], listedOwners: Set<String> = [], cloneHold: CloneHold? = nil
     ) -> PersistedState {
         PersistedState(
             lastSync: lastSync, statuses: statuses, access: access, accessChecked: accessChecked,
@@ -259,7 +278,8 @@ extension PersistedState {
             pendingDeletionPaths: pendingDeletionPaths,
             resolvedOwners: resolvedOwners,
             lastSeen: lastSeen,
-            listedOwners: listedOwners
+            listedOwners: listedOwners,
+            cloneHold: cloneHold
         )
     }
 
@@ -279,6 +299,9 @@ extension PersistedState {
         knownPaths = try? container.decodeIfPresent(Set<String>.self, forKey: .knownPaths)
         pendingDeletionPaths = (try? container.decodeIfPresent([String].self, forKey: .pendingDeletionPaths)) ?? []
         knownRepos = try? container.decodeIfPresent(Set<String>.self, forKey: .knownRepos)
+        let pathsLost = container.contains(.knownPaths) && knownPaths == nil
+        // Names stand in for paths only when no paths were written, so a bad names field matters only then.
+        cloneRecordsLost = pathsLost || (knownPaths == nil && container.contains(.knownRepos) && knownRepos == nil)
         pendingDeletions = (try? container.decodeIfPresent([String].self, forKey: .pendingDeletions)) ?? []
         lastSync = try? container.decodeIfPresent(Date.self, forKey: .lastSync)
         statuses = ((try? container.decodeIfPresent([Lossy<RepoStatus>].self, forKey: .statuses)) ?? []).compactMap(\.value)
@@ -288,6 +311,8 @@ extension PersistedState {
             .compactMapValues(\.value)
         lastSeen = (try? container.decodeIfPresent(Set<String>.self, forKey: .lastSeen)) ?? []
         listedOwners = (try? container.decodeIfPresent(Set<String>.self, forKey: .listedOwners)) ?? []
+        // A hold that can't be read still holds, since dropping it could clone what the person deleted.
+        if container.contains(.cloneHold) { cloneHold = (try? container.decode(CloneHold.self, forKey: .cloneHold)) ?? CloneHold() }
     }
 }
 

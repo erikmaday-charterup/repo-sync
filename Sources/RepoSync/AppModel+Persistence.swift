@@ -31,9 +31,17 @@ extension AppModel {
         history = runs
     }
 
+    // A state.json that's there but can't be read, or whose clone records can't, holds cloning; a missing one is a new install.
     func loadState() {
-        guard let data = try? Data(contentsOf: stateURL) else { return }
-        guard let state = try? JSONDecoder().decode(PersistedState.self, from: data) else { return keepUnreadableState(data) }
+        guard FileManager.default.fileExists(atPath: stateURL.path) else { return }
+        guard let data = try? Data(contentsOf: stateURL) else {
+            log("Couldn't open state.json, so the app started without it")
+            return holdCloning(salvaging: nil)
+        }
+        guard let state = try? JSONDecoder().decode(PersistedState.self, from: data) else {
+            keepUnreadableState(data, what: "state.json")
+            return holdCloning(salvaging: data)
+        }
         lastSync = state.lastSync
         statuses = state.statuses
         access = state.access
@@ -44,25 +52,47 @@ extension AppModel {
         resolvedOwners = state.resolvedOwners
         lastSeen = state.lastSeen
         listedOwners = state.listedOwners
+        cloneHold = state.cloneHold
+        if state.cloneRecordsLost {
+            keepUnreadableState(data, what: "the clone records in state.json")
+            holdCloning(salvaging: data)
+        }
     }
 
     // The next save overwrites state.json, so a file that can't be read is kept beside it first.
-    private func keepUnreadableState(_ data: Data) {
+    private func keepUnreadableState(_ data: Data, what: String) {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd-HHmmss"
         let name = "\(stateURL.lastPathComponent).unreadable-\(formatter.string(from: Date()))"
         let copy = stateURL.deletingLastPathComponent().appendingPathComponent(name)
         let saved = (try? data.write(to: copy, options: .withoutOverwriting)) != nil
-        log(saved ? "Couldn't read state.json, so it was kept as \(name) and the app started without it"
-            : "Couldn't read state.json, and couldn't keep a copy as \(name)")
+        log(saved ? "Couldn't read \(what), so it was kept as \(name) and the app started without it"
+            : "Couldn't read \(what), and couldn't keep a copy as \(name)")
+    }
+
+    // Without the clone records a deleted repo looks new, so nothing clones until Choose repos finishes. Meanwhile every repo the
+    // file, history and the folders still name counts as known, so one that's gone is asked about rather than ticked.
+    private func holdCloning(salvaging data: Data?) {
+        let folders = recordFolders
+        let onDisk = sources.folders.flatMap { folder in
+            Self.folderEntries(in: URL(fileURLWithPath: folder, isDirectory: true)).map { RepoPaths.path(of: $0, in: folder) }
+        }
+        let recovered = RepoPaths.union(
+            RepoPaths.union(data.map { CloneRecovery.paths(inState: $0, folders: folders) } ?? [], CloneRecovery.paths(in: history, folders: folders)),
+            onDisk
+        )
+        knownPaths = RepoPaths.union(knownPaths ?? [], recovered)
+        if cloneHold == nil { cloneHold = CloneHold() }
+        log("Cloning is held until repos are chosen again; \(RepoCount.text(recovered.count)) known from state.json, history and the repos folders")
+        saveState()
     }
 
     func saveState() {
         let state = PersistedState.saving(
             lastSync: lastSync, statuses: statuses, access: access, accessChecked: accessChecked,
             knownPaths: knownPaths, pendingDeletionPaths: pendingDeletionPaths, legacy: legacyMirror, resolvedOwners: resolvedOwners,
-            lastSeen: lastSeen, listedOwners: listedOwners
+            lastSeen: lastSeen, listedOwners: listedOwners, cloneHold: cloneHold
         )
         if let data = try? JSONEncoder().encode(state) {
             try? data.write(to: stateURL, options: .atomic)

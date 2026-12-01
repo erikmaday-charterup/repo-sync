@@ -42,6 +42,15 @@ private final class FakeSettings: OnboardingSettings {
 
     func requestSync() { syncRequests += 1 }
 
+    var holdReleases = 0
+    // How many syncs were asked for when the hold was released, so a test can tell the sync came after.
+    var syncRequestsAtRelease: Int?
+
+    func releaseCloneHold() {
+        holdReleases += 1
+        syncRequestsAtRelease = syncRequests
+    }
+
     func scanRepos() async -> [RepoRef] { localRepos }
 
     func scanRepos(adding folders: [String]) async -> [RepoRef] { localRepos }
@@ -884,6 +893,62 @@ final class OnboardingModelTests: XCTestCase {
         XCTAssertEqual(settings.sources.orgs.map(\.clones), [true, true, true])
         XCTAssertEqual(model.notCloning, [])
         model.close()
+    }
+
+    // MARK: Cloning held after a lost state file
+
+    func testFinishingWithEveryCloningOrgShownReleasesTheHoldBeforeTheSync() async throws {
+        let http = FixtureTransport()
+        stubThreeOrgs(http)
+        let sources = RepoSources(
+            orgs: [OrgFolder(owner: "eng", folderPath: code, enabled: true), OrgFolder(owner: "web", folderPath: infra, enabled: true)], other: nil
+        )
+        let model = await settingsModel(sources, http: http, choosing: ["eng", "web"])
+
+        model.finishRepos()
+
+        XCTAssertEqual(settings.holdReleases, 1)
+        XCTAssertEqual(settings.syncRequestsAtRelease, 0)
+        XCTAssertEqual(settings.syncRequests, 1)
+    }
+
+    func testACloningOrgWhoseReposDidntLoadKeepsTheHold() async throws {
+        let http = FixtureTransport()
+        stubThreeOrgs(http, failing: "eng")
+        let sources = RepoSources(
+            orgs: [OrgFolder(owner: "eng", folderPath: code, enabled: true), OrgFolder(owner: "web", folderPath: infra, enabled: true)], other: nil
+        )
+        let model = await settingsModel(sources, http: http, choosing: ["eng", "web"])
+
+        model.finishRepos()
+
+        XCTAssertEqual(settings.holdReleases, 0)
+        XCTAssertEqual(settings.syncRequests, 1)
+    }
+
+    func testChoosingOnlyANewlyTickedOrgsReposKeepsTheHoldForTheOrgThatClonesAlready() async throws {
+        settingsWithANewlyTickedOrg()
+        let http = FixtureTransport()
+        stubThreeOrgs(http)
+        let model = makeNetworkedModel(start: .repos, http: http, choosing: ["web"])
+        model.begin()
+        await waitUntil { !model.orgRepos.contains { $0.state == .loading } }
+
+        model.finishRepos()
+
+        XCTAssertEqual(settings.holdReleases, 0)
+    }
+
+    func testOwnersGitHubHasNoOrganizationForDontKeepTheHold() {
+        let shown = [OrgRepos(org: "eng", folder: code, state: .loaded, choices: [], expanded: true)]
+        let targets = [
+            OrgFolder(owner: "eng", folderPath: code, enabled: true), OrgFolder(owner: "pat", folderPath: code, enabled: true),
+            OrgFolder(owner: "jdoe", folderPath: code, enabled: true)
+        ]
+
+        XCTAssertTrue(ChooseRepos.coversCloning(shown, targets: targets, notOrganizations: ["pat"], login: "JDoe"))
+        XCTAssertFalse(ChooseRepos.coversCloning(shown, targets: targets, notOrganizations: [], login: "jdoe"))
+        XCTAssertTrue(ChooseRepos.coversCloning([], targets: [], notOrganizations: [], login: nil))
     }
 
     func testFinishingWaitsWhileAnOrgIsStillLoading() {

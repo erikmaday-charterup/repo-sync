@@ -87,6 +87,7 @@ extension AppModel {
             apply(cloneRun)
             notOrganizations = NotOrganizations.updated(notOrganizations, listed: cloneRun.result.listings.keys, notFound: cloneRun.result.notOrganizations)
             listedOwners.formUnion(cloneRun.result.listings.keys.map { $0.lowercased() })
+            cloneHold?.listedNames.formUnion(cloneRun.result.listings.values.flatMap { $0.map(\.name) })
         } else if !sources.cloneTargets().isEmpty, let problem = setupProblem {
             cloneProblem = problem.failedTitle
         }
@@ -301,7 +302,7 @@ extension AppModel {
             settings: { [unowned self] in
                 CloneStepSettings(
                     folders: sources.folders, orgs: syncedOrgs, targets: sources.cloneTargets(), known: knownPaths, exclusions: exclusions,
-                    pending: pendingDeletionPaths, resolvedOwners: resolvedOwners, lastSeen: lastSeen
+                    pending: pendingDeletionPaths, resolvedOwners: resolvedOwners, lastSeen: lastSeen, holdsClones: cloneHeld
                 )
             },
             folderExists: CloneStep.folderIsReadable,

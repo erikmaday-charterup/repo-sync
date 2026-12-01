@@ -1,0 +1,107 @@
+import XCTest
+@testable import RepoSync
+
+final class CloneHoldTests: XCTestCase {
+    private let code = "/Users/jdoe/Code"
+    private let work = "/Users/jdoe/Work"
+
+    private func decode(_ json: String) throws -> PersistedState {
+        try JSONDecoder().decode(PersistedState.self, from: Data(json.utf8))
+    }
+
+    // MARK: Telling a lost record from one never written
+
+    func testCloneRecordsThatDontDecodeAreSaidToBeLost() throws {
+        XCTAssertTrue(try decode(#"{"statuses":[],"knownPaths":5}"#).cloneRecordsLost)
+        XCTAssertTrue(try decode(#"{"statuses":[],"knownPaths":["/Users/jdoe/Code/api",7]}"#).cloneRecordsLost)
+        XCTAssertTrue(try decode(#"{"statuses":[],"knownRepos":{"api":1}}"#).cloneRecordsLost)
+    }
+
+    func testMissingCloneRecordsAreNotLost() throws {
+        XCTAssertFalse(try decode(#"{"statuses":[],"access":{"working":{}}}"#).cloneRecordsLost)
+        XCTAssertFalse(try decode(#"{"knownPaths":["/Users/jdoe/Code/api"],"knownRepos":"bad"}"#).cloneRecordsLost)
+        XCTAssertFalse(try decode(#"{"knownRepos":["api"]}"#).cloneRecordsLost)
+    }
+
+    func testTheHoldAndItsNamesSurviveSaving() throws {
+        let state = PersistedState.saving(
+            lastSync: nil, statuses: [], access: .working, accessChecked: nil, knownPaths: [code + "/api"], pendingDeletionPaths: [],
+            legacy: LegacyMirror.of(
+                sources: RepoSources(orgs: [], other: nil), lastFolder: code, exclusions: [], knownPaths: [code + "/api"], pendingDeletionPaths: [],
+                syncedPaths: []
+            ),
+            resolvedOwners: [:], cloneHold: CloneHold(listedNames: ["api", "web"])
+        )
+
+        let data = try JSONEncoder().encode(state)
+
+        XCTAssertEqual(try JSONDecoder().decode(PersistedState.self, from: data).cloneHold, CloneHold(listedNames: ["api", "web"]))
+        XCTAssertNil(try decode(#"{"statuses":[]}"#).cloneHold)
+        XCTAssertNoThrow(try JSONDecoder().decode(LegacyPersistedState.self, from: data))
+    }
+
+    // A hold that can't be read is still a hold, since dropping it could clone what the person deleted.
+    func testAHoldThatDoesntDecodeStillHolds() throws {
+        XCTAssertEqual(try decode(#"{"statuses":[],"cloneHold":"yes"}"#).cloneHold, CloneHold())
+    }
+
+    // MARK: What can be recovered
+
+    func testEveryPathAStateFileStillNamesIsRecoveredOneByOne() {
+        let json = """
+        {"knownPaths":["/Users/jdoe/Code/api",3,"/Users/jdoe/Code/web"],"pendingDeletionPaths":["/Users/jdoe/Code/gone"],
+         "lastSeen":["/Users/jdoe/Work/tools"],"knownRepos":["docs",false],"pendingDeletions":["old"],
+         "statuses":[{"name":"billing","path":"/Users/jdoe/Code/billing","outcome":"nonsense"},{"name":"broken"}],"access":12}
+        """
+
+        let paths = CloneRecovery.paths(inState: Data(json.utf8), folders: [code, work])
+
+        XCTAssertEqual(paths, [
+            code + "/api", code + "/web", code + "/gone", work + "/tools", code + "/billing",
+            code + "/docs", work + "/docs", code + "/old", work + "/old"
+        ])
+    }
+
+    func testNothingIsRecoveredFromAFileThatIsntJSON() {
+        XCTAssertEqual(CloneRecovery.paths(inState: Data("not json at all".utf8), folders: [code]), [])
+        XCTAssertEqual(CloneRecovery.paths(inState: Data(#"["/Users/jdoe/Code/api"]"#.utf8), folders: [code]), [])
+    }
+
+    func testHistoryGivesBackWhatWasClonedPulledOrSkippedButNotWhatFailed() throws {
+        var run = SyncRun(started: Date(), duration: 1, trigger: .manual, repoCount: 3)
+        run.cloned = ["api"]
+        run.clonedPaths = [code + "/api"]
+        run.pulled = [PulledRepo(name: "web", count: 1, commits: [], path: code + "/web")]
+        run.skipped = [SkippedRepo(name: "docs", reason: "Uncommitted changes on main", behind: 1, path: work + "/docs")]
+        run.failed = [FailedRepo(name: "never-cloned", reason: "Clone failed", path: code + "/never-cloned")]
+        let old = try JSONDecoder().decode(SyncRun.self, from: Data("""
+        {"id":"\(UUID().uuidString)","started":0,"duration":1,"trigger":"manual","repoCount":1,"pulled":[{"name":"etl","count":1,"commits":[]}],
+         "skipped":[],"failed":[],"cloned":["billing"]}
+        """.utf8))
+
+        let paths = CloneRecovery.paths(in: [run, old], folders: [code, work])
+
+        XCTAssertEqual(paths, [code + "/api", code + "/web", work + "/docs", code + "/billing", work + "/billing", code + "/etl", work + "/etl"])
+    }
+
+    // MARK: 1.0.1 while held
+
+    func testWhileHeldTheNamesTheOrgsListedAreKnownTo101() {
+        let sources = RepoSources(orgs: [OrgFolder(owner: "acme-web", folderPath: code, enabled: true)], other: nil)
+
+        let held = LegacyMirror.of(
+            sources: sources, lastFolder: nil, exclusions: [], knownPaths: [code + "/api"], pendingDeletionPaths: [], syncedPaths: [code + "/web"],
+            heldNames: ["new-tool", "gone"]
+        )
+        let heldBeforeAnyRecord = LegacyMirror.of(
+            sources: sources, lastFolder: nil, exclusions: [], knownPaths: nil, pendingDeletionPaths: [], syncedPaths: [], heldNames: []
+        )
+        let notHeld = LegacyMirror.of(
+            sources: sources, lastFolder: nil, exclusions: [], knownPaths: nil, pendingDeletionPaths: [], syncedPaths: [code + "/web"]
+        )
+
+        XCTAssertEqual(held.knownRepos, ["api", "web", "new-tool", "gone"])
+        XCTAssertEqual(heldBeforeAnyRecord.knownRepos, [])
+        XCTAssertNil(notHeld.knownRepos)
+    }
+}

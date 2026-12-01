@@ -19,6 +19,8 @@ struct CloneStepSettings {
     let resolvedOwners: [String: ResolvedOwner]
     // Paths of repos that synced from folders that are missing now.
     var lastSeen: Set<String> = []
+    // The orgs are listed and deletions checked, but nothing clones.
+    var holdsClones = false
 }
 
 struct CloneRun {
@@ -97,13 +99,17 @@ struct CloneStep {
 
         onStart()
         let result = await makeCoordinator(token).run(
-            targets: targets, disk: disk, known: initial.known, excluded: initial.exclusions, progress: progress
+            targets: targets, disk: disk, known: initial.known, excluded: initial.exclusions, holding: initial.holdsClones, progress: progress
         )
 
         if result.tokenRevoked {
             log("GitHub rejected gh's login, so new repos weren't cloned")
             loginRejected()
             return CloneRun(result: result, bookkeeping: nil)
+        }
+        if !result.held.isEmpty {
+            let count = result.held.count == 1 ? "1 new repo" : "\(result.held.count) new repos"
+            log("Didn't clone \(count) until repos are chosen again: \(result.held.joined(separator: ", "))")
         }
         if !result.cloned.isEmpty { log("Cloned \(result.cloned.count) new repos: \(result.cloned.joined(separator: ", "))") }
         for failure in result.failed { log("Clone failed for \(failure.name): \(failure.reason)") }

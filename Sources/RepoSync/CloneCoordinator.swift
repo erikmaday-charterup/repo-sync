@@ -21,6 +21,8 @@ struct CloneStepResult {
     // Clones that finished, cloned or not, of the ones planned.
     var cloneDone = 0
     var cloneTotal = 0
+    // Names of new repos the plan would have cloned while cloning was held.
+    var held: [String] = []
 }
 
 struct CloneCoordinator {
@@ -38,6 +40,7 @@ struct CloneCoordinator {
         disk: CloneDisk,
         known: Set<String>?,
         excluded: Set<String>,
+        holding: Bool = false,
         progress: @escaping (Int, Int) -> Void
     ) async -> CloneStepResult {
         var listed: [(target: OrgFolder, repos: [GitHubRepo])] = []
@@ -70,14 +73,15 @@ struct CloneCoordinator {
             listings: listed, disk: disk.resolving(resolved), known: known, excluded: excluded, unconfirmed: Set(unconfirmed)
         )
         failed += plan.clashes
-        let total = plan.jobs.count
+        let jobs = holding ? [] : plan.jobs
+        let total = jobs.count
         var cloned: [CloneJob] = []
         var done = 0
         if total > 0 { progress(done, total) }
 
         // Cancelling the run is a stop: the clones in flight end without a trace and the rest wait for the next sync.
         await withTaskGroup(of: (CloneJob, CloneOutcome).self) { group in
-            var pending = plan.jobs.makeIterator()
+            var pending = jobs.makeIterator()
             for _ in 0..<min(Self.maxConcurrentClones, total) {
                 if let job = pending.next() { group.addTask { (job, await clone(job.repo, job.folderURL)) } }
             }
@@ -110,7 +114,8 @@ struct CloneCoordinator {
             notOrganizations: notOrganizations,
             stopped: stopped,
             cloneDone: done,
-            cloneTotal: total
+            cloneTotal: total,
+            held: holding ? plan.jobs.map(\.repo.name).sorted() : []
         )
     }
 

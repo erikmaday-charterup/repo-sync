@@ -91,6 +91,8 @@ protocol OnboardingSettings: AnyObject {
     func unexclude(path: String)
     func noteNotOrganization(_ owner: String)
     func requestSync()
+    // Choose repos finished for every org that clones, so cloning held after a lost state file can go on.
+    func releaseCloneHold()
     func scanRepos() async -> [RepoRef]
     func scanRepos(adding folders: [String]) async -> [RepoRef]
     func namesInMissingFolders() -> Set<String>
@@ -674,8 +676,13 @@ final class OnboardingModel: ObservableObject {
             // An org whose repos weren't shown keeps syncing without cloning; Settings' "Choose repos to clone" brings it back here.
             let loaded = orgRepos.filter { $0.state == .loaded }
             settings.sources = loaded.reduce(settings.sources) { OrganizationRows.cloningNewRepos($1.org, in: $0) }
-            settings.requestSync()
         }
+        if ChooseRepos.coversCloning(
+            orgRepos, targets: settings.sources.cloneTargets(), notOrganizations: settings.notOrganizations, login: settings.githubLogin
+        ) {
+            settings.releaseCloneHold()
+        }
+        if !orgRepos.isEmpty { settings.requestSync() }
         history.append(step)
         move(to: cloning ? .cloning : .done)
     }

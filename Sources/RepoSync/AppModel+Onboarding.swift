@@ -18,6 +18,13 @@ extension AppModel {
         })
     }
 
+    func releaseCloneHold() {
+        guard cloneHold != nil else { return }
+        cloneHold = nil
+        log("Cloning goes on: repos were chosen again")
+        saveState()
+    }
+
     func scanRepos() async -> [RepoRef] {
         await scanRepos(adding: [])
     }
