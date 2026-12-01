@@ -66,15 +66,15 @@ final class SandboxWorld {
         setMarker(SandboxGitHub.githubDownMarker, on)
     }
 
-    // GitHub's API answers with a server error.
-    func setGitHubError(_ on: Bool) {
-        setMarker(SandboxGitHub.githubErrorMarker, on)
+    // GitHub's API answers with an HTTP status ("500", "401") or asks for single sign-on ("sso"); nil answers normally.
+    func setGitHubError(_ answer: String?) {
+        setMarker(SandboxGitHub.githubErrorMarker, answer != nil, contents: answer ?? "")
     }
 
-    private func setMarker(_ name: String, _ on: Bool) {
+    private func setMarker(_ name: String, _ on: Bool, contents: String = "") {
         let marker = root.appendingPathComponent(name)
         if on {
-            FileManager.default.createFile(atPath: marker.path, contents: nil)
+            FileManager.default.createFile(atPath: marker.path, contents: Data(contents.utf8))
         } else {
             try? FileManager.default.removeItem(at: marker)
         }

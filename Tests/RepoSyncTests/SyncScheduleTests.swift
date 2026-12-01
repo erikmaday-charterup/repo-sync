@@ -52,14 +52,45 @@ final class SyncScheduleTests: XCTestCase {
         XCTAssertFalse(third.attempted(at: start.addingTimeInterval(hour), outcome: .reached).reachFailing)
     }
 
-    // Tries made while the network was down don't count toward the failure.
-    func testOfflineTriesDontCountTowardTheFailure() {
-        let schedule = SyncSchedule()
-            .attempted(at: start, outcome: .offline)
-            .attempted(at: start.addingTimeInterval(60), outcome: .offline)
-            .attempted(at: start.addingTimeInterval(360), outcome: .unreachable)
+    // Port 22 blocked, and a slow-Wi-Fi offline try lands between online ones: the online tries keep their own 1 and 5 minute
+    // retries and their count, so it still fails on the third online try.
+    func testAnOfflineTryNeitherResetsNorUsesUpTheOnlineRetries() {
+        let first = SyncSchedule().attempted(at: start, outcome: .unreachable)
+        let offlineAt = start.addingTimeInterval(60)
+        let offline = first.attempted(at: offlineAt, outcome: .offline)
+        XCTAssertEqual(offline.next(lastSync: nil, interval: hour, now: offlineAt), offlineAt.addingTimeInterval(60))
+        XCTAssertFalse(offline.reachFailing)
 
-        XCTAssertFalse(schedule.reachFailing)
+        let secondAt = offlineAt.addingTimeInterval(60)
+        let second = offline.attempted(at: secondAt, outcome: .unreachable)
+        XCTAssertEqual(second.next(lastSync: nil, interval: hour, now: secondAt), secondAt.addingTimeInterval(5 * 60))
+        XCTAssertTrue(second.quickRetryPending)
+        XCTAssertFalse(second.reachFailing)
+
+        let thirdAt = secondAt.addingTimeInterval(5 * 60)
+        let third = second.attempted(at: thirdAt, outcome: .unreachable)
+        XCTAssertTrue(third.reachFailing)
+        XCTAssertFalse(third.quickRetryPending)
+        XCTAssertEqual(third.next(lastSync: nil, interval: hour, now: thirdAt), thirdAt.addingTimeInterval(hour))
+    }
+
+    func testAQuickRetryIsPendingOnlyWhileTheLadderLasts() {
+        XCTAssertFalse(SyncSchedule().quickRetryPending)
+        XCTAssertFalse(SyncSchedule().attempted(at: start, outcome: .stopped).quickRetryPending)
+        let offline = (0..<3).reduce(SyncSchedule()) { schedule, _ in schedule.attempted(at: start, outcome: .offline) }
+        XCTAssertFalse(offline.quickRetryPending)
+        XCTAssertTrue(offline.networkCameBack(at: start).quickRetryPending)
+    }
+
+    // A sync that ends while the Mac is going to sleep doesn't lift the hold.
+    func testARunDoesntLiftTheSleepHold() {
+        let schedule = SyncSchedule().asleep().attempted(at: start, outcome: .reached)
+
+        XCTAssertEqual(schedule.next(lastSync: start, interval: hour, now: start.addingTimeInterval(3 * hour)), .distantFuture)
+        XCTAssertEqual(
+            schedule.woke(at: start.addingTimeInterval(3 * hour)).next(lastSync: start, interval: hour, now: start.addingTimeInterval(3 * hour)),
+            start.addingTimeInterval(3 * hour + SyncSchedule.wakeDelay)
+        )
     }
 
     func testARunThatReachesGitHubEndsTheRetries() {

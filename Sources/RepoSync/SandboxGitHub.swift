@@ -17,6 +17,9 @@ enum SandboxGitHub {
     static let offlineDetail = "Could not resolve host: github.com"
     static let downDetail = "ssh: connect to host github.com port 22: Connection timed out"
     private static let serverErrorStatus = 500
+    private static let forbiddenStatus = 403
+    private static let singleSignOnAnswer = "sso"
+    private static let singleSignOnHeader = "required; url=https://github.com/orgs/acme-web/sso"
 
     private static let githubPrefix = "https://github.com/"
     private static let githubURLPrefixes = [githubPrefix, "git@github.com:", "ssh://git@github.com/"]
@@ -66,6 +69,14 @@ enum SandboxGitHub {
         FileManager.default.fileExists(atPath: root.appendingPathComponent(marker).path)
     }
 
+    // The marker holds the status to answer with, or "sso" for single sign-on; empty answers 500.
+    private static func errorAnswer(root: URL) -> (status: Int, headers: [String: String])? {
+        guard let data = FileManager.default.contents(atPath: root.appendingPathComponent(githubErrorMarker).path) else { return nil }
+        let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if text == singleSignOnAnswer { return (forbiddenStatus, [SingleSignOn.header: singleSignOnHeader]) }
+        return (Int(text) ?? serverErrorStatus, [:])
+    }
+
     static func checkAccess(using repo: RepoRef, root: URL) async -> AccessState {
         if isOffline(root: root) { return .unreachable(detail: offlineDetail) }
         if has(githubDownMarker, root: root) { return .unreachable(detail: downDetail) }
@@ -77,7 +88,7 @@ enum SandboxGitHub {
             guard let url = request.url else { throw GitHubError.malformed }
             if isOffline(root: root) { throw URLError(.notConnectedToInternet) }
             if has(githubDownMarker, root: root) { throw URLError(.timedOut) }
-            if has(githubErrorMarker, root: root), let http = HTTPURLResponse(url: url, statusCode: serverErrorStatus, httpVersion: nil, headerFields: nil) {
+            if let answer = errorAnswer(root: root), let http = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: nil, headerFields: answer.headers) {
                 return (Data("{}".utf8), http)
             }
             let (status, body) = response(for: url, root: root)

@@ -95,8 +95,9 @@ extension AppModel {
                 access = .working
                 accessChecked = Date()
             }
-        } else if accessReport == nil, cloneRun?.result.listed == true, case .unreachable = access {
-            // GitHub listed repos, so it's reachable again, though git's own access is still unchecked.
+        }
+        if accessReport == nil, let result = cloneRun?.result, cloned.isEmpty, case .unreachable = access, Self.githubAnswered(result) {
+            // GitHub answered, so it's reachable again, though git's own access is still unchecked.
             access = .unknown
         }
 
@@ -108,6 +109,10 @@ extension AppModel {
         }
         let otherFailures = cloneFailures + blocked.failures + OrgAccess.missingFolderFailures(missingFolderPaths, unreadable: unreadableFolderPaths)
         let targets = syncable.filter { !blockedPaths.contains(RepoPaths.key($0.url.path)) }
+        if syncable.isEmpty, cloned.isEmpty, let result = cloneRun?.result, result.tokenRevoked {
+            stopRun(started: started, trigger: trigger, reason: StopReason.loginRejected)
+            return
+        }
         if syncable.isEmpty, cloned.isEmpty, let result = cloneRun?.result, result.listingFailed, !result.listed {
             stopListing(result, started: started, trigger: trigger)
             return
@@ -199,8 +204,10 @@ extension AppModel {
 
     // A stopped run isn't a sync, so the last sync stays; one that couldn't reach GitHub retries soon.
     // A retry that stops for that same reason again isn't news, so history keeps one entry for the stretch.
-    private func stopRun(started: Date, trigger: SyncTrigger, reason: String, outcome: SyncSchedule.Outcome = .stopped) {
+    private func stopRun(started: Date, trigger: SyncTrigger, reason given: String, outcome: SyncSchedule.Outcome = .stopped) {
         schedule = schedule.attempted(at: started, outcome: outcome)
+        // The try that turns it red is news, so history says so.
+        let reason = outcome == .unreachable && schedule.onlineTries == SyncSchedule.failingAfter ? StopReason.unreachableRepeatedly : given
         cloneProblem = reason
         var run = SyncRun(
             started: started, duration: Date().timeIntervalSince(started), trigger: trigger,
@@ -209,6 +216,11 @@ extension AppModel {
         run.stopped = reason
         if !(reason == StopReason.unreachable && history.first?.stopped == StopReason.unreachable) { record(run) }
         saveState()
+    }
+
+    // Any answer from GitHub, even a refusal, means it can be reached.
+    private static func githubAnswered(_ result: CloneStepResult) -> Bool {
+        result.listed || result.tokenRevoked || !result.notOrganizations.isEmpty || result.listingProblems.values.contains { $0 != .unreachable }
     }
 
     // Nothing is here yet and no organization's repos could be listed: a stop, not a sync.
@@ -299,13 +311,16 @@ extension AppModel {
         return Set(names.filter { !Cloner.isInProgressClone($0) })
     }
 
-    func checkAccessNow() {
-        guard mode.syncs, !isCheckingAccess else { return }
+    @discardableResult
+    func checkAccessNow() -> Task<Void, Never>? {
+        guard mode.syncs, !isCheckingAccess else { return nil }
         isCheckingAccess = true
-        Task {
+        return Task {
             switch await makeCloneStep().preflight() {
             case .checked(let report):
                 adopt(report)
+                // Not reaching GitHub here gets the same quick retries a sync would, so the quiet copy's promise holds.
+                if case .unreachable = report.overall { schedule = schedule.attempted(at: Date(), outcome: reachOutcome) }
             case .folderMissing:
                 folderMissing = true
             case .nothingToCheck:

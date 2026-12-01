@@ -145,6 +145,72 @@ final class AppModelOfflineTests: XCTestCase {
         XCTAssertEqual(model.lastSync, synced)
     }
 
+    // Port 22 blocked at the office, and Wi-Fi slow after wake: the offline try in between neither resets nor uses up the online retries.
+    func testPortBlockedWithASlowWiFiTryBetweenGoesRedOnSchedule() async throws {
+        let model = try await launchedOnline()
+        world.setGitHubDown(true)
+        await sync(model)
+        XCTAssertEqual(model.reachability, .retrying)
+        let first = try XCTUnwrap(model.schedule.lastAttempt)
+
+        world.setOffline(true)
+        await sync(model, now: first.addingTimeInterval(60))
+        XCTAssertEqual(model.reachability, .offline)
+        XCTAssertNil(model.menuBadge)
+        let offline = try XCTUnwrap(model.schedule.lastAttempt)
+
+        world.setOffline(false)
+        model.networkBecameAvailable(at: offline)
+        await sync(model, now: offline.addingTimeInterval(SyncSchedule.networkSettleDelay))
+        XCTAssertEqual(model.reachability, .retrying)
+        XCTAssertNil(model.menuBadge)
+        let second = try XCTUnwrap(model.schedule.lastAttempt)
+        XCTAssertEqual(model.nextSync(at: second), second.addingTimeInterval(5 * 60))
+
+        await sync(model, now: second.addingTimeInterval(5 * 60))
+        XCTAssertEqual(model.reachability, .failing)
+        XCTAssertEqual(model.menuBadge, .failure)
+        XCTAssertEqual(model.history.first?.stopped, AppModel.StopReason.unreachableRepeatedly)
+    }
+
+    // "Tries again in a few minutes" only while it will: a saved unreachable state makes a sync due at launch.
+    func testASavedUnreachableStateSyncsAtLaunch() async throws {
+        let first = try await launchedOnline()
+        world.setGitHubDown(true)
+        await sync(first)
+        let before = try XCTUnwrap(first.schedule.lastAttempt)
+
+        let relaunched = try await world.launch()
+
+        XCTAssertGreaterThan(try XCTUnwrap(relaunched.schedule.lastAttempt), before)
+        XCTAssertEqual(relaunched.reachability, .retrying)
+        XCTAssertTrue(relaunched.schedule.quickRetryPending)
+    }
+
+    func testCheckNowThatCantReachGitHubSchedulesARetry() async throws {
+        let model = try await launchedOnline()
+        world.setGitHubDown(true)
+
+        await model.checkAccessNow()?.value
+
+        XCTAssertEqual(model.reachability, .retrying)
+        let attempt = try XCTUnwrap(model.schedule.lastAttempt)
+        XCTAssertEqual(model.nextSync(at: attempt), attempt.addingTimeInterval(60))
+    }
+
+    // The wake notification can come after the first timer tick; a long gap between ticks counts as a wake.
+    func testALongGapBetweenTicksCountsAsAWake() async throws {
+        let model = try await launchedOnline()
+        let due = try XCTUnwrap(model.nextSync).addingTimeInterval(60)
+
+        model.timerTicked(at: due.addingTimeInterval(-10 * 60))
+        model.timerTicked(at: due)
+        XCTAssertFalse(model.isSyncing)
+        model.timerTicked(at: due.addingTimeInterval(SyncSchedule.wakeDelay))
+        XCTAssertTrue(model.isSyncing)
+        await world.settle(model)
+    }
+
     // MARK: Loud problems stay loud
 
     func testOfflineStillShowsAMissingFolder() async throws {
@@ -238,9 +304,52 @@ final class AppModelOfflineTests: XCTestCase {
         XCTAssertTrue(model.schedule.isRetrying)
     }
 
+    // GitHub went from timing out to answering with an error, as it does during an incident: setup says what it answered.
+    func testAFirstRunThatTimesOutThenGetsAnErrorSaysWhatGitHubAnswered() async throws {
+        world.setGitHubDown(true)
+        let model = try await launchedEmpty()
+        XCTAssertEqual(model.reachability, .retrying)
+        world.setGitHubDown(false)
+        world.setGitHubError("500")
+
+        await sync(model)
+
+        XCTAssertNil(model.lastSync)
+        XCTAssertEqual(model.reachability, .reachable)
+        XCTAssertNil(model.accessGuidance)
+        let problem = try XCTUnwrap(model.cloneProblem)
+        XCTAssertEqual(problem, "GitHub didn't list the repos for acme-web (GitHub answered 500).")
+        XCTAssertEqual(CloningStopCopy(problem: problem, guidance: model.accessGuidance, nextStep: model.cloneNextStep).body, CloningStopCopy.waitBody)
+    }
+
+    func testAFirstRunThatTimesOutThenNeedsSingleSignOnSaysSo() async throws {
+        world.setGitHubDown(true)
+        let model = try await launchedEmpty()
+        world.setGitHubDown(false)
+        world.setGitHubError("sso")
+
+        await sync(model)
+
+        XCTAssertNil(model.accessGuidance)
+        let problem = try XCTUnwrap(model.cloneProblem)
+        XCTAssertEqual(problem, "GitHub hides acme-web's repos until gh's login is approved for its single sign-on.")
+        XCTAssertEqual(
+            CloningStopCopy(problem: problem, guidance: model.accessGuidance, nextStep: model.cloneNextStep).body, ListingStopCopy.singleSignOnStep
+        )
+    }
+
+    // GitHub rejected gh's login while listing: a stop, so Last sync still says no sync has happened.
+    func testAFirstRunWhoseLoginIsRejectedDoesntClaimASync() async throws {
+        world.setGitHubError("401")
+        let model = try await launchedEmpty()
+
+        XCTAssertNil(model.lastSync)
+        XCTAssertEqual(model.cloneProblem, AppModel.StopReason.loginRejected)
+    }
+
     // GitHub answered with an error: nothing to fix on this Mac, so setup says what happened and to try again shortly.
     func testAFirstRunThatGitHubAnsweredWithAnErrorSaysSoWithoutMovingTheLastSync() async throws {
-        world.setGitHubError(true)
+        world.setGitHubError("500")
         let model = try await launchedEmpty()
 
         XCTAssertNil(model.lastSync)

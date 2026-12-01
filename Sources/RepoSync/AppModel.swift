@@ -33,6 +33,7 @@ final class AppModel: ObservableObject {
         }
         static let accessFailed = "GitHub access failed"
         static let unreachable = "Couldn't reach GitHub"
+        static let unreachableRepeatedly = "Couldn't reach GitHub after 3 tries"
         static let listingFailed = "Couldn't list repos on GitHub"
         static let loginRejected = "GitHub rejected gh's login"
         static let gitMissing = "git isn't installed"
@@ -152,6 +153,8 @@ final class AppModel: ObservableObject {
     var discoveryTask: Task<Void, Never>?
     private var timer: Timer?
     private var networkMonitor: NWPathMonitor?
+    private var lastTick: Date?
+    private static let tickInterval: TimeInterval = 30
     var repos: [RepoRef] = []
     // The folders `repos` were last scanned from.
     var scannedFolders: [String] = []
@@ -253,6 +256,8 @@ final class AppModel: ObservableObject {
         exclusions = SourcesStorage.loadExclusions(defaults: defaults, firstFolder: Self.firstFolder(of: startingSources, lastFolder: startingFolder))
 
         loadState()
+        // A saved state that couldn't reach GitHub gets a sync at launch, rather than a promise of one in a few minutes.
+        if case .unreachable = access { schedule = schedule.attempted(at: .distantPast, outcome: .unreachable) }
         loadHistory()
         actionHistory = actionHistoryStore.load()
         if sourcesRefused { log("Sandbox: refused the saved repo sources, which have a folder outside the sandbox folder") }
@@ -275,9 +280,9 @@ final class AppModel: ObservableObject {
     }
 
     private func start() {
-        timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: Self.tickInterval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.syncIfDue()
+                self?.timerTicked()
                 self?.checkForUpdateIfDue()
             }
         }
@@ -307,6 +312,17 @@ final class AppModel: ObservableObject {
             syncIfDue()
         }
         Task { await checkForUpdate() }
+    }
+
+    // A long gap since the last tick means the Mac slept, even if the wake notification hasn't come yet.
+    func timerTicked(at now: Date = Date()) {
+        let previous = lastTick
+        lastTick = now
+        if let previous, now.timeIntervalSince(previous) > Self.tickInterval * 3 {
+            macDidWake(at: now)
+            return
+        }
+        syncIfDue(now: now)
     }
 
     func macWillSleep() {
@@ -407,7 +423,8 @@ final class AppModel: ObservableObject {
     var reachability: Reachability {
         guard case .unreachable = access else { return .reachable }
         if !isNetworkPathUp { return .offline }
-        return schedule.reachFailing ? .failing : .retrying
+        // Quiet only while a quick retry is really on its way; otherwise not reaching GitHub is a failure.
+        return !schedule.reachFailing && schedule.quickRetryPending ? .retrying : .failing
     }
 
     // What the menu says above the lists when something keeps Repo Sync from syncing or cloning.

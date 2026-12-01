@@ -21,22 +21,35 @@ struct SyncSchedule: Equatable {
     static let networkSettleDelay: TimeInterval = 5
 
     private(set) var lastAttempt: Date?
-    // Tries in a row that didn't reach GitHub, offline or not.
-    private(set) var reachRetries = 0
-    // Tries in a row that didn't reach GitHub while the network was up.
-    private(set) var unreachableOnline = 0
+    private(set) var lastOutcome: Outcome?
+    // Offline tries in a row since the last try of any other kind.
+    private(set) var offlineTries = 0
+    // Online tries that didn't reach GitHub since it last answered; an offline try in between neither resets nor adds to it.
+    private(set) var onlineTries = 0
     private(set) var networkReturned: Date?
     private(set) var heldUntil: Date?
+    // Set on sleep and lifted only by the wake, so a run that ends meanwhile can't lift it.
+    private(set) var isAsleep = false
 
-    var isRetrying: Bool { reachRetries > 0 }
-    var reachFailing: Bool { unreachableOnline >= Self.failingAfter }
+    var isRetrying: Bool { lastOutcome == .offline || lastOutcome == .unreachable }
+    var reachFailing: Bool { onlineTries >= Self.failingAfter }
+
+    // A retry sooner than the interval is waiting, so "tries again in a few minutes" is true.
+    var quickRetryPending: Bool {
+        switch lastOutcome {
+        case .offline?: return networkReturned != nil || Self.offlineRetries.indices.contains(offlineTries - 1)
+        case .unreachable?: return Self.offlineRetries.indices.contains(onlineTries - 1)
+        default: return false
+        }
+    }
 
     // `lastSync` is the last run that pulled or checked something; a run that stopped only moves `lastAttempt`.
     func next(lastSync: Date?, interval: TimeInterval, now: Date) -> Date {
+        if isAsleep { return .distantFuture }
         let due: Date
         if isRetrying, let lastAttempt {
-            let index = reachRetries - 1
-            let wait = Self.offlineRetries.indices.contains(index) ? min(Self.offlineRetries[index], interval) : interval
+            let tries = lastOutcome == .offline ? offlineTries : onlineTries
+            let wait = Self.offlineRetries.indices.contains(tries - 1) ? min(Self.offlineRetries[tries - 1], interval) : interval
             due = min(lastAttempt.addingTimeInterval(wait), networkReturned ?? .distantFuture)
         } else if let last = [lastAttempt, lastSync].compactMap({ $0 }).max() {
             due = last.addingTimeInterval(interval)
@@ -49,8 +62,17 @@ struct SyncSchedule: Equatable {
     func attempted(at started: Date, outcome: Outcome) -> SyncSchedule {
         var schedule = self
         schedule.lastAttempt = started
-        schedule.reachRetries = outcome == .offline || outcome == .unreachable ? reachRetries + 1 : 0
-        schedule.unreachableOnline = outcome == .unreachable ? unreachableOnline + 1 : 0
+        schedule.lastOutcome = outcome
+        switch outcome {
+        case .offline:
+            schedule.offlineTries = offlineTries + 1
+        case .unreachable:
+            schedule.offlineTries = 0
+            schedule.onlineTries = onlineTries + 1
+        case .reached, .stopped:
+            schedule.offlineTries = 0
+            schedule.onlineTries = 0
+        }
         schedule.networkReturned = nil
         schedule.heldUntil = nil
         return schedule
@@ -59,12 +81,13 @@ struct SyncSchedule: Equatable {
     // Held from sleep until the wake is handled, so a timer tick that comes first can't start a sync before the network.
     func asleep() -> SyncSchedule {
         var schedule = self
-        schedule.heldUntil = .distantFuture
+        schedule.isAsleep = true
         return schedule
     }
 
     func woke(at date: Date) -> SyncSchedule {
         var schedule = self
+        schedule.isAsleep = false
         schedule.heldUntil = date.addingTimeInterval(Self.wakeDelay)
         return schedule
     }
