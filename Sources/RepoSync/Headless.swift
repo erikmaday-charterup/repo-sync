@@ -756,6 +756,12 @@ enum Headless {
         model.showPreviewCloneActivity(stopping)
         model.showPreviewIdle()
         render("5-cloning-stopped-by-you", onboarding, .cloning)
+        let lowSpace = OnboardingModel(
+            settings: model, start: .welcome, checkSetup: { readySetup }, requestGitInstall: {}, makeClient: { nil }, sleep: { _ in },
+            homeDirectory: model.onboardingHome, freeSpace: { _ in VolumeSpace(volume: "/", availableBytes: 3_200_000_000) }
+        )
+        lowSpace.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, orgRepos: sample.arrival)
+        render("4-repos-low-space", lowSpace, .repos)
         model.showPreviewCloneProblem(AppModel.StopReason.accessFailed)
         render("5-cloning-stopped", onboarding, .cloning)
         model.showPreviewCloneProblem(nil)

@@ -259,3 +259,47 @@ enum RepoSize {
         return String(format: "%.1f GB", megabytes / unit)
     }
 }
+
+struct VolumeSpace: Equatable {
+    // Folders on one volume share its space, so they're added up by this.
+    let volume: String
+    let availableBytes: Int64
+}
+
+enum FreeSpace {
+    // A folder that isn't there yet is cloned into once it's made, so its nearest existing parent says which volume it's on.
+    static func read(folder: String) -> VolumeSpace? {
+        guard let existing = nearestExisting(folder, exists: { FileManager.default.fileExists(atPath: $0) }) else { return nil }
+        let keys: Set<URLResourceKey> = [.volumeAvailableCapacityForImportantUsageKey, .volumeURLKey]
+        guard let values = try? URL(fileURLWithPath: existing, isDirectory: true).resourceValues(forKeys: keys),
+              let available = values.volumeAvailableCapacityForImportantUsage else { return nil }
+        return VolumeSpace(volume: values.volume?.path ?? existing, availableBytes: available)
+    }
+
+    static func nearestExisting(_ folder: String, exists: (String) -> Bool) -> String? {
+        var path = (folder as NSString).standardizingPath
+        while !exists(path) {
+            let parent = (path as NSString).deletingLastPathComponent
+            guard !parent.isEmpty, parent != path else { return nil }
+            path = parent
+        }
+        return path
+    }
+}
+
+extension ChooseRepos {
+    private static let bytesPerKilobyte: Int64 = 1024
+
+    // Only a warning: GitHub's sizes are rough, so Continue stays open. nil when the ticked repos fit or the space can't be read.
+    static func freeSpaceWarning(_ orgs: [OrgRepos], space: (String) -> VolumeSpace?) -> String? {
+        var needed: [String: Int64] = [:]
+        var available: [String: Int64] = [:]
+        for org in orgs where org.state == .loaded && org.cloneSize > 0 {
+            guard let volume = space(org.folder) else { continue }
+            needed[volume.volume, default: 0] += Int64(org.cloneSize) * bytesPerKilobyte
+            available[volume.volume] = volume.availableBytes
+        }
+        let short = needed.compactMap { volume, bytes in available[volume].flatMap { bytes > $0 ? $0 : nil } }.min()
+        return short.map { "Only \(RepoSize.text(kilobytes: Int($0 / bytesPerKilobyte))) free on this Mac." }
+    }
+}

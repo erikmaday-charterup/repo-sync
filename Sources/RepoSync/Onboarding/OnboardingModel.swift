@@ -165,6 +165,7 @@ final class OnboardingModel: ObservableObject {
     private let requestGitInstall: () -> Void
     private let makeClient: () async -> GitHubClient?
     private let sleep: (Int) async -> Void
+    private let freeSpace: (String) -> VolumeSpace?
     private let homeFolder: String
     private var history: [OnboardingStep] = []
     // What's new and a Settings row pick the orgs whose repos are chosen; nil means every ticked org.
@@ -192,9 +193,11 @@ final class OnboardingModel: ObservableObject {
         requestGitInstall: @escaping () -> Void,
         makeClient: @escaping () async -> GitHubClient?,
         sleep: @escaping (Int) async -> Void,
-        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+        freeSpace: @escaping (String) -> VolumeSpace? = { _ in nil }
     ) {
         self.settings = settings
+        self.freeSpace = freeSpace
         self.checkSetup = checkSetup
         self.requestGitInstall = requestGitInstall
         self.makeClient = makeClient
@@ -211,7 +214,9 @@ final class OnboardingModel: ObservableObject {
         setup = settings.setup
     }
 
-    static func live(settings: AppModel, start: OnboardingStep, choosing: [String]? = nil) -> OnboardingModel {
+    static func live(
+        settings: AppModel, start: OnboardingStep, choosing: [String]? = nil, freeSpace: @escaping (String) -> VolumeSpace? = FreeSpace.read
+    ) -> OnboardingModel {
         OnboardingModel(
             settings: settings,
             start: start,
@@ -220,7 +225,8 @@ final class OnboardingModel: ObservableObject {
             requestGitInstall: GitInstall.requestInstall,
             makeClient: { await settings.githubClient() },
             sleep: { try? await Task.sleep(nanoseconds: UInt64($0) * 1_000_000_000) },
-            homeDirectory: settings.onboardingHome
+            homeDirectory: settings.onboardingHome,
+            freeSpace: freeSpace
         )
     }
 
@@ -263,6 +269,7 @@ final class OnboardingModel: ObservableObject {
     // MARK: Derived
 
     var isSetupReady: Bool { setup?.isReady == true }
+    var freeSpaceWarning: String? { ChooseRepos.freeSpaceWarning(orgRepos, space: freeSpace) }
 
     // Back from the done step would apply the chosen repos again.
     var canGoBack: Bool { !history.isEmpty && step != .cloning && step != .done }

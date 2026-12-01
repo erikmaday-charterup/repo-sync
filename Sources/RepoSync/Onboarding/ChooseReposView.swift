@@ -19,13 +19,16 @@ struct ReposStep: View {
                 }
             } else {
                 StepBody(onboarding.flow == .newInstall ? ChooseRepos.intro : ChooseRepos.introFromSettings)
-                HStack(spacing: 14) {
-                    Text(ChooseRepos.summary(onboarding.orgRepos) ?? "").font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
-                    Spacer()
-                    if ChooseRepos.offersBulkTicking(onboarding.orgRepos) {
-                        Button(ChooseRepos.tickAll) { onboarding.selectAll() }.buttonStyle(LinkButtonStyle())
-                        Button(ChooseRepos.untickAll) { onboarding.selectNone() }.buttonStyle(LinkButtonStyle())
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 14) {
+                        Text(ChooseRepos.summary(onboarding.orgRepos) ?? "").font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
+                        Spacer()
+                        if ChooseRepos.offersBulkTicking(onboarding.orgRepos) {
+                            Button(ChooseRepos.tickAll) { onboarding.selectAll() }.buttonStyle(LinkButtonStyle())
+                            Button(ChooseRepos.untickAll) { onboarding.selectNone() }.buttonStyle(LinkButtonStyle())
+                        }
                     }
+                    if let warning = onboarding.freeSpaceWarning { WarningText(text: warning) }
                 }
                 .padding(.top, 2)
                 OrgReposList()
