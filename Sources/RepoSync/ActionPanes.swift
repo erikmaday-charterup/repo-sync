@@ -97,6 +97,34 @@ enum ActionPaneCopy {
         Phrase(.text("This was stashed from "), .code(branch), .text(", which is checked out in a worktree folder that no longer exists."))
     }
 
+    static func restoreLead(branch: String, absence: WorktreeAbsence) -> Phrase {
+        switch absence {
+        case .folderGone:
+            return restoreLeadFolderGone(branch: branch)
+        case .driveNotConnected(let drive?):
+            return Phrase(.text("This was stashed from "), .code(branch), .text(", which is checked out in a worktree on \(drive). That drive isn't connected."))
+        case .driveNotConnected(nil):
+            return Phrase(.text("This was stashed from "), .code(branch), .text(", which is checked out in a worktree on a drive that isn't connected."))
+        }
+    }
+
+    static func restoreNextStep(_ absence: WorktreeAbsence) -> String {
+        switch absence {
+        case .folderGone: return "Clear the entry in \(ReposWindow.title) > Worktrees, then restore here."
+        case .driveNotConnected: return "Connect the drive, then restore here."
+        }
+    }
+
+    static func absentWorktree(_ absence: WorktreeAbsence) -> String {
+        switch absence {
+        case .folderGone: return "This folder is already gone. Clearing the entry removes it from the list; the branch stays."
+        case .driveNotConnected(let drive?): return "This worktree is on \(drive), which isn't connected. Connect the drive to remove it."
+        case .driveNotConnected(nil): return "This worktree is on a drive that isn't connected. Connect the drive to remove it."
+        }
+    }
+
+    static let clearEntry = "Clear entry"
+
     static func restoreButton(_ mode: RestoreMode) -> String {
         switch mode {
         case .usual, .waiting: return "Restore"
@@ -541,6 +569,9 @@ struct RestorePane: View {
         case .inWorktree(_, let path):
             PathBox(path: path)
             FileList(files: stash.files)
+            if let absence = WorktreeAbsence.of(mode, in: model.worktreeDetails) {
+                PaneHint(Phrase(.text(ActionPaneCopy.restoreNextStep(absence))))
+            }
         case .newBranch(let suggested, _):
             Text("New branch")
                 .font(.system(size: 12))
@@ -559,14 +590,10 @@ struct RestorePane: View {
     private var busy: Bool { model.isSyncing || model.isActing }
 
     private func lead(mode: RestoreMode, stash: RepoSyncStash) -> Phrase {
-        if case .inWorktree(let branch, let path) = mode, folderIsGone(path) {
-            return ActionPaneCopy.restoreLeadFolderGone(branch: branch)
+        if case .inWorktree(let branch, _) = mode, let absence = WorktreeAbsence.of(mode, in: model.worktreeDetails) {
+            return ActionPaneCopy.restoreLead(branch: branch, absence: absence)
         }
         return ActionPaneCopy.restoreLead(mode, stash: stash)
-    }
-
-    private func folderIsGone(_ path: String) -> Bool {
-        model.worktreeDetails.first { $0.worktree.path == path }?.worktree.prunable ?? false
     }
 
     private func newBranchArgument(_ mode: RestoreMode) -> String? {
@@ -579,7 +606,7 @@ struct RestorePane: View {
         switch mode {
         case .usual: return true
         case .waiting: return false
-        case .inWorktree(_, let path): return !folderIsGone(path)
+        case .inWorktree: return WorktreeAbsence.of(mode, in: model.worktreeDetails) == nil
         case .newBranch: return !(newBranchArgument(mode) ?? "").isEmpty
         }
     }
@@ -617,7 +644,7 @@ struct RemoveWorktreePane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PaneHeader(title: "Remove worktree", backTitle: "Back", back: .main)
-            RemoveWorktreeContent(path: path, cancel: { model.pane = .main }, confirm: { model.removeWorktree($0) })
+            RemoveWorktreeContent(path: path, cancel: { model.pane = .main }, confirm: { model.removeWorktree($0) }, clear: { model.clearWorktreeEntry($0) })
         }
     }
 }
@@ -637,6 +664,9 @@ struct RemoveWorktreeSheet: View {
             RemoveWorktreeContent(path: path, cancel: { dismiss() }, confirm: {
                 model.removeWorktree($0)
                 dismiss()
+            }, clear: {
+                model.clearWorktreeEntry($0)
+                dismiss()
             })
             .padding(.bottom, 12)
         }
@@ -649,6 +679,7 @@ struct RemoveWorktreeContent: View {
     let path: String
     let cancel: () -> Void
     let confirm: (WorktreeDetails) -> Void
+    let clear: (WorktreeDetails) -> Void
 
     var body: some View {
         Group {
@@ -690,6 +721,20 @@ struct RemoveWorktreeContent: View {
                     .keyboardShortcut(.defaultAction)
                 DestructiveButton(title: "Remove anyway") { confirm(details) }
                     .disabled(busy)
+            }
+        case .absent(let absence):
+            PathBox(path: path)
+            PaneHint(Phrase(.text(ActionPaneCopy.absentWorktree(absence))))
+            PaneButtons {
+                if WorktreeListing.canClear(details) {
+                    Button("Cancel", action: cancel)
+                    Button(ActionPaneCopy.clearEntry) { clear(details) }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(busy)
+                } else {
+                    Button("Cancel", action: cancel)
+                        .keyboardShortcut(.defaultAction)
+                }
             }
         case .blocked(let reason):
             PathBox(path: path)

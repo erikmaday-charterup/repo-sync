@@ -67,8 +67,10 @@ final class WorktreeActionsTests: XCTestCase {
         XCTAssertEqual(WorktreeActions.removal(for: details(branch: "detached", headIsKept: true)), .clean)
     }
 
-    func testRemovalPrunableIsBlocked() {
-        XCTAssertEqual(WorktreeActions.removal(for: details(prunable: true)), .blocked(reason: "Folder is gone"))
+    func testRemovalOfAnAbsentFolderSaysWhichKind() {
+        XCTAssertEqual(WorktreeActions.removal(for: details(prunable: true)), .absent(.folderGone))
+        XCTAssertEqual(WorktreeActions.removal(for: details(prunable: true, driveConnected: false)), .absent(.driveNotConnected(drive: nil)))
+        XCTAssertEqual(WorktreeActions.removal(for: details(locked: "on a stick", prunable: true, driveConnected: false)), .absent(.driveNotConnected(drive: nil)))
     }
 
     func testRemovalWithChangesOrSubmodules() {
@@ -254,8 +256,15 @@ final class WorktreeActionsTests: XCTestCase {
         let folder = sandbox.root.appendingPathComponent("gone-\(name)")
         try sandbox.git(["worktree", "add", "-q", "-b", "wip", folder.path], in: repo)
         try FileManager.default.removeItem(at: folder)
-        let entry = Worktree(path: folder.path, branch: "wip", prunable: true)
+        let entry = Worktree(path: gitPath(folder), branch: "wip", prunable: true)
         return (repo, WorktreeDetails(repoName: name, repoPath: repo.path, worktree: entry, changes: [], ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: true, lastCommit: nil, driveConnected: true, readError: nil))
+    }
+
+    // The path as git lists it, with the temporary folder's symlinks resolved.
+    private func gitPath(_ folder: URL) -> String {
+        guard let parent = realpath(folder.deletingLastPathComponent().path, nil) else { return folder.path }
+        defer { free(parent) }
+        return String(cString: parent) + "/" + folder.lastPathComponent
     }
 
     private func with(driveConnected: Bool, _ source: WorktreeDetails) -> WorktreeDetails {
@@ -276,7 +285,7 @@ final class WorktreeActionsTests: XCTestCase {
         XCTAssertEqual(second.count, 2)
     }
 
-    func testCleanUpStaleSkipsRepoWithMixedDrives() async throws {
+    func testCleanUpStaleClearsOnlyTheConnectedEntryInARepoWithBoth() async throws {
         try sandbox.makeRemote("mixed", commits: 2)
         let repo = try sandbox.clone("mixed")
         var entries: [WorktreeDetails] = []
@@ -284,12 +293,12 @@ final class WorktreeActionsTests: XCTestCase {
             let folder = sandbox.root.appendingPathComponent("gone-\(name)")
             try sandbox.git(["worktree", "add", "-q", "-b", name, folder.path], in: repo)
             try FileManager.default.removeItem(at: folder)
-            entries.append(WorktreeDetails(repoName: "mixed", repoPath: repo.path, worktree: Worktree(path: folder.path, branch: name, prunable: true), changes: [], ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: true, lastCommit: nil, driveConnected: connected, readError: nil))
+            entries.append(WorktreeDetails(repoName: "mixed", repoPath: repo.path, worktree: Worktree(path: gitPath(folder), branch: name, prunable: true), changes: [], ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: true, lastCommit: nil, driveConnected: connected, readError: nil))
         }
         let count = await WorktreeActions.cleanUpStale(entries) { !$0.hasSuffix("gone-away") }
-        XCTAssertEqual(count, 0)
+        XCTAssertEqual(count, 1)
         let remaining = await SyncEngine.worktrees(in: repo)
-        XCTAssertEqual(remaining.count, 3)
+        XCTAssertEqual(remaining.map(\.branch).sorted(), ["away", "main"])
     }
 
     func testCleanUpStaleSkipsAnEntryWhoseDriveWentAwayAfterTheListing() async throws {
@@ -310,7 +319,7 @@ final class WorktreeActionsTests: XCTestCase {
         try sandbox.git(["worktree", "lock", locked.path], in: stale.repo)
         try FileManager.default.removeItem(at: locked)
         let lockedEntry = WorktreeDetails(
-            repoName: "kept", repoPath: stale.repo.path, worktree: Worktree(path: locked.path, branch: "kept-locked", locked: "", prunable: true),
+            repoName: "kept", repoPath: stale.repo.path, worktree: Worktree(path: gitPath(locked), branch: "kept-locked", locked: "", prunable: true),
             changes: [], ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: true, lastCommit: nil, driveConnected: true, readError: nil
         )
 
@@ -319,5 +328,135 @@ final class WorktreeActionsTests: XCTestCase {
         XCTAssertEqual(count, 1)
         let remaining = await SyncEngine.worktrees(in: stale.repo)
         XCTAssertEqual(remaining.map(\.branch).sorted(), ["kept-locked", "main"])
+    }
+
+    // MARK: Folder gone or drive not connected
+
+    private struct GoneAndAway {
+        let repo: URL
+        let here: URL
+        let drive: String
+        let all: [WorktreeDetails]
+
+        func entry(_ branch: String) throws -> WorktreeDetails {
+            try XCTUnwrap(all.first { $0.worktree.branch == branch })
+        }
+    }
+
+    // One repo with a worktree still here, one whose folder was deleted, and one on a drive that isn't plugged in.
+    private func goneAndAway() async throws -> GoneAndAway {
+        try sandbox.makeRemote("acme-api", commits: 2)
+        let repo = try sandbox.clone("acme-api")
+        let here = sandbox.root.appendingPathComponent("acme-api-here")
+        let gone = sandbox.root.appendingPathComponent("acme-api-gone")
+        let away = sandbox.root.appendingPathComponent("acme-api-away")
+        try sandbox.git(["worktree", "add", "-q", "-b", "feature/here", here.path], in: repo)
+        try sandbox.git(["worktree", "add", "-q", "-b", "feature/gone", gone.path], in: repo)
+        try sandbox.git(["worktree", "add", "-q", "-b", "old/experiment", away.path], in: repo)
+        try FileManager.default.removeItem(at: gone)
+        try FileManager.default.removeItem(at: away)
+        let drive = "acme-backup-\(UUID().uuidString)"
+        let admin = repo.appendingPathComponent(".git/worktrees/\(away.lastPathComponent)/gitdir")
+        try "/Volumes/\(drive)/acme-api-archive/.git\n".write(to: admin, atomically: true, encoding: .utf8)
+
+        let own = repo.resolvingSymlinksInPath().path
+        var all: [WorktreeDetails] = []
+        for tree in await SyncEngine.worktrees(in: repo) where URL(fileURLWithPath: tree.path).resolvingSymlinksInPath().path != own {
+            all.append(await WorktreeActions.details(repoName: "acme-api", repo: repo, worktree: tree))
+        }
+        return GoneAndAway(repo: repo, here: here, drive: drive, all: all)
+    }
+
+    private func branches(_ repo: URL) async -> [String] {
+        await SyncEngine.worktrees(in: repo).map(\.branch).sorted()
+    }
+
+    func testAFolderGoneEntryOffersClearEntryAndClearingRemovesOnlyThatEntry() async throws {
+        let world = try await goneAndAway()
+        let gone = try world.entry("feature/gone")
+        XCTAssertEqual(WorktreeActions.removal(for: gone), .absent(.folderGone))
+        XCTAssertTrue(WorktreeListing.canClear(gone))
+
+        let result = await WorktreeActions.clearEntry(gone)
+
+        XCTAssertEqual(result, .removed)
+        let remaining = await branches(world.repo)
+        XCTAssertEqual(remaining, ["feature/here", "main", "old/experiment"])
+        XCTAssertTrue(try sandbox.git(["branch", "--list", "feature/gone"], in: world.repo).contains("feature/gone"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: world.here.appendingPathComponent(".git").path))
+    }
+
+    func testAWorktreeOnAMissingDriveReadsAsDriveNotConnectedAndIsNeverCleared() async throws {
+        let world = try await goneAndAway()
+        let away = try world.entry("old/experiment")
+        XCTAssertTrue(away.worktree.prunable, "git itself would prune this entry")
+        XCTAssertFalse(away.driveConnected)
+        XCTAssertEqual(WorktreeActions.removal(for: away), .absent(.driveNotConnected(drive: world.drive)))
+        XCTAssertFalse(WorktreeListing.canClear(away))
+
+        let refused = await WorktreeActions.clearEntry(away)
+        XCTAssertNotEqual(refused, .removed)
+        let cleared = await WorktreeActions.cleanUpStale(world.all)
+
+        XCTAssertEqual(cleared, 1)
+        let remaining = await branches(world.repo)
+        XCTAssertEqual(remaining, ["feature/here", "main", "old/experiment"])
+        XCTAssertEqual(WorktreeListing.staleCount(world.all), 1)
+    }
+
+    // A drive unplugged after the listing was read still shows as connected there, so the cleanup checks the drives again itself.
+    func testTheTabsCleanupNeverPrunesAMissingDriveEvenWhenTheListingSaysItIsConnected() async throws {
+        let world = try await goneAndAway()
+        let outOfDate = world.all.map { with(driveConnected: true, $0) }
+
+        let cleared = await WorktreeActions.cleanUpStale(outOfDate) { _ in true }
+
+        XCTAssertEqual(cleared, 1)
+        let remaining = await branches(world.repo)
+        XCTAssertEqual(remaining, ["feature/here", "main", "old/experiment"])
+    }
+
+    func testClearEntryLeavesAFolderThatCameBack() async throws {
+        let world = try await goneAndAway()
+        let gone = try world.entry("feature/gone")
+        let folder = URL(fileURLWithPath: gone.worktree.path)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try "keep".write(to: folder.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+
+        let result = await WorktreeActions.clearEntry(gone)
+
+        XCTAssertNotEqual(result, .removed)
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("notes.txt"), encoding: .utf8), "keep")
+        let remaining = await branches(world.repo)
+        XCTAssertEqual(remaining, ["feature/gone", "feature/here", "main", "old/experiment"])
+    }
+
+    func testTheTabRemoveWorktreeAndRestoreShowTheSameStateForEachEntry() async throws {
+        let world = try await goneAndAway()
+        let expected: [(String, WorktreeAbsence)] = [("feature/gone", .folderGone), ("old/experiment", .driveNotConnected(drive: world.drive))]
+        for (branch, absence) in expected {
+            let entry = try world.entry(branch)
+            let tip = try sandbox.git(["rev-parse", branch], in: world.repo)
+            let stash = RepoSyncStash(
+                repoName: "acme-api", repoPath: world.repo.path, hash: "s-\(branch)", base: tip, branch: branch,
+                created: Date(timeIntervalSince1970: 0), files: [ChangedFile(status: "M", path: "a.txt")]
+            )
+            let (facts, commits) = await RestorePlanner.facts(for: stash, mayRead: { _ in false })
+            let mode = RestorePlanner.mode(for: stash, facts: facts, commitsSinceStash: commits)
+
+            XCTAssertEqual(WorktreeChanges(entry), absence == .folderGone ? .folderGone : .driveNotConnected, branch)
+            XCTAssertEqual(WorktreeActions.removal(for: entry), .absent(absence), branch)
+            XCTAssertEqual(WorktreeAbsence.of(mode, in: world.all), absence, branch)
+            XCTAssertEqual(WorktreeListing.canClear(entry), absence == .folderGone, branch)
+        }
+        let here = try XCTUnwrap(world.all.first { $0.worktree.branch == "feature/here" })
+        XCTAssertNil(WorktreeAbsence(here))
+        XCTAssertEqual(WorktreeChanges(here), .clean)
+    }
+
+    func testVolumeName() {
+        XCTAssertEqual(WorktreeActions.volumeName(of: "/Volumes/Backup/api"), "Backup")
+        XCTAssertNil(WorktreeActions.volumeName(of: "/Users/jdoe/Code/api"))
+        XCTAssertNil(WorktreeActions.volumeName(of: "/Volumes"))
     }
 }

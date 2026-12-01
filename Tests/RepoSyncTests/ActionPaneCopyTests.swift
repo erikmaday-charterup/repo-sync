@@ -69,6 +69,39 @@ final class ActionPaneCopyTests: XCTestCase {
         )
     }
 
+    func testRestoreWhenTheWorktreeIsAwaySaysWhyAndWhatToDo() {
+        XCTAssertEqual(
+            ActionPaneCopy.restoreLead(branch: "feature/search", absence: .folderGone).plain,
+            "This was stashed from feature/search, which is checked out in a worktree folder that no longer exists."
+        )
+        XCTAssertEqual(ActionPaneCopy.restoreNextStep(.folderGone), "Clear the entry in All repos > Worktrees, then restore here.")
+        XCTAssertEqual(
+            ActionPaneCopy.restoreLead(branch: "old/experiment", absence: .driveNotConnected(drive: "Backup")).plain,
+            "This was stashed from old/experiment, which is checked out in a worktree on Backup. That drive isn't connected."
+        )
+        XCTAssertEqual(
+            ActionPaneCopy.restoreLead(branch: "old/experiment", absence: .driveNotConnected(drive: nil)).plain,
+            "This was stashed from old/experiment, which is checked out in a worktree on a drive that isn't connected."
+        )
+        XCTAssertEqual(ActionPaneCopy.restoreNextStep(.driveNotConnected(drive: "Backup")), "Connect the drive, then restore here.")
+    }
+
+    func testRemoveWorktreeWhenTheFolderIsAway() {
+        XCTAssertEqual(
+            ActionPaneCopy.absentWorktree(.folderGone),
+            "This folder is already gone. Clearing the entry removes it from the list; the branch stays."
+        )
+        XCTAssertEqual(
+            ActionPaneCopy.absentWorktree(.driveNotConnected(drive: "Backup")),
+            "This worktree is on Backup, which isn't connected. Connect the drive to remove it."
+        )
+        XCTAssertEqual(
+            ActionPaneCopy.absentWorktree(.driveNotConnected(drive: nil)),
+            "This worktree is on a drive that isn't connected. Connect the drive to remove it."
+        )
+        XCTAssertEqual(ActionPaneCopy.clearEntry, "Clear entry")
+    }
+
     func testLineBreaksKeepShortNamesWholeAndLetLongOnesBreak() {
         let joiner = "\u{2060}"
         XCTAssertEqual(LineBreaks.keepingNamesWhole("Stashed mobile-app."), "Stashed mobile-\(joiner)app.")

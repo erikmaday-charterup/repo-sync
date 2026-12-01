@@ -86,6 +86,21 @@ extension AppModel {
         }
     }
 
+    func clearWorktreeEntry(_ confirmed: WorktreeDetails) {
+        let branch = confirmed.worktree.branch
+        runAction { [self] in
+            switch await WorktreeActions.clearEntry(confirmed) {
+            case .removed:
+                return (ActionSummary.clearedEntry(branch: branch, repo: confirmed.repoName), false)
+            case .changed:
+                return (ActionSummary.entryChanged(folder: confirmed.worktree.folderName), true)
+            case .failed(let reason):
+                log("Couldn't clear the worktree entry for \(confirmed.worktree.path): \(reason)")
+                return ("Couldn't clear the \(branch) worktree entry from \(confirmed.repoName)", true)
+            }
+        }
+    }
+
     func cleanUpStaleWorktrees() {
         let all = worktreeDetails
         runAction { (ActionSummary.clearedStale(count: await WorktreeActions.cleanUpStale(all)), false) }

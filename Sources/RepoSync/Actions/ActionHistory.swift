@@ -93,6 +93,14 @@ enum ActionSummary {
         "\(folder) changed while this was open, so nothing was removed."
     }
 
+    static func clearedEntry(branch: String, repo: String) -> String {
+        "Cleared the \(branch) worktree entry from \(repo). The branch stays."
+    }
+
+    static func entryChanged(folder: String) -> String {
+        "\(folder) changed while this was open, so nothing was cleared."
+    }
+
     static func clearedStale(count: Int) -> String {
         count == 1 ? "Cleared 1 worktree entry whose folder was gone." : "Cleared \(count) worktree entries whose folders were gone."
     }

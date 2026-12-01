@@ -1,5 +1,37 @@
 import Foundation
 
+// The one check that tells a drive that isn't connected from a folder that's gone; the Worktrees tab, Remove worktree and Restore all read it.
+enum WorktreeAbsence: Equatable {
+    case driveNotConnected(drive: String?)
+    case folderGone
+
+    init?(_ details: WorktreeDetails) {
+        if !details.driveConnected {
+            self = .driveNotConnected(drive: WorktreeActions.volumeName(of: details.worktree.path))
+        } else if details.worktree.prunable {
+            self = .folderGone
+        } else {
+            return nil
+        }
+    }
+
+    static func of(path: String, in all: [WorktreeDetails]) -> WorktreeAbsence? {
+        all.first { $0.worktree.path == path }.flatMap(WorktreeAbsence.init)
+    }
+
+    static func of(_ mode: RestoreMode, in all: [WorktreeDetails]) -> WorktreeAbsence? {
+        guard case .inWorktree(_, let path) = mode else { return nil }
+        return of(path: path, in: all)
+    }
+
+    var text: String {
+        switch self {
+        case .driveNotConnected: return "Drive not connected"
+        case .folderGone: return WorktreeRemoval.folderGone
+        }
+    }
+}
+
 enum WorktreeChanges: Equatable {
     case driveNotConnected
     case folderGone
@@ -9,10 +41,8 @@ enum WorktreeChanges: Equatable {
     case files(Int)
 
     init(_ details: WorktreeDetails) {
-        if !details.driveConnected {
-            self = .driveNotConnected
-        } else if details.worktree.prunable {
-            self = .folderGone
+        if let absence = WorktreeAbsence(details) {
+            self = absence == .folderGone ? .folderGone : .driveNotConnected
         } else if !details.inspected {
             self = .notChecked
         } else if let error = details.readError {
@@ -26,8 +56,8 @@ enum WorktreeChanges: Equatable {
 
     var text: String {
         switch self {
-        case .driveNotConnected: return "Drive not connected"
-        case .folderGone: return WorktreeRemoval.folderGone
+        case .driveNotConnected: return WorktreeAbsence.driveNotConnected(drive: nil).text
+        case .folderGone: return WorktreeAbsence.folderGone.text
         case .notChecked: return "Not checked"
         case .unreadable: return "Couldn't read"
         case .clean: return "Clean"
@@ -56,12 +86,13 @@ enum WorktreeListing {
             || details.worktree.path.abbreviatingHome.localizedCaseInsensitiveContains(needle)
     }
 
-    // Mirrors `cleanUpStale`, which skips a whole repo that has any stale entry on an unmounted drive.
+    // Only a folder gone from a connected drive; one on a drive that isn't plugged in is only away, and git keeps a locked entry.
+    static func canClear(_ details: WorktreeDetails) -> Bool {
+        WorktreeAbsence(details) == .folderGone && details.worktree.locked == nil
+    }
+
     static func staleCount(_ all: [WorktreeDetails]) -> Int {
-        let stale = all.filter { $0.worktree.prunable && $0.worktree.locked == nil }
-        return Dictionary(grouping: stale, by: \.repoPath).values
-            .filter { $0.allSatisfy(\.driveConnected) }
-            .reduce(0) { $0 + $1.count }
+        all.filter(canClear).count
     }
 
     static func singlePath(_ paths: Set<String>) -> String? {

@@ -60,12 +60,30 @@ final class WorktreeListingTests: XCTestCase {
         XCTAssertEqual(WorktreeListing.footer(shown: 2, all: all), "2 worktrees in 2 repos · 1 folder is gone")
     }
 
-    func testStaleCountSkipsReposWithAnUnmountedStaleEntry() {
+    func testStaleCountCountsEachGoneFolderEvenInARepoWithAnUnmountedEntry() {
         let all = [
             details(path: "/x/a", prunable: true),
             details(repo: "web", path: "/x/b", prunable: true), details(repo: "web", path: "/Volumes/Off/c", prunable: true, connected: false)
         ]
-        XCTAssertEqual(WorktreeListing.staleCount(all), 1)
+        XCTAssertEqual(WorktreeListing.staleCount(all), 2)
+    }
+
+    func testOnlyAGoneFolderCanBeCleared() {
+        XCTAssertTrue(WorktreeListing.canClear(details(prunable: true)))
+        XCTAssertFalse(WorktreeListing.canClear(details(path: "/Volumes/Off/c", prunable: true, connected: false)))
+        XCTAssertFalse(WorktreeListing.canClear(details(prunable: true, locked: "")))
+        XCTAssertFalse(WorktreeListing.canClear(details()))
+    }
+
+    func testAbsenceNamesTheDrive() {
+        XCTAssertEqual(WorktreeAbsence(details(path: "/Volumes/Backup/api", prunable: true, connected: false)), .driveNotConnected(drive: "Backup"))
+        XCTAssertEqual(WorktreeAbsence(details(prunable: true)), .folderGone)
+        XCTAssertNil(WorktreeAbsence(details()))
+        let all = [details(path: "/Volumes/Backup/api", prunable: true, connected: false), details(path: "/x/gone", prunable: true)]
+        XCTAssertEqual(WorktreeAbsence.of(path: "/x/gone", in: all), .folderGone)
+        XCTAssertEqual(WorktreeAbsence.of(.inWorktree(branch: "b", path: "/Volumes/Backup/api"), in: all), .driveNotConnected(drive: "Backup"))
+        XCTAssertNil(WorktreeAbsence.of(.usual(branch: "b"), in: all))
+        XCTAssertNil(WorktreeAbsence.of(path: "/x/elsewhere", in: all))
     }
 
     func testStaleCountLeavesOutLockedEntriesBecausePruneKeepsThem() {

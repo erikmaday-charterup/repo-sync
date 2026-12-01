@@ -365,7 +365,7 @@ struct ReposView: View {
 
 @MainActor
 enum ReposWindow {
-    static let title = "All repos"
+    nonisolated static let title = "All repos"
     private static var window: NSWindow?
 
     static func show(model: AppModel) {
