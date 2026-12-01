@@ -1086,14 +1086,20 @@ struct CopyableCommand: View {
     var wraps = false
     @State private var copied = false
 
+    // Wrapped, a path breaks only where it must, so nobody retyping it adds a space at the line end.
+    static func shown(_ command: String, wraps: Bool) -> String {
+        wraps ? LineBreaks.keepingNamesWhole(command) : command
+    }
+
     var body: some View {
         HStack(spacing: 6) {
-            Text(command)
+            let text = Text(Self.shown(command, wraps: wraps))
                 .font(.system(size: 11, design: .monospaced))
                 .lineLimit(wraps ? nil : 1)
                 .fixedSize(horizontal: !wraps, vertical: true)
                 .frame(maxWidth: wraps ? .infinity : nil, alignment: .leading)
-                .textSelection(.enabled)
+            // The shown text holds invisible joiners, so a wrapped command is copied with the button only.
+            if wraps { text } else { text.textSelection(.enabled) }
             Button(copied ? "Copied" : "Copy") { copy() }
                 .controlSize(.small)
         }

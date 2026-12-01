@@ -254,4 +254,13 @@ final class ActionPaneCopyTests: XCTestCase {
         XCTAssertEqual(ActionPaneCopy.restoreNextStep(.cantTell), "If it's on a drive or share, connect it and check again.")
         XCTAssertEqual(ActionPaneCopy.connectAndCheck, "If it's on a drive or share, connect it and check again.")
     }
+
+    // Copy always takes the command as is; only what's shown gets the joiners that keep a path from breaking mid-name.
+    func testAWrappedCommandBreaksBetweenWordsNotInsidePaths() {
+        let command = ActionPaneCopy.removeEntryCommand(repo: "/Users/jdoe/Code/web-app", path: "/Users/jdoe/Code/team-share/web-app-demo", home: "/Users/jdoe")
+        XCTAssertEqual(CopyableCommand.shown(command, wraps: false), command)
+        let shown = CopyableCommand.shown(command, wraps: true)
+        XCTAssertTrue(shown.contains("~/\u{2060}Code/\u{2060}team-\u{2060}share/\u{2060}web-\u{2060}app-\u{2060}demo"), shown)
+        XCTAssertEqual(shown.replacingOccurrences(of: "\u{2060}", with: ""), command)
+    }
 }
