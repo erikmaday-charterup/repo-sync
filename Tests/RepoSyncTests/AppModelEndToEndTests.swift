@@ -618,7 +618,7 @@ final class AppModelEndToEndTests: XCTestCase {
             XCTAssertFalse(row.offersChoosingRepos)
         }
 
-        let onboarding = OnboardingModel.live(settings: model, start: .repos)
+        let onboarding = OnboardingModel.live(settings: model, start: .repos, freeSpace: { _ in nil })
         onboarding.begin()
         for _ in 0..<400 where onboarding.orgRepos.isEmpty || onboarding.orgRepos.contains(where: { $0.state == .loading }) {
             try await Task.sleep(nanoseconds: 5_000_000)

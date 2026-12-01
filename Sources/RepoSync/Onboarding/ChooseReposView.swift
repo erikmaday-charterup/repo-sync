@@ -34,6 +34,7 @@ struct ReposStep: View {
                 OrgReposList()
             }
         }
+        .task { await onboarding.refreshFreeSpace() }
     }
 }
 

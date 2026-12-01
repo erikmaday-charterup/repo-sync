@@ -146,7 +146,12 @@ final class OnboardingModel: ObservableObject {
     @Published private(set) var pendingMoves: [MovePlan] = []
     @Published private(set) var isMoving = false
 
-    @Published private var listedRepos: [OrgRepos] = []
+    @Published private var listedRepos: [OrgRepos] = [] {
+        didSet { readFreeSpaceForNewFolders() }
+    }
+    // Free space on each loaded org's folder, keyed by folder, read off the main thread as listings load.
+    @Published private(set) var volumeSpaces: [String: VolumeSpace] = [:]
+    private var spaceFolders: Set<String> = []
     // In the clone planner's order, so a name two orgs in one folder list is counted once.
     var orgRepos: [OrgRepos] { ChooseRepos.claiming(listedRepos) }
     // Ticked owners GitHub has no organization for, so the step can say why they aren't listed.
@@ -269,7 +274,30 @@ final class OnboardingModel: ObservableObject {
     // MARK: Derived
 
     var isSetupReady: Bool { setup?.isReady == true }
-    var freeSpaceWarning: String? { ChooseRepos.freeSpaceWarning(orgRepos, space: freeSpace) }
+    // Drawing the step reads only what's stored, never the disk.
+    var freeSpaceWarning: String? { ChooseRepos.freeSpaceWarning(orgRepos, spaces: volumeSpaces) }
+
+    func refreshFreeSpace() async {
+        await readFreeSpace(loadedFolders)
+    }
+
+    private var loadedFolders: [String] {
+        var seen = Set<String>()
+        return listedRepos.filter { $0.state == .loaded }.map(\.folder).filter { seen.insert(RepoPaths.key($0)).inserted }
+    }
+
+    private func readFreeSpaceForNewFolders() {
+        let folders = loadedFolders.filter { !spaceFolders.contains(RepoPaths.key($0)) && volumeSpaces[RepoPaths.key($0)] == nil }
+        guard !folders.isEmpty else { return }
+        spaceFolders.formUnion(folders.map(RepoPaths.key))
+        Task { await readFreeSpace(folders) }
+    }
+
+    private func readFreeSpace(_ folders: [String]) async {
+        let read = freeSpace
+        let readings = await Task.detached(priority: .utility) { folders.map { (folder: $0, space: read($0)) } }.value
+        for reading in readings { volumeSpaces[RepoPaths.key(reading.folder)] = reading.space }
+    }
 
     // Back from the done step would apply the chosen repos again.
     var canGoBack: Bool { !history.isEmpty && step != .cloning && step != .done }
@@ -821,8 +849,9 @@ final class OnboardingModel: ObservableObject {
     func showPreview(
         memberships: Memberships? = nil, draft: RepoSources? = nil, localRepos: [RepoRef] = [], repoCounts: [String: Int] = [:],
         orgRepos: [OrgRepos] = [], moves: [MovePlan] = [], notCloning: [String] = [], choosing: [String]? = nil, planningFolder: String? = nil,
-        leftOut: [String] = [], moving: Bool = false
+        leftOut: [String] = [], moving: Bool = false, volumeSpaces: [String: VolumeSpace] = [:]
     ) {
+        self.volumeSpaces = volumeSpaces
         self.leftOut = leftOut
         isMoving = moving
         if let memberships {

@@ -756,12 +756,15 @@ enum Headless {
         model.showPreviewCloneActivity(stopping, stopped: true)
         model.showPreviewIdle()
         render("5-cloning-stopped-by-you", onboarding, .cloning)
-        let lowSpace = OnboardingModel(
-            settings: model, start: .welcome, checkSetup: { readySetup }, requestGitInstall: {}, makeClient: { nil }, sleep: { _ in },
-            homeDirectory: model.onboardingHome, freeSpace: { _ in VolumeSpace(volume: "/", availableBytes: 3_200_000_000) }
-        )
-        lowSpace.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, orgRepos: sample.arrival)
-        render("4-repos-low-space", lowSpace, .repos)
+        let mac = VolumeSpace(volume: "/", availableBytes: 6_000_000_000)
+        let lowSpace = Dictionary(uniqueKeysWithValues: ["Code", "Code/infra"].map { (RepoPaths.key(sample.folder($0)), mac) })
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, orgRepos: sample.arrival, volumeSpaces: lowSpace)
+        render("4-repos-low-space", onboarding, .repos)
+        let work = VolumeSpace(volume: "/Volumes/Work", availableBytes: 3_200_000_000, name: "Work")
+        let external = Dictionary(uniqueKeysWithValues: ["Code", "Code/infra"].map { (RepoPaths.key(sample.folder($0)), work) })
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, orgRepos: sample.arrival, volumeSpaces: external)
+        render("4-repos-low-space-external", onboarding, .repos)
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft)
         model.showPreviewCloneProblem(AppModel.StopReason.accessFailed)
         render("5-cloning-stopped", onboarding, .cloning)
         model.showPreviewCloneProblem(nil)

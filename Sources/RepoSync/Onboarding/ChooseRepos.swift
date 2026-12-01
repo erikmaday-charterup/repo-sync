@@ -264,16 +264,23 @@ struct VolumeSpace: Equatable {
     // Folders on one volume share its space, so they're added up by this.
     let volume: String
     let availableBytes: Int64
+    // nil for the startup volume, which the copy calls this Mac.
+    var name: String?
 }
 
 enum FreeSpace {
     // A folder that isn't there yet is cloned into once it's made, so its nearest existing parent says which volume it's on.
+    // Reads the disk, which can block on a sleeping or network drive, so it's never called on the main thread.
     static func read(folder: String) -> VolumeSpace? {
         guard let existing = nearestExisting(folder, exists: { FileManager.default.fileExists(atPath: $0) }) else { return nil }
-        let keys: Set<URLResourceKey> = [.volumeAvailableCapacityForImportantUsageKey, .volumeURLKey]
+        let keys: Set<URLResourceKey> = [
+            .volumeAvailableCapacityForImportantUsageKey, .volumeURLKey, .volumeLocalizedNameKey, .volumeIsRootFileSystemKey
+        ]
         guard let values = try? URL(fileURLWithPath: existing, isDirectory: true).resourceValues(forKeys: keys),
               let available = values.volumeAvailableCapacityForImportantUsage else { return nil }
-        return VolumeSpace(volume: values.volume?.path ?? existing, availableBytes: available)
+        let volume = values.volume?.path ?? existing
+        let name = values.volumeIsRootFileSystem == true ? nil : values.volumeLocalizedName ?? URL(fileURLWithPath: volume).lastPathComponent
+        return VolumeSpace(volume: volume, availableBytes: available, name: name)
     }
 
     static func nearestExisting(_ folder: String, exists: (String) -> Bool) -> String? {
@@ -289,17 +296,22 @@ enum FreeSpace {
 
 extension ChooseRepos {
     private static let bytesPerKilobyte: Int64 = 1024
+    // GitHub's size is about the packed history; the checked-out files come on top and are often as big again.
+    private static let checkoutFactor: Int64 = 2
 
-    // Only a warning: GitHub's sizes are rough, so Continue stays open. nil when the ticked repos fit or the space can't be read.
-    static func freeSpaceWarning(_ orgs: [OrgRepos], space: (String) -> VolumeSpace?) -> String? {
+    // Only a warning, so Continue stays open. `spaces` is keyed by folder; nil when the repos fit or the space wasn't read.
+    static func freeSpaceWarning(_ orgs: [OrgRepos], spaces: [String: VolumeSpace]) -> String? {
         var needed: [String: Int64] = [:]
-        var available: [String: Int64] = [:]
+        var volumes: [String: VolumeSpace] = [:]
         for org in orgs where org.state == .loaded && org.cloneSize > 0 {
-            guard let volume = space(org.folder) else { continue }
-            needed[volume.volume, default: 0] += Int64(org.cloneSize) * bytesPerKilobyte
-            available[volume.volume] = volume.availableBytes
+            guard let volume = spaces[RepoPaths.key(org.folder)] else { continue }
+            needed[volume.volume, default: 0] += Int64(org.cloneSize) * bytesPerKilobyte * checkoutFactor
+            volumes[volume.volume] = volume
         }
-        let short = needed.compactMap { volume, bytes in available[volume].flatMap { bytes > $0 ? $0 : nil } }.min()
-        return short.map { "Only \(RepoSize.text(kilobytes: Int($0 / bytesPerKilobyte))) free on this Mac." }
+        let short = needed.compactMap { id, bytes in volumes[id].flatMap { bytes > $0.availableBytes ? (space: $0, needed: bytes) : nil } }
+        guard let tightest = short.min(by: { $0.space.availableBytes < $1.space.availableBytes }) else { return nil }
+        let free = RepoSize.text(kilobytes: Int(tightest.space.availableBytes / bytesPerKilobyte))
+        let need = RepoSize.text(kilobytes: Int(tightest.needed / bytesPerKilobyte))
+        return "Only \(free) free on \(tightest.space.name ?? "this Mac"). Checked out, these may need about \(need)."
     }
 }

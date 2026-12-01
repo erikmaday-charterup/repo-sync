@@ -13,61 +13,90 @@ final class FreeSpaceTests: XCTestCase {
         OrgRepos(org: owner, folder: folder, state: state, choices: choices, expanded: true)
     }
 
+    private func spaces(_ entries: [String: VolumeSpace]) -> [String: VolumeSpace] {
+        Dictionary(uniqueKeysWithValues: entries.map { (RepoPaths.key($0.key), $0.value) })
+    }
+
+    private let code = "/Users/jdoe/Code"
+    private let mac = { (bytes: Int64) in VolumeSpace(volume: "/", availableBytes: bytes) }
     // 5.6 GB ticked, as GitHub counts kilobytes.
     private let bigKB = 5_468_750
 
-    func testWarnsWhenTheTickedTotalWontFit() {
-        let orgs = [org("acme-web", folder: "/Users/jdoe/Code", [choice("api", sizeKB: bigKB, folder: "/Users/jdoe/Code")])]
-        let space = VolumeSpace(volume: "/", availableBytes: 3_200_000_000)
+    func testWarnsWhenTheTickedReposWithTheirCheckoutWontFit() {
+        let orgs = [org("acme-web", folder: code, [choice("api", sizeKB: bigKB, folder: code)])]
 
-        XCTAssertEqual(ChooseRepos.freeSpaceWarning(orgs, space: { _ in space }), "Only 3.2 GB free on this Mac.")
-        XCTAssertNil(ChooseRepos.freeSpaceWarning(orgs, space: { _ in VolumeSpace(volume: "/", availableBytes: 6_000_000_000) }))
+        XCTAssertEqual(
+            ChooseRepos.freeSpaceWarning(orgs, spaces: spaces([code: mac(3_200_000_000)])),
+            "Only 3.2 GB free on this Mac. Checked out, these may need about 11.2 GB."
+        )
+        XCTAssertNil(ChooseRepos.freeSpaceWarning(orgs, spaces: spaces([code: mac(12_000_000_000)])))
+    }
+
+    // GitHub's size is the packed size; the checked-out files come on top, so more than the size alone can still not fit.
+    func testWarnsWhenOnlyThePackedSizeWouldFit() {
+        let orgs = [org("acme-web", folder: code, [choice("api", sizeKB: bigKB, folder: code)])]
+
+        XCTAssertEqual(
+            ChooseRepos.freeSpaceWarning(orgs, spaces: spaces([code: mac(6_000_000_000)])),
+            "Only 6.0 GB free on this Mac. Checked out, these may need about 11.2 GB."
+        )
+    }
+
+    func testNamesAVolumeThatIsntTheStartupDisk() {
+        let folder = "/Volumes/Work/Code"
+        let orgs = [org("acme-web", folder: folder, [choice("api", sizeKB: bigKB, folder: folder)])]
+        let work = VolumeSpace(volume: "/Volumes/Work", availableBytes: 3_200_000_000, name: "Work")
+
+        XCTAssertEqual(
+            ChooseRepos.freeSpaceWarning(orgs, spaces: spaces([folder: work])),
+            "Only 3.2 GB free on Work. Checked out, these may need about 11.2 GB."
+        )
     }
 
     func testCountsOnlyTickedReposThatWouldClone() {
-        let folder = "/Users/jdoe/Code"
-        let orgs = [org("acme-web", folder: folder, [
-            choice("api", sizeKB: bigKB, selected: false, folder: folder),
-            choice("here", sizeKB: bigKB, alreadyHere: true, folder: folder),
-            choice("web", sizeKB: 100, folder: folder)
+        let orgs = [org("acme-web", folder: code, [
+            choice("api", sizeKB: bigKB, selected: false, folder: code),
+            choice("here", sizeKB: bigKB, alreadyHere: true, folder: code),
+            choice("web", sizeKB: 100, folder: code)
         ])]
 
-        XCTAssertNil(ChooseRepos.freeSpaceWarning(orgs, space: { _ in VolumeSpace(volume: "/", availableBytes: 3_200_000_000) }))
+        XCTAssertNil(ChooseRepos.freeSpaceWarning(orgs, spaces: spaces([code: mac(3_200_000_000)])))
     }
 
     func testFoldersOnOneVolumeShareItsSpace() {
+        let data = "/Users/jdoe/Data"
         let orgs = [
-            org("acme-web", folder: "/Users/jdoe/Code", [choice("api", sizeKB: 2_000_000, folder: "/Users/jdoe/Code")]),
-            org("acme-data", folder: "/Users/jdoe/Data", [choice("etl", sizeKB: 2_000_000, folder: "/Users/jdoe/Data")])
+            org("acme-web", folder: code, [choice("api", sizeKB: 2_000_000, folder: code)]),
+            org("acme-data", folder: data, [choice("etl", sizeKB: 2_000_000, folder: data)])
         ]
-        let space = VolumeSpace(volume: "/", availableBytes: 3_200_000_000)
 
-        XCTAssertEqual(ChooseRepos.freeSpaceWarning(orgs, space: { _ in space }), "Only 3.2 GB free on this Mac.")
+        XCTAssertEqual(
+            ChooseRepos.freeSpaceWarning(orgs, spaces: spaces([code: mac(5_000_000_000), data: mac(5_000_000_000)])),
+            "Only 5.0 GB free on this Mac. Checked out, these may need about 8.2 GB."
+        )
     }
 
     func testFoldersOnTwoVolumesAreCountedApart() {
+        let data = "/Volumes/Work/Data"
         let orgs = [
-            org("acme-web", folder: "/Users/jdoe/Code", [choice("api", sizeKB: 2_000_000, folder: "/Users/jdoe/Code")]),
-            org("acme-data", folder: "/Volumes/Work/Data", [choice("etl", sizeKB: 2_000_000, folder: "/Volumes/Work/Data")])
+            org("acme-web", folder: code, [choice("api", sizeKB: 2_000_000, folder: code)]),
+            org("acme-data", folder: data, [choice("etl", sizeKB: 2_000_000, folder: data)])
         ]
-        let space = { (folder: String) -> VolumeSpace? in
-            folder.hasPrefix("/Volumes/Work") ? VolumeSpace(volume: "/Volumes/Work", availableBytes: 3_200_000_000)
-                : VolumeSpace(volume: "/", availableBytes: 3_000_000_000)
-        }
+        let work = VolumeSpace(volume: "/Volumes/Work", availableBytes: 5_000_000_000, name: "Work")
 
-        XCTAssertNil(ChooseRepos.freeSpaceWarning(orgs, space: space))
+        XCTAssertNil(ChooseRepos.freeSpaceWarning(orgs, spaces: spaces([code: mac(5_000_000_000), data: work])))
     }
 
-    func testSaysNothingWhenFreeSpaceCantBeRead() {
-        let orgs = [org("acme-web", folder: "/Users/jdoe/Code", [choice("api", sizeKB: bigKB, folder: "/Users/jdoe/Code")])]
+    func testSaysNothingWhenFreeSpaceHasntBeenRead() {
+        let orgs = [org("acme-web", folder: code, [choice("api", sizeKB: bigKB, folder: code)])]
 
-        XCTAssertNil(ChooseRepos.freeSpaceWarning(orgs, space: { _ in nil }))
+        XCTAssertNil(ChooseRepos.freeSpaceWarning(orgs, spaces: [:]))
     }
 
     func testIgnoresOrgsThatArentLoaded() {
-        let orgs = [org("acme-web", folder: "/Users/jdoe/Code", [choice("api", sizeKB: bigKB, folder: "/Users/jdoe/Code")], state: .loading)]
+        let orgs = [org("acme-web", folder: code, [choice("api", sizeKB: bigKB, folder: code)], state: .loading)]
 
-        XCTAssertNil(ChooseRepos.freeSpaceWarning(orgs, space: { _ in VolumeSpace(volume: "/", availableBytes: 1) }))
+        XCTAssertNil(ChooseRepos.freeSpaceWarning(orgs, spaces: spaces([code: mac(1)])))
     }
 
     func testReadsTheNearestFolderThatExists() {
