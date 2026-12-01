@@ -214,6 +214,102 @@ enum AccessStatusText {
     }
 }
 
+// The rows of Settings' GitHub group: gh lists the repos, git pulls them.
+enum GitHubSettingsRows {
+    static let title = "GitHub"
+    static let listingLabel = "Listing repos"
+    static let pullingLabel = "Pulling"
+    static let checkAgain = "Check again"
+    static let footer = "Repo Sync borrows gh's login to list repos and uses git's own login to pull. It never changes either."
+    static let checking = "Checking…"
+    static let notChecked = "Not checked yet"
+    static let pullingWorks = "git's login works"
+
+    enum Status: Equatable {
+        case none, problem
+    }
+
+    struct Value: Equatable {
+        let text: String
+        let status: Status
+    }
+
+    enum Row: Equatable {
+        case listing, pulling
+    }
+
+    // gh lists the repos, git pulls them; each problem shows on the row whose tool it is about.
+    static func row(of problem: SetupItem) -> Row {
+        switch problem {
+        case .gh, .ghLogin: return .listing
+        case .git, .gitLogin: return .pulling
+        }
+    }
+
+    static func shortTitle(_ problem: SetupItem) -> String {
+        switch problem {
+        case .git, .gh: return "Not installed"
+        case .ghLogin: return "Signed out"
+        case .gitLogin: return "No login"
+        }
+    }
+
+    // The full sentence under the row whose value is the short title.
+    static func note(_ problem: SetupItem) -> String {
+        "\(problem.failedTitle). \(problem.failedDetail)"
+    }
+
+    // git missing stops the check before gh is looked at, so gh's state is unknown then.
+    static func listing(setupChecked: Bool, isChecking: Bool, problem: SetupItem?, login: String?) -> Value {
+        if isChecking || !setupChecked { return Value(text: checking, status: .none) }
+        if let problem {
+            switch row(of: problem) {
+            case .listing: return Value(text: shortTitle(problem), status: .problem)
+            case .pulling where problem == .git: return Value(text: notChecked, status: .none)
+            case .pulling: break
+            }
+        }
+        return Value(text: login.map { "Signed in as \($0)" } ?? "Signed in", status: .none)
+    }
+
+    static func pulling(access: AccessState, reachability: Reachability, overHTTPS: Bool, isChecking: Bool, problem: SetupItem?) -> Value {
+        if isChecking { return Value(text: checking, status: .none) }
+        if let problem, row(of: problem) == .pulling { return Value(text: shortTitle(problem), status: .problem) }
+        let text = access.isWorking ? pullingWorks : AccessStatusText.settings(access, reachability: reachability, overHTTPS: overHTTPS)
+        return Value(text: text, status: .none)
+    }
+}
+
+// The one place a folder or organization problem in the menu sends the person.
+enum ProblemAction: Equatable {
+    case openSettings, openPrivacy
+
+    static let openSettingsTitle = "Open Settings"
+    static let openPrivacyTitle = "Open Privacy & Security"
+    static let privacyURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")!
+
+    var title: String {
+        switch self {
+        case .openSettings: return Self.openSettingsTitle
+        case .openPrivacy: return Self.openPrivacyTitle
+        }
+    }
+
+    // The opener is passed in so tests can see the URL without opening anything.
+    func perform(showSettings: () -> Void, open: (URL) -> Void) {
+        switch self {
+        case .openSettings: showSettings()
+        case .openPrivacy: open(Self.privacyURL)
+        }
+    }
+}
+
+// One line in the menu's box for part of what's configured not syncing, with where to fix it.
+struct MenuNotice: Equatable, Hashable {
+    let message: String
+    let action: ProblemAction
+}
+
 // What the panel says above the repo list when something keeps Repo Sync from syncing or cloning.
 struct AccessGuidance: Equatable {
     static let stoppedPulling = "so nothing was pulled"
@@ -224,12 +320,12 @@ struct AccessGuidance: Equatable {
     static let unreachableRetrying = "Couldn't reach GitHub, \(stoppedPulling). Repo Sync tries again in a few minutes."
     static let unreachableFailing = "Couldn't reach GitHub, \(stoppedPulling). Check your network and GitHub's status page, then sync again."
     static let refusedKey = "GitHub refused git's SSH key, \(stoppedPulling). Check that your key is added to GitHub, then sync again."
-    static let refusedKeyInSettings = "GitHub refused git's SSH key, \(stoppedPulling). Check that your key is added to GitHub, then press Check now."
+    static let refusedKeyInSettings = "GitHub refused git's SSH key, \(stoppedPulling). Check that your key is added to GitHub, then press Check again."
     static let refusedRequest = "GitHub refused git's request, \(stoppedPulling)."
     static let sshCheckCommand = "ssh -T git@github.com"
     static let refusedSingleSignOn = "GitHub refused git's login for an organization with single sign-on, \(stoppedPulling). This approves gh's login for it:"
     static let refusedSingleSignOnKey = "GitHub refused git's SSH key for an organization with single sign-on, \(stoppedPulling). Authorize the key for it on github.com under Settings, SSH and GPG keys, Configure SSO, then sync again."
-    static let refusedSingleSignOnKeyInSettings = "GitHub refused git's SSH key for an organization with single sign-on, \(stoppedPulling). Authorize the key for it on github.com under Settings, SSH and GPG keys, Configure SSO, then press Check now."
+    static let refusedSingleSignOnKeyInSettings = "GitHub refused git's SSH key for an organization with single sign-on, \(stoppedPulling). Authorize the key for it on github.com under Settings, SSH and GPG keys, Configure SSO, then press Check again."
     static let refusedOverHTTPS = "GitHub refused git's login, \(stoppedPulling). This makes git use gh's login:"
 
 
@@ -237,6 +333,8 @@ struct AccessGuidance: Equatable {
     let command: String?
     let offersSetup: Bool
     let syncStopped: Bool
+    // A button to the place that fixes a folder problem.
+    var action: ProblemAction?
     // Not a failure: shown without alarm, and the sync tries again by itself.
     var isQuiet = false
     // The network is down, as opposed to GitHub not answering.
@@ -249,13 +347,16 @@ struct AccessGuidance: Equatable {
         AccessGuidance(
             message: message.replacingOccurrences(of: Self.stoppedPulling, with: Self.stoppedCloning)
                 .replacingOccurrences(of: Self.thenSync, with: Self.thenTryAgain),
-            command: command, offersSetup: offersSetup, syncStopped: syncStopped, isQuiet: isQuiet, isOffline: isOffline,
+            command: command, offersSetup: offersSetup, syncStopped: syncStopped, action: action, isQuiet: isQuiet, isOffline: isOffline,
             isReachFailure: isReachFailure
         )
     }
 
-    static func folderMissing(count: Int) -> String {
-        count > 1 ? "Your repos folders are missing. Choose them again in Settings." : "Your repos folder is missing. Choose it again in Settings."
+    // With one folder, it's named: "~/Code is missing, so nothing was pulled."
+    static func folderMissing(count: Int, folder: String? = nil) -> String {
+        if count > 1 { return "Your repos folders are missing. Choose them again in Settings." }
+        guard let folder else { return "Your repos folder is missing. Choose it again in Settings." }
+        return "\(RepoPaths.normalized(folder).abbreviatingHome) is missing, \(stoppedPulling). Choose it again in Settings."
     }
 
     // One folder that can't be read, or several, with how to allow it.
@@ -266,12 +367,14 @@ struct AccessGuidance: Equatable {
     // `unreadable` are configured folders that are there but can't be read; when none of the folders can be read, how to allow them is said.
     // `reachability` says what unreachable access means: offline, retrying quietly, or failing after the retries.
     static func make(
-        folderMissing: Bool, folderCount: Int = 1, unreadable: [String] = [], access: AccessState, problem: SetupItem?, overHTTPS: Bool,
-        reachability: Reachability = .offline
+        folderMissing: Bool, folderCount: Int = 1, folder: String? = nil, unreadable: [String] = [], access: AccessState, problem: SetupItem?,
+        overHTTPS: Bool, reachability: Reachability = .offline
     ) -> AccessGuidance? {
         if folderMissing {
-            let message = unreadable.isEmpty ? Self.folderMissing(count: folderCount) : Self.unreadable(unreadable)
-            return AccessGuidance(message: message, command: nil, offersSetup: false, syncStopped: true)
+            let message = unreadable.isEmpty ? Self.folderMissing(count: folderCount, folder: folder) : Self.unreadable(unreadable)
+            return AccessGuidance(
+                message: message, command: nil, offersSetup: false, syncStopped: true, action: unreadable.isEmpty ? .openSettings : .openPrivacy
+            )
         }
         if problem == .git {
             return AccessGuidance(message: SetupItem.git.panelMessage(syncStopped: true), command: nil, offersSetup: true, syncStopped: true)
@@ -331,21 +434,38 @@ struct AccessGuidance: Equatable {
             : "GitHub can't find \(owners.count) organizations anymore. If they were renamed, tick their new names in Settings."
     }
 
+    // The short reason an organization isn't syncing, in the owner's name; `problem` nil when it isn't known.
+    static func orgNotice(_ org: String, problem: OrgProblem?) -> String {
+        switch problem {
+        case .ssoRequired?: return "\(org) needs single sign-on approval."
+        case .accessRefused?: return "GitHub refused access to \(org)."
+        case .unreachable?, nil: return "There's a problem with \(org)."
+        }
+    }
+
     // `unreadable` are the folders among `missingFolders` that are there but can't be read.
-    static func notices(troubledOrgs: [String], missingFolders: [String], unreadable: [String] = []) -> [String] {
-        var lines: [String] = []
+    // `problems` are keyed by owner, for the reason when one organization is troubled.
+    static func noticeItems(
+        troubledOrgs: [String], missingFolders: [String], unreadable: [String] = [], problems: [String: OrgProblem] = [:]
+    ) -> [MenuNotice] {
+        var items: [MenuNotice] = []
         if let org = troubledOrgs.first {
-            let who = troubledOrgs.count == 1 ? org : "\(troubledOrgs.count) organizations"
-            lines.append("There's a problem with \(who). See Settings.")
+            let message = troubledOrgs.count == 1 ? orgNotice(org, problem: problems[org]) : "There's a problem with \(troubledOrgs.count) organizations."
+            items.append(MenuNotice(message: message, action: .openSettings))
         }
         let missing = missingFolders.filter { !RepoPaths.contains(unreadable, $0) }
         if let folder = missing.first {
-            lines.append(missing.count == 1
+            let message = missing.count == 1
                 ? "\(RepoPaths.normalized(folder).abbreviatingHome) is missing, so its repos aren't syncing. Choose it again in Settings."
-                : "\(missing.count) folders are missing, so their repos aren't syncing. Choose them again in Settings.")
+                : "\(missing.count) folders are missing, so their repos aren't syncing. Choose them again in Settings."
+            items.append(MenuNotice(message: message, action: .openSettings))
         }
-        if !unreadable.isEmpty { lines.append(Self.unreadable(unreadable)) }
-        return lines
+        if !unreadable.isEmpty { items.append(MenuNotice(message: Self.unreadable(unreadable), action: .openPrivacy)) }
+        return items
+    }
+
+    static func notices(troubledOrgs: [String], missingFolders: [String], unreadable: [String] = [], problems: [String: OrgProblem] = [:]) -> [String] {
+        noticeItems(troubledOrgs: troubledOrgs, missingFolders: missingFolders, unreadable: unreadable, problems: problems).map(\.message)
     }
 }
 

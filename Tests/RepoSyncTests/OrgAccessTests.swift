@@ -109,17 +109,39 @@ final class OrgAccessTests: XCTestCase {
         XCTAssertEqual(
             AccessGuidance.notices(troubledOrgs: ["acme-infrastructure"], missingFolders: ["/Volumes/Work/Code"]),
             [
-                "There's a problem with acme-infrastructure. See Settings.",
+                "There's a problem with acme-infrastructure.",
                 "/Volumes/Work/Code is missing, so its repos aren't syncing. Choose it again in Settings."
             ]
         )
         XCTAssertEqual(
             AccessGuidance.notices(troubledOrgs: ["acme-infrastructure", "acme-sales"], missingFolders: ["/Volumes/Work/Code", "/Volumes/Old"]),
             [
-                "There's a problem with 2 organizations. See Settings.",
+                "There's a problem with 2 organizations.",
                 "2 folders are missing, so their repos aren't syncing. Choose them again in Settings."
             ]
         )
+    }
+
+    func testASingleTroubledOrganizationSaysWhy() {
+        func notice(_ problem: OrgProblem?) -> [String] {
+            AccessGuidance.notices(troubledOrgs: ["acme-sales"], missingFolders: [], problems: problem.map { ["acme-sales": $0] } ?? [:])
+        }
+        XCTAssertEqual(notice(.ssoRequired(nil)), ["acme-sales needs single sign-on approval."])
+        XCTAssertEqual(notice(.ssoRequired(URL(string: "https://github.com/orgs/acme-sales/sso"))), ["acme-sales needs single sign-on approval."])
+        XCTAssertEqual(notice(.accessRefused("403")), ["GitHub refused access to acme-sales."])
+        XCTAssertEqual(notice(nil), ["There's a problem with acme-sales."])
+        XCTAssertEqual(
+            AccessGuidance.notices(troubledOrgs: ["a", "b"], missingFolders: [], problems: ["a": .ssoRequired(nil), "b": .accessRefused("403")]),
+            ["There's a problem with 2 organizations."]
+        )
+    }
+
+    func testEachMenuNoticeButtonLeadsToWhereItIsFixed() {
+        let items = AccessGuidance.noticeItems(
+            troubledOrgs: ["acme-sales"], missingFolders: ["/Volumes/Work/Code", "/Users/me/Desktop/Code"], unreadable: ["/Users/me/Desktop/Code"]
+        )
+        XCTAssertEqual(items.map(\.action), [.openSettings, .openSettings, .openPrivacy])
+        XCTAssertEqual(items.map(\.action.title), ["Open Settings", "Open Settings", "Open Privacy & Security"])
     }
 
     // A folder macOS won't let Repo Sync read exists, so it's told apart from a missing one.

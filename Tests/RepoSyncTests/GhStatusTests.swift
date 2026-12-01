@@ -263,7 +263,7 @@ final class GhStatusTests: XCTestCase {
         let overSSH = try XCTUnwrap(AccessGuidance.settingsNote(access: detail, setupProblem: nil, overHTTPS: false))
         XCTAssertEqual(
             overSSH.message,
-            "GitHub refused git's SSH key for an organization with single sign-on, so nothing was pulled. Authorize the key for it on github.com under Settings, SSH and GPG keys, Configure SSO, then press Check now."
+            "GitHub refused git's SSH key for an organization with single sign-on, so nothing was pulled. Authorize the key for it on github.com under Settings, SSH and GPG keys, Configure SSO, then press Check again."
         )
         XCTAssertFalse(overSSH.message.contains("gh auth refresh"))
         XCTAssertNil(overSSH.command)
@@ -356,7 +356,7 @@ final class GhStatusTests: XCTestCase {
             access: .refused(detail: "git@github.com: Permission denied (publickey)."), setupProblem: nil, overHTTPS: false
         ))
         XCTAssertEqual(
-            overSSH.message, "GitHub refused git's SSH key, so nothing was pulled. Check that your key is added to GitHub, then press Check now."
+            overSSH.message, "GitHub refused git's SSH key, so nothing was pulled. Check that your key is added to GitHub, then press Check again."
         )
         XCTAssertEqual(overSSH.command, "ssh -T git@github.com")
         let overHTTPS = try XCTUnwrap(AccessGuidance.settingsNote(access: .refused(detail: "Authentication failed"), setupProblem: nil, overHTTPS: true))
@@ -475,5 +475,93 @@ final class GhStatusTests: XCTestCase {
         XCTAssertTrue(GitCredential.containsPassword("protocol=https\nhost=github.com\nusername=erik\npassword=gho_abc\n"))
         XCTAssertFalse(GitCredential.containsPassword("protocol=https\nhost=github.com\nusername=\npassword=\n"))
         XCTAssertFalse(GitCredential.containsPassword(""))
+    }
+
+    func testTheFolderBoxOffersSettingsWhenMissingAndPrivacyWhenUnreadable() throws {
+        let missing = try XCTUnwrap(AccessGuidance.make(folderMissing: true, access: .working, problem: nil, overHTTPS: true))
+        XCTAssertEqual(missing.action, .openSettings)
+        let unreadable = try XCTUnwrap(AccessGuidance.make(folderMissing: true, unreadable: ["/a"], access: .working, problem: nil, overHTTPS: true))
+        XCTAssertEqual(unreadable.action, .openPrivacy)
+        XCTAssertNil(AccessGuidance.make(folderMissing: false, access: .refused(detail: "Authentication failed"), problem: nil, overHTTPS: true)?.action)
+    }
+
+    func testASingleMissingFolderIsNamed() {
+        XCTAssertEqual(
+            AccessGuidance.make(folderMissing: true, folder: "/Users/me/Code", access: .working, problem: nil, overHTTPS: true)?.message,
+            "/Users/me/Code is missing, so nothing was pulled. Choose it again in Settings."
+        )
+        XCTAssertEqual(
+            AccessGuidance.make(folderMissing: true, folderCount: 2, folder: "/a", access: .working, problem: nil, overHTTPS: true)?.message,
+            "Your repos folders are missing. Choose them again in Settings."
+        )
+    }
+
+    func testTheButtonsOpenSettingsOrThePrivacyPaneWithoutOpeningAnything() {
+        var shown = 0
+        var opened: [URL] = []
+        ProblemAction.openSettings.perform(showSettings: { shown += 1 }, open: { opened.append($0) })
+        XCTAssertEqual(shown, 1)
+        XCTAssertEqual(opened, [])
+        ProblemAction.openPrivacy.perform(showSettings: { shown += 1 }, open: { opened.append($0) })
+        XCTAssertEqual(shown, 1)
+        XCTAssertEqual(opened.map(\.absoluteString), ["x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"])
+    }
+
+    func testTheGitHubGroupsPullingRowCoversEveryAccessState() {
+        func pulling(_ access: AccessState, _ reach: Reachability = .offline, https: Bool = true, checking: Bool = false) -> String {
+            GitHubSettingsRows.pulling(access: access, reachability: reach, overHTTPS: https, isChecking: checking, problem: nil).text
+        }
+        XCTAssertEqual(pulling(.working), "git's login works")
+        XCTAssertEqual(pulling(.unknown), "Not checked yet")
+        XCTAssertEqual(pulling(.working, checking: true), "Checking…")
+        XCTAssertEqual(pulling(.unreachable(detail: "x"), .offline), "Offline")
+        XCTAssertEqual(pulling(.unreachable(detail: "x"), .failing), "Not reachable")
+        XCTAssertEqual(pulling(.refused(detail: "Authentication failed")), "Login refused")
+        XCTAssertEqual(pulling(.refused(detail: "Host key verification failed.")), "Refused")
+        XCTAssertEqual(pulling(.refused(detail: "Permission denied (publickey)"), https: false), "Login refused")
+        XCTAssertEqual(pulling(.refused(detail: "SAML SSO enforced"), https: false), "Login refused")
+        XCTAssertEqual(pulling(.refused(detail: "SAML SSO enforced"), https: true), "Login refused")
+    }
+
+    // Each setup problem shows on the row whose tool it is about, and the other row never says it works.
+    func testEverySetupProblemShowsOnExactlyOneRow() {
+        let expected: [SetupItem: (row: GitHubSettingsRows.Row, value: String)] = [
+            .git: (.pulling, "Not installed"), .gh: (.listing, "Not installed"),
+            .ghLogin: (.listing, "Signed out"), .gitLogin: (.pulling, "No login")
+        ]
+        for problem in [SetupItem.git, .gh, .ghLogin, .gitLogin] {
+            let listing = GitHubSettingsRows.listing(setupChecked: true, isChecking: false, problem: problem, login: "jdoe")
+            let pulling = GitHubSettingsRows.pulling(access: .working, reachability: .reachable, overHTTPS: true, isChecking: false, problem: problem)
+            let want = expected[problem]!
+            XCTAssertEqual(GitHubSettingsRows.row(of: problem), want.row)
+            switch want.row {
+            case .listing:
+                XCTAssertEqual(listing, GitHubSettingsRows.Value(text: want.value, status: .problem), "\(problem)")
+                XCTAssertEqual(pulling.text, "git's login works")
+            case .pulling:
+                XCTAssertEqual(pulling, GitHubSettingsRows.Value(text: want.value, status: .problem), "\(problem)")
+                XCTAssertEqual(listing.status, .none)
+                XCTAssertFalse(listing.text.contains(want.value), "\(problem)")
+            }
+            XCTAssertTrue(GitHubSettingsRows.note(problem).hasPrefix(problem.failedTitle))
+        }
+    }
+
+    func testTheListingRowOnlySpeaksForGh() {
+        func listing(_ problem: SetupItem?, login: String? = "jdoe", checked: Bool = true, checking: Bool = false) -> GitHubSettingsRows.Value {
+            GitHubSettingsRows.listing(setupChecked: checked, isChecking: checking, problem: problem, login: login)
+        }
+        XCTAssertEqual(listing(nil).text, "Signed in as jdoe")
+        XCTAssertEqual(listing(nil, login: nil).text, "Signed in")
+        XCTAssertEqual(listing(.gitLogin).text, "Signed in as jdoe")
+        XCTAssertEqual(listing(.git, login: nil).text, "Not checked yet")
+        XCTAssertEqual(listing(nil, checked: false).text, "Checking…")
+        XCTAssertEqual(listing(nil, checking: true).text, "Checking…")
+        XCTAssertEqual(listing(.ghLogin, checking: true).status, .none)
+    }
+
+    func testCheckingReplacesTheStalePullingProblem() {
+        let value = GitHubSettingsRows.pulling(access: .working, reachability: .reachable, overHTTPS: true, isChecking: true, problem: .gitLogin)
+        XCTAssertEqual(value, GitHubSettingsRows.Value(text: "Checking…", status: .none))
     }
 }

@@ -45,8 +45,9 @@ extension AppModel {
         self.repos = repos
     }
 
-    func showPreviewAccess(_ state: AccessState, folderMissing: Bool = false, overHTTPS: Bool = true) {
+    func showPreviewAccess(_ state: AccessState, folderMissing: Bool = false, overHTTPS: Bool = true, checked: Date? = nil) {
         access = state
+        accessChecked = checked
         self.folderMissing = folderMissing
         accessCheckedOverHTTPS = overHTTPS
     }

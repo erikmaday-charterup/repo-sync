@@ -256,12 +256,14 @@ private struct AccessBanner: View {
                         }
                     }
                 }
+                if let action = guidance.action { problemButton(action) }
             }
         }
-        if !model.menuNotices.isEmpty {
+        if !model.menuNoticeItems.isEmpty {
             BannerBox(stopped: true) {
-                ForEach(model.menuNotices, id: \.self) { notice in
-                    WarningText(text: notice, color: .red)
+                ForEach(model.menuNoticeItems, id: \.self) { notice in
+                    WarningText(text: notice.message, color: .red)
+                    problemButton(notice.action)
                 }
             }
         }
@@ -270,6 +272,16 @@ private struct AccessBanner: View {
                 Text(gone).font(.system(size: 12)).foregroundStyle(Color.primary).fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+}
+
+extension AccessBanner {
+    // Left-aligned with the text above, since a text button carries its own padding.
+    fileprivate func problemButton(_ action: ProblemAction) -> some View {
+        TextButton(title: action.title) {
+            action.perform(showSettings: { model.pane = .settings }, open: { NSWorkspace.shared.open($0) })
+        }
+        .padding(.leading, -6)
     }
 }
 

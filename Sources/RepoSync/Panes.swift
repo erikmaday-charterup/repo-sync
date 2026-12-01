@@ -357,8 +357,8 @@ struct SettingsPane: View {
 
     private var groups: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingsGroup(title: "GitHub account", footer: "Repo Sync borrows gh's GitHub login and never changes your gh or git setup.") {
-                accountRows
+            SettingsGroup(title: GitHubSettingsRows.title, footer: GitHubSettingsRows.footer) {
+                githubRows
             }
 
             SettingsGroup(title: "Organizations", footer: organizationsFooter) {
@@ -392,28 +392,6 @@ struct SettingsPane: View {
                 }
             }
 
-            SettingsGroup(title: "GitHub access", footer: "Uses the GitHub login git already uses on this Mac.") {
-                TimelineView(.periodic(from: .now, by: 15)) { context in
-                    HStack(spacing: 6) {
-                        Image(systemName: accessSymbol).foregroundStyle(accessColor)
-                        Text(accessTitle).font(.system(size: 12))
-                        Spacer()
-                        Text(checkedText(now: context.date)).font(.system(size: 11)).foregroundStyle(.secondary)
-                        Button("Check now") { model.checkAccessNow() }.controlSize(.small)
-                    }
-                    .frame(minHeight: 32)
-                    .padding(.horizontal, 10)
-                }
-                if let note = AccessGuidance.settingsNote(access: model.access, setupProblem: model.setupProblem, overHTTPS: model.accessCheckedOverHTTPS),
-                   !model.isCheckingAccess {
-                    RowNotes {
-                        RowNote(text: note.message, warning: true, color: .red)
-                        if let command = note.command { CopyableCommand(command: command).padding(.top, 2) }
-                    }
-                    .padding(.horizontal, 10)
-                }
-            }
-
             let excluded = ExcludedRepos.rows(Array(model.exclusions))
             SettingsGroup(title: "Excluded repos", footer: "Excluded repos are never cloned or synced.") {
                 if excluded.isEmpty {
@@ -440,29 +418,64 @@ struct SettingsPane: View {
         }
     }
 
-    @ViewBuilder private var accountRows: some View {
-        if let problem = model.setupProblem {
-            SettingsRow(problem.failedTitle, truncatesLabel: true) { checkAgainButton }
-            RowDivider()
+    @ViewBuilder private var githubRows: some View {
+        let listing = GitHubSettingsRows.listing(
+            setupChecked: model.setup != nil, isChecking: model.isCheckingSetup, problem: model.setupProblem, login: model.githubLogin
+        )
+        let pulling = GitHubSettingsRows.pulling(
+            access: model.access, reachability: model.reachability, overHTTPS: model.accessCheckedOverHTTPS, isChecking: model.isCheckingAccess,
+            problem: model.setupProblem
+        )
+        SettingsRow(GitHubSettingsRows.listingLabel) {
+            if listing.status == .problem { Image(systemName: "xmark.circle").foregroundStyle(.red) }
+            Text(listing.text).font(.system(size: 12)).foregroundStyle(listing.status == .problem ? .primary : .secondary).lineLimit(1)
+            checkAgainButton
+        }
+        if let problem = model.setupProblem, GitHubSettingsRows.row(of: problem) == .listing { setupProblemNote(problem) }
+        RowDivider()
+        TimelineView(.periodic(from: .now, by: 15)) { context in
+            HStack(spacing: 6) {
+                Text(GitHubSettingsRows.pullingLabel).font(.system(size: 12)).fixedSize()
+                Spacer(minLength: 8)
+                if !model.isCheckingAccess {
+                    Image(systemName: pulling.status == .problem ? "xmark.circle" : accessSymbol)
+                        .foregroundStyle(pulling.status == .problem ? Color.red : accessColor)
+                }
+                Text(pulling.text).font(.system(size: 12)).lineLimit(1)
+                Text(checkedText(now: context.date)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                Button(GitHubSettingsRows.checkAgain) { model.checkAccessNow() }.controlSize(.small)
+            }
+            .frame(minHeight: 32)
+            .padding(.horizontal, 10)
+        }
+        if let problem = model.setupProblem, GitHubSettingsRows.row(of: problem) == .pulling { setupProblemNote(problem) }
+        if let note = AccessGuidance.settingsNote(access: model.access, setupProblem: model.setupProblem, overHTTPS: model.accessCheckedOverHTTPS),
+           !model.isCheckingAccess {
+            RowNotes {
+                RowNote(text: note.message, warning: true, color: .red)
+                if let command = note.command { CopyableCommand(command: command).padding(.top, 2) }
+            }
+            .padding(.horizontal, 10)
+        }
+    }
+
+    private func setupProblemNote(_ problem: SetupItem) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            RowNotes {
+                RowNote(text: GitHubSettingsRows.note(problem), warning: true, color: .red)
+            }
             HStack(spacing: 8) {
                 if let command = problem.command { CopyableCommand(command: command) }
                 Spacer(minLength: 8)
                 Button("Open setup") { openOnboarding(at: .checklist) }.controlSize(.small)
             }
-            .frame(minHeight: 32)
-            .padding(.horizontal, 10)
-        } else {
-            SettingsRow(accountTitle, truncatesLabel: true) { checkAgainButton }
+            .padding(.bottom, 8)
         }
-    }
-
-    private var accountTitle: String {
-        guard model.setup != nil else { return "Checking gh" }
-        return model.githubLogin.map { "Connected through gh as \($0)" } ?? "Connected through gh"
+        .padding(.horizontal, 10)
     }
 
     private var checkAgainButton: some View {
-        Button("Check again") { model.checkSetupAgain() }
+        Button(GitHubSettingsRows.checkAgain) { model.checkSetupAgain() }
             .controlSize(.small)
             .disabled(model.isCheckingSetup)
     }
@@ -470,11 +483,6 @@ struct SettingsPane: View {
     private func openOnboarding(at step: OnboardingStep) {
         PanelControl.close()
         OnboardingWindow.show(model: model, start: step)
-    }
-
-    private var accessTitle: String {
-        if model.isCheckingAccess { return "Checking" }
-        return AccessStatusText.settings(model.access, reachability: model.reachability, overHTTPS: model.accessCheckedOverHTTPS)
     }
 
     private var accessSymbol: String {

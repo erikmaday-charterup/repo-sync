@@ -437,16 +437,23 @@ final class AppModel: ObservableObject {
     // What the menu says above the lists when something keeps Repo Sync from syncing or cloning.
     var accessGuidance: AccessGuidance? {
         AccessGuidance.make(
-            folderMissing: folderMissing, folderCount: sources.distinctFolderCount, unreadable: allUnreadableFolders,
+            folderMissing: folderMissing, folderCount: sources.distinctFolderCount, folder: sources.folders.first, unreadable: allUnreadableFolders,
             access: access, problem: setupProblem, overHTTPS: accessCheckedOverHTTPS, reachability: reachability
         )
     }
 
     // Part of what's configured isn't syncing; hidden only when a failure stopped everything and the line above says so.
-    var menuNotices: [String] {
+    var menuNoticeItems: [MenuNotice] {
         if let guidance = accessGuidance, guidance.syncStopped, !guidance.isQuiet { return [] }
-        return AccessGuidance.notices(troubledOrgs: troubledOrgs, missingFolders: missingFolderPaths, unreadable: unreadableFolderPaths)
+        let problems = Dictionary(
+            sources.orgs.compactMap { org in orgProblems[org.id].map { (org.owner, $0) } }, uniquingKeysWith: { first, _ in first }
+        )
+        return AccessGuidance.noticeItems(
+            troubledOrgs: troubledOrgs, missingFolders: missingFolderPaths, unreadable: unreadableFolderPaths, problems: problems
+        )
     }
+
+    var menuNotices: [String] { menuNoticeItems.map(\.message) }
 
     var troubledOrgs: [String] { OrgAccess.troubledOrgs(orgProblems, in: sources) }
 

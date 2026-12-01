@@ -65,8 +65,16 @@ enum Headless {
         model.showPreviewAccess(.refused(detail: "Authentication failed"))
         render("main-refused")
         render("settings-refused", .settings)
+        model.showPreviewAccess(.refused(detail: "Authentication failed"), checked: Date().addingTimeInterval(-240))
+        render("settings-refused-checked", .settings)
+        model.showPreviewUnreachable(lastSync: Date().addingTimeInterval(-3600), attempt: Date().addingTimeInterval(-240), networkUp: true, tries: 3)
+        model.showPreviewAccess(model.access, checked: Date().addingTimeInterval(-240))
+        render("settings-unreachable-checked", .settings)
+        model.showPreviewOnline(lastSync: Date().addingTimeInterval(-240))
+        model.showPreviewAccess(.refused(detail: "Authentication failed"))
         model.showPreviewSetup(SetupReport(gitVersion: "2.54", gitInstalled: true, ghInstalled: true, ghSignedIn: true), login: nil)
         render("main-git-login-refused")
+        render("settings-git-login-missing", .settings)
         model.showPreviewAccess(access)
         model.showPreviewSetup(SetupReport(gitVersion: "2.54", gitInstalled: true, ghInstalled: true), login: nil)
         render("main-gh-signed-out")
@@ -78,6 +86,7 @@ enum Headless {
         model.showPreviewAccess(access)
         model.showPreviewSetup(SetupReport(gitVersion: "2.54", gitInstalled: true), login: nil)
         render("main-gh-missing")
+        render("settings-gh-missing", .settings)
         model.showPreviewSetup(readySetup, login: "jdoe")
         model.showPreviewAccess(access, folderMissing: true)
         render("main-folder-missing")
@@ -114,6 +123,11 @@ enum Headless {
         render("settings-organizations-problems", SettingsPane(maxHeight: 1400))
         model.pane = .main
         render("main-folder-unreadable", MenuPanel())
+        model.showPreviewOrganizations(
+            sample.withALeftFolder, memberships: sample.memberships, problems: ["acme-infrastructure": .ssoRequired(nil)], repoCount: 117,
+            missingFolders: [sample.folder("Work")]
+        )
+        render("main-org-notice", MenuPanel())
         model.pane = .settings
         model.showPreviewOrganizations(
             sample.withReposLeft, memberships: sample.memberships, problems: [:], repoCount: 117, repos: sample.reposLeftInWork,
