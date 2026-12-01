@@ -174,13 +174,42 @@ final class CloneStopEndToEndTests: XCTestCase {
         let pids = partials.flatMap(SlowClones.pids)
         XCTAssertTrue(model.clonesNeedEndingBeforeQuit)
 
-        let quitAt = Date()
-        await model.endCloningForQuit()
+        var replies = 0
+        model.endCloningForQuit { replies += 1 }
+        let replied = await SlowClones.wait(seconds: 10) { replies == 1 }
+        XCTAssertTrue(replied, "Quit never got its answer")
 
-        XCTAssertLessThan(Date().timeIntervalSince(quitAt), 10)
         XCTAssertEqual(world.entries(in: "Code"), ["api"])
         XCTAssertTrue(pids.allSatisfy(SlowClones.isGone), "a clone outlived Quit")
         world.releaseClones()
+    }
+
+    // A clone step that ignores the stop can't hold Quit past its limit, and Quit is answered once.
+    func testQuitIsAnsweredOnceWithinItsLimitWhenCloningWontEnd() async throws {
+        try world.makeOrigin("acme-web", "api")
+        _ = try world.folder("Code")
+        world.save(RepoSources(orgs: [org("acme-web", "Code")], other: nil))
+        let model = try await world.launch(cloneRepo: { repo, folder in
+            guard repo.name == "stuck" else { return await Cloner.clone(repo, into: folder) }
+            // Waits without ever looking at cancellation.
+            await withCheckedContinuation { done in DispatchQueue.global().asyncAfter(deadline: .now() + 3) { done.resume() } }
+            return .stopped
+        })
+        try world.makeOrigin("acme-web", "stuck")
+        model.syncNow()
+        let cloning = await SlowClones.wait { model.canStopCloning }
+        XCTAssertTrue(cloning)
+
+        var replies = 0
+        let quitAt = Date()
+        model.endCloningForQuit(within: 0.5) { replies += 1 }
+        let replied = await SlowClones.wait(seconds: 10) { replies > 0 }
+        let waited = Date().timeIntervalSince(quitAt)
+
+        XCTAssertTrue(replied)
+        XCTAssertLessThan(waited, 1.5, "Quit waited for the clone step instead of its limit")
+        await world.settle(model)
+        XCTAssertEqual(replies, 1)
     }
 
     func testStopIsOfferedOnlyWhileReposAreCloning() async throws {

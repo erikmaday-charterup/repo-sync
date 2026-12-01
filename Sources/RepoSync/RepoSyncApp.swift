@@ -28,10 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let model, model.clonesNeedEndingBeforeQuit else { return .terminateNow }
-        Task {
-            await model.endCloningForQuit()
-            sender.reply(toApplicationShouldTerminate: true)
-        }
+        model.endCloningForQuit { sender.reply(toApplicationShouldTerminate: true) }
         return .terminateLater
     }
 

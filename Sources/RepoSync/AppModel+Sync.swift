@@ -380,16 +380,35 @@ extension AppModel {
 extension AppModel {
     var clonesNeedEndingBeforeQuit: Bool { cloneTask != nil }
 
-    // Quit ends the clones in flight as Stop does, so no git or hidden folder outlives the app; bounded so Quit can't hang.
-    func endCloningForQuit(timeout: TimeInterval = 10) async {
-        guard let cloneTask else { return }
+    // Quit ends the clones in flight as Stop does, so no git or hidden folder outlives the app. `reply` runs once: when the
+    // clone step has ended or when `limit` passes, whichever is first, since a step that ignores the stop mustn't hold Quit.
+    func endCloningForQuit(within limit: TimeInterval = 10, then reply: @escaping () -> Void) {
+        guard let cloneTask else { return reply() }
         if canStopCloning { stopCloning() } else { cloneTask.cancel() }
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { _ = await cloneTask.value }
-            group.addTask { try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000)) }
-            await group.next()
-            group.cancelAll()
+        let answer = ReplyOnce(reply)
+        Task {
+            _ = await cloneTask.value
+            answer.send()
         }
+        Task {
+            try? await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000))
+            answer.send()
+        }
+    }
+}
+
+@MainActor
+private final class ReplyOnce {
+    private var reply: (() -> Void)?
+
+    init(_ reply: @escaping () -> Void) {
+        self.reply = reply
+    }
+
+    func send() {
+        let pending = reply
+        reply = nil
+        pending?()
     }
 }
 
