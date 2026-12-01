@@ -183,6 +183,7 @@ final class CloneCoordinatorTests: XCTestCase {
         XCTAssertEqual(result.cloned, ["docs"])
         XCTAssertEqual(result.failed, [])
         XCTAssertTrue(result.stopped)
+        XCTAssertEqual([result.cloneDone, result.cloneTotal], [1, 6])
         XCTAssertEqual(progressCalls.last, [1, 6])
     }
 

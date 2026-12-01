@@ -226,7 +226,8 @@ struct RunDetailPane: View {
         let seconds = Int(run.duration.rounded())
         let duration = seconds == 1 ? "1 second" : "\(seconds) seconds"
         let checked = "Checked \(RepoCount.text(run.repoCount)) in \(duration). \(started)"
-        return run.stoppedCloning ? "\(run.summary) \(checked)" : checked
+        guard let clones = run.clonesStopped else { return checked }
+        return "Cloning stopped after \(clones.done) of \(clones.total). \(checked)"
     }
 }
 

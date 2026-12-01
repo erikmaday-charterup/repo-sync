@@ -58,6 +58,8 @@ final class CloneStopEndToEndTests: XCTestCase {
 
         XCTAssertFalse(model.canStopCloning)
         XCTAssertFalse(tooltip(model).hasPrefix("Cloning"), tooltip(model))
+        XCTAssertEqual(model.cloningStepCopy.status, "Stopping…")
+        XCTAssertEqual(model.cloningStepCopy.body, CloningStepCopy.keepsGoing)
         await sync.value
         await world.settle(model)
 
@@ -71,11 +73,13 @@ final class CloneStopEndToEndTests: XCTestCase {
         let copy = "Stopped. 1 repo cloned; the rest clone on the next sync."
         let run = try XCTUnwrap(model.history.first)
         XCTAssertEqual(run.cloned, ["docs"])
-        XCTAssertTrue(run.stoppedCloning)
+        XCTAssertEqual(run.clonesStopped, ClonesStopped(done: 1, total: 6))
         XCTAssertNil(run.stopped)
         XCTAssertEqual(run.failed, [])
-        XCTAssertEqual(run.summary, copy)
+        XCTAssertEqual(run.summary, "Cloning stopped after 1 of 6")
         XCTAssertEqual(model.actionResult, copy)
+        XCTAssertEqual(model.cloningStepCopy.status, "Stopped")
+        XCTAssertEqual(model.cloningStepCopy.body, copy)
         XCTAssertFalse(model.actionResultFailed)
         XCTAssertTrue(model.cloneActivity.stopped)
         XCTAssertEqual(model.cloneActivity.items.map(\.name), ["docs"])
@@ -93,9 +97,64 @@ final class CloneStopEndToEndTests: XCTestCase {
         XCTAssertEqual(world.entries(in: "Code"), Set(["api", "docs", "web"] + held))
         let next = try XCTUnwrap(model.history.first)
         XCTAssertEqual(next.cloned, held + ["web"])
-        XCTAssertFalse(next.stoppedCloning)
+        XCTAssertNil(next.clonesStopped)
         XCTAssertEqual(model.pendingDeletionPaths, [])
         XCTAssertEqual(try head("Code/api"), apiHead)
+    }
+
+    // A sync asked for while the stopped one ran still runs, but the rest wait for the next scheduled sync or Sync now.
+    func testAFollowUpSyncAfterStopDoesntStartCloningAgain() async throws {
+        try world.makeOrigin("acme-web", "api")
+        _ = try world.folder("Code")
+        world.save(RepoSources(orgs: [org("acme-web", "Code")], other: nil))
+        let model = try await world.launch()
+        for name in ["slow-a", "slow-b"] { try world.makeOrigin("acme-web", name) }
+        try world.holdClones(containing: "slow-")
+        model.syncNow()
+        let started = ["slow-a", "slow-b"].map { world.path("Code/.\($0)\(Cloner.inProgressSuffix)/\(SlowClones.startedMarker)") }
+        let inHooks = await SlowClones.wait { started.allSatisfy { FileManager.default.fileExists(atPath: $0) } }
+        XCTAssertTrue(inHooks, "the clones never reached their hooks")
+
+        model.requestSync()
+        model.stopCloning()
+        world.releaseClones()
+        await world.settle(model)
+
+        XCTAssertEqual(world.entries(in: "Code"), ["api"])
+        XCTAssertEqual(model.history.count, 3, "the follow-up sync didn't run")
+        XCTAssertEqual(model.history.first?.cloned, [])
+        XCTAssertEqual(model.cloningStepCopy.status, "Stopped")
+
+        model.syncNow()
+        await world.settle(model)
+
+        XCTAssertEqual(world.entries(in: "Code"), ["api", "slow-a", "slow-b"])
+    }
+
+    // Stop pressed as the last clone finished has nothing left to stop, so nothing says it stopped.
+    func testAStopAfterTheLastCloneFinishedIsAnOrdinaryFinish() async throws {
+        try world.makeOrigin("acme-web", "api")
+        _ = try world.folder("Code")
+        world.save(RepoSources(orgs: [org("acme-web", "Code")], other: nil))
+        let box = ModelBox()
+        let model = try await world.launch(cloneRepo: { repo, folder in
+            let outcome = await Cloner.clone(repo, into: folder)
+            if repo.name == "web" { await box.model?.stopCloning() }
+            return outcome
+        })
+        box.model = model
+        try world.makeOrigin("acme-web", "web")
+
+        model.syncNow()
+        await world.settle(model)
+
+        XCTAssertEqual(world.entries(in: "Code"), ["api", "web"])
+        let run = try XCTUnwrap(model.history.first)
+        XCTAssertEqual(run.cloned, ["web"])
+        XCTAssertNil(run.clonesStopped)
+        XCTAssertNil(model.actionResult)
+        XCTAssertEqual(model.cloningStepCopy.status, "Cloned 1 repo")
+        XCTAssertEqual(model.cloningStepCopy.body, CloningStepCopy.keepsGoing)
     }
 
     func testStopIsOfferedOnlyWhileReposAreCloning() async throws {
@@ -109,7 +168,12 @@ final class CloneStopEndToEndTests: XCTestCase {
         model.syncNow()
         await world.settle(model)
 
-        XCTAssertFalse(try XCTUnwrap(model.history.first).stoppedCloning)
+        XCTAssertNil(try XCTUnwrap(model.history.first).clonesStopped)
         XCTAssertNil(model.actionResult)
     }
+}
+
+@MainActor
+private final class ModelBox {
+    var model: AppModel?
 }

@@ -126,10 +126,10 @@ final class SandboxWorld {
     }
 
     // The support folder is made first, as make-sandbox.sh does, so the launch keeps the settings seeded here.
-    func launch() async throws -> AppModel {
+    func launch(cloneRepo: @escaping (GitHubRepo, URL) async -> CloneOutcome = { await Cloner.clone($0, into: $1) }) async throws -> AppModel {
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         // Checks after wake or a network return run at once, so none is left waiting on the real clock after a test.
-        let model = AppModel(mode: .sandbox(root: root), sandboxSettingsSuite: settings.name, wait: { _ in })
+        let model = AppModel(mode: .sandbox(root: root), sandboxSettingsSuite: settings.name, wait: { _ in }, cloneRepo: cloneRepo)
         models.append(model)
         await model.startup?.value
         await settle(model)

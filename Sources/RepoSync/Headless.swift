@@ -753,7 +753,7 @@ enum Headless {
         model.showPreviewCloneActivity(stopping)
         render("5-cloning-stopping", onboarding, .cloning)
         for name in sampleRepoNames.prefix(25).dropFirst(21) { stopping.finished(sample.folder("Code/\(name)"), outcome: .stopped) }
-        model.showPreviewCloneActivity(stopping)
+        model.showPreviewCloneActivity(stopping, stopped: true)
         model.showPreviewIdle()
         render("5-cloning-stopped-by-you", onboarding, .cloning)
         let lowSpace = OnboardingModel(
@@ -880,7 +880,7 @@ enum Headless {
             started: Date().addingTimeInterval(-90), duration: 64, trigger: .manual, repoCount: 21, cloned: cloned,
             clonedPaths: cloned.map { sample.folder("Code/\($0)") }
         )
-        run.stoppedCloning = true
+        run.clonesStopped = ClonesStopped(done: 21, total: 74)
         model.loadPreviewHistory([run] + history, actions: actions)
         model.showPreviewResult(run.summary)
         render("main-clone-stopped")

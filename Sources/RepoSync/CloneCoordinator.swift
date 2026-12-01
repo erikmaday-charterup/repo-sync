@@ -18,6 +18,9 @@ struct CloneStepResult {
     var notOrganizations: Set<String> = []
     // Cloning was stopped, so the repos it didn't get to clone on the next sync.
     var stopped = false
+    // Clones that finished, cloned or not, of the ones planned.
+    var cloneDone = 0
+    var cloneTotal = 0
 }
 
 struct CloneCoordinator {
@@ -105,7 +108,9 @@ struct CloneCoordinator {
             listingProblems: listingProblems,
             resolvedOwners: resolved,
             notOrganizations: notOrganizations,
-            stopped: stopped
+            stopped: stopped,
+            cloneDone: done,
+            cloneTotal: total
         )
     }
 

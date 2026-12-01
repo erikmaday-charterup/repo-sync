@@ -93,6 +93,7 @@ extension AppModel {
     func showPreviewCloneProblem(_ problem: String?, nextStep: String? = nil) {
         showPreviewIdle()
         cloneActivity = CloneActivity()
+        cloneStopped = false
         cloneProblem = problem
         cloneNextStep = nextStep
     }
@@ -122,8 +123,9 @@ extension AppModel {
         pane = .moveRepos(org: move.plan.org)
     }
 
-    func showPreviewCloneActivity(_ activity: CloneActivity) {
+    func showPreviewCloneActivity(_ activity: CloneActivity, stopped: Bool = false) {
         cloneActivity = activity
+        cloneStopped = stopped
     }
 
     func showPreviewResult(_ result: String?, failed: Bool = false) {

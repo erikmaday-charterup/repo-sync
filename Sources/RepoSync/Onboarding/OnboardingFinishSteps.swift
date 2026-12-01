@@ -1,5 +1,32 @@
 import SwiftUI
 
+// What the Cloning step says about its progress.
+struct CloningStepCopy: Equatable {
+    static let keepsGoing = "You can close this window. Cloning keeps going, and the menu bar shows progress."
+
+    let body: String
+    let status: String
+
+    // `stopped` is true once a clone step that Stop ended has returned with repos left to clone.
+    init(isSyncing: Bool, isCloning: Bool, activity: CloneActivity, stopped: Bool) {
+        let ended = stopped && !isCloning
+        body = ended ? StoppedCloningCopy.result(cloned: activity.clonedCount) : Self.keepsGoing
+        status = Self.status(isSyncing: isSyncing, isCloning: isCloning, activity: activity, stopped: ended)
+    }
+
+    private static func status(isSyncing: Bool, isCloning: Bool, activity: CloneActivity, stopped: Bool) -> String {
+        if isSyncing && isCloning {
+            if activity.stopped { return StoppedCloningCopy.stopping }
+            return activity.current.map { "Cloning \($0)" } ?? "Cloning"
+        }
+        if isSyncing { return activity.total == 0 ? "Getting ready" : "Finishing up" }
+        if activity.total == 0 { return "Nothing new to clone" }
+        let cloned = activity.clonedCount
+        let summary = stopped ? StoppedCloningCopy.stopped : cloned == 1 ? "Cloned 1 repo" : "Cloned \(cloned) repos"
+        return activity.failedCount == 0 ? summary : "\(summary). \(activity.failedCount) failed. See Sync history."
+    }
+}
+
 struct CloningStep: View {
     @EnvironmentObject private var model: AppModel
 
@@ -35,12 +62,11 @@ struct CloningStep: View {
     }
 
     @ViewBuilder private func progressContent(_ activity: CloneActivity) -> some View {
-        StepBody(activity.stopped
-            ? StoppedCloningCopy.result(cloned: activity.clonedCount)
-            : "You can close this window. Cloning keeps going, and the menu bar shows progress.")
+        let copy = model.cloningStepCopy
+        StepBody(copy.body)
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(status(activity)).lineLimit(1).truncationMode(.middle)
+                Text(copy.status).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 8)
                 Text(count(activity)).monospacedDigit()
                 if model.canStopCloning {
@@ -69,25 +95,13 @@ struct CloningStep: View {
     @ViewBuilder private func progressBar(_ activity: CloneActivity) -> some View {
         if model.isSyncing && model.isCloning && model.progress.total > 0 {
             ProgressView(value: Double(model.progress.done), total: Double(model.progress.total))
-        } else if activity.stopped && activity.total > 0 {
+        } else if model.cloneStopped && activity.total > 0 {
             ProgressView(value: Double(activity.finishedCount), total: Double(activity.total))
         } else if model.isSyncing && activity.total == 0 {
             ProgressView().progressViewStyle(.linear)
         } else {
             ProgressView(value: 1, total: 1)
         }
-    }
-
-    private func status(_ activity: CloneActivity) -> String {
-        if model.isSyncing && model.isCloning {
-            if activity.stopped { return StoppedCloningCopy.stopping }
-            return activity.current.map { "Cloning \($0)" } ?? "Cloning"
-        }
-        if model.isSyncing { return activity.total == 0 ? "Getting ready" : "Finishing up" }
-        if activity.total == 0 { return "Nothing new to clone" }
-        let cloned = activity.clonedCount
-        let summary = activity.stopped ? StoppedCloningCopy.stopped : cloned == 1 ? "Cloned 1 repo" : "Cloned \(cloned) repos"
-        return activity.failedCount == 0 ? summary : "\(summary). \(activity.failedCount) failed. See Sync history."
     }
 
     private func count(_ activity: CloneActivity) -> String {

@@ -93,6 +93,8 @@ final class AppModel: ObservableObject {
     @Published var history: [SyncRun] = []
     @Published var isCloning = false
     @Published var cloneActivity = CloneActivity()
+    // The last clone step was stopped with repos left to clone.
+    @Published var cloneStopped = false
     // nil until git and gh have been checked once.
     @Published var setup: SetupReport?
     @Published var githubLogin: String?
@@ -201,18 +203,22 @@ final class AppModel: ObservableObject {
     let wait: (TimeInterval) async -> Void
     // Tests pass one that records the URL, so nothing opens a real browser.
     let openURL: (URL) -> Void
+    // Tests wrap it to act at a chosen moment of a real clone.
+    let cloneRepo: (GitHubRepo, URL) async -> CloneOutcome
     var isPreview: Bool { mode == .preview }
 
     // Preview and sandbox keep their state, history, log and repos apart from the real ones and never reach GitHub, check for updates or register at login.
     init(
         mode: RunMode = .live, sandboxSettingsSuite: String = RunMode.sandboxSettingsSuite,
         wait: @escaping (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) },
-        openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }
+        openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
+        cloneRepo: @escaping (GitHubRepo, URL) async -> CloneOutcome = { await Cloner.clone($0, into: $1) }
     ) {
         let fileManager = FileManager.default
         self.mode = mode
         self.wait = wait
         self.openURL = openURL
+        self.cloneRepo = cloneRepo
         let folders = mode.folders(
             applicationSupport: fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0],
             home: fileManager.homeDirectoryForCurrentUser,
