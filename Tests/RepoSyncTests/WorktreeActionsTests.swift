@@ -561,6 +561,31 @@ final class WorktreeActionsTests: XCTestCase {
         XCTAssertEqual(remaining, ["feature/shared", "main"])
     }
 
+    // An unmounted share leaves its mount point behind as an empty folder on the startup disk.
+    func testAWorktreeDirectlyInsideAnEmptyMountPointCantBeTold() async throws {
+        try sandbox.makeRemote("acme-demo", commits: 2)
+        let repo = try sandbox.clone("acme-demo")
+        let mountPoint = sandbox.root.appendingPathComponent("team-share")
+        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+        let folder = mountPoint.appendingPathComponent("acme-demo-wt")
+        try sandbox.git(["worktree", "add", "-q", "-b", "demo/review", folder.path], in: repo)
+        try FileManager.default.removeItem(at: folder)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: mountPoint.path), [])
+
+        let trees = await SyncEngine.worktrees(in: repo)
+        let tree = try XCTUnwrap(trees.first { $0.branch == "demo/review" })
+        let entry = await WorktreeActions.details(repoName: "acme-demo", repo: repo, worktree: tree)
+
+        XCTAssertEqual(WorktreeAbsence(entry), .cantTell)
+        XCTAssertFalse(WorktreeListing.canClear(entry))
+        let refused = await WorktreeActions.clearEntry(entry)
+        let cleanUp = await WorktreeActions.cleanUpStale([with(folderCheck: .gone, entry)])
+        XCTAssertNotEqual(refused, .cleared)
+        XCTAssertEqual(cleanUp.cleared, 0)
+        let remaining = await branches(repo)
+        XCTAssertEqual(remaining, ["demo/review", "main"])
+    }
+
     func testAFolderOnAShareOrAnotherDriveCantBeTold() async throws {
         let mounts = [
             FolderProbe.Mount(isLocal: false, type: "smbfs", mountedOn: "/Users/jdoe/team-share"),
@@ -587,8 +612,8 @@ final class WorktreeActionsTests: XCTestCase {
 
     func testFolderCheckSaysGoneOnlyForAMissingFolderInAReadableFolderOnTheStartupDisk() {
         let startup = FolderProbe.Mount(isLocal: true, type: "apfs", mountedOn: "/System/Volumes/Data")
-        func probe(leaf: Int32?, listable: Bool = true, mount: FolderProbe.Mount? = startup) -> FolderProbe {
-            FolderProbe(leafError: { _ in leaf }, parentListable: { _ in listable }, mount: { _ in mount })
+        func probe(leaf: Int32?, entries: [String]? = ["acme-api", "acme-web-fix"], mount: FolderProbe.Mount? = startup) -> FolderProbe {
+            FolderProbe(leafError: { _ in leaf }, parentEntries: { _ in entries }, mount: { _ in mount })
         }
         let path = "/Users/jdoe/Code/acme-api-fix"
         XCTAssertEqual(FolderCheck.of(path, probe: probe(leaf: ENOENT)), .gone)
@@ -596,7 +621,9 @@ final class WorktreeActionsTests: XCTestCase {
         XCTAssertEqual(FolderCheck.of(path, probe: probe(leaf: nil)), .unsure)
         XCTAssertEqual(FolderCheck.of(path, probe: probe(leaf: EACCES)), .unsure)
         XCTAssertEqual(FolderCheck.of(path, probe: probe(leaf: ETIMEDOUT)), .unsure)
-        XCTAssertEqual(FolderCheck.of(path, probe: probe(leaf: ENOENT, listable: false)), .unsure)
+        XCTAssertEqual(FolderCheck.of(path, probe: probe(leaf: ENOENT, entries: nil)), .unsure)
+        XCTAssertEqual(FolderCheck.of(path, probe: probe(leaf: ENOENT, entries: [])), .unsure, "an empty folder may be a mount point whose share is away")
+        XCTAssertEqual(FolderCheck.of(path, probe: probe(leaf: ENOENT, entries: [".DS_Store", ".localized"])), .unsure)
         XCTAssertEqual(FolderCheck.of(path, probe: probe(leaf: ENOENT, mount: nil)), .unsure)
     }
 

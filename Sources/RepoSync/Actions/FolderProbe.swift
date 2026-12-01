@@ -17,7 +17,8 @@ struct FolderProbe {
 
     // nil when something is at the path, otherwise the errno lstat gave.
     var leafError: (String) -> Int32?
-    var parentListable: (String) -> Bool
+    // The parent folder's entries, or nil when it isn't a folder Repo Sync can list.
+    var parentEntries: (String) -> [String]?
     var mount: (String) -> Mount?
 
     static let live = FolderProbe(
@@ -25,10 +26,10 @@ struct FolderProbe {
             var info = stat()
             return lstat(path, &info) == 0 ? nil : errno
         },
-        parentListable: { path in
+        parentEntries: { path in
             var info = stat()
-            guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return false }
-            return (try? FileManager.default.contentsOfDirectory(atPath: path)) != nil
+            guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return nil }
+            return try? FileManager.default.contentsOfDirectory(atPath: path)
         },
         mount: { path in
             var info = statfs()
@@ -51,11 +52,12 @@ extension FolderCheck {
     static let startupMounts: Set<String> = ["/", "/System/Volumes/Data"]
     static let automounter = "autofs"
 
-    // Gone only when nothing is at the path and its parent folder is there, readable and on the startup disk; anything else could be a folder Repo Sync just can't see.
+    // Gone only when nothing is at the path and its parent folder is there, readable, not empty and on the startup disk; anything else could be a folder Repo Sync just can't see.
+    // An empty parent may be the mount point a share left behind, so it never counts as proof.
     static func of(_ path: String, probe: FolderProbe = .live) -> FolderCheck {
         guard probe.leafError(path) == ENOENT else { return .unsure }
         let parent = URL(fileURLWithPath: path).deletingLastPathComponent().path
-        guard probe.parentListable(parent), let mount = probe.mount(parent),
+        guard let entries = probe.parentEntries(parent), entries.contains(where: { !$0.hasPrefix(".") }), let mount = probe.mount(parent),
               mount.isLocal, mount.type != automounter, startupMounts.contains(mount.mountedOn)
         else { return .unsure }
         return .gone
