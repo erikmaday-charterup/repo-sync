@@ -131,10 +131,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case nil: badge = nil
         }
         statusItem.button?.image = MenuBarIcon.image(badge: badge)
-        statusItem.button?.toolTip = MenuBarTooltip.text(
-            isCloning: model.isCloning, progress: model.progress, attentionCount: model.needsAttention.count,
+        let tooltip = MenuBarTooltip.text(
+            isSyncing: model.isSyncing, isCloning: model.isCloning, progress: model.progress, attentionCount: model.needsAttention.count,
             needsFix: model.menuBadge != nil, lastSync: model.lastSync, now: Date()
         )
+        if let button = statusItem.button, let changed = MenuBarTooltip.change(current: button.toolTip, new: tooltip) {
+            button.toolTip = changed
+        }
     }
 }
 

@@ -57,6 +57,7 @@ struct OnboardingView: View {
 private struct StepDots: View {
     let steps: [OnboardingStep]?
     let current: OnboardingStep
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         if let steps {
@@ -64,7 +65,7 @@ private struct StepDots: View {
             HStack(spacing: 7) {
                 ForEach(Array(steps.enumerated()), id: \.offset) { offset, _ in
                     Circle()
-                        .fill(OnboardingDots.fillOpacity(position: offset, current: index).map { Color.accentColor.opacity($0) } ?? Color.primary.opacity(0.15))
+                        .fill(OnboardingDots.fillOpacity(position: offset, current: index, dark: colorScheme == .dark).map { Color.accentColor.opacity($0) } ?? Color.primary.opacity(0.15))
                         .frame(width: 6, height: 6)
                 }
             }

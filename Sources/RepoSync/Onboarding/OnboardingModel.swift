@@ -7,10 +7,12 @@ enum OnboardingStep: Int, CaseIterable {
 enum OnboardingDots {
     // Only the current dot is full; passed ones are the same colour dimmed, and later ones are the empty grey.
     static let passedOpacity = 0.4
+    // Dimmed accent sinks into a dark window, so passed dots keep more of it there.
+    static let passedOpacityDark = 0.6
 
-    static func fillOpacity(position: Int, current: Int) -> Double? {
+    static func fillOpacity(position: Int, current: Int, dark: Bool = false) -> Double? {
         if position == current { return 1 }
-        return position < current ? passedOpacity : nil
+        return position < current ? (dark ? passedOpacityDark : passedOpacity) : nil
     }
 
     // The steps this run visits from where it started, or nil where dots don't help: a detour from Settings or the menu,

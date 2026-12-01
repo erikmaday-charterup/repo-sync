@@ -58,6 +58,8 @@ final class OnboardingDotsTests: XCTestCase {
         XCTAssertEqual(OnboardingDots.fillOpacity(position: 0, current: 4), 0.4)
         XCTAssertEqual(OnboardingDots.fillOpacity(position: 3, current: 4), 0.4)
         XCTAssertNil(OnboardingDots.fillOpacity(position: 5, current: 4))
+        XCTAssertEqual(OnboardingDots.fillOpacity(position: 2, current: 4, dark: true), 0.6)
+        XCTAssertEqual(OnboardingDots.fillOpacity(position: 4, current: 4, dark: true), 1)
     }
 
     func testAListWithANoteIsCappedShorter() {
