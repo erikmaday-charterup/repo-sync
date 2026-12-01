@@ -65,7 +65,8 @@ private struct PaneSectionLabel: View {
     var body: some View {
         Text(text)
             .font(.system(size: 12))
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(.secondary)
+            .accessibilityAddTraits(.isHeader)
             .padding(.horizontal, 16)
             .padding(.top, 12)
             .padding(.bottom, 3)
@@ -405,7 +406,7 @@ struct SettingsPane: View {
                 if let note = AccessGuidance.settingsNote(access: model.access, setupProblem: model.setupProblem, overHTTPS: model.accessCheckedOverHTTPS),
                    !model.isCheckingAccess {
                     RowNotes {
-                        RowNote(text: note.message, color: .orange)
+                        RowNote(text: note.message, warning: true)
                         if let command = note.command { CopyableCommand(command: command).padding(.top, 2) }
                     }
                     .padding(.horizontal, 10)
@@ -580,15 +581,15 @@ private struct OrgSettingsRow: View {
             if hasDetails {
                 RowNotes {
                     if let planning {
-                        RowNote(text: OrganizationRows.checking(planning.folder), color: .secondary)
+                        RowNote(text: OrganizationRows.checking(planning.folder))
                         TextButton(title: OrganizationRows.cancelPlanning) { model.cancelPlanning() }.padding(.leading, -6)
                     }
-                    if let subtitle = row.subtitle { RowNote(text: subtitle, color: .secondary) }
+                    if let subtitle = row.subtitle { RowNote(text: subtitle) }
                     if row.offersStoppingCloning {
                         TextButton(title: OrganizationRows.stopCloning) { model.stopCloning(row.owner) }.padding(.leading, -6)
                     }
                     if let reposLeft {
-                        RowNote(text: OrganizationRows.stillIn(reposLeft), color: .secondary)
+                        RowNote(text: OrganizationRows.stillIn(reposLeft))
                         if reposLeft.movable > 0 {
                             TextButton(title: OrganizationRows.moveThem(count: reposLeft.movable)) { model.moveLeftRepos(of: row.owner) }
                                 .padding(.leading, -6)
@@ -603,7 +604,7 @@ private struct OrgSettingsRow: View {
                     }
                     problemNote
                     ForEach(missingLeftFolders, id: \.self) { folder in
-                        RowNote(text: OrganizationRows.leftFolderMissing(folder), color: .secondary)
+                        RowNote(text: OrganizationRows.leftFolderMissing(folder))
                         TextButton(title: OrganizationRows.forgetFolder) { model.forgetLeftFolder(folder, of: row.owner) }.padding(.leading, -6)
                     }
                 }
@@ -666,13 +667,14 @@ private struct OrgSettingsRow: View {
 
     @ViewBuilder private var problemNote: some View {
         if folderIsMissing {
-            RowNote(text: OrganizationRows.folderNote(row.folderPath, unreadable: model.unreadableFolders), color: .orange)
+            RowNote(text: OrganizationRows.folderNote(row.folderPath, unreadable: model.unreadableFolders), warning: true)
         } else if showsSingleSignOn {
-            RowNote(text: OrganizationRows.ssoNote, color: .orange)
+            RowNote(text: OrganizationRows.ssoNote, warning: true)
             TextButton(title: OrganizationRows.howToFix) { howToFix() }.padding(.leading, -6)
             if showsSteps || stepsOpen { SingleSignOnSteps(size: 11).padding(.top, 2) }
         } else if let accessNote {
-            RowNote(text: accessNote.message, color: .orange)
+            // Being offline isn't something to fix, so it's a plain note.
+            RowNote(text: accessNote.message, warning: model.orgProblems[row.id] != .unreachable)
             if let command = accessNote.command { CopyableCommand(command: command).padding(.top, 2) }
         }
     }
@@ -702,8 +704,8 @@ private struct OtherReposRow: View {
             ) { model.setOtherRepos(enabled: enabled, folder: $0) }
             if enabled {
                 RowNotes {
-                    if let subtitle = OrganizationRows.otherSubtitle(other) { RowNote(text: subtitle, color: .secondary) }
-                    if missing { RowNote(text: OrganizationRows.folderNote(folder, unreadable: model.unreadableFolders), color: .orange) }
+                    if let subtitle = OrganizationRows.otherSubtitle(other) { RowNote(text: subtitle) }
+                    if missing { RowNote(text: OrganizationRows.folderNote(folder, unreadable: model.unreadableFolders), warning: true) }
                 }
             }
         }
@@ -728,7 +730,7 @@ private struct SourceRowHeader: View {
                 .labelsHidden()
             Text(label)
                 .font(.system(size: 12))
-                .foregroundStyle(enabled ? .primary : .tertiary)
+                .foregroundStyle(enabled ? .primary : .secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -758,13 +760,14 @@ struct RowNotes<Content: View>: View {
 
 private struct RowNote: View {
     let text: String
-    let color: Color
+    var warning = false
 
     var body: some View {
-        Text(text)
-            .font(.system(size: 11))
-            .foregroundStyle(color)
-            .fixedSize(horizontal: false, vertical: true)
+        if warning {
+            WarningText(text: text, size: 11)
+        } else {
+            Text(text).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 

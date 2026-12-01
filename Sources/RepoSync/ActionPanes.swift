@@ -805,10 +805,7 @@ private struct Warning: View {
     let text: String
 
     var body: some View {
-        Text(text)
-            .font(.system(size: 12))
-            .foregroundStyle(Color.red)
-            .fixedSize(horizontal: false, vertical: true)
+        WarningText(text: text, color: .red)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 10)
             .padding(.vertical, 8)

@@ -25,7 +25,7 @@ struct OnboardingView: View {
                 .padding(.horizontal, OnboardingLayout.horizontalPadding)
                 .padding(.bottom, 20)
                 .frame(height: OnboardingLayout.contentHeight, alignment: .top)
-            Rectangle().fill(Color.primary.opacity(0.1)).frame(height: 0.5)
+            HairlineRule(opacity: 0.1)
             ActionBar()
         }
         .frame(width: OnboardingLayout.width)

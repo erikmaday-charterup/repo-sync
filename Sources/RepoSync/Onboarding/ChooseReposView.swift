@@ -122,7 +122,7 @@ private struct OrgReposRow: View {
             }
         case .failed:
             HStack(spacing: 0) {
-                Text(ChooseRepos.failed).font(.system(size: 11.5)).foregroundStyle(.orange)
+                WarningText(text: ChooseRepos.failed, size: 11.5).fixedSize()
                 TextButton(title: ChooseRepos.tryAgain) { onboarding.retry(org.org) }
             }
         case .ssoRequired:

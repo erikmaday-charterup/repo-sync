@@ -22,7 +22,7 @@ struct FolderStep: View {
                 }
             }
             if let error = onboarding.folderError {
-                Text(error).font(.system(size: 12)).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                WarningText(text: error, color: .red)
             }
         }
     }
@@ -149,7 +149,7 @@ struct SingleSignOnHelp: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(OrganizationRows.ssoNote).font(.system(size: 11.5)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            WarningText(text: OrganizationRows.ssoNote, size: 11.5)
             TextButton(title: OrganizationRows.howToFix) {
                 if let url { NSWorkspace.shared.open(url) } else { showsSteps.toggle() }
             }
