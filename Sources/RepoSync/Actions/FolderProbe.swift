@@ -68,7 +68,7 @@ extension FolderCheck {
 enum ShellWord {
     private static let plain = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-+@%,:")
 
-    static func path(_ path: String, home: String = FileManager.default.homeDirectoryForCurrentUser.path) -> String {
+    static func path(_ path: String, home: String = DisplayHome.path) -> String {
         if path.unicodeScalars.allSatisfy(plain.contains) {
             if path.hasPrefix(home + "/") { return "~" + path.dropFirst(home.count) }
             return path

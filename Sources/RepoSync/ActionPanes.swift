@@ -140,8 +140,11 @@ enum ActionPaneCopy {
         guard let absence = WorktreeAbsence(details), !WorktreeListing.canClear(details) else { return nil }
         if case .driveNotConnected = absence { return nil }
         if WorktreeListing.losesCommits(details) {
-            return ("Its last commits are on no branch. Give them one first, then check again:",
-                    keepCommitsCommand(repo: details.repoPath, head: details.worktree.head))
+            // The gone pane has already said the commits are on no branch.
+            let lead = absence == .folderGone
+                ? "Give them a branch first, then check again:"
+                : "Its last commits are on no branch. Give them one first, then check again:"
+            return (lead, keepCommitsCommand(repo: details.repoPath, head: details.worktree.head))
         }
         guard absence == .cantTell else { return nil }
         let stays = details.worktree.branch == WorktreeActions.detached ? "its commits stay" : "the branch stays"

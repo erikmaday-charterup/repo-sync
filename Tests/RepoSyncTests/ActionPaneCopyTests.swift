@@ -207,8 +207,9 @@ final class ActionPaneCopyTests: XCTestCase {
         XCTAssertEqual(ShellWord.path("/Volumes/Backup/api$x", home: home), "'/Volumes/Backup/api$x'")
     }
 
+    // DisplayHome is the real home in the app and the preview's own folder in renders, so both read as ~.
     func testCommandsUseTheRealPaths() {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let home = DisplayHome.path
         XCTAssertEqual(
             ActionPaneCopy.removeEntryCommand(repo: "/Volumes/Work/web-app", path: "/Volumes/Work/web-app-demo"),
             "git -C /Volumes/Work/web-app worktree remove /Volumes/Work/web-app-demo"
@@ -226,9 +227,13 @@ final class ActionPaneCopyTests: XCTestCase {
         XCTAssertEqual(kept.lead, "If you're sure it's gone, this clears the entry; its commits stay:")
         XCTAssertTrue(kept.command.contains("worktree remove"))
 
-        for entry in [absent(branch: "detached", headIsKept: false), absent(branch: "detached", headIsKept: false, folderCheck: .gone)] {
+        let leads = [
+            "Its last commits are on no branch. Give them one first, then check again:",
+            "Give them a branch first, then check again:"
+        ]
+        for (entry, lead) in zip([absent(branch: "detached", headIsKept: false), absent(branch: "detached", headIsKept: false, folderCheck: .gone)], leads) {
             let unkept = try XCTUnwrap(ActionPaneCopy.absentCommand(entry))
-            XCTAssertEqual(unkept.lead, "Its last commits are on no branch. Give them one first, then check again:")
+            XCTAssertEqual(unkept.lead, lead)
             XCTAssertEqual(unkept.command, ActionPaneCopy.keepCommitsCommand(repo: "/Users/jdoe/Code/web-app", head: "2f7a1c4d9e"))
             XCTAssertFalse(unkept.command.contains("worktree remove"))
         }
