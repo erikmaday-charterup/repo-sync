@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let popover = NSPopover()
     private let panelScreen = PanelScreen()
     private var iconUpdates: AnyCancellable?
+    private var tooltipTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let mode = RunMode.from(arguments: CommandLine.arguments) else {
@@ -62,6 +63,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         iconUpdates = model.objectWillChange
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.updateIcon() }
+        // The "synced 4 min ago" wording drifts with no state change, so refresh it each minute.
+        tooltipTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateIcon() }
+        }
 
         showOnboardingIfNeeded()
     }
@@ -126,6 +131,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case nil: badge = nil
         }
         statusItem.button?.image = MenuBarIcon.image(badge: badge)
+        statusItem.button?.toolTip = MenuBarTooltip.text(
+            isCloning: model.isCloning, progress: model.progress, attentionCount: model.needsAttention.count,
+            needsFix: model.menuBadge != nil, lastSync: model.lastSync, now: Date()
+        )
     }
 }
 
