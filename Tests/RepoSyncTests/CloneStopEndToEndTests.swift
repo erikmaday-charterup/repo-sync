@@ -157,6 +157,32 @@ final class CloneStopEndToEndTests: XCTestCase {
         XCTAssertEqual(model.cloningStepCopy.body, CloningStepCopy.keepsGoing)
     }
 
+    // Quit ends the clones in flight the way Stop does, so nothing of them outlives the app.
+    func testQuittingWhileCloningEndsTheClonesAndRemovesTheirFolders() async throws {
+        try world.makeOrigin("acme-web", "api")
+        _ = try world.folder("Code")
+        world.save(RepoSources(orgs: [org("acme-web", "Code")], other: nil))
+        let model = try await world.launch()
+        for name in ["slow-a", "slow-b"] { try world.makeOrigin("acme-web", name) }
+        try world.holdClones(containing: "slow-")
+        model.syncNow()
+        let partials = ["slow-a", "slow-b"].map { URL(fileURLWithPath: world.path("Code/.\($0)\(Cloner.inProgressSuffix)")) }
+        let inHooks = await SlowClones.wait {
+            partials.allSatisfy { FileManager.default.fileExists(atPath: $0.appendingPathComponent(SlowClones.startedMarker).path) }
+        }
+        XCTAssertTrue(inHooks, "the clones never reached their hooks")
+        let pids = partials.flatMap(SlowClones.pids)
+        XCTAssertTrue(model.clonesNeedEndingBeforeQuit)
+
+        let quitAt = Date()
+        await model.endCloningForQuit()
+
+        XCTAssertLessThan(Date().timeIntervalSince(quitAt), 10)
+        XCTAssertEqual(world.entries(in: "Code"), ["api"])
+        XCTAssertTrue(pids.allSatisfy(SlowClones.isGone), "a clone outlived Quit")
+        world.releaseClones()
+    }
+
     func testStopIsOfferedOnlyWhileReposAreCloning() async throws {
         try world.makeOrigin("acme-web", "api")
         _ = try world.folder("Code")

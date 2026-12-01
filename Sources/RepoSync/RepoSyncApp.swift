@@ -26,6 +26,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var iconUpdates: AnyCancellable?
     private var tooltipTimer: Timer?
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let model, model.clonesNeedEndingBeforeQuit else { return .terminateNow }
+        Task {
+            await model.endCloningForQuit()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let mode = RunMode.from(arguments: CommandLine.arguments) else {
             FileHandle.standardError.write(Data("\(RunMode.sandboxFlag) needs a folder, like \(RunMode.sandboxFlag) ~/RepoSyncSandbox\n".utf8))
