@@ -34,13 +34,14 @@ struct MenuPanelFrame: ViewModifier {
 // The main pane fits the screen it opens on: the lists scroll, and the header and footer stay in view.
 enum PanelHeight {
     // The popover's arrow and a gap above the bottom of the screen.
-    static let screenMargin: CGFloat = 40
+    static let screenMargin: CGFloat = 24
     static let minimumList: CGFloat = 120
     // MenuPanelFrame's top and bottom padding.
     static let framePadding: CGFloat = 22
 
-    static func limit(visibleScreenHeight: CGFloat) -> CGFloat {
-        visibleScreenHeight - screenMargin
+    // From the bottom of the menu bar button down to the bottom of the usable screen, so a hidden menu bar or the Dock don't count.
+    static func limit(buttonBottom: CGFloat, screenBottom: CGFloat) -> CGFloat {
+        buttonBottom - screenBottom - screenMargin
     }
 
     // nil when nothing limits the panel, so the lists don't scroll.
@@ -49,11 +50,35 @@ enum PanelHeight {
     }
 }
 
+// Stashed and Off main show their first rows, then a link to the rest; what needs the person is never capped.
+enum SectionCap {
+    static let rows = 5
+    static let capped: Set<MenuSection> = [.stashed, .offMain]
+
+    static func shown(count: Int, expanded: Bool) -> Int {
+        expanded ? count : min(count, rows)
+    }
+
+    static func showAll(count: Int, expanded: Bool) -> String? {
+        expanded || count <= rows ? nil : "Show all \(count)"
+    }
+}
+
+private struct PanelClosingsKey: EnvironmentKey {
+    static let defaultValue = 0
+}
+
 private struct PanelHeightLimitKey: EnvironmentKey {
     static let defaultValue: CGFloat? = nil
 }
 
 extension EnvironmentValues {
+    // Counts the panel's closings, so what was expanded collapses again for the next opening.
+    var panelClosings: Int {
+        get { self[PanelClosingsKey.self] }
+        set { self[PanelClosingsKey.self] = newValue }
+    }
+
     var panelHeightLimit: CGFloat? {
         get { self[PanelHeightLimitKey.self] }
         set { self[PanelHeightLimitKey.self] = newValue }
@@ -414,6 +439,16 @@ private extension View {
 
 private struct RepoLists: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.panelClosings) private var closings
+    @State private var expanded: Set<MenuSection> = []
+
+    @ViewBuilder private func showAll(_ section: MenuSection, count: Int) -> some View {
+        if let title = SectionCap.showAll(count: count, expanded: expanded.contains(section)) {
+            TextButton(title: title) { expanded.insert(section) }
+                .padding(.horizontal, 10)
+                .padding(.top, 2)
+        }
+    }
 
     var body: some View {
         let attention = model.notPulledRows
@@ -444,7 +479,10 @@ private struct RepoLists: View {
             case .stashed:
                 if !stashes.isEmpty {
                     SectionLabel("Stashed")
-                    ForEach(stashes) { StashRow(stash: $0, folderHint: hints.hint(for: $0.repoPath)) }
+                    ForEach(stashes.prefix(SectionCap.shown(count: stashes.count, expanded: expanded.contains(.stashed)))) {
+                        StashRow(stash: $0, folderHint: hints.hint(for: $0.repoPath))
+                    }
+                    showAll(.stashed, count: stashes.count)
                 }
             case .offMain:
                 if !offDefault.isEmpty {
@@ -458,7 +496,7 @@ private struct RepoLists: View {
                                 .padding(.trailing, -6)
                             }
                         }
-                        ForEach(offDefault) { repo in
+                        ForEach(offDefault.prefix(SectionCap.shown(count: offDefault.count, expanded: expanded.contains(.offMain)))) { repo in
                             VStack(alignment: .leading, spacing: 0) {
                                 RepoRow(name: repo.name, folderHint: hints.hint(for: repo.path), path: repo.path, branch: repo.branch, item: items[repo.path])
                                 ForEach(Array(repo.worktrees.enumerated()), id: \.element.id) { index, tree in
@@ -467,11 +505,13 @@ private struct RepoLists: View {
                             }
                             .transition(.opacity.combined(with: .move(edge: .top)))
                         }
+                        showAll(.offMain, count: offDefault.count)
                     }
                     .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
         }
+        .onChange(of: closings) { _ in expanded = [] }
 
         if attention.isEmpty && offDefault.isEmpty && deleted.isEmpty && model.repoCount > 0 {
             Text(MenuListCopy.allCurrent(defaultBranches: model.live.map(\.defaultBranch)))

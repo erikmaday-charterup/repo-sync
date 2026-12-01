@@ -7,8 +7,21 @@ final class MenuLayoutTests: XCTestCase {
         XCTAssertEqual(MenuSection.order, [.notPulled, .deleted, .stashed, .offMain])
     }
 
-    func testThePanelLeavesRoomBelowTheMenuBar() {
-        XCTAssertEqual(PanelHeight.limit(visibleScreenHeight: 875), 875 - PanelHeight.screenMargin)
+    // The room runs from the bottom of the menu bar button to the bottom of the usable screen, so a hidden menu bar or a Dock don't count.
+    func testThePanelFitsBetweenTheButtonAndTheBottomOfTheScreen() {
+        XCTAssertEqual(PanelHeight.limit(buttonBottom: 875, screenBottom: 70), 875 - 70 - PanelHeight.screenMargin)
+    }
+
+    // Stashed and Off main show five rows, then a link; problems are never capped.
+    func testParkedSectionsShowFiveRowsThenALink() {
+        XCTAssertEqual(SectionCap.shown(count: 3, expanded: false), 3)
+        XCTAssertEqual(SectionCap.shown(count: 5, expanded: false), 5)
+        XCTAssertEqual(SectionCap.shown(count: 12, expanded: false), 5)
+        XCTAssertEqual(SectionCap.shown(count: 12, expanded: true), 12)
+        XCTAssertNil(SectionCap.showAll(count: 5, expanded: false))
+        XCTAssertEqual(SectionCap.showAll(count: 12, expanded: false), "Show all 12")
+        XCTAssertNil(SectionCap.showAll(count: 12, expanded: true))
+        XCTAssertEqual(SectionCap.capped, [.stashed, .offMain])
     }
 
     func testTheListsGetWhatTheHeaderAndFooterLeave() {

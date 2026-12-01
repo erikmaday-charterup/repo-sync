@@ -43,6 +43,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         popover.behavior = .transient
         popover.animates = true
 
+        NotificationCenter.default.addObserver(forName: NSPopover.didCloseNotification, object: popover, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.panelScreen.closings += 1 }
+        }
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.popover.isShown, let button = self.statusItem.button else { return }
+                self.fitPanel(to: button)
+            }
+        }
+
         PanelControl.close = { [weak self] in self?.popover.performClose(nil) }
         PanelControl.show = { [weak self] in self?.showPanel() }
 
@@ -96,9 +108,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         popover.contentViewController?.view.window?.makeKey()
     }
 
-    // The screen whose menu bar was clicked limits how tall the panel can grow.
+    // The screen whose menu bar was clicked limits how tall the panel can grow; a button hidden off any screen falls back to the main one.
     private func fitPanel(to button: NSStatusBarButton) {
-        panelScreen.heightLimit = button.window?.screen.map { PanelHeight.limit(visibleScreenHeight: $0.visibleFrame.height) }
+        guard let screen = button.window?.screen ?? NSScreen.main else {
+            panelScreen.heightLimit = nil
+            return
+        }
+        let buttonBottom = button.window.map { $0.frame.minY } ?? screen.visibleFrame.maxY
+        panelScreen.heightLimit = PanelHeight.limit(buttonBottom: min(buttonBottom, screen.frame.maxY), screenBottom: screen.visibleFrame.minY)
     }
 
     private func updateIcon() {
@@ -115,6 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @MainActor
 final class PanelScreen: ObservableObject {
     @Published var heightLimit: CGFloat?
+    @Published var closings = 0
 }
 
 struct MenuPanelHost: View {
@@ -122,7 +140,9 @@ struct MenuPanelHost: View {
     let model: AppModel
 
     var body: some View {
-        MenuPanel().environmentObject(model).environment(\.panelHeightLimit, screen.heightLimit)
+        MenuPanel().environmentObject(model)
+            .environment(\.panelHeightLimit, screen.heightLimit)
+            .environment(\.panelClosings, screen.closings)
     }
 }
 
