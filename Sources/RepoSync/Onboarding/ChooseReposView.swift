@@ -123,10 +123,10 @@ private struct OrgReposRow: View {
         case .failed:
             HStack(spacing: 0) {
                 WarningText(text: ChooseRepos.failed, size: 11.5).fixedSize()
-                TextButton(title: ChooseRepos.tryAgain) { onboarding.retry(org.org) }
+                TextButton(title: ChooseRepos.tryAgain) { onboarding.retry(org.org) }.padding(.trailing, -6)
             }
         case .ssoRequired:
-            TextButton(title: ChooseRepos.tryAgain) { onboarding.retry(org.org) }
+            TextButton(title: ChooseRepos.tryAgain) { onboarding.retry(org.org) }.padding(.trailing, -6)
         }
     }
 }

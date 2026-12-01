@@ -49,7 +49,7 @@ struct WhatsNewStep: View {
             StepTitle(WhatsNew.title)
             StepBody(WhatsNew.body(organizations: onboarding.memberships?.all.count ?? 0))
             OrgsContent {
-                OrgCard {
+                OrgCard(maxHeight: OnboardingLayout.orgListHeight(hasNote: onboarding.whatsNewRows.contains { $0.subtitle != nil || $0.ssoHidden })) {
                     ForEach(Array(onboarding.whatsNewRows.enumerated()), id: \.element.id) { index, row in
                         if index > 0 { RowDivider(inset: 12) }
                         OrgChoiceRow(

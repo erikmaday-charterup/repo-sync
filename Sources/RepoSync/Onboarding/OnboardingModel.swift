@@ -5,6 +5,14 @@ enum OnboardingStep: Int, CaseIterable {
 }
 
 enum OnboardingDots {
+    // Only the current dot is full; passed ones are the same colour dimmed, and later ones are the empty grey.
+    static let passedOpacity = 0.4
+
+    static func fillOpacity(position: Int, current: Int) -> Double? {
+        if position == current { return 1 }
+        return position < current ? passedOpacity : nil
+    }
+
     // The steps this run visits from where it started, or nil where dots don't help: a detour from Settings or the menu,
     // a two-step run, or What's new before Continue, when the run isn't known yet.
     static func steps(

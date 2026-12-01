@@ -10,6 +10,12 @@ enum OnboardingLayout {
     static let orgListHeight: CGFloat = 180
     // Leaves room for the notes under the list.
     static let moveListHeight: CGFloat = 150
+    // A note under a row makes the list taller, so it gives back some room to keep the line below clear of the divider.
+    static let noteListHeight: CGFloat = 160
+
+    static func orgListHeight(hasNote: Bool) -> CGFloat {
+        hasNote ? noteListHeight : orgListHeight
+    }
 }
 
 struct OnboardingView: View {
@@ -58,7 +64,7 @@ private struct StepDots: View {
             HStack(spacing: 7) {
                 ForEach(Array(steps.enumerated()), id: \.offset) { offset, _ in
                     Circle()
-                        .fill(offset <= index ? Color.accentColor : Color.primary.opacity(0.15))
+                        .fill(OnboardingDots.fillOpacity(position: offset, current: index).map { Color.accentColor.opacity($0) } ?? Color.primary.opacity(0.15))
                         .frame(width: 6, height: 6)
                 }
             }
