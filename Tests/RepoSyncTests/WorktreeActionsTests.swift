@@ -663,4 +663,96 @@ final class WorktreeActionsTests: XCTestCase {
         XCTAssertNil(WorktreeActions.volumeName(of: "/Users/jdoe/Code/api"))
         XCTAssertNil(WorktreeActions.volumeName(of: "/Volumes"))
     }
+
+    // MARK: The remove command the person pastes when Repo Sync can't tell
+
+    private func runPasted(_ command: String, home: String? = nil) throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", command]
+        var environment = Git.environment
+        if let home { environment["HOME"] = home }
+        process.environment = environment
+        process.standardInput = FileHandle.nullDevice
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private func pastable(_ name: String, folder: String) async throws -> (repo: URL, folder: URL, path: String) {
+        try sandbox.makeRemote(name, commits: 2)
+        let repo = try sandbox.clone(name)
+        let exclude = repo.appendingPathComponent(".git/info/exclude")
+        try FileManager.default.createDirectory(at: exclude.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "*.env\n".write(to: exclude, atomically: true, encoding: .utf8)
+        let worktree = sandbox.root.appendingPathComponent(folder)
+        try FileManager.default.createDirectory(at: worktree.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try sandbox.git(["worktree", "add", "-q", "-b", "feature/pasted", worktree.path], in: repo)
+        try "SECRET=1".write(to: worktree.appendingPathComponent("local.env"), atomically: true, encoding: .utf8)
+        return (repo, worktree, try await listed(repo, worktree).path)
+    }
+
+    func testThePastedCommandLeavesAFolderThatIsThereWithItsIgnoredFiles() async throws {
+        let (repo, folder, path) = try await pastable("acme-paste-there", folder: "acme-paste-there-wt")
+
+        let output = try runPasted(ActionPaneCopy.removeEntryCommand(repo: repo.path, path: path))
+
+        XCTAssertTrue(output.contains(ActionPaneCopy.folderStillThere), output)
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("local.env"), encoding: .utf8), "SECRET=1")
+        let remaining = await branches(repo)
+        XCTAssertEqual(remaining, ["feature/pasted", "main"])
+    }
+
+    func testThePastedCommandLeavesASymlinkAtThePath() async throws {
+        let (repo, folder, path) = try await pastable("acme-paste-link", folder: "acme-paste-link-wt")
+        try FileManager.default.removeItem(at: folder)
+        try FileManager.default.createSymbolicLink(atPath: folder.path, withDestinationPath: sandbox.root.appendingPathComponent("nowhere").path)
+
+        let output = try runPasted(ActionPaneCopy.removeEntryCommand(repo: repo.path, path: path))
+
+        XCTAssertTrue(output.contains(ActionPaneCopy.folderStillThere), output)
+        XCTAssertNotNil(try? FileManager.default.destinationOfSymbolicLink(atPath: folder.path))
+        let remaining = await branches(repo)
+        XCTAssertEqual(remaining, ["feature/pasted", "main"])
+    }
+
+    func testThePastedCommandClearsAMissingFolderAndKeepsTheBranch() async throws {
+        let (repo, folder, path) = try await pastable("acme-paste-gone", folder: "acme-paste-gone-wt")
+        try FileManager.default.removeItem(at: folder)
+
+        let output = try runPasted(ActionPaneCopy.removeEntryCommand(repo: repo.path, path: path))
+
+        XCTAssertFalse(output.contains(ActionPaneCopy.folderStillThere), output)
+        let remaining = await branches(repo)
+        XCTAssertEqual(remaining, ["main"])
+        XCTAssertTrue(try sandbox.git(["branch", "--list", "feature/pasted"], in: repo).contains("feature/pasted"))
+    }
+
+    func testThePastedCommandHandlesSpacesQuotesDollarsAndHome() async throws {
+        let (repo, folder, path) = try await pastable("acme-paste-odd", folder: "My Code/it's $HOME wt")
+        let command = ActionPaneCopy.removeEntryCommand(repo: repo.path, path: path)
+
+        let kept = try runPasted(command)
+        XCTAssertTrue(kept.contains(ActionPaneCopy.folderStillThere), kept)
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("local.env"), encoding: .utf8), "SECRET=1")
+
+        try FileManager.default.removeItem(at: folder)
+        _ = try runPasted(command)
+        let remaining = await branches(repo)
+        XCTAssertEqual(remaining, ["main"])
+
+        let (homeRepo, homeFolder, homePath) = try await pastable("acme-paste-home", folder: "home/Code/acme-paste-home-wt")
+        let home = URL(fileURLWithPath: homePath).deletingLastPathComponent().deletingLastPathComponent().path
+        let short = ActionPaneCopy.removeEntryCommand(repo: homeRepo.path, path: homePath, home: home)
+        XCTAssertTrue(short.contains("~/Code/acme-paste-home-wt"), short)
+        XCTAssertTrue(try runPasted(short, home: home).contains(ActionPaneCopy.folderStillThere))
+        try FileManager.default.removeItem(at: homeFolder)
+        _ = try runPasted(short, home: home)
+        let homeRemaining = await branches(homeRepo)
+        XCTAssertEqual(homeRemaining, ["main"])
+    }
 }

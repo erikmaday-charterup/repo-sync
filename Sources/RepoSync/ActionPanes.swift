@@ -125,8 +125,13 @@ enum ActionPaneCopy {
     static let connectAndCheck = "If it's on a drive or share, connect it and check again."
     static let unkeptCommits = "This folder is gone, but its last commits are on no branch, so clearing the entry would lose them."
 
-    static func removeEntryCommand(repo: String, path: String) -> String {
-        "git -C \(ShellWord.path(repo)) worktree remove \(ShellWord.path(path))"
+    static let folderStillThere = "Nothing was cleared: the folder is still there."
+
+    // On a folder that is there and clean, git would delete it with its ignored files, so the command acts only when nothing is at the path.
+    static func removeEntryCommand(repo: String, path: String, home: String = DisplayHome.path) -> String {
+        let folder = ShellWord.path(path, home: home)
+        return "if [ -e \(folder) ] || [ -L \(folder) ]; then echo \"\(folderStillThere)\"; "
+            + "else git -C \(ShellWord.path(repo, home: home)) worktree remove \(folder); fi"
     }
 
     // A name the person can paste as is; the commit's own short hash keeps it from clashing.

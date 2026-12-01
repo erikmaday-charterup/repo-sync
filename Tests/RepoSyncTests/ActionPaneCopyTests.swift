@@ -212,9 +212,13 @@ final class ActionPaneCopyTests: XCTestCase {
         let home = DisplayHome.path
         XCTAssertEqual(
             ActionPaneCopy.removeEntryCommand(repo: "/Volumes/Work/web-app", path: "/Volumes/Work/web-app-demo"),
-            "git -C /Volumes/Work/web-app worktree remove /Volumes/Work/web-app-demo"
+            "if [ -e /Volumes/Work/web-app-demo ] || [ -L /Volumes/Work/web-app-demo ]; then echo \"Nothing was cleared: the folder is still there.\"; "
+                + "else git -C /Volumes/Work/web-app worktree remove /Volumes/Work/web-app-demo; fi"
         )
-        XCTAssertEqual(ActionPaneCopy.removeEntryCommand(repo: home + "/Code/web-app", path: home + "/Code/x"), "git -C ~/Code/web-app worktree remove ~/Code/x")
+        XCTAssertEqual(
+            ActionPaneCopy.removeEntryCommand(repo: home + "/Code/web-app", path: home + "/Code/x"),
+            "if [ -e ~/Code/x ] || [ -L ~/Code/x ]; then echo \"Nothing was cleared: the folder is still there.\"; else git -C ~/Code/web-app worktree remove ~/Code/x; fi"
+        )
         XCTAssertEqual(ActionPaneCopy.keepCommitsCommand(repo: "/Volumes/Work/infra", head: "8b21f4e9c0"), "git -C /Volumes/Work/infra branch keep-8b21f4e 8b21f4e")
     }
 
@@ -245,7 +249,8 @@ final class ActionPaneCopyTests: XCTestCase {
     func testRestoreWithAWorktreeRepoSyncCantFindGivesTheCommand() {
         let step = ActionPaneCopy.restoreCommand(repo: "/Volumes/Work/web-app", path: "/Volumes/Work/web-app-demo")
         XCTAssertEqual(step.lead, "If you're sure it's gone, this clears the entry so you can restore here; the branch stays:")
-        XCTAssertEqual(step.command, "git -C /Volumes/Work/web-app worktree remove /Volumes/Work/web-app-demo")
+        XCTAssertEqual(step.command, ActionPaneCopy.removeEntryCommand(repo: "/Volumes/Work/web-app", path: "/Volumes/Work/web-app-demo"))
+        XCTAssertTrue(step.command.hasPrefix("if [ -e "))
         XCTAssertEqual(ActionPaneCopy.restoreNextStep(.cantTell), "If it's on a drive or share, connect it and check again.")
         XCTAssertEqual(ActionPaneCopy.connectAndCheck, "If it's on a drive or share, connect it and check again.")
     }
