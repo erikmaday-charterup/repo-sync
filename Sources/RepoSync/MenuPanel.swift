@@ -152,7 +152,7 @@ private struct SyncHeader: View {
                         label: "Next sync",
                         value: model.isSyncing ? "–" : NextSyncText.text(next: model.nextSync, now: context.date, reachability: model.reachability)
                     )
-                    Stat(label: "GitHub", value: AccessStatusText.header(model.access, reachability: model.reachability), tint: githubTint)
+                    Stat(label: "GitHub", value: AccessStatusText.header(model.access, reachability: model.reachability, overHTTPS: model.accessCheckedOverHTTPS), tint: githubTint)
                     Spacer(minLength: 0)
                     SyncButton()
                 }

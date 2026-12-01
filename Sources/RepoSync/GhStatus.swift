@@ -159,26 +159,56 @@ struct GhStatus {
     }
 }
 
+// What kind of refusal git reported, from the words git and GitHub use (checked against captured errors).
+enum RefusalKind: Equatable {
+    case key, singleSignOn, login, other
+
+    private static let keyMarker = "permission denied (publickey)"
+    private static let singleSignOnMarker = "saml sso"
+    private static let loginMarkers = [
+        "authentication failed", "invalid username or token", "invalid username or password", "could not read username",
+        "could not read password", "terminal prompts disabled", "returned error: 401", "returned error: 403"
+    ]
+
+    static func of(_ text: String) -> RefusalKind {
+        let lowered = text.lowercased()
+        if lowered.contains(keyMarker) { return .key }
+        if lowered.contains(singleSignOnMarker) { return .singleSignOn }
+        if loginMarkers.contains(where: lowered.contains) { return .login }
+        return .other
+    }
+
+    // Over SSH, only the key is a login; over HTTPS, the token git sent is.
+    static func isLogin(_ detail: String, overHTTPS: Bool) -> Bool {
+        switch of(detail) {
+        case .key, .singleSignOn: return true
+        case .login: return overHTTPS
+        case .other: return false
+        }
+    }
+}
+
 // One word or two for git's access to GitHub, the same in the menu's header and in Settings.
 enum AccessStatusText {
     static let refused = "Login refused"
+    static let refusedRequest = "Refused"
     static let offline = "Offline"
     static let notReachable = "Not reachable"
 
-    static func header(_ access: AccessState, reachability: Reachability = .offline) -> String {
+    static func header(_ access: AccessState, reachability: Reachability = .offline, overHTTPS: Bool = true) -> String {
         switch access {
         case .unknown: return "Not checked"
         case .working: return "Connected"
-        case .refused: return refused
+        case .refused(let detail): return RefusalKind.isLogin(detail, overHTTPS: overHTTPS) ? refused : refusedRequest
         case .unreachable: return reachability == .offline ? offline : notReachable
         }
     }
 
-    static func settings(_ access: AccessState, reachability: Reachability = .offline) -> String {
+    static func settings(_ access: AccessState, reachability: Reachability = .offline, overHTTPS: Bool = true) -> String {
         switch access {
         case .unknown: return "Not checked yet"
         case .working: return "Working"
-        case .refused: return refused
+        case .refused(let detail): return RefusalKind.isLogin(detail, overHTTPS: overHTTPS) ? refused : refusedRequest
         case .unreachable: return reachability == .offline ? offline : notReachable
         }
     }
@@ -188,6 +218,8 @@ enum AccessStatusText {
 struct AccessGuidance: Equatable {
     static let stoppedPulling = "so nothing was pulled"
     static let stoppedCloning = "so nothing was cloned"
+    static let thenSync = "then sync again"
+    static let thenTryAgain = "then press Try again"
     static let offline = "Offline. Repo Sync will sync when it can reach GitHub."
     static let unreachableRetrying = "Couldn't reach GitHub, \(stoppedPulling). Repo Sync tries again in a few minutes."
     static let unreachableFailing = "Couldn't reach GitHub, \(stoppedPulling). Check your network and GitHub's status page, then sync again."
@@ -195,13 +227,9 @@ struct AccessGuidance: Equatable {
     static let refusedKeyInSettings = "GitHub refused git's SSH key, \(stoppedPulling). Check that your key is added to GitHub, then press Check now."
     static let refusedRequest = "GitHub refused git's request, \(stoppedPulling)."
     static let sshCheckCommand = "ssh -T git@github.com"
+    static let refusedSingleSignOn = "GitHub refused git's login for an organization with single sign-on, \(stoppedPulling). This approves gh's login for it:"
     static let refusedOverHTTPS = "GitHub refused git's login, \(stoppedPulling). This makes git use gh's login:"
 
-    private static let keyRefusedMarker = "permission denied (publickey)"
-    private static let httpsLoginMarkers = [
-        "authentication failed", "could not read username", "could not read password", "invalid username or password",
-        "terminal prompts disabled", "returned error: 401", "returned error: 403"
-    ]
 
     let message: String
     let command: String?
@@ -211,12 +239,16 @@ struct AccessGuidance: Equatable {
     var isQuiet = false
     // The network is down, as opposed to GitHub not answering.
     var isOffline = false
+    // GitHub hasn't answered through the quick retries.
+    var isReachFailure = false
 
     // Setup's cloning step says what wasn't cloned rather than what wasn't pulled.
     var forCloning: AccessGuidance {
         AccessGuidance(
-            message: message.replacingOccurrences(of: Self.stoppedPulling, with: Self.stoppedCloning), command: command, offersSetup: offersSetup,
-            syncStopped: syncStopped, isQuiet: isQuiet, isOffline: isOffline
+            message: message.replacingOccurrences(of: Self.stoppedPulling, with: Self.stoppedCloning)
+                .replacingOccurrences(of: Self.thenSync, with: Self.thenTryAgain),
+            command: command, offersSetup: offersSetup, syncStopped: syncStopped, isQuiet: isQuiet, isOffline: isOffline,
+            isReachFailure: isReachFailure
         )
     }
 
@@ -250,7 +282,9 @@ struct AccessGuidance: Equatable {
             case .retrying:
                 return AccessGuidance(message: unreachableRetrying, command: nil, offersSetup: false, syncStopped: true, isQuiet: true)
             case .failing:
-                return AccessGuidance(message: unreachableFailing, command: overHTTPS ? nil : sshCheckCommand, offersSetup: false, syncStopped: true)
+                return AccessGuidance(
+                    message: unreachableFailing, command: overHTTPS ? nil : sshCheckCommand, offersSetup: false, syncStopped: true, isReachFailure: true
+                )
             }
         case .refused(let detail):
             if let problem {
@@ -265,15 +299,17 @@ struct AccessGuidance: Equatable {
 
     // The key sentence only when git said the key was refused, the gh login fix only for a login git was asked for; otherwise what git said.
     private static func refusedByGit(detail: String, overHTTPS: Bool, keyMessage: String) -> AccessGuidance {
-        let lowered = detail.lowercased()
-        if lowered.contains(keyRefusedMarker) {
+        switch RefusalKind.of(detail) {
+        case .key:
             return AccessGuidance(message: keyMessage, command: sshCheckCommand, offersSetup: false, syncStopped: true)
-        }
+        case .singleSignOn:
+            return AccessGuidance(message: refusedSingleSignOn, command: OrganizationRows.ssoCommand, offersSetup: false, syncStopped: true)
         // A login git saved earlier, for example in the keychain, can outlive the GitHub token behind it.
-        if overHTTPS, httpsLoginMarkers.contains(where: lowered.contains) {
+        case .login where overHTTPS:
             return AccessGuidance(message: refusedOverHTTPS, command: SetupItem.gitLogin.command, offersSetup: false, syncStopped: true)
+        case .login, .other:
+            return AccessGuidance(message: "\(refusedRequest) \(detail)", command: nil, offersSetup: false, syncStopped: true)
         }
-        return AccessGuidance(message: "\(refusedRequest) \(detail)", command: nil, offersSetup: false, syncStopped: true)
     }
 
     // Under Settings' access row; the account row above says what to do about gh, so this only speaks for git's own login.
@@ -315,18 +351,22 @@ struct CloningStopCopy: Equatable {
     static let tryAgain = "Try again"
     static let fixBody = "Nothing was cloned. Fix this, then press Try again."
     static let offlineBody = "Nothing was cloned yet. Press Try again once you're online."
-    static let retryBody = "Nothing was cloned yet. Repo Sync tries again in a few minutes, or press Try again."
+    static let retryBody = "Nothing was cloned yet. You can also press Try again."
+    static let reachFailureBody = "Nothing was cloned yet. Press Try again once GitHub can be reached."
     static let waitBody = "Nothing was cloned yet. Wait a minute, then press Try again."
 
     let headline: String
     let command: String?
     let body: String
+    // The quiet states read like the menu's grey boxes, without a warning mark.
+    let showsMark: Bool
 
     // `nextStep` is what to do when the access guidance doesn't say, like approving single sign-on.
     init(problem: String, guidance: AccessGuidance?, nextStep: String? = nil) {
         let cloning = guidance?.forCloning
         headline = cloning?.message ?? problem
         command = cloning?.command
+        showsMark = guidance?.isQuiet != true
         if let nextStep {
             body = nextStep
             return
@@ -334,6 +374,7 @@ struct CloningStopCopy: Equatable {
         switch (guidance?.isOffline, guidance?.isQuiet) {
         case (true?, _): body = Self.offlineBody
         case (_, true?): body = Self.retryBody
+        case _ where guidance?.isReachFailure == true: body = Self.reachFailureBody
         case (_, false?): body = Self.fixBody
         default: body = Self.waitBody
         }

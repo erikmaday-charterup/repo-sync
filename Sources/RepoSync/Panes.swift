@@ -474,7 +474,7 @@ struct SettingsPane: View {
 
     private var accessTitle: String {
         if model.isCheckingAccess { return "Checking" }
-        return AccessStatusText.settings(model.access, reachability: model.reachability)
+        return AccessStatusText.settings(model.access, reachability: model.reachability, overHTTPS: model.accessCheckedOverHTTPS)
     }
 
     private var accessSymbol: String {

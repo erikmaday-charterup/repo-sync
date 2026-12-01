@@ -203,6 +203,61 @@ final class GhStatusTests: XCTestCase {
         )?.command)
     }
 
+    // Captured from git: the line that names the problem isn't always the first, so the kind comes from all of git's error.
+    private func refused(_ stderr: String, overHTTPS: Bool) throws -> AccessGuidance {
+        let state = SyncEngine.accessState(from: CommandResult(status: 128, stdout: "", stderr: stderr, timedOut: false))
+        guard case .refused = state else { throw XCTSkip("Expected a refusal, got \(state)") }
+        return try XCTUnwrap(AccessGuidance.make(folderMissing: false, access: state, problem: nil, overHTTPS: overHTTPS))
+    }
+
+    func testAStaleHTTPSTokenOffersSetupGitWhenGitsFirstLineIsGitHubsMessage() throws {
+        let guidance = try refused("""
+            remote: Invalid username or token. Password authentication is not supported for Git operations.
+            fatal: Authentication failed for 'https://github.com/acme-web/api.git/'
+            """, overHTTPS: true)
+
+        XCTAssertEqual(guidance.message, AccessGuidance.refusedOverHTTPS)
+        XCTAssertEqual(guidance.command, "gh auth setup-git")
+    }
+
+    func testSingleSignOnRefusalSaysToApproveGhsLogin() throws {
+        let guidance = try refused("""
+            remote: The 'acme-web' organization has enabled or enforced SAML SSO.
+            remote: To access this repository, you must re-authorize the OAuth Application 'GitHub CLI'.
+            fatal: unable to access 'https://github.com/acme-web/api.git/': The requested URL returned error: 403
+            """, overHTTPS: true)
+
+        XCTAssertEqual(guidance.message, AccessGuidance.refusedSingleSignOn)
+        XCTAssertEqual(guidance.command, OrganizationRows.ssoCommand)
+    }
+
+    func testARefusedKeyIsFoundPastAnSSHWarning() throws {
+        let guidance = try refused("""
+            Warning: Permanently added 'github.com' (ED25519) to the list of known hosts.
+            git@github.com: Permission denied (publickey).
+            fatal: Could not read from remote repository.
+
+            Please make sure you have the correct access rights
+            and the repository exists.
+            """, overHTTPS: false)
+
+        XCTAssertEqual(guidance.message, AccessGuidance.refusedKey)
+        XCTAssertEqual(guidance.command, "ssh -T git@github.com")
+    }
+
+    func testOtherRefusalsQuoteGitsFirstLineThatIsntAWarning() throws {
+        let guidance = try refused("""
+            Warning: Permanently added 'github.com' (ED25519) to the list of known hosts.
+            ERROR: Repository not found.
+            fatal: Could not read from remote repository.
+            """, overHTTPS: false)
+
+        XCTAssertEqual(guidance.message, "GitHub refused git's request, so nothing was pulled. ERROR: Repository not found.")
+        XCTAssertNil(guidance.command)
+        XCTAssertEqual(AccessStatusText.header(.refused(detail: "ERROR: Repository not found."), overHTTPS: false), "Refused")
+        XCTAssertEqual(AccessStatusText.header(.refused(detail: "git@github.com: Permission denied (publickey)."), overHTTPS: false), "Login refused")
+    }
+
     func testTheHeaderSaysOfflineOnlyWhenTheNetworkIsDown() {
         let unreachable = AccessState.unreachable(detail: "Connection timed out")
         XCTAssertEqual(AccessStatusText.header(unreachable, reachability: .offline), "Offline")
@@ -305,7 +360,18 @@ final class GhStatusTests: XCTestCase {
             )
         )
         XCTAssertEqual(retrying.headline, "Couldn't reach GitHub, so nothing was cloned. Repo Sync tries again in a few minutes.")
-        XCTAssertEqual(retrying.body, "Nothing was cloned yet. Repo Sync tries again in a few minutes, or press Try again.")
+        XCTAssertEqual(retrying.body, "Nothing was cloned yet. You can also press Try again.")
+
+        let failing = CloningStopCopy(
+            problem: AppModel.StopReason.unreachable,
+            guidance: AccessGuidance.make(
+                folderMissing: false, access: .unreachable(detail: "Connection timed out"), problem: nil, overHTTPS: false, reachability: .failing
+            )
+        )
+        XCTAssertEqual(
+            failing.headline, "Couldn't reach GitHub, so nothing was cloned. Check your network and GitHub's status page, then press Try again."
+        )
+        XCTAssertEqual(failing.body, "Nothing was cloned yet. Press Try again once GitHub can be reached.")
         XCTAssertEqual(CloningStopCopy.tryAgain, "Try again")
     }
 

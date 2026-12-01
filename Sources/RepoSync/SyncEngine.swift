@@ -127,8 +127,19 @@ enum SyncEngine {
         if result.ok { return .working }
         switch classify(result) {
         case .network: return .unreachable(detail: firstLine(result.stderr))
-        case .auth, .other: return .refused(detail: firstLine(result.stderr))
+        case .auth, .other: return .refused(detail: refusalDetail(result.stderr))
         }
+    }
+
+    private static let warningPrefix = "warning:"
+
+    // The line that says what kind of refusal it is, wherever git put it; otherwise its first line that isn't a warning.
+    static func refusalDetail(_ stderr: String) -> String {
+        let lines = stderr.split(whereSeparator: \.isNewline)
+            .map { firstLine(String($0)) }
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty && $0 != firstLine("") }
+        if let telling = lines.first(where: { RefusalKind.of($0) != .other }) { return telling }
+        return lines.first { !$0.lowercased().hasPrefix(warningPrefix) } ?? firstLine(stderr)
     }
 
     // MARK: Sync
