@@ -75,14 +75,22 @@ struct CloneActivity: Equatable {
 
     private(set) var total = 0
     private(set) var items: [Item] = []
+    // Stop was pressed; the repos it caught mid-clone leave the list, since nothing of them is left on disk.
+    private(set) var stopped = false
 
     var current: String? { items.last { $0.state == .cloning }?.name }
     var finishedCount: Int { items.filter { $0.state != .cloning }.count }
     var failedCount: Int { items.filter { $0.state == .failed }.count }
+    var clonedCount: Int { items.filter { $0.state == .cloned }.count }
 
     mutating func begin(total: Int) {
         self.total = total
         items = []
+        stopped = false
+    }
+
+    mutating func stop() {
+        stopped = true
     }
 
     mutating func started(_ path: String) {
@@ -91,6 +99,10 @@ struct CloneActivity: Equatable {
 
     mutating func finished(_ path: String, outcome: CloneOutcome) {
         guard let index = items.firstIndex(where: { $0.path == path }) else { return }
-        if case .failed = outcome { items[index].state = .failed } else { items[index].state = .cloned }
+        switch outcome {
+        case .failed: items[index].state = .failed
+        case .stopped: items.remove(at: index)
+        case .cloned, .alreadyExists: items[index].state = .cloned
+        }
     }
 }

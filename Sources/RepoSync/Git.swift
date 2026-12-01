@@ -5,8 +5,9 @@ struct CommandResult {
     let stdout: String
     let stderr: String
     let timedOut: Bool
+    var stopped = false
 
-    var ok: Bool { status == 0 && !timedOut }
+    var ok: Bool { status == 0 && !timedOut && !stopped }
     var trimmed: String { stdout.trimmingCharacters(in: .whitespacesAndNewlines) }
 }
 
@@ -30,15 +31,25 @@ enum Git {
         return env
     }()
 
-    static func run(_ args: [String], in directory: URL, timeout: TimeInterval = 120, input: String? = nil) async -> CommandResult {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
-                continuation.resume(returning: runBlocking(args, in: directory, timeout: timeout, input: input))
+    // With `stopsWhenCancelled`, cancelling the calling task terminates this git and waits for it and its own children to exit.
+    static func run(
+        _ args: [String], in directory: URL, timeout: TimeInterval = 120, input: String? = nil, stopsWhenCancelled: Bool = false
+    ) async -> CommandResult {
+        let command = RunningCommand()
+        let run = {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .utility).async {
+                    continuation.resume(returning: runBlocking(args, in: directory, timeout: timeout, input: input, command: command))
+                }
             }
         }
+        guard stopsWhenCancelled else { return await run() }
+        return await withTaskCancellationHandler(operation: run, onCancel: command.stop)
     }
 
-    private static func runBlocking(_ args: [String], in directory: URL, timeout: TimeInterval, input: String?) -> CommandResult {
+    private static func runBlocking(
+        _ args: [String], in directory: URL, timeout: TimeInterval, input: String?, command: RunningCommand
+    ) -> CommandResult {
         let process = Process()
         process.executableURL = executable
         process.arguments = ["-C", directory.path] + args
@@ -69,12 +80,14 @@ enum Git {
         process.terminationHandler = { _ in finished.signal() }
 
         do {
+            guard !command.isStopped else { throw CancellationError() }
             try process.run()
+            command.started(process)
         } catch {
             outPipe.fileHandleForWriting.closeFile()
             errPipe.fileHandleForWriting.closeFile()
             readGroup.wait()
-            return CommandResult(status: -1, stdout: "", stderr: error.localizedDescription, timedOut: false)
+            return CommandResult(status: -1, stdout: "", stderr: error.localizedDescription, timedOut: false, stopped: command.isStopped)
         }
 
         if let inPipe, let input {
@@ -87,14 +100,64 @@ enum Git {
             process.terminate()
             finished.wait()
         }
+        command.finished()
+        let stopped = command.isStopped
+        if timedOut || stopped { waitForChildren(of: process.processIdentifier) }
         readGroup.wait()
 
         return CommandResult(
             status: process.terminationStatus,
             stdout: String(decoding: outData, as: UTF8.self),
             stderr: String(decoding: errData, as: UTF8.self),
-            timedOut: timedOut
+            timedOut: timedOut,
+            stopped: stopped
         )
+    }
+
+    private static let childrenWait: TimeInterval = 5
+    private static let childrenPoll: useconds_t = 20_000
+
+    // Process starts git as the leader of its own process group, so the group is empty once git and everything it started have exited.
+    // A killed git ends its children itself; this waits for them, so nothing still writes into a folder about to be removed.
+    private static func waitForChildren(of pid: pid_t) {
+        let deadline = Date().addingTimeInterval(childrenWait)
+        while kill(-pid, 0) == 0, Date() < deadline { usleep(childrenPoll) }
+    }
+}
+
+// The git a stoppable run started, so a stop from another thread terminates it and only it.
+private final class RunningCommand: @unchecked Sendable {
+    private let lock = NSLock()
+    private var process: Process?
+    private var stopRequested = false
+    private var exited = false
+
+    var isStopped: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return stopRequested
+    }
+
+    func started(_ process: Process) {
+        lock.lock()
+        self.process = process
+        let stopNow = stopRequested
+        lock.unlock()
+        if stopNow { process.terminate() }
+    }
+
+    func finished() {
+        lock.lock()
+        exited = true
+        lock.unlock()
+    }
+
+    func stop() {
+        lock.lock()
+        stopRequested = true
+        let running = exited ? nil : process
+        lock.unlock()
+        running?.terminate()
     }
 }
 

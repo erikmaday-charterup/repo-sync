@@ -155,6 +155,45 @@ final class CloneCoordinatorTests: XCTestCase {
         XCTAssertEqual(result.failed, [])
     }
 
+    func testStoppingStartsNoMoreClonesAndCountsTheStoppedOnesAsNeitherClonedNorFailed() async {
+        var started: [String] = []
+        var progressCalls: [[Int]] = []
+        let coordinator = CloneCoordinator(
+            listRepos: { _ in ["docs", "slow-a", "slow-b", "slow-c", "slow-d", "web"].map { self.repo($0) } },
+            clone: { repo, _ in
+                started.append(repo.name)
+                guard repo.name.hasPrefix("slow-") else { return .cloned }
+                while !Task.isCancelled { try? await Task.sleep(nanoseconds: 5_000_000) }
+                return .stopped
+            }
+        )
+
+        let run = Task {
+            await coordinator.run(targets: [self.target("test-org")], disk: self.disk(), known: nil, excluded: []) { done, total in
+                progressCalls.append([done, total])
+            }
+        }
+        let held = await SlowClones.wait { started.count == 5 }
+        XCTAssertTrue(held)
+        run.cancel()
+        let result = await run.value
+
+        XCTAssertEqual(Set(started), ["docs", "slow-a", "slow-b", "slow-c", "slow-d"])
+        XCTAssertEqual(started.count, 5)
+        XCTAssertEqual(result.cloned, ["docs"])
+        XCTAssertEqual(result.failed, [])
+        XCTAssertTrue(result.stopped)
+        XCTAssertEqual(progressCalls.last, [1, 6])
+    }
+
+    func testARunThatIsntStoppedSaysSo() async {
+        let coordinator = CloneCoordinator(listRepos: { _ in [self.repo("a")] }, clone: { _, _ in .cloned })
+
+        let result = await coordinator.run(targets: [target("test-org")], disk: disk(), known: nil, excluded: []) { _, _ in }
+
+        XCTAssertFalse(result.stopped)
+    }
+
     func testReportsDeletedRepos() async {
         let coordinator = CloneCoordinator(
             listRepos: { _ in [self.repo("gone"), self.repo("here")] },

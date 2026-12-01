@@ -16,6 +16,8 @@ struct CloneStepResult {
     var resolvedOwners: [String: ResolvedOwner] = [:]
     // Lowercased owners GitHub has no organization for, like a user account.
     var notOrganizations: Set<String> = []
+    // Cloning was stopped, so the repos it didn't get to clone on the next sync.
+    var stopped = false
 }
 
 struct CloneCoordinator {
@@ -70,6 +72,7 @@ struct CloneCoordinator {
         var done = 0
         if total > 0 { progress(done, total) }
 
+        // Cancelling the run is a stop: the clones in flight end without a trace and the rest wait for the next sync.
         await withTaskGroup(of: (CloneJob, CloneOutcome).self) { group in
             var pending = plan.jobs.makeIterator()
             for _ in 0..<min(Self.maxConcurrentClones, total) {
@@ -80,12 +83,15 @@ struct CloneCoordinator {
                 case .cloned: cloned.append(job)
                 case .alreadyExists: break
                 case .failed(let reason): failed.append(FailedRepo(name: job.repo.name, reason: reason, path: job.path))
+                case .stopped: continue
                 }
                 done += 1
                 progress(done, total)
-                if let next = pending.next() { group.addTask { (next, await clone(next.repo, next.folderURL)) } }
+                if !Task.isCancelled, let next = pending.next() { group.addTask { (next, await clone(next.repo, next.folderURL)) } }
             }
         }
+        // A stop that came after the last clone finished left nothing for the next sync.
+        let stopped = done < total
 
         return CloneStepResult(
             cloned: cloned.map(\.repo.name).sorted(),
@@ -98,7 +104,8 @@ struct CloneCoordinator {
             listings: listings,
             listingProblems: listingProblems,
             resolvedOwners: resolved,
-            notOrganizations: notOrganizations
+            notOrganizations: notOrganizations,
+            stopped: stopped
         )
     }
 

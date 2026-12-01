@@ -97,6 +97,68 @@ final class ClonerTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: sandbox.folder.path), [])
     }
 
+    // A real clone held in its post-checkout hook, so the folder is fully written when Stop kills git.
+    func testAStoppedCloneKillsOnlyItsGitAndLeavesNoFolder() async throws {
+        try sandbox.makeRemote("slow-x", commits: 3)
+        let template = try SlowClones.makeTemplate(in: sandbox.root, marker: "slow-")
+        Git.environment = SlowClones.environment(Git.environment, template: template)
+        let partial = partialCloneFolder("slow-x")
+        let started = partial.appendingPathComponent(SlowClones.startedMarker)
+
+        let clone = Task { await Cloner.clone(repo("slow-x"), into: sandbox.folder) }
+        let held = await SlowClones.wait { FileManager.default.fileExists(atPath: started.path) }
+        XCTAssertTrue(held, "the clone never reached its hook")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: partial.appendingPathComponent(".git").path))
+        clone.cancel()
+        let outcome = await clone.value
+
+        XCTAssertEqual(outcome, .stopped)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: sandbox.folder.path), [])
+        // Nothing git started is left to write into the folder after it's gone.
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: sandbox.folder.path), [])
+    }
+
+    func testACloneStoppedBeforeItStartsTouchesNothing() async throws {
+        try sandbox.makeRemote("x", commits: 1)
+        let leftover = partialCloneFolder("x")
+        try FileManager.default.createDirectory(at: leftover, withIntermediateDirectories: true)
+
+        let clone = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await Cloner.clone(repo("x"), into: sandbox.folder)
+        }
+        let outcome = await clone.value
+
+        XCTAssertEqual(outcome, .stopped)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: sandbox.folder.path), [leftover.lastPathComponent])
+    }
+
+    func testAStoppedRunKillsOnlyItsOwnGit() async throws {
+        try sandbox.makeRemote("slow-x", commits: 1)
+        try sandbox.makeRemote("slow-y", commits: 1)
+        let template = try SlowClones.makeTemplate(in: sandbox.root, marker: "slow-")
+        Git.environment = SlowClones.environment(Git.environment, template: template)
+        let startedX = partialCloneFolder("slow-x").appendingPathComponent(SlowClones.startedMarker)
+        let startedY = partialCloneFolder("slow-y").appendingPathComponent(SlowClones.startedMarker)
+
+        let stopped = Task { await Cloner.clone(repo("slow-x"), into: sandbox.folder) }
+        let kept = Task { await Cloner.clone(repo("slow-y"), into: sandbox.folder) }
+        let held = await SlowClones.wait {
+            FileManager.default.fileExists(atPath: startedX.path) && FileManager.default.fileExists(atPath: startedY.path)
+        }
+        XCTAssertTrue(held, "the clones never reached their hooks")
+        stopped.cancel()
+        let stoppedOutcome = await stopped.value
+        XCTAssertEqual(stoppedOutcome, .stopped)
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: startedY.path), "the other clone was touched")
+        kept.cancel()
+        let keptOutcome = await kept.value
+        XCTAssertEqual(keptOutcome, .stopped)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: sandbox.folder.path), [])
+    }
+
     func testMissingDestinationFolderIsNotCreated() async throws {
         try sandbox.makeRemote("x", commits: 1)
         let missing = sandbox.folder.appendingPathComponent("moved-away")
