@@ -45,4 +45,13 @@ final class RepoStatusesTests: XCTestCase {
         XCTAssertEqual(sorted.map(\.path), ["\(revops)/api", "\(eng)/docs", "\(revops)/docs"])
         XCTAssertEqual(Set(sorted.map(\.id)).count, 3)
     }
+
+    // A run where every repo failed to reach GitHub, like a lid closed mid-sync, is an attempt that didn't reach GitHub, not red news.
+    func testARunIsUnreachableOnlyWhenEveryRepoCouldntReachGitHub() {
+        let unreachable = RepoOutcome.failed(reason: SyncEngine.unreachableReason)
+        XCTAssertTrue(RepoStatuses.allUnreachable([unreachable, unreachable]))
+        XCTAssertFalse(RepoStatuses.allUnreachable([unreachable, .current]))
+        XCTAssertFalse(RepoStatuses.allUnreachable([unreachable, .failed(reason: "GitHub refused access")]))
+        XCTAssertFalse(RepoStatuses.allUnreachable([]))
+    }
 }

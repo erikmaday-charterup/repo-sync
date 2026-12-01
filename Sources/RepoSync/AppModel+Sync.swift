@@ -33,6 +33,7 @@ extension AppModel {
         await refreshRepos()
         let started = Date()
         cloneProblem = nil
+        cloneNextStep = nil
         cloneActivity = CloneActivity()
         let report = await checkSetup()
         guard report.gitInstalled else {
@@ -56,9 +57,11 @@ extension AppModel {
             accessReport = report
             guard !report.allFailed else {
                 log("Sync stopped before pulling: \(accessDescription)")
-                let offline: Bool
-                if case .unreachable = report.overall { offline = true } else { offline = false }
-                stopRun(started: started, trigger: trigger, reason: offline ? StopReason.unreachable : StopReason.accessFailed, offline: offline)
+                if case .unreachable = report.overall {
+                    stopRun(started: started, trigger: trigger, reason: StopReason.unreachable, outcome: reachOutcome)
+                } else {
+                    stopRun(started: started, trigger: trigger, reason: StopReason.accessFailed)
+                }
                 return
             }
         case .nothingToCheck:
@@ -92,6 +95,9 @@ extension AppModel {
                 access = .working
                 accessChecked = Date()
             }
+        } else if accessReport == nil, cloneRun?.result.listed == true, case .unreachable = access {
+            // GitHub listed repos, so it's reachable again, though git's own access is still unchecked.
+            access = .unknown
         }
 
         let syncable = repos.filter { !$0.excluded }
@@ -102,9 +108,13 @@ extension AppModel {
         }
         let otherFailures = cloneFailures + blocked.failures + OrgAccess.missingFolderFailures(missingFolderPaths, unreadable: unreadableFolderPaths)
         let targets = syncable.filter { !blockedPaths.contains(RepoPaths.key($0.url.path)) }
+        if syncable.isEmpty, cloned.isEmpty, let result = cloneRun?.result, result.listingFailed, !result.listed {
+            stopListing(result, started: started, trigger: trigger)
+            return
+        }
         guard !targets.isEmpty else {
             lastSync = started
-            schedule = schedule.attempted(at: started, offline: false)
+            schedule = schedule.attempted(at: started, outcome: .reached)
             statuses = RepoStatuses.sorted(blocked.statuses)
             if !cloned.isEmpty || !otherFailures.isEmpty {
                 record(SyncRun(
@@ -157,9 +167,16 @@ extension AppModel {
             }
         }
 
+        if cloned.isEmpty, RepoStatuses.allUnreachable(results.map(\.outcome)) {
+            log("Sync stopped: no repo could reach GitHub")
+            access = .unreachable(detail: SyncEngine.unreachableReason)
+            accessChecked = Date()
+            stopRun(started: started, trigger: trigger, reason: StopReason.unreachable, outcome: reachOutcome)
+            return
+        }
         statuses = RepoStatuses.sorted(results + blocked.statuses)
         lastSync = started
-        schedule = schedule.attempted(at: started, offline: false)
+        schedule = schedule.attempted(at: started, outcome: .reached)
         record(SyncRun(
             started: started,
             duration: Date().timeIntervalSince(started),
@@ -176,17 +193,40 @@ extension AppModel {
         await loadLive()
     }
 
-    // A stopped run isn't a sync, so the last sync stays; an offline one retries soon.
-    private func stopRun(started: Date, trigger: SyncTrigger, reason: String, offline: Bool = false) {
-        schedule = schedule.attempted(at: started, offline: offline)
+    private var reachOutcome: SyncSchedule.Outcome {
+        isNetworkPathUp ? .unreachable : .offline
+    }
+
+    // A stopped run isn't a sync, so the last sync stays; one that couldn't reach GitHub retries soon.
+    // A retry that stops for that same reason again isn't news, so history keeps one entry for the stretch.
+    private func stopRun(started: Date, trigger: SyncTrigger, reason: String, outcome: SyncSchedule.Outcome = .stopped) {
+        schedule = schedule.attempted(at: started, outcome: outcome)
         cloneProblem = reason
         var run = SyncRun(
             started: started, duration: Date().timeIntervalSince(started), trigger: trigger,
             repoCount: repos.filter { !$0.excluded }.count
         )
         run.stopped = reason
-        record(run)
+        if !(reason == StopReason.unreachable && history.first?.stopped == StopReason.unreachable) { record(run) }
         saveState()
+    }
+
+    // Nothing is here yet and no organization's repos could be listed: a stop, not a sync.
+    private func stopListing(_ result: CloneStepResult, started: Date, trigger: SyncTrigger) {
+        let problems = Array(result.listingProblems.values)
+        if !problems.isEmpty, problems.allSatisfy({ $0 == .unreachable }) {
+            log("Sync stopped: couldn't reach GitHub to list repos")
+            access = .unreachable(detail: StopReason.listingFailed)
+            accessChecked = Date()
+            stopRun(started: started, trigger: trigger, reason: StopReason.unreachable, outcome: reachOutcome)
+            return
+        }
+        let failed = result.listingProblems.keys.sorted()
+        let owners = failed.map { key in syncedOrgs.first { $0.lowercased() == key } ?? key }
+        let copy = ListingStopCopy.make(owners: owners, problems: failed.compactMap { result.listingProblems[$0] })
+        log("Sync stopped: \(copy.problem)")
+        stopRun(started: started, trigger: trigger, reason: copy.problem)
+        cloneNextStep = copy.nextStep
     }
 
     private func adopt(_ report: AccessReport) {

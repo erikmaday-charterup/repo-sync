@@ -50,17 +50,32 @@ extension AppModel {
         accessCheckedOverHTTPS = overHTTPS
     }
 
-    // A sync that couldn't reach GitHub at `attempt`, after the last one that did at `lastSync`.
-    func showPreviewOffline(lastSync: Date, attempt: Date) {
-        access = .unreachable(detail: SandboxGitHub.offlineDetail)
+    // Syncs that couldn't reach GitHub, the last at `attempt`, after the last one that did at `lastSync`.
+    // With the network down that's offline; up, `tries` in a row, where three is past the retries.
+    func showPreviewUnreachable(lastSync: Date, attempt: Date, networkUp: Bool, tries: Int = 1) {
+        access = .unreachable(detail: networkUp ? SandboxGitHub.downDetail : SandboxGitHub.offlineDetail)
+        accessCheckedOverHTTPS = false
+        networkPathUp = networkUp
         self.lastSync = lastSync
-        schedule = SyncSchedule().attempted(at: attempt, offline: true)
+        schedule = (0..<tries).reduce(SyncSchedule()) { schedule, _ in
+            schedule.attempted(at: attempt, outcome: networkUp ? .unreachable : .offline)
+        }
     }
 
     func showPreviewOnline(lastSync: Date) {
         access = .working
+        accessCheckedOverHTTPS = true
+        networkPathUp = true
         self.lastSync = lastSync
         schedule = SyncSchedule()
+    }
+
+    func showPreviewNetworkPath(up: Bool) {
+        networkPathUp = up
+    }
+
+    func showPreviewMissingFolders(_ folders: [String]) {
+        missingFolders = Set(folders.map(RepoPaths.key))
     }
 
     func showPreviewUpdate(_ update: AvailableUpdate?, failed: Bool) {
@@ -73,10 +88,11 @@ extension AppModel {
         githubLogin = login
     }
 
-    func showPreviewCloneProblem(_ problem: String?) {
+    func showPreviewCloneProblem(_ problem: String?, nextStep: String? = nil) {
         showPreviewIdle()
         cloneActivity = CloneActivity()
         cloneProblem = problem
+        cloneNextStep = nextStep
     }
 
     func showPreviewOrganizations(

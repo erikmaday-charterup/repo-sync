@@ -8,9 +8,15 @@ enum SandboxGitHub {
     static let archivedMarker = "repo-sync-archived"
     // In an org's folder, it leaves the org out of your memberships while its repos still list, like an org you've left.
     static let notMemberMarker = "repo-sync-not-member"
-    // In the sandbox folder, it makes the stand-in GitHub unreachable, like a Mac that's offline.
+    // In the sandbox folder: the network is down, so the stand-in GitHub can't be reached.
     static let offlineMarker = "repo-sync-offline"
+    // In the sandbox folder: the network is up, but the stand-in GitHub doesn't answer, like a blocked port or an outage.
+    static let githubDownMarker = "repo-sync-github-down"
+    // In the sandbox folder: the stand-in GitHub's API answers with a server error.
+    static let githubErrorMarker = "repo-sync-github-error"
     static let offlineDetail = "Could not resolve host: github.com"
+    static let downDetail = "ssh: connect to host github.com port 22: Connection timed out"
+    private static let serverErrorStatus = 500
 
     private static let githubPrefix = "https://github.com/"
     private static let githubURLPrefixes = [githubPrefix, "git@github.com:", "ssh://git@github.com/"]
@@ -53,17 +59,27 @@ enum SandboxGitHub {
     )
 
     static func isOffline(root: URL) -> Bool {
-        FileManager.default.fileExists(atPath: root.appendingPathComponent(offlineMarker).path)
+        has(offlineMarker, root: root)
+    }
+
+    private static func has(_ marker: String, root: URL) -> Bool {
+        FileManager.default.fileExists(atPath: root.appendingPathComponent(marker).path)
     }
 
     static func checkAccess(using repo: RepoRef, root: URL) async -> AccessState {
-        isOffline(root: root) ? .unreachable(detail: offlineDetail) : await SyncEngine.checkAccess(using: repo)
+        if isOffline(root: root) { return .unreachable(detail: offlineDetail) }
+        if has(githubDownMarker, root: root) { return .unreachable(detail: downDetail) }
+        return await SyncEngine.checkAccess(using: repo)
     }
 
     static func transport(root: URL) -> HTTPTransport {
         { request in
             guard let url = request.url else { throw GitHubError.malformed }
-            guard !isOffline(root: root) else { throw URLError(.notConnectedToInternet) }
+            if isOffline(root: root) { throw URLError(.notConnectedToInternet) }
+            if has(githubDownMarker, root: root) { throw URLError(.timedOut) }
+            if has(githubErrorMarker, root: root), let http = HTTPURLResponse(url: url, statusCode: serverErrorStatus, httpVersion: nil, headerFields: nil) {
+                return (Data("{}".utf8), http)
+            }
             let (status, body) = response(for: url, root: root)
             guard let http = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil) else {
                 throw GitHubError.malformed

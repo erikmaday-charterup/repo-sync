@@ -2,6 +2,11 @@ import Foundation
 
 // Statuses are matched by path, since two folders can hold repos with the same name.
 enum RepoStatuses {
+    // Every repo failed to reach GitHub, like a lid closed mid-sync: an attempt that didn't reach GitHub, not news about each repo.
+    static func allUnreachable(_ outcomes: [RepoOutcome]) -> Bool {
+        !outcomes.isEmpty && outcomes.allSatisfy { $0 == .failed(reason: SyncEngine.unreachableReason) }
+    }
+
     static func byPath(_ statuses: [RepoStatus]) -> [String: RepoStatus] {
         Dictionary(statuses.map { (RepoPaths.key($0.path), $0) }, uniquingKeysWith: { first, _ in first })
     }

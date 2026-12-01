@@ -11,6 +11,8 @@ enum SyncEngine {
         "operation timed out", "network is unreachable", "connection refused", "connection reset"
     ]
 
+    static let unreachableReason = "Couldn't reach GitHub"
+
     enum FailureKind {
         case auth, network, other
     }
@@ -164,7 +166,7 @@ enum SyncEngine {
         let fetch = await Git.run(["fetch", "--prune", "--quiet", "origin"], in: repo.url, timeout: 180)
         if !fetch.ok {
             switch classify(fetch) {
-            case .network: return .failed(reason: "Couldn't reach GitHub")
+            case .network: return .failed(reason: unreachableReason)
             case .auth:
                 if fetch.stderr.lowercased().contains("repository not found") {
                     return .failed(reason: "GitHub says this repo doesn't exist or you can't see it")

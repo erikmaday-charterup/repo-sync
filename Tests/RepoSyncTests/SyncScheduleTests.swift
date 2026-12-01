@@ -10,68 +10,98 @@ final class SyncScheduleTests: XCTestCase {
     }
 
     func testASyncIsDueAnIntervalAfterTheLastOne() {
-        let schedule = SyncSchedule().attempted(at: start, offline: false)
+        let schedule = SyncSchedule().attempted(at: start, outcome: .reached)
 
         XCTAssertEqual(schedule.next(lastSync: start, interval: hour, now: start), start.addingTimeInterval(hour))
-        XCTAssertFalse(schedule.isOffline)
+        XCTAssertFalse(schedule.isRetrying)
     }
 
     // A refused login or a missing folder doesn't move the last sync, and still waits a full interval.
     func testAStoppedRunWaitsAnIntervalFromTheAttempt() {
         let lastSync = start.addingTimeInterval(-3 * hour)
-        let schedule = SyncSchedule().attempted(at: start, offline: false)
+        let schedule = SyncSchedule().attempted(at: start, outcome: .stopped)
 
         XCTAssertEqual(schedule.next(lastSync: lastSync, interval: hour, now: start), start.addingTimeInterval(hour))
     }
 
     func testOfflineRetriesAfterOneMinuteThenFiveThenTheInterval() {
         let lastSync = start.addingTimeInterval(-2 * hour)
-        let first = SyncSchedule().attempted(at: start, offline: true)
-        XCTAssertTrue(first.isOffline)
+        let first = SyncSchedule().attempted(at: start, outcome: .offline)
+        XCTAssertTrue(first.isRetrying)
         XCTAssertEqual(first.next(lastSync: lastSync, interval: hour, now: start), start.addingTimeInterval(60))
 
         let secondTry = start.addingTimeInterval(60)
-        let second = first.attempted(at: secondTry, offline: true)
+        let second = first.attempted(at: secondTry, outcome: .offline)
         XCTAssertEqual(second.next(lastSync: lastSync, interval: hour, now: secondTry), secondTry.addingTimeInterval(5 * 60))
 
         let thirdTry = secondTry.addingTimeInterval(5 * 60)
-        let third = second.attempted(at: thirdTry, offline: true)
+        let third = second.attempted(at: thirdTry, outcome: .offline)
         XCTAssertEqual(third.next(lastSync: lastSync, interval: hour, now: thirdTry), thirdTry.addingTimeInterval(hour))
+        XCTAssertFalse(third.reachFailing)
+    }
+
+    // Online but GitHub doesn't answer: the same quiet retries, then a failure once they've been used up.
+    func testGitHubNotAnsweringWhileOnlineFailsAfterTheRetries() {
+        let first = SyncSchedule().attempted(at: start, outcome: .unreachable)
+        XCTAssertEqual(first.next(lastSync: nil, interval: hour, now: start), start.addingTimeInterval(60))
+        XCTAssertFalse(first.reachFailing)
+        let second = first.attempted(at: start.addingTimeInterval(60), outcome: .unreachable)
+        XCTAssertFalse(second.reachFailing)
+        let third = second.attempted(at: start.addingTimeInterval(360), outcome: .unreachable)
+        XCTAssertTrue(third.reachFailing)
+        XCTAssertFalse(third.attempted(at: start.addingTimeInterval(hour), outcome: .reached).reachFailing)
+    }
+
+    // Tries made while the network was down don't count toward the failure.
+    func testOfflineTriesDontCountTowardTheFailure() {
+        let schedule = SyncSchedule()
+            .attempted(at: start, outcome: .offline)
+            .attempted(at: start.addingTimeInterval(60), outcome: .offline)
+            .attempted(at: start.addingTimeInterval(360), outcome: .unreachable)
+
+        XCTAssertFalse(schedule.reachFailing)
     }
 
     func testARunThatReachesGitHubEndsTheRetries() {
         let back = start.addingTimeInterval(60)
-        let schedule = SyncSchedule().attempted(at: start, offline: true).attempted(at: back, offline: false)
+        let schedule = SyncSchedule().attempted(at: start, outcome: .offline).attempted(at: back, outcome: .reached)
 
-        XCTAssertFalse(schedule.isOffline)
+        XCTAssertFalse(schedule.isRetrying)
         XCTAssertEqual(schedule.next(lastSync: back, interval: hour, now: back), back.addingTimeInterval(hour))
     }
 
     func testTheNetworkComingBackRetriesWithinSeconds() {
         let returned = start.addingTimeInterval(20)
-        let schedule = SyncSchedule().attempted(at: start, offline: true).networkCameBack(at: returned)
+        let schedule = SyncSchedule().attempted(at: start, outcome: .offline).networkCameBack(at: returned)
 
         XCTAssertEqual(
             schedule.next(lastSync: nil, interval: hour, now: returned), returned.addingTimeInterval(SyncSchedule.networkSettleDelay)
         )
     }
 
-    func testTheNetworkComingBackChangesNothingWhenOnline() {
-        let schedule = SyncSchedule().attempted(at: start, offline: false)
+    func testTheNetworkComingBackChangesNothingWhenNotRetrying() {
+        let schedule = SyncSchedule().attempted(at: start, outcome: .reached)
 
         XCTAssertEqual(schedule.networkCameBack(at: start.addingTimeInterval(20)), schedule)
     }
 
+    // The hold starts when the Mac goes to sleep, so a timer tick that beats the wake notification can't sync early.
+    func testSleepingHoldsSyncsUntilWakeIsHandled() {
+        let schedule = SyncSchedule().attempted(at: start, outcome: .reached).asleep()
+
+        XCTAssertEqual(schedule.next(lastSync: start, interval: hour, now: start.addingTimeInterval(3 * hour)), .distantFuture)
+    }
+
     func testWakingHoldsADueSyncForAFewSeconds() {
         let woke = start.addingTimeInterval(3 * hour)
-        let schedule = SyncSchedule().attempted(at: start, offline: false).woke(at: woke)
+        let schedule = SyncSchedule().attempted(at: start, outcome: .reached).asleep().woke(at: woke)
 
         XCTAssertEqual(schedule.next(lastSync: start, interval: hour, now: woke), woke.addingTimeInterval(SyncSchedule.wakeDelay))
     }
 
     func testWakingNeverMakesASyncDueSooner() {
         let woke = start.addingTimeInterval(10 * 60)
-        let schedule = SyncSchedule().attempted(at: start, offline: false).woke(at: woke)
+        let schedule = SyncSchedule().attempted(at: start, outcome: .reached).woke(at: woke)
 
         XCTAssertEqual(schedule.next(lastSync: start, interval: hour, now: woke), start.addingTimeInterval(hour))
     }
@@ -79,14 +109,14 @@ final class SyncScheduleTests: XCTestCase {
     func testARunEndsTheWakeHold() {
         let woke = start.addingTimeInterval(3 * hour)
         let ran = woke.addingTimeInterval(SyncSchedule.wakeDelay)
-        let schedule = SyncSchedule().woke(at: woke).attempted(at: ran, offline: true)
+        let schedule = SyncSchedule().woke(at: woke).attempted(at: ran, outcome: .offline)
 
         XCTAssertEqual(schedule.next(lastSync: start, interval: hour, now: ran), ran.addingTimeInterval(60))
     }
 
     func testRetriesNeverWaitLongerThanTheInterval() {
         let quarter: TimeInterval = 4 * 60
-        let schedule = SyncSchedule().attempted(at: start, offline: true).attempted(at: start, offline: true)
+        let schedule = SyncSchedule().attempted(at: start, outcome: .offline).attempted(at: start, outcome: .offline)
 
         XCTAssertEqual(schedule.next(lastSync: nil, interval: quarter, now: start), start.addingTimeInterval(quarter))
     }

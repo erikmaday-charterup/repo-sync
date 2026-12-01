@@ -77,6 +77,8 @@ final class AppModel: ObservableObject {
     // The last run that pulled or checked something; a run that stopped doesn't move it.
     @Published var lastSync: Date?
     @Published var schedule = SyncSchedule()
+    // Whether the Mac has a network path at all, from NWPathMonitor; the sandbox reads its offline marker instead.
+    @Published var networkPathUp = true
     @Published var isSyncing = false
     @Published var progress = (done: 0, total: 0)
     @Published var statuses: [RepoStatus] = []
@@ -118,6 +120,8 @@ final class AppModel: ObservableObject {
     @Published var leftRepos: [String: LeftRepos] = [:]
     // Why the latest sync couldn't look for new repos, for the onboarding cloning step.
     @Published var cloneProblem: String?
+    // What to do about it, when the access guidance doesn't already say.
+    @Published var cloneNextStep: String?
     @Published var availableUpdate: AvailableUpdate?
     @Published var isInstallingUpdate = false
     @Published var updateFailed = false
@@ -181,12 +185,18 @@ final class AppModel: ObservableObject {
     let mode: RunMode
     let onboardingHome: URL
     let githubTransport: HTTPTransport
+    // How a check after wake or a network return waits; tests pass one that doesn't, so nothing outlives them on the real clock.
+    let wait: (TimeInterval) async -> Void
     var isPreview: Bool { mode == .preview }
 
     // Preview and sandbox keep their state, history, log and repos apart from the real ones and never reach GitHub, check for updates or register at login.
-    init(mode: RunMode = .live, sandboxSettingsSuite: String = RunMode.sandboxSettingsSuite) {
+    init(
+        mode: RunMode = .live, sandboxSettingsSuite: String = RunMode.sandboxSettingsSuite,
+        wait: @escaping (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }
+    ) {
         let fileManager = FileManager.default
         self.mode = mode
+        self.wait = wait
         let folders = mode.folders(
             applicationSupport: fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0],
             home: fileManager.homeDirectoryForCurrentUser,
@@ -272,6 +282,11 @@ final class AppModel: ObservableObject {
             }
         }
         NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.macWillSleep() }
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in self?.macDidWake() }
@@ -280,8 +295,8 @@ final class AppModel: ObservableObject {
         if mode.isLive {
             let monitor = NWPathMonitor()
             monitor.pathUpdateHandler = { [weak self] path in
-                guard path.status == .satisfied else { return }
-                Task { @MainActor [weak self] in self?.networkBecameAvailable() }
+                let up = path.status == .satisfied
+                Task { @MainActor [weak self] in self?.noteNetworkPath(up: up) }
             }
             monitor.start(queue: .main)
             networkMonitor = monitor
@@ -294,20 +309,29 @@ final class AppModel: ObservableObject {
         Task { await checkForUpdate() }
     }
 
+    func macWillSleep() {
+        schedule = schedule.asleep()
+    }
+
     func macDidWake(at now: Date = Date()) {
         schedule = schedule.woke(at: now)
         checkSyncDue(after: SyncSchedule.wakeDelay)
     }
 
+    func noteNetworkPath(up: Bool) {
+        if networkPathUp != up { networkPathUp = up }
+        if up { networkBecameAvailable() }
+    }
+
     func networkBecameAvailable(at now: Date = Date()) {
-        guard schedule.isOffline else { return }
+        guard schedule.isRetrying else { return }
         schedule = schedule.networkCameBack(at: now)
         checkSyncDue(after: SyncSchedule.networkSettleDelay)
     }
 
     private func checkSyncDue(after seconds: TimeInterval) {
-        Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+        Task { [weak self, wait] in
+            await wait(seconds)
             self?.syncIfDue()
         }
     }
@@ -363,7 +387,7 @@ final class AppModel: ObservableObject {
 
     var hasFailure: Bool {
         if folderMissing || setupProblem == .git { return true }
-        if accessRefused { return true }
+        if accessRefused || reachability == .failing { return true }
         if !troubledOrgs.isEmpty || !missingFolderPaths.isEmpty { return true }
         return statuses.contains { if case .failed = $0.outcome { return true } else { return false } }
     }
@@ -374,12 +398,30 @@ final class AppModel: ObservableObject {
         return false
     }
 
+    var isNetworkPathUp: Bool {
+        if case .sandbox(let root) = mode { return !SandboxGitHub.isOffline(root: root) }
+        return networkPathUp
+    }
+
+    // Offline only when the network is down; online, GitHub not answering retries quietly, then counts as a failure.
+    var reachability: Reachability {
+        guard case .unreachable = access else { return .reachable }
+        if !isNetworkPathUp { return .offline }
+        return schedule.reachFailing ? .failing : .retrying
+    }
+
     // What the menu says above the lists when something keeps Repo Sync from syncing or cloning.
     var accessGuidance: AccessGuidance? {
         AccessGuidance.make(
             folderMissing: folderMissing, folderCount: sources.distinctFolderCount, unreadable: allUnreadableFolders,
-            access: access, problem: setupProblem, overHTTPS: accessCheckedOverHTTPS
+            access: access, problem: setupProblem, overHTTPS: accessCheckedOverHTTPS, reachability: reachability
         )
+    }
+
+    // Part of what's configured isn't syncing; hidden only when a failure stopped everything and the line above says so.
+    var menuNotices: [String] {
+        if let guidance = accessGuidance, guidance.syncStopped, !guidance.isQuiet { return [] }
+        return AccessGuidance.notices(troubledOrgs: troubledOrgs, missingFolders: missingFolderPaths, unreadable: unreadableFolderPaths)
     }
 
     var troubledOrgs: [String] { OrgAccess.troubledOrgs(orgProblems, in: sources) }

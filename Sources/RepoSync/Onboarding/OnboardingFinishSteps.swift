@@ -1,31 +1,5 @@
 import SwiftUI
 
-private struct StatusLine<Accessory: View>: View {
-    let headline: String
-    let detail: String
-    @ViewBuilder let accessory: Accessory
-
-    var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(headline).font(.system(size: 13, weight: .medium))
-                Text(detail).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 8)
-            accessory
-        }
-    }
-}
-
-private struct StatusIcon: View {
-    let symbol: String
-    let color: Color
-
-    var body: some View {
-        Image(systemName: symbol).font(.system(size: 20)).foregroundStyle(color).frame(width: 24)
-    }
-}
-
 struct CloningStep: View {
     @EnvironmentObject private var model: AppModel
 
@@ -34,11 +8,11 @@ struct CloningStep: View {
         VStack(alignment: .leading, spacing: 12) {
             StepTitle("Cloning your repos")
             if let problem = stopProblem(activity) {
-                let fix = CloningStopCopy(problem: problem, guidance: model.accessGuidance)
+                let fix = CloningStopCopy(problem: problem, guidance: model.accessGuidance, nextStep: model.cloneNextStep)
                 StepBody(fix.body)
                 StepBox {
-                    HStack(alignment: .top, spacing: 12) {
-                        StatusIcon(symbol: "exclamationmark.circle.fill", color: .orange)
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        FailureMark(size: 15)
                         VStack(alignment: .leading, spacing: 8) {
                             Text(fix.headline).font(.system(size: 13, weight: .medium)).fixedSize(horizontal: false, vertical: true)
                             if let command = fix.command { CopyableCommand(command: command) }

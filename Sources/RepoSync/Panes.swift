@@ -178,7 +178,8 @@ private struct RunRow: View {
                         .frame(width: 66, alignment: .leading)
                     Text(run.summary)
                         .font(.system(size: 12))
-                        .foregroundStyle(run.stopped == nil ? Color.secondary : Color.red)
+                        // Not reaching GitHub isn't a failure on its own, so only other stops are red.
+                        .foregroundStyle(run.stopped == nil || run.stopped == AppModel.StopReason.unreachable ? Color.secondary : Color.red)
                     Spacer()
                     Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
                 }
@@ -406,7 +407,7 @@ struct SettingsPane: View {
                 if let note = AccessGuidance.settingsNote(access: model.access, setupProblem: model.setupProblem, overHTTPS: model.accessCheckedOverHTTPS),
                    !model.isCheckingAccess {
                     RowNotes {
-                        RowNote(text: note.message, warning: true)
+                        RowNote(text: note.message, warning: true, color: .red)
                         if let command = note.command { CopyableCommand(command: command).padding(.top, 2) }
                     }
                     .padding(.horizontal, 10)
@@ -473,7 +474,7 @@ struct SettingsPane: View {
 
     private var accessTitle: String {
         if model.isCheckingAccess { return "Checking" }
-        return AccessStatusText.settings(model.access)
+        return AccessStatusText.settings(model.access, reachability: model.reachability)
     }
 
     private var accessSymbol: String {
@@ -481,14 +482,15 @@ struct SettingsPane: View {
         case .working: return "checkmark.circle"
         case .unknown: return "circle.dashed"
         case .refused: return "xmark.circle"
-        case .unreachable: return "wifi.slash"
+        case .unreachable: return model.reachability == .offline ? "wifi.slash" : "xmark.circle"
         }
     }
 
     private var accessColor: Color {
         switch model.access {
         case .working: return .green
-        case .unknown, .unreachable: return .secondary
+        case .unknown: return .secondary
+        case .unreachable: return model.reachability == .failing ? .red : .secondary
         case .refused: return .red
         }
     }
@@ -761,10 +763,11 @@ struct RowNotes<Content: View>: View {
 private struct RowNote: View {
     let text: String
     var warning = false
+    var color: Color = .orange
 
     var body: some View {
         if warning {
-            WarningText(text: text, size: 11)
+            WarningText(text: text, color: color, size: 11)
         } else {
             Text(text).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }

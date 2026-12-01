@@ -56,9 +56,24 @@ final class SandboxWorld {
         FileManager.default.createFile(atPath: marker.path, contents: nil)
     }
 
-    func setOffline(_ offline: Bool) {
-        let marker = root.appendingPathComponent(SandboxGitHub.offlineMarker)
-        if offline {
+    // The network is down.
+    func setOffline(_ on: Bool) {
+        setMarker(SandboxGitHub.offlineMarker, on)
+    }
+
+    // The network is up, but GitHub doesn't answer.
+    func setGitHubDown(_ on: Bool) {
+        setMarker(SandboxGitHub.githubDownMarker, on)
+    }
+
+    // GitHub's API answers with a server error.
+    func setGitHubError(_ on: Bool) {
+        setMarker(SandboxGitHub.githubErrorMarker, on)
+    }
+
+    private func setMarker(_ name: String, _ on: Bool) {
+        let marker = root.appendingPathComponent(name)
+        if on {
             FileManager.default.createFile(atPath: marker.path, contents: nil)
         } else {
             try? FileManager.default.removeItem(at: marker)
@@ -103,7 +118,8 @@ final class SandboxWorld {
     // The support folder is made first, as make-sandbox.sh does, so the launch keeps the settings seeded here.
     func launch() async throws -> AppModel {
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
-        let model = AppModel(mode: .sandbox(root: root), sandboxSettingsSuite: settings.name)
+        // Checks after wake or a network return run at once, so none is left waiting on the real clock after a test.
+        let model = AppModel(mode: .sandbox(root: root), sandboxSettingsSuite: settings.name, wait: { _ in })
         models.append(model)
         await model.startup?.value
         await settle(model)

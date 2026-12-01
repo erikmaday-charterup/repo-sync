@@ -170,14 +170,44 @@ final class GhStatusTests: XCTestCase {
     func testUnreachableGitHubIsShownInsteadOfASignInHint() throws {
         let guidance = try XCTUnwrap(AccessGuidance.make(
             folderMissing: false, access: .unreachable(detail: "Could not resolve host"),
-            problem: .ghLogin, overHTTPS: true
+            problem: .ghLogin, overHTTPS: true, reachability: .offline
         ))
 
         XCTAssertEqual(guidance.message, "Offline. Repo Sync will sync when it can reach GitHub.")
         XCTAssertNil(guidance.command)
         XCTAssertFalse(guidance.offersSetup)
         XCTAssertTrue(guidance.syncStopped)
+        XCTAssertTrue(guidance.isQuiet)
         XCTAssertTrue(guidance.isOffline)
+    }
+
+    // Online but GitHub doesn't answer: quiet while retrying, then a failure with a step to take.
+    func testGitHubNotAnsweringWhileOnlineSaysSoThenGoesLoud() throws {
+        let retrying = try XCTUnwrap(AccessGuidance.make(
+            folderMissing: false, access: .unreachable(detail: "Connection timed out"), problem: nil, overHTTPS: false, reachability: .retrying
+        ))
+        XCTAssertEqual(retrying.message, "Couldn't reach GitHub, so nothing was pulled. Repo Sync tries again in a few minutes.")
+        XCTAssertTrue(retrying.isQuiet)
+        XCTAssertFalse(retrying.isOffline)
+
+        let failing = try XCTUnwrap(AccessGuidance.make(
+            folderMissing: false, access: .unreachable(detail: "Connection timed out"), problem: nil, overHTTPS: false, reachability: .failing
+        ))
+        XCTAssertEqual(
+            failing.message, "Couldn't reach GitHub, so nothing was pulled. Check your network and GitHub's status page, then sync again."
+        )
+        XCTAssertEqual(failing.command, "ssh -T git@github.com")
+        XCTAssertFalse(failing.isQuiet)
+        XCTAssertNil(AccessGuidance.make(
+            folderMissing: false, access: .unreachable(detail: "Connection timed out"), problem: nil, overHTTPS: true, reachability: .failing
+        )?.command)
+    }
+
+    func testTheHeaderSaysOfflineOnlyWhenTheNetworkIsDown() {
+        let unreachable = AccessState.unreachable(detail: "Connection timed out")
+        XCTAssertEqual(AccessStatusText.header(unreachable, reachability: .offline), "Offline")
+        XCTAssertEqual(AccessStatusText.header(unreachable, reachability: .retrying), "Not reachable")
+        XCTAssertEqual(AccessStatusText.settings(unreachable, reachability: .failing), "Not reachable")
     }
 
     func testChecklistProblemSaysWhatToRun() throws {
@@ -199,26 +229,46 @@ final class GhStatusTests: XCTestCase {
         XCTAssertTrue(guidance.syncStopped)
     }
 
-    func testRefusedOverSSHSaysToCheckTheKey() throws {
-        let guidance = try XCTUnwrap(AccessGuidance.make(
-            folderMissing: false, access: .refused(detail: "Permission denied (publickey)"), problem: nil, overHTTPS: false
+    func testRefusedOverSSHSaysToCheckTheKeyOnlyWhenTheKeyWasRefused() throws {
+        let key = try XCTUnwrap(AccessGuidance.make(
+            folderMissing: false, access: .refused(detail: "git@github.com: Permission denied (publickey)."), problem: nil, overHTTPS: false
         ))
-
         XCTAssertEqual(
-            guidance.message,
+            key.message,
             "GitHub refused git's SSH key, so nothing was pulled. Check that your key is added to GitHub, then sync again."
         )
-        XCTAssertEqual(guidance.command, "ssh -T git@github.com")
-        XCTAssertFalse(guidance.isOffline)
+        XCTAssertEqual(key.command, "ssh -T git@github.com")
+        XCTAssertFalse(key.isQuiet)
+
+        let hostKey = try XCTUnwrap(AccessGuidance.make(
+            folderMissing: false, access: .refused(detail: "Host key verification failed."), problem: nil, overHTTPS: false
+        ))
+        XCTAssertEqual(hostKey.message, "GitHub refused git's request, so nothing was pulled. Host key verification failed.")
+        XCTAssertNil(hostKey.command)
+    }
+
+    func testRefusedOverHTTPSOffersSetupGitOnlyForALoginProblem() throws {
+        let gone = try XCTUnwrap(AccessGuidance.make(
+            folderMissing: false, access: .refused(detail: "remote: Repository not found."), problem: nil, overHTTPS: true
+        ))
+        XCTAssertEqual(gone.message, "GitHub refused git's request, so nothing was pulled. remote: Repository not found.")
+        XCTAssertNil(gone.command)
     }
 
     // The account row above already says what to do about gh, so the access row only speaks for git's own login.
     func testSettingsSaysWhatToDoWhenGitsLoginIsRefused() throws {
-        let overSSH = try XCTUnwrap(AccessGuidance.settingsNote(access: .refused(detail: "Permission denied"), setupProblem: nil, overHTTPS: false))
+        let overSSH = try XCTUnwrap(AccessGuidance.settingsNote(
+            access: .refused(detail: "git@github.com: Permission denied (publickey)."), setupProblem: nil, overHTTPS: false
+        ))
+        XCTAssertEqual(
+            overSSH.message, "GitHub refused git's SSH key, so nothing was pulled. Check that your key is added to GitHub, then press Check now."
+        )
         XCTAssertEqual(overSSH.command, "ssh -T git@github.com")
         let overHTTPS = try XCTUnwrap(AccessGuidance.settingsNote(access: .refused(detail: "Authentication failed"), setupProblem: nil, overHTTPS: true))
         XCTAssertEqual(overHTTPS.message, AccessGuidance.refusedOverHTTPS)
         XCTAssertEqual(overHTTPS.command, "gh auth setup-git")
+        let other = try XCTUnwrap(AccessGuidance.settingsNote(access: .refused(detail: "Host key verification failed."), setupProblem: nil, overHTTPS: false))
+        XCTAssertEqual(other.message, "GitHub refused git's request, so nothing was pulled. Host key verification failed.")
 
         XCTAssertNil(AccessGuidance.settingsNote(access: .refused(detail: "Authentication failed"), setupProblem: .ghLogin, overHTTPS: true))
         XCTAssertNil(AccessGuidance.settingsNote(access: .unreachable(detail: "Could not resolve host"), setupProblem: nil, overHTTPS: true))
@@ -226,25 +276,60 @@ final class GhStatusTests: XCTestCase {
         XCTAssertNil(AccessGuidance.settingsNote(access: .unknown, setupProblem: nil, overHTTPS: true))
     }
 
-    // Setup's cloning step carries the menu's message and command, and says to try again.
+    // Setup's cloning step carries the menu's message and command, in setup's words, and says to try again.
     func testAStoppedFirstCloneSaysWhatToFix() {
         let refused = AccessGuidance.make(folderMissing: false, access: .refused(detail: "Authentication failed"), problem: nil, overHTTPS: true)
         let fix = CloningStopCopy(problem: AppModel.StopReason.accessFailed, guidance: refused)
-        XCTAssertEqual(fix.headline, AccessGuidance.refusedOverHTTPS)
+        XCTAssertEqual(fix.headline, "GitHub refused git's login, so nothing was cloned. This makes git use gh's login:")
         XCTAssertEqual(fix.command, "gh auth setup-git")
         XCTAssertEqual(fix.body, "Nothing was cloned. Fix this, then press Try again.")
 
-        let listing = CloningStopCopy(problem: AppModel.StopReason.listingFailed, guidance: nil)
-        XCTAssertEqual(listing.headline, "Couldn't list repos on GitHub")
+        let listing = CloningStopCopy(problem: "GitHub didn't list the repos for acme-web (GitHub answered 502).", guidance: nil)
+        XCTAssertEqual(listing.headline, "GitHub didn't list the repos for acme-web (GitHub answered 502).")
         XCTAssertNil(listing.command)
+        XCTAssertEqual(listing.body, "Nothing was cloned yet. Wait a minute, then press Try again.")
 
         let offline = CloningStopCopy(
             problem: AppModel.StopReason.unreachable,
-            guidance: AccessGuidance.make(folderMissing: false, access: .unreachable(detail: "Could not resolve host"), problem: nil, overHTTPS: true)
+            guidance: AccessGuidance.make(
+                folderMissing: false, access: .unreachable(detail: "Could not resolve host"), problem: nil, overHTTPS: true, reachability: .offline
+            )
         )
         XCTAssertEqual(offline.headline, AccessGuidance.offline)
         XCTAssertEqual(offline.body, "Nothing was cloned yet. Press Try again once you're online.")
+
+        let retrying = CloningStopCopy(
+            problem: AppModel.StopReason.unreachable,
+            guidance: AccessGuidance.make(
+                folderMissing: false, access: .unreachable(detail: "Connection timed out"), problem: nil, overHTTPS: true, reachability: .retrying
+            )
+        )
+        XCTAssertEqual(retrying.headline, "Couldn't reach GitHub, so nothing was cloned. Repo Sync tries again in a few minutes.")
+        XCTAssertEqual(retrying.body, "Nothing was cloned yet. Repo Sync tries again in a few minutes, or press Try again.")
         XCTAssertEqual(CloningStopCopy.tryAgain, "Try again")
+    }
+
+    func testAFirstRunListingFailureSaysWhatFailedAndWhatToDo() {
+        let error = ListingStopCopy.make(owners: ["acme-web"], problems: [.accessRefused("GitHub answered 502")])
+        XCTAssertEqual(error.problem, "GitHub didn't list the repos for acme-web (GitHub answered 502).")
+        XCTAssertNil(error.nextStep)
+
+        let singleSignOn = ListingStopCopy.make(owners: ["acme-web", "acme-data"], problems: [.ssoRequired(nil), .ssoRequired(nil)])
+        XCTAssertEqual(singleSignOn.problem, "GitHub hides 2 organizations' repos until gh's login is approved for their single sign-on.")
+        XCTAssertEqual(
+            CloningStopCopy(problem: singleSignOn.problem, guidance: nil, nextStep: singleSignOn.nextStep).body,
+            "Nothing was cloned yet. Sign in through the organization's single sign-on on github.com, run gh auth refresh -h github.com, then press Try again."
+        )
+    }
+
+    // While retrying, Next sync says when; while the network is down it says it waits for it. Never "Due now".
+    func testNextSyncSaysWhenARetryIsDue() {
+        let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        XCTAssertEqual(NextSyncText.text(next: now.addingTimeInterval(50), now: now, reachability: .offline), "When online")
+        XCTAssertEqual(NextSyncText.text(next: now.addingTimeInterval(50), now: now, reachability: .retrying), "in 1 min")
+        XCTAssertEqual(NextSyncText.text(next: now.addingTimeInterval(-5), now: now, reachability: .failing), "in 1 min")
+        XCTAssertEqual(NextSyncText.text(next: now.addingTimeInterval(290), now: now, reachability: .retrying), "in 5 min")
+        XCTAssertEqual(NextSyncText.text(next: now.addingTimeInterval(30), now: now, reachability: .reachable), "Due now")
     }
 
     func testNothingToSayWhenEverythingWorks() {

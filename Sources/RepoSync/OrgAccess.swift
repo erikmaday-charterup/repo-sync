@@ -110,7 +110,7 @@ struct BlockedRepos: Equatable {
 
 extension OrgAccess {
     static let refusedReason = "GitHub refused access"
-    static let unreachableReason = "Couldn't reach GitHub"
+    static let unreachableReason = SyncEngine.unreachableReason
     static let missingFolderReason = "This folder is missing, so its repos weren't pulled"
     static let unreadableFolderReason = "Repo Sync can't read this folder, so its repos weren't pulled"
 

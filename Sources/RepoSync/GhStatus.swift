@@ -163,39 +163,62 @@ struct GhStatus {
 enum AccessStatusText {
     static let refused = "Login refused"
     static let offline = "Offline"
+    static let notReachable = "Not reachable"
 
-    static func header(_ access: AccessState) -> String {
+    static func header(_ access: AccessState, reachability: Reachability = .offline) -> String {
         switch access {
         case .unknown: return "Not checked"
         case .working: return "Connected"
         case .refused: return refused
-        case .unreachable: return offline
+        case .unreachable: return reachability == .offline ? offline : notReachable
         }
     }
 
-    static func settings(_ access: AccessState) -> String {
+    static func settings(_ access: AccessState, reachability: Reachability = .offline) -> String {
         switch access {
         case .unknown: return "Not checked yet"
         case .working: return "Working"
         case .refused: return refused
-        case .unreachable: return offline
+        case .unreachable: return reachability == .offline ? offline : notReachable
         }
     }
 }
 
 // What the panel says above the repo list when something keeps Repo Sync from syncing or cloning.
 struct AccessGuidance: Equatable {
+    static let stoppedPulling = "so nothing was pulled"
+    static let stoppedCloning = "so nothing was cloned"
     static let offline = "Offline. Repo Sync will sync when it can reach GitHub."
-    static let refused = "GitHub refused git's SSH key, so nothing was pulled. Check that your key is added to GitHub, then sync again."
+    static let unreachableRetrying = "Couldn't reach GitHub, \(stoppedPulling). Repo Sync tries again in a few minutes."
+    static let unreachableFailing = "Couldn't reach GitHub, \(stoppedPulling). Check your network and GitHub's status page, then sync again."
+    static let refusedKey = "GitHub refused git's SSH key, \(stoppedPulling). Check that your key is added to GitHub, then sync again."
+    static let refusedKeyInSettings = "GitHub refused git's SSH key, \(stoppedPulling). Check that your key is added to GitHub, then press Check now."
+    static let refusedRequest = "GitHub refused git's request, \(stoppedPulling)."
     static let sshCheckCommand = "ssh -T git@github.com"
-    static let refusedOverHTTPS = "GitHub refused git's login, so nothing was pulled. This makes git use gh's login:"
+    static let refusedOverHTTPS = "GitHub refused git's login, \(stoppedPulling). This makes git use gh's login:"
+
+    private static let keyRefusedMarker = "permission denied (publickey)"
+    private static let httpsLoginMarkers = [
+        "authentication failed", "could not read username", "could not read password", "invalid username or password",
+        "terminal prompts disabled", "returned error: 401", "returned error: 403"
+    ]
 
     let message: String
     let command: String?
     let offersSetup: Bool
     let syncStopped: Bool
     // Not a failure: shown without alarm, and the sync tries again by itself.
+    var isQuiet = false
+    // The network is down, as opposed to GitHub not answering.
     var isOffline = false
+
+    // Setup's cloning step says what wasn't cloned rather than what wasn't pulled.
+    var forCloning: AccessGuidance {
+        AccessGuidance(
+            message: message.replacingOccurrences(of: Self.stoppedPulling, with: Self.stoppedCloning), command: command, offersSetup: offersSetup,
+            syncStopped: syncStopped, isQuiet: isQuiet, isOffline: isOffline
+        )
+    }
 
     static func folderMissing(count: Int) -> String {
         count > 1 ? "Your repos folders are missing. Choose them again in Settings." : "Your repos folder is missing. Choose it again in Settings."
@@ -207,8 +230,10 @@ struct AccessGuidance: Equatable {
     }
 
     // `unreadable` are configured folders that are there but can't be read; when none of the folders can be read, how to allow them is said.
+    // `reachability` says what unreachable access means: offline, retrying quietly, or failing after the retries.
     static func make(
-        folderMissing: Bool, folderCount: Int = 1, unreadable: [String] = [], access: AccessState, problem: SetupItem?, overHTTPS: Bool
+        folderMissing: Bool, folderCount: Int = 1, unreadable: [String] = [], access: AccessState, problem: SetupItem?, overHTTPS: Bool,
+        reachability: Reachability = .offline
     ) -> AccessGuidance? {
         if folderMissing {
             let message = unreadable.isEmpty ? Self.folderMissing(count: folderCount) : Self.unreadable(unreadable)
@@ -219,25 +244,42 @@ struct AccessGuidance: Equatable {
         }
         switch access {
         case .unreachable:
-            return AccessGuidance(message: offline, command: nil, offersSetup: false, syncStopped: true, isOffline: true)
-        case .refused:
+            switch reachability {
+            case .offline, .reachable:
+                return AccessGuidance(message: offline, command: nil, offersSetup: false, syncStopped: true, isQuiet: true, isOffline: true)
+            case .retrying:
+                return AccessGuidance(message: unreachableRetrying, command: nil, offersSetup: false, syncStopped: true, isQuiet: true)
+            case .failing:
+                return AccessGuidance(message: unreachableFailing, command: overHTTPS ? nil : sshCheckCommand, offersSetup: false, syncStopped: true)
+            }
+        case .refused(let detail):
             if let problem {
                 return AccessGuidance(message: problem.panelMessage(syncStopped: true), command: problem.command, offersSetup: true, syncStopped: true)
             }
-            // A login git saved earlier, for example in the keychain, can outlive the GitHub token behind it.
-            return overHTTPS
-                ? AccessGuidance(message: refusedOverHTTPS, command: SetupItem.gitLogin.command, offersSetup: false, syncStopped: true)
-                : AccessGuidance(message: refused, command: sshCheckCommand, offersSetup: false, syncStopped: true)
+            return refusedByGit(detail: detail, overHTTPS: overHTTPS, keyMessage: refusedKey)
         case .working, .unknown:
             guard let problem else { return nil }
             return AccessGuidance(message: problem.panelMessage(syncStopped: false), command: problem.command, offersSetup: true, syncStopped: false)
         }
     }
 
+    // The key sentence only when git said the key was refused, the gh login fix only for a login git was asked for; otherwise what git said.
+    private static func refusedByGit(detail: String, overHTTPS: Bool, keyMessage: String) -> AccessGuidance {
+        let lowered = detail.lowercased()
+        if lowered.contains(keyRefusedMarker) {
+            return AccessGuidance(message: keyMessage, command: sshCheckCommand, offersSetup: false, syncStopped: true)
+        }
+        // A login git saved earlier, for example in the keychain, can outlive the GitHub token behind it.
+        if overHTTPS, httpsLoginMarkers.contains(where: lowered.contains) {
+            return AccessGuidance(message: refusedOverHTTPS, command: SetupItem.gitLogin.command, offersSetup: false, syncStopped: true)
+        }
+        return AccessGuidance(message: "\(refusedRequest) \(detail)", command: nil, offersSetup: false, syncStopped: true)
+    }
+
     // Under Settings' access row; the account row above says what to do about gh, so this only speaks for git's own login.
     static func settingsNote(access: AccessState, setupProblem: SetupItem?, overHTTPS: Bool) -> AccessGuidance? {
-        guard setupProblem == nil, case .refused = access else { return nil }
-        return make(folderMissing: false, access: access, problem: nil, overHTTPS: overHTTPS)
+        guard setupProblem == nil, case .refused(let detail) = access else { return nil }
+        return refusedByGit(detail: detail, overHTTPS: overHTTPS, keyMessage: refusedKeyInSettings)
     }
 
     // One line each for the menu when only part of what's configured isn't syncing; the rows in Settings say why.
@@ -267,19 +309,58 @@ struct AccessGuidance: Equatable {
     }
 }
 
-// What setup's cloning step says when the first sync stopped before cloning anything: the menu's message and command, then Try again.
+// What setup's cloning step says when the first sync stopped before cloning anything: the menu's message and command in setup's words,
+// then Try again. "Fix this" only when there's something on this Mac to fix.
 struct CloningStopCopy: Equatable {
     static let tryAgain = "Try again"
+    static let fixBody = "Nothing was cloned. Fix this, then press Try again."
+    static let offlineBody = "Nothing was cloned yet. Press Try again once you're online."
+    static let retryBody = "Nothing was cloned yet. Repo Sync tries again in a few minutes, or press Try again."
+    static let waitBody = "Nothing was cloned yet. Wait a minute, then press Try again."
 
     let headline: String
     let command: String?
     let body: String
 
-    init(problem: String, guidance: AccessGuidance?) {
-        headline = guidance?.message ?? problem
-        command = guidance?.command
-        body = guidance?.isOffline == true
-            ? "Nothing was cloned yet. Press Try again once you're online."
-            : "Nothing was cloned. Fix this, then press Try again."
+    // `nextStep` is what to do when the access guidance doesn't say, like approving single sign-on.
+    init(problem: String, guidance: AccessGuidance?, nextStep: String? = nil) {
+        let cloning = guidance?.forCloning
+        headline = cloning?.message ?? problem
+        command = cloning?.command
+        if let nextStep {
+            body = nextStep
+            return
+        }
+        switch (guidance?.isOffline, guidance?.isQuiet) {
+        case (true?, _): body = Self.offlineBody
+        case (_, true?): body = Self.retryBody
+        case (_, false?): body = Self.fixBody
+        default: body = Self.waitBody
+        }
+    }
+}
+
+// What a first run says when GitHub answered but listed no organization's repos, and the step to take.
+enum ListingStopCopy {
+    struct Copy: Equatable {
+        let problem: String
+        let nextStep: String?
+    }
+
+    static let singleSignOnStep = "Nothing was cloned yet. Sign in through the organization's single sign-on on github.com, run gh auth refresh -h github.com, then press Try again."
+
+    static func make(owners: [String], problems: [OrgProblem]) -> Copy {
+        let who = owners.count == 1 ? owners[0] : "\(owners.count) organizations"
+        let singleSignOn = !problems.isEmpty && problems.allSatisfy { if case .ssoRequired = $0 { return true } else { return false } }
+        if singleSignOn {
+            let whose = owners.count == 1 ? "\(owners[0])'s" : "\(owners.count) organizations'"
+            let its = owners.count == 1 ? "its" : "their"
+            return Copy(problem: "GitHub hides \(whose) repos until gh's login is approved for \(its) single sign-on.", nextStep: singleSignOnStep)
+        }
+        let reason = problems.lazy.compactMap { problem -> String? in
+            if case .accessRefused(let description) = problem { return description }
+            return nil
+        }.first
+        return Copy(problem: "GitHub didn't list the repos for \(who)\(reason.map { " (\($0))" } ?? "").", nextStep: nil)
     }
 }

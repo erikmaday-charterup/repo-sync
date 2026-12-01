@@ -123,8 +123,11 @@ private struct SyncHeader: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .center, spacing: 24) {
                     Stat(label: "Last sync", value: model.isSyncing ? "In progress" : RelativeTime.ago(model.lastSync, now: context.date))
-                    Stat(label: "Next sync", value: model.isSyncing ? "–" : RelativeTime.until(model.nextSync, now: context.date))
-                    Stat(label: "GitHub", value: AccessStatusText.header(model.access), tint: githubTint)
+                    Stat(
+                        label: "Next sync",
+                        value: model.isSyncing ? "–" : NextSyncText.text(next: model.nextSync, now: context.date, reachability: model.reachability)
+                    )
+                    Stat(label: "GitHub", value: AccessStatusText.header(model.access, reachability: model.reachability), tint: githubTint)
                     Spacer(minLength: 0)
                     SyncButton()
                 }
@@ -138,8 +141,7 @@ private struct SyncHeader: View {
     }
 
     private var githubTint: Color {
-        if case .refused = model.access { return .red }
-        return .primary
+        model.accessRefused || model.reachability == .failing ? .red : .primary
     }
 }
 
@@ -212,7 +214,7 @@ private struct AccessBanner: View {
 
     var body: some View {
         if let guidance = model.accessGuidance {
-            let stopped = guidance.syncStopped && !guidance.isOffline
+            let stopped = guidance.syncStopped && !guidance.isQuiet
             BannerBox(stopped: stopped) {
                 if stopped {
                     WarningText(text: guidance.message, color: .red)
@@ -231,10 +233,9 @@ private struct AccessBanner: View {
                 }
             }
         }
-        // When everything stopped, the line above already says so.
-        if model.accessGuidance?.syncStopped != true, !notices.isEmpty {
+        if !model.menuNotices.isEmpty {
             BannerBox(stopped: true) {
-                ForEach(notices, id: \.self) { notice in
+                ForEach(model.menuNotices, id: \.self) { notice in
                     WarningText(text: notice, color: .red)
                 }
             }
@@ -244,10 +245,6 @@ private struct AccessBanner: View {
                 Text(gone).font(.system(size: 12)).foregroundStyle(Color.primary).fixedSize(horizontal: false, vertical: true)
             }
         }
-    }
-
-    private var notices: [String] {
-        AccessGuidance.notices(troubledOrgs: model.troubledOrgs, missingFolders: model.missingFolderPaths, unreadable: model.unreadableFolderPaths)
     }
 }
 
