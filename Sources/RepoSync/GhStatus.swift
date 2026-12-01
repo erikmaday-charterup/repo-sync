@@ -223,6 +223,8 @@ enum GitHubSettingsRows {
     static let footer = "Repo Sync borrows gh's login to list repos and uses git's own login to pull. It never changes either."
     static let checking = "Checking…"
     static let notChecked = "Not checked yet"
+    static let notCheckedNote = "Checked once git is installed."
+    static let signedIn = "Signed in"
     static let pullingWorks = "git's login works"
 
     enum Status: Equatable {
@@ -269,7 +271,12 @@ enum GitHubSettingsRows {
             case .pulling: break
             }
         }
-        return Value(text: login.map { "Signed in as \($0)" } ?? "Signed in", status: .none)
+        return Value(text: login.map { "\(signedIn) as \($0)" } ?? signedIn, status: .none)
+    }
+
+    // The listing row waits behind git, so its "Not checked yet" says why.
+    static func listingNote(setupChecked: Bool, isChecking: Bool, problem: SetupItem?, login: String?) -> String? {
+        listing(setupChecked: setupChecked, isChecking: isChecking, problem: problem, login: login).text == notChecked ? notCheckedNote : nil
     }
 
     static func pulling(access: AccessState, reachability: Reachability, overHTTPS: Bool, isChecking: Bool, problem: SetupItem?) -> Value {

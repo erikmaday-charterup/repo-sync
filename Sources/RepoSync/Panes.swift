@@ -270,7 +270,7 @@ private struct RunDetails: View {
                             }
                             .padding(.leading, 10)
                         }
-                        if repo.count > repo.commits.count {
+                        if !repo.commits.isEmpty, repo.count > repo.commits.count {
                             Text("and \(repo.count - repo.commits.count) more")
                                 .font(.system(size: 12))
                                 .foregroundStyle(.tertiary)
@@ -432,6 +432,11 @@ struct SettingsPane: View {
             checkAgainButton
         }
         if let problem = model.setupProblem, GitHubSettingsRows.row(of: problem) == .listing { setupProblemNote(problem) }
+        if let note = GitHubSettingsRows.listingNote(
+            setupChecked: model.setup != nil, isChecking: model.isCheckingSetup, problem: model.setupProblem, login: model.githubLogin
+        ) {
+            RowNotes { RowNote(text: note) }.padding(.horizontal, 10)
+        }
         RowDivider()
         TimelineView(.periodic(from: .now, by: 15)) { context in
             HStack(spacing: 6) {

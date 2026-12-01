@@ -555,6 +555,7 @@ final class GhStatusTests: XCTestCase {
         XCTAssertEqual(listing(nil, login: nil).text, "Signed in")
         XCTAssertEqual(listing(.gitLogin).text, "Signed in as jdoe")
         XCTAssertEqual(listing(.git, login: nil).text, "Not checked yet")
+        XCTAssertEqual(listing(.gitLogin, login: nil).text, "Signed in")
         XCTAssertEqual(listing(nil, checked: false).text, "Checking…")
         XCTAssertEqual(listing(nil, checking: true).text, "Checking…")
         XCTAssertEqual(listing(.ghLogin, checking: true).status, .none)
