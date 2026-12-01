@@ -79,6 +79,7 @@ extension AppModel {
         }
 
         backToMainPlan = await inspectedPlan(paths: BackToMainPlanner.inspectionPaths(results))
+        liveLoaded = true
     }
 
     private func clearActionState() {

@@ -28,6 +28,7 @@ extension AppModel {
         worktrees: [WorktreeDetails], plan: BackToMainPlan?, result: String?, resultFailed: Bool = false
     ) {
         self.live = live
+        liveLoaded = true
         self.repoCount = repoCount
         self.lastSync = lastSync
         self.stashes = Stashes.newestFirst(stashes)

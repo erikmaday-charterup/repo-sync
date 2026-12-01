@@ -6,9 +6,14 @@ extension AppModel {
         pane = .backToMainAll
     }
 
-    func backToMain(path: String, stash: Bool = false) {
+    // From the Repos window the answer shows in the menu panel, so revealingPanel brings it up once there is something to see.
+    func backToMain(path: String, stash: Bool = false, revealingPanel: Bool = false) {
         guard !isActing else { return }
-        guard !isSyncing else { return endWithoutAction(ActionSummary.waitingForSync) }
+        guard !isSyncing else {
+            endWithoutAction(ActionSummary.waitingForSync)
+            if revealingPanel { revealPanel() }
+            return
+        }
         movingPaths = [path]
         Task {
             let plan = await inspectedPlan(paths: [path])
@@ -28,6 +33,7 @@ extension AppModel {
                 let name = repos.first { $0.url.path == path }?.name ?? URL(fileURLWithPath: path).lastPathComponent
                 endWithoutAction(ActionSummary.nothingToMoveBack(repo: name))
             }
+            if revealingPanel { revealPanel() }
         }
     }
 

@@ -53,7 +53,7 @@ struct WorktreesTab: View {
                         RepoLabel.text(row.repo, hint: row.repoHint)
                     }
                 }
-                .width(min: 100, ideal: 130)
+                .width(min: 100, ideal: 120)
 
                 TableColumn("Branch", value: \.branch, comparator: .localizedStandard) { row in
                     HStack(spacing: 4) {
@@ -65,18 +65,18 @@ struct WorktreesTab: View {
                         }
                     }
                 }
-                .width(min: 110, ideal: 170)
+                .width(min: 110, ideal: 150)
 
                 TableColumn("Folder", value: \.folder, comparator: .localizedStandard) { row in
                     Text(row.folder).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle).help(row.folder)
                 }
-                .width(min: 140, ideal: 220)
+                .width(min: 140, ideal: 190)
 
                 TableColumn("Changes", value: \.changes.sortRank) { row in
                     changesCell(row.changes)
                 }
-                .width(min: 130, ideal: 140)
+                .width(min: 130, ideal: 130)
 
                 TableColumn("Last commit", value: \.lastCommit) { row in
                     TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -84,10 +84,10 @@ struct WorktreesTab: View {
                             .foregroundStyle(.secondary).monospacedDigit()
                     }
                 }
-                .width(min: 80, ideal: 90)
+                .width(min: 80, ideal: 85)
             }
             .overlay {
-                if let message = RepoTable.emptyMessage(scope: .worktrees, query: query, shown: shown.count) {
+                if let message = RepoTable.emptyMessage(scope: .worktrees, query: query, shown: shown.count, loaded: model.liveLoaded) {
                     Text(message).foregroundStyle(.secondary)
                 }
             }
@@ -113,7 +113,7 @@ struct WorktreesTab: View {
                     CleanUpButton(title: WorktreeListing.cleanUpTitle(stale: stale)) { model.cleanUpStaleWorktrees() }
                         .disabled(model.isSyncing || model.isActing)
                 }
-                Text(RepoTable.hint)
+                Text(stale > 0 ? RepoTable.shortHint : RepoTable.hint)
             }
             .font(.system(size: 11))
             .foregroundStyle(.secondary)

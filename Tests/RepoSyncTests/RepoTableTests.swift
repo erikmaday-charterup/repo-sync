@@ -109,12 +109,36 @@ final class RepoTableTests: XCTestCase {
         XCTAssertEqual(rows.map { RepoTable.offersBackToMain($0) }, [false, true, false])
     }
 
-    func testTheStatusColumnIsTheWidestAndGrowsWhenTheFolderColumnShows() {
-        XCTAssertEqual(ColumnWidths.withFolder.status, 200)
-        XCTAssertEqual(ColumnWidths.withFolder.worktrees, 70)
-        XCTAssertGreaterThanOrEqual(ColumnWidths.usual.status, ColumnWidths.withFolder.status)
-        XCTAssertNil(ColumnWidths.withFolder.statusMax)
-        XCTAssertNotNil(ColumnWidths.withFolder.repoMax)
+    func testEveryColumnLayoutFitsTheDefaultAndMinimumWindowAndStatusTakesTheRest() {
+        // Each column adds about 16 pt of cell padding to its width (measured in the render).
+        let padding: CGFloat = 16
+        for widths in [ColumnWidths.usual, .withFolder] {
+            for span in widths.spans {
+                XCTAssertGreaterThanOrEqual(span.ideal, span.min)
+                if let max = span.max { XCTAssertGreaterThanOrEqual(max, span.ideal) }
+            }
+            XCTAssertLessThanOrEqual(widths.totalIdeal + padding * CGFloat(widths.spans.count), 820)
+            XCTAssertLessThanOrEqual(widths.totalMin + padding * CGFloat(widths.spans.count), 620)
+        }
+        let withFolder = ColumnWidths.withFolder
+        XCTAssertGreaterThanOrEqual(withFolder.status.ideal, 240)
+        XCTAssertNil(withFolder.status.max)
+        for other in [withFolder.repo, withFolder.branch, withFolder.lastPulled, withFolder.worktrees] {
+            XCTAssertEqual(other.max, other.ideal)
+        }
+    }
+
+    func testNoEmptyLineWhileLoadingAndNoPulledClaimBeforeTheFirstSync() {
+        XCTAssertNil(RepoTable.emptyMessage(scope: .all, query: "", shown: 0, loaded: false))
+        XCTAssertNil(RepoTable.emptyMessage(scope: .worktrees, query: "x", shown: 0, loaded: false))
+        XCTAssertEqual(RepoTable.emptyMessage(scope: .notPulled, query: "", shown: 0, hasSynced: false), "Nothing to show until the first sync.")
+    }
+
+    func testSeveralSelectedRowsAreAllTargets() {
+        let rows = RepoTable.rows(live: sameNamed, statuses: [], exclusions: [])
+
+        XCTAssertEqual(RepoTable.targets(of: ["\(eng)/docs", "\(eng)/api"], in: rows).map(\.path), ["\(eng)/docs", "\(eng)/api"])
+        XCTAssertEqual(RepoTable.targets(of: [], in: rows).count, 0)
     }
 
     func testTheWindowIsTitledLikeTheMenuRow() {

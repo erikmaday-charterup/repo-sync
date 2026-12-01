@@ -65,22 +65,29 @@ enum RepoTable {
     }
 
     static let hint = "Double-click to open in Terminal. Right-click for more."
+    static let shortHint = "Right-click for more."
 
     static func offersBackToMain(_ row: RepoTableRow) -> Bool {
         row.isOffDefault && !row.isExcluded
     }
 
-    static func emptyMessage(scope: RepoScope, query: String, shown: Int) -> String? {
-        guard shown == 0 else { return nil }
+    // Nothing shows until the first live load, so an empty list that is only still loading says nothing.
+    static func emptyMessage(scope: RepoScope, query: String, shown: Int, loaded: Bool = true, hasSynced: Bool = true) -> String? {
+        guard shown == 0, loaded else { return nil }
         let needle = query.trimmingCharacters(in: .whitespaces)
         let noun = scope == .worktrees ? "worktrees" : "repos"
         if !needle.isEmpty { return "No \(noun) match \"\(needle)\"." }
         switch scope {
         case .all: return "No repos yet."
-        case .notPulled: return "Everything was pulled on the last sync."
+        case .notPulled: return hasSynced ? "Everything was pulled on the last sync." : "Nothing to show until the first sync."
         case .offMain: return "Every repo is on its default branch."
         case .worktrees: return "No worktrees."
         }
+    }
+
+    static func targets(of selection: Set<String>, in rows: [RepoTableRow]) -> [RepoTableRow] {
+        let keys = Set(selection.map(RepoPaths.key))
+        return rows.filter { keys.contains(RepoPaths.key($0.path)) }
     }
 
     static func matches(_ row: RepoTableRow, query: String) -> Bool {
@@ -107,26 +114,34 @@ enum RepoTable {
     }
 }
 
-// Ideal widths fit the window's default 820 pt, so the Folder column takes its room from the others.
-// With the Folder column the other columns stop growing, so Status takes the extra room on resize.
+// Ideal widths fit the window's default 820 pt. With the Folder column the other columns stop near their ideals,
+// so Status takes the room that is left on resize.
 struct ColumnWidths {
-    static let folder: CGFloat = 100
-    static let usual = ColumnWidths(repo: 190, branch: 120, status: 200, lastPulled: 95, worktrees: 130)
+    struct Span {
+        let min: CGFloat
+        let ideal: CGFloat
+        var max: CGFloat?
+    }
+
+    static let usual = ColumnWidths(
+        repo: Span(min: 160, ideal: 190), folder: nil, branch: Span(min: 90, ideal: 120),
+        status: Span(min: 120, ideal: 200), lastPulled: Span(min: 80, ideal: 95), worktrees: Span(min: 80, ideal: 130)
+    )
     static let withFolder = ColumnWidths(
-        repo: 160, branch: 95, status: 200, lastPulled: 80, worktrees: 70,
-        repoMax: 260, branchMax: 180, lastPulledMax: 120, worktreesMax: 160
+        repo: Span(min: 105, ideal: 130, max: 130), folder: Span(min: 80, ideal: 100, max: 100), branch: Span(min: 75, ideal: 80, max: 80),
+        status: Span(min: 120, ideal: 255), lastPulled: Span(min: 70, ideal: 75, max: 75), worktrees: Span(min: 70, ideal: 75, max: 75)
     )
 
-    let repo: CGFloat
-    let branch: CGFloat
-    let status: CGFloat
-    let lastPulled: CGFloat
-    let worktrees: CGFloat
-    var repoMax: CGFloat?
-    var branchMax: CGFloat?
-    var statusMax: CGFloat?
-    var lastPulledMax: CGFloat?
-    var worktreesMax: CGFloat?
+    let repo: Span
+    let folder: Span?
+    let branch: Span
+    let status: Span
+    let lastPulled: Span
+    let worktrees: Span
+
+    var spans: [Span] { [repo, folder, branch, status, lastPulled, worktrees].compactMap { $0 } }
+    var totalMin: CGFloat { spans.reduce(0) { $0 + $1.min } }
+    var totalIdeal: CGFloat { spans.reduce(0) { $0 + $1.ideal } }
 }
 
 enum RepoScope: String, CaseIterable, Identifiable {
@@ -183,6 +198,7 @@ struct ReposView: View {
                 .frame(width: 220, height: 24)
                 .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
                 .background(Button("Filter") { filterFocused = true }.keyboardShortcut("f", modifiers: .command).opacity(0).accessibilityHidden(true))
+                .background(Button("Clear filter") { query = "" }.keyboardShortcut(.escape, modifiers: []).disabled(query.isEmpty).opacity(0).accessibilityHidden(true))
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -203,7 +219,7 @@ struct ReposView: View {
                 if RepoTable.showsFolderColumn(all) {
                     Table(shown, selection: $selection, sortOrder: $sortOrder) {
                         repoColumn(.withFolder)
-                        folderColumn
+                        folderColumn(.withFolder)
                         branchColumn(.withFolder)
                         statusColumn(.withFolder)
                         lastPulledColumn(.withFolder)
@@ -220,11 +236,12 @@ struct ReposView: View {
                 }
             }
             .overlay {
-                if let message = RepoTable.emptyMessage(scope: scope, query: query, shown: shown.count) {
+                if let message = RepoTable.emptyMessage(scope: scope, query: query, shown: shown.count, loaded: model.liveLoaded, hasSynced: !model.statuses.isEmpty) {
                     Text(message).foregroundStyle(.secondary)
                 }
             }
             .contextMenu(forSelectionType: String.self) { paths in
+                let picked = RepoTable.targets(of: paths, in: all)
                 if let row = RepoTable.target(of: paths, in: all) {
                     Button("Open in Terminal") { model.openInTerminal(row.path) }
                     Button("Show in Finder") { model.showInFinder(row.path) }
@@ -234,7 +251,7 @@ struct ReposView: View {
                     }
                     Divider()
                     if RepoTable.offersBackToMain(row) {
-                        Button(BackToMainLabel.row(defaultBranch: row.defaultBranch)) { model.backToMain(path: row.path) }
+                        Button(BackToMainLabel.row(defaultBranch: row.defaultBranch)) { model.backToMain(path: row.path, revealingPanel: true) }
                             .disabled(model.isSyncing || model.isActing)
                     }
                     if row.isExcluded {
@@ -242,6 +259,16 @@ struct ReposView: View {
                     } else {
                         Button("Exclude") { model.exclude(path: row.path) }
                     }
+                } else if picked.count > 1 {
+                    Button("Copy paths") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(picked.map(\.path).joined(separator: "\n"), forType: .string)
+                    }
+                    Divider()
+                    let included = picked.filter { !$0.isExcluded }
+                    let excluded = picked.filter(\.isExcluded)
+                    if !included.isEmpty { Button("Exclude \(included.count) repos") { included.forEach { model.exclude(path: $0.path) } } }
+                    if !excluded.isEmpty { Button("Include \(excluded.count) repos") { excluded.forEach { model.unexclude(path: $0.path) } } }
                 }
             } primaryAction: { paths in
                 if let row = RepoTable.target(of: paths, in: all) {
@@ -268,29 +295,29 @@ struct ReposView: View {
                 Text(row.name)
             }
         }
-        .width(min: 160, ideal: widths.repo, max: widths.repoMax)
+        .width(min: widths.repo.min, ideal: widths.repo.ideal, max: widths.repo.max)
     }
 
-    private var folderColumn: some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
+    private func folderColumn(_ widths: ColumnWidths) -> some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
         TableColumn("Folder", value: \.folder, comparator: .localizedStandard) { row in
             Text(row.folder).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
                 .lineLimit(1).truncationMode(.middle).help(row.folder)
         }
-        .width(min: 80, ideal: ColumnWidths.folder)
+        .width(min: widths.folder?.min ?? 80, ideal: widths.folder?.ideal ?? 100, max: widths.folder?.max)
     }
 
     private func branchColumn(_ widths: ColumnWidths) -> some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
         TableColumn("Branch", value: \.branch, comparator: .localizedStandard) { row in
             Text(row.branch).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
         }
-        .width(min: 90, ideal: widths.branch, max: widths.branchMax)
+        .width(min: widths.branch.min, ideal: widths.branch.ideal, max: widths.branch.max)
     }
 
     private func statusColumn(_ widths: ColumnWidths) -> some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
         TableColumn("Status", value: \.statusRank) { row in
             Text(row.status).foregroundStyle(row.statusRank > 0 ? .primary : .secondary).help(row.status)
         }
-        .width(min: 120, ideal: widths.status, max: widths.statusMax)
+        .width(min: widths.status.min, ideal: widths.status.ideal, max: widths.status.max)
     }
 
     private func lastPulledColumn(_ widths: ColumnWidths) -> some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
@@ -299,14 +326,14 @@ struct ReposView: View {
                 Text(RelativeTime.ago(row.lastPulled, now: context.date)).foregroundStyle(.secondary).monospacedDigit()
             }
         }
-        .width(min: 80, ideal: widths.lastPulled, max: widths.lastPulledMax)
+        .width(min: widths.lastPulled.min, ideal: widths.lastPulled.ideal, max: widths.lastPulled.max)
     }
 
     private func worktreesColumn(_ widths: ColumnWidths) -> some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
         TableColumn("Worktrees", value: \.worktrees, comparator: .localizedStandard) { row in
             Text(row.worktrees).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary).help(row.worktrees)
         }
-        .width(min: 80, ideal: widths.worktrees, max: widths.worktreesMax)
+        .width(min: widths.worktrees.min, ideal: widths.worktrees.ideal, max: widths.worktrees.max)
     }
 
     private var offTitle: String {

@@ -129,7 +129,14 @@ final class AppModel: ObservableObject {
     @Published var stashes: [RepoSyncStash] = []
     @Published var restoreModes: [String: RestoreMode] = [:]
     @Published var worktreeDetails: [WorktreeDetails] = []
+    @Published var liveLoaded = false
     @Published var backToMainPlan: BackToMainPlan?
+    // Brings the menu panel up for an action started from another window; tests replace it.
+    private(set) var revealPanel: () -> Void = { PanelControl.show() }
+
+    func onRevealPanel(_ reveal: @escaping () -> Void) {
+        revealPanel = reveal
+    }
     @Published var isActing = false
     @Published var movingPaths: Set<String> = []
     @Published var actionProgress = (done: 0, total: 0)

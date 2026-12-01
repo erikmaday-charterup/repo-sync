@@ -665,4 +665,46 @@ final class AppModelEndToEndTests: XCTestCase {
         XCTAssertEqual(model.sources.orgs, [org("acme-web", "Work/web")])
         XCTAssertEqual(try XCTUnwrap(model.history.first).cloned, [])
     }
+
+    // MARK: Back to main from the Repos window
+
+    func testBackToMainFromTheWindowBringsUpThePanelOnTheChoice() async throws {
+        try world.makeOrigin("acme-web", "api")
+        let repo = try world.clone("acme-web", "api", into: "Code")
+        world.save(RepoSources(orgs: [org("acme-web", "Code")], other: nil))
+        let model = try await world.launch()
+        try world.git(["checkout", "-q", "-b", "feature/x"], in: repo)
+        try "one".write(to: repo.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        try world.git(["add", "notes.txt"], in: repo)
+        try world.git(["-c", "user.name=jdoe", "-c", "user.email=jdoe@example.com", "commit", "-q", "-m", "Add notes"], in: repo)
+        try "two".write(to: repo.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        var reveals = 0
+        model.onRevealPanel { reveals += 1 }
+
+        model.backToMain(path: repo.path, revealingPanel: true)
+        for _ in 0..<150 where model.pane != .backToMainOne(path: repo.path) { try await Task.sleep(nanoseconds: 20_000_000) }
+        for _ in 0..<150 where reveals == 0 { try await Task.sleep(nanoseconds: 20_000_000) }
+
+        XCTAssertEqual(reveals, 1)
+        XCTAssertEqual(model.pane, .backToMainOne(path: repo.path))
+    }
+
+    func testBackToMainFromTheMenuDoesNotRevealAnything() async throws {
+        try world.makeOrigin("acme-web", "api")
+        let repo = try world.clone("acme-web", "api", into: "Code")
+        world.save(RepoSources(orgs: [org("acme-web", "Code")], other: nil))
+        let model = try await world.launch()
+        try world.git(["checkout", "-q", "-b", "feature/x"], in: repo)
+        try "one".write(to: repo.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        try world.git(["add", "notes.txt"], in: repo)
+        try world.git(["-c", "user.name=jdoe", "-c", "user.email=jdoe@example.com", "commit", "-q", "-m", "Add notes"], in: repo)
+        try "two".write(to: repo.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        var reveals = 0
+        model.onRevealPanel { reveals += 1 }
+
+        model.backToMain(path: repo.path)
+        for _ in 0..<150 where model.pane != .backToMainOne(path: repo.path) { try await Task.sleep(nanoseconds: 20_000_000) }
+
+        XCTAssertEqual(reveals, 0)
+    }
 }
