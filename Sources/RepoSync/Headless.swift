@@ -351,6 +351,9 @@ enum Headless {
         render("back-to-main-all-repeated-names", MenuPanel())
         render("repos-folders", ReposView().frame(width: 820, height: 400))
         render("worktrees-tab-repeated-names", ReposView(scope: .worktrees).frame(width: 820, height: 360))
+        model.showPreviewStatuses(sample.live.map { RepoStatus(name: $0.name, path: $0.path, outcome: .current) }, pendingDeletionPaths: [])
+        render("repos-not-pulled-empty", ReposView(scope: .notPulled).frame(width: 820, height: 360))
+        render("repos-filter-no-match", ReposView(query: "acme-zzz").frame(width: 820, height: 360))
 
         model.showPreviewStatuses(previousStatuses, pendingDeletionPaths: previousDeleted)
         model.loadPreviewHistory(previousHistory)

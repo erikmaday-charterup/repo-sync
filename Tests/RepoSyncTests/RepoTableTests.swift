@@ -84,4 +84,40 @@ final class RepoTableTests: XCTestCase {
         XCTAssertEqual(RepoTable.footer(shown: 0, total: 1), "Showing 0 of 1 repo")
         XCTAssertEqual(RepoTable.footer(shown: 2, total: 12), "Showing 2 of 12 repos")
     }
+
+    func testAnEmptyTableSaysWhyPerTabAndFilter() {
+        XCTAssertNil(RepoTable.emptyMessage(scope: .all, query: "", shown: 3))
+        XCTAssertNil(RepoTable.emptyMessage(scope: .notPulled, query: "api", shown: 1))
+        XCTAssertEqual(RepoTable.emptyMessage(scope: .notPulled, query: "", shown: 0), "Everything was pulled on the last sync.")
+        XCTAssertEqual(RepoTable.emptyMessage(scope: .offMain, query: "  ", shown: 0), "Every repo is on its default branch.")
+        XCTAssertEqual(RepoTable.emptyMessage(scope: .worktrees, query: "", shown: 0), "No worktrees.")
+        XCTAssertEqual(RepoTable.emptyMessage(scope: .all, query: "", shown: 0), "No repos yet.")
+    }
+
+    func testAFilterWithNoMatchNamesTheQueryOnEveryTab() {
+        XCTAssertEqual(RepoTable.emptyMessage(scope: .all, query: " acme ", shown: 0), "No repos match \"acme\".")
+        XCTAssertEqual(RepoTable.emptyMessage(scope: .offMain, query: "zzz", shown: 0), "No repos match \"zzz\".")
+        XCTAssertEqual(RepoTable.emptyMessage(scope: .worktrees, query: "zzz", shown: 0), "No worktrees match \"zzz\".")
+    }
+
+    func testBackToMainShowsOnlyForIncludedRowsOffTheirDefaultBranch() {
+        let rows = RepoTable.rows(
+            live: [live("acme-web", in: eng), live("acme-api", in: eng, branch: "feature/x"), live("acme-docs", in: eng, branch: "feature/y")],
+            statuses: [], exclusions: ["\(eng)/acme-docs"]
+        )
+
+        XCTAssertEqual(rows.map { RepoTable.offersBackToMain($0) }, [false, true, false])
+    }
+
+    func testTheStatusColumnIsTheWidestAndGrowsWhenTheFolderColumnShows() {
+        XCTAssertEqual(ColumnWidths.withFolder.status, 200)
+        XCTAssertEqual(ColumnWidths.withFolder.worktrees, 70)
+        XCTAssertGreaterThanOrEqual(ColumnWidths.usual.status, ColumnWidths.withFolder.status)
+        XCTAssertNil(ColumnWidths.withFolder.statusMax)
+        XCTAssertNotNil(ColumnWidths.withFolder.repoMax)
+    }
+
+    func testTheWindowIsTitledLikeTheMenuRow() {
+        XCTAssertEqual(ReposWindow.title, "All repos")
+    }
 }

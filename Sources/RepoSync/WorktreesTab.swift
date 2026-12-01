@@ -86,6 +86,11 @@ struct WorktreesTab: View {
                 }
                 .width(min: 80, ideal: 90)
             }
+            .overlay {
+                if let message = RepoTable.emptyMessage(scope: .worktrees, query: query, shown: shown.count) {
+                    Text(message).foregroundStyle(.secondary)
+                }
+            }
             .contextMenu(forSelectionType: String.self) { paths in
                 if let path = WorktreeListing.singlePath(paths) {
                     Button("Open in Terminal") { model.openInTerminal(path) }
@@ -108,7 +113,7 @@ struct WorktreesTab: View {
                     CleanUpButton(title: WorktreeListing.cleanUpTitle(stale: stale)) { model.cleanUpStaleWorktrees() }
                         .disabled(model.isSyncing || model.isActing)
                 }
-                Text("Double-click a worktree to open it in Terminal")
+                Text(RepoTable.hint)
             }
             .font(.system(size: 11))
             .foregroundStyle(.secondary)

@@ -14,6 +14,7 @@ struct RepoTableRow: Identifiable {
     let lastPulled: Date?
     let worktrees: String
     let isOffDefault: Bool
+    let defaultBranch: String
     let isExcluded: Bool
 
     var id: String { path }
@@ -44,6 +45,7 @@ enum RepoTable {
                 lastPulled: status?.lastPulled,
                 worktrees: repo.worktrees.map(\.branch).joined(separator: ", "),
                 isOffDefault: repo.isOffDefault,
+                defaultBranch: repo.defaultBranch,
                 isExcluded: excluded
             )
         }
@@ -60,6 +62,25 @@ enum RepoTable {
 
     static func footer(shown: Int, total: Int) -> String {
         shown == total ? RepoCount.text(total) : "Showing \(shown) of \(RepoCount.text(total))"
+    }
+
+    static let hint = "Double-click to open in Terminal. Right-click for more."
+
+    static func offersBackToMain(_ row: RepoTableRow) -> Bool {
+        row.isOffDefault && !row.isExcluded
+    }
+
+    static func emptyMessage(scope: RepoScope, query: String, shown: Int) -> String? {
+        guard shown == 0 else { return nil }
+        let needle = query.trimmingCharacters(in: .whitespaces)
+        let noun = scope == .worktrees ? "worktrees" : "repos"
+        if !needle.isEmpty { return "No \(noun) match \"\(needle)\"." }
+        switch scope {
+        case .all: return "No repos yet."
+        case .notPulled: return "Everything was pulled on the last sync."
+        case .offMain: return "Every repo is on its default branch."
+        case .worktrees: return "No worktrees."
+        }
     }
 
     static func matches(_ row: RepoTableRow, query: String) -> Bool {
@@ -87,16 +108,25 @@ enum RepoTable {
 }
 
 // Ideal widths fit the window's default 820 pt, so the Folder column takes its room from the others.
-private struct ColumnWidths {
+// With the Folder column the other columns stop growing, so Status takes the extra room on resize.
+struct ColumnWidths {
     static let folder: CGFloat = 100
     static let usual = ColumnWidths(repo: 190, branch: 120, status: 200, lastPulled: 95, worktrees: 130)
-    static let withFolder = ColumnWidths(repo: 160, branch: 110, status: 140, lastPulled: 90, worktrees: 100)
+    static let withFolder = ColumnWidths(
+        repo: 160, branch: 95, status: 200, lastPulled: 80, worktrees: 70,
+        repoMax: 260, branchMax: 180, lastPulledMax: 120, worktreesMax: 160
+    )
 
     let repo: CGFloat
     let branch: CGFloat
     let status: CGFloat
     let lastPulled: CGFloat
     let worktrees: CGFloat
+    var repoMax: CGFloat?
+    var branchMax: CGFloat?
+    var statusMax: CGFloat?
+    var lastPulledMax: CGFloat?
+    var worktreesMax: CGFloat?
 }
 
 enum RepoScope: String, CaseIterable, Identifiable {
@@ -107,12 +137,14 @@ enum RepoScope: String, CaseIterable, Identifiable {
 struct ReposView: View {
     @EnvironmentObject private var model: AppModel
     @State private var scope: RepoScope
-    @State private var query = ""
+    @State private var query: String
+    @FocusState private var filterFocused: Bool
     @State private var selection = Set<String>()
     @State private var sortOrder = [KeyPathComparator(\RepoTableRow.name, comparator: .localizedStandard)]
 
-    init(scope: RepoScope = .all) {
+    init(scope: RepoScope = .all, query: String = "") {
         _scope = State(initialValue: scope)
+        _query = State(initialValue: query)
     }
 
     var body: some View {
@@ -137,6 +169,8 @@ struct ReposView: View {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
                     TextField(RepoTable.filterPrompt(showsFolders: scope == .worktrees || RepoTable.showsFolderColumn(all)), text: $query)
                         .textFieldStyle(.plain)
+                        .focused($filterFocused)
+                        .onExitCommand { query = "" }
                     if !query.isEmpty {
                         Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
                             .buttonStyle(.plain)
@@ -148,6 +182,7 @@ struct ReposView: View {
                 .padding(.horizontal, 7)
                 .frame(width: 220, height: 24)
                 .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
+                .background(Button("Filter") { filterFocused = true }.keyboardShortcut("f", modifiers: .command).opacity(0).accessibilityHidden(true))
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -184,6 +219,11 @@ struct ReposView: View {
                     }
                 }
             }
+            .overlay {
+                if let message = RepoTable.emptyMessage(scope: scope, query: query, shown: shown.count) {
+                    Text(message).foregroundStyle(.secondary)
+                }
+            }
             .contextMenu(forSelectionType: String.self) { paths in
                 if let row = RepoTable.target(of: paths, in: all) {
                     Button("Open in Terminal") { model.openInTerminal(row.path) }
@@ -193,6 +233,10 @@ struct ReposView: View {
                         NSPasteboard.general.setString(row.path, forType: .string)
                     }
                     Divider()
+                    if RepoTable.offersBackToMain(row) {
+                        Button(BackToMainLabel.row(defaultBranch: row.defaultBranch)) { model.backToMain(path: row.path) }
+                            .disabled(model.isSyncing || model.isActing)
+                    }
                     if row.isExcluded {
                         Button("Include") { model.unexclude(path: row.path) }
                     } else {
@@ -208,7 +252,7 @@ struct ReposView: View {
             HStack {
                 Text(RepoTable.footer(shown: shown.count, total: all.count))
                 Spacer()
-                Text("Double-click a repo to open it in Terminal")
+                Text(RepoTable.hint)
             }
             .font(.system(size: 11))
             .foregroundStyle(.secondary)
@@ -224,7 +268,7 @@ struct ReposView: View {
                 Text(row.name)
             }
         }
-        .width(min: 160, ideal: widths.repo)
+        .width(min: 160, ideal: widths.repo, max: widths.repoMax)
     }
 
     private var folderColumn: some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
@@ -239,14 +283,14 @@ struct ReposView: View {
         TableColumn("Branch", value: \.branch, comparator: .localizedStandard) { row in
             Text(row.branch).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
         }
-        .width(min: 90, ideal: widths.branch)
+        .width(min: 90, ideal: widths.branch, max: widths.branchMax)
     }
 
     private func statusColumn(_ widths: ColumnWidths) -> some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
         TableColumn("Status", value: \.statusRank) { row in
             Text(row.status).foregroundStyle(row.statusRank > 0 ? .primary : .secondary).help(row.status)
         }
-        .width(min: 120, ideal: widths.status)
+        .width(min: 120, ideal: widths.status, max: widths.statusMax)
     }
 
     private func lastPulledColumn(_ widths: ColumnWidths) -> some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
@@ -255,14 +299,14 @@ struct ReposView: View {
                 Text(RelativeTime.ago(row.lastPulled, now: context.date)).foregroundStyle(.secondary).monospacedDigit()
             }
         }
-        .width(min: 80, ideal: widths.lastPulled)
+        .width(min: 80, ideal: widths.lastPulled, max: widths.lastPulledMax)
     }
 
     private func worktreesColumn(_ widths: ColumnWidths) -> some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
         TableColumn("Worktrees", value: \.worktrees, comparator: .localizedStandard) { row in
             Text(row.worktrees).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary).help(row.worktrees)
         }
-        .width(min: 80, ideal: widths.worktrees)
+        .width(min: 80, ideal: widths.worktrees, max: widths.worktreesMax)
     }
 
     private var offTitle: String {
@@ -287,6 +331,7 @@ struct ReposView: View {
 
 @MainActor
 enum ReposWindow {
+    static let title = "All repos"
     private static var window: NSWindow?
 
     static func show(model: AppModel) {
@@ -295,7 +340,7 @@ enum ReposWindow {
             // Only the minimum size, so the resizable window never chases SwiftUI's preferred size (see OnboardingWindow).
             hosting.sizingOptions = [.minSize]
             let newWindow = NSWindow(contentViewController: hosting)
-            newWindow.title = "Repos"
+            newWindow.title = title
             newWindow.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             newWindow.isReleasedWhenClosed = false
             newWindow.setContentSize(NSSize(width: 820, height: 560))
