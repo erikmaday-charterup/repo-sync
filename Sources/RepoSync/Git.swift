@@ -77,12 +77,8 @@ enum Git {
         }
 
         let finished = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in finished.signal() }
-
         do {
-            guard !command.isStopped else { throw CancellationError() }
-            try process.run()
-            command.started(process)
+            try command.launch(process) { finished.signal() }
         } catch {
             outPipe.fileHandleForWriting.closeFile()
             errPipe.fileHandleForWriting.closeFile()
@@ -97,40 +93,47 @@ enum Git {
 
         let timedOut = finished.wait(timeout: .now() + timeout) == .timedOut
         if timedOut {
-            process.terminate()
+            command.end()
             finished.wait()
         }
-        command.finished()
         let stopped = command.isStopped
-        if timedOut || stopped { waitForChildren(of: process.processIdentifier) }
-        readGroup.wait()
+        // A child that outlived a kill could hold the pipes open, so a stopped run reads them only briefly.
+        var drained = true
+        if timedOut || stopped {
+            command.waitForGroup()
+            drained = readGroup.wait(timeout: .now() + RunningCommand.pipeGrace) == .success
+        } else {
+            readGroup.wait()
+        }
 
         return CommandResult(
             status: process.terminationStatus,
-            stdout: String(decoding: outData, as: UTF8.self),
-            stderr: String(decoding: errData, as: UTF8.self),
+            stdout: drained ? String(decoding: outData, as: UTF8.self) : "",
+            stderr: drained ? String(decoding: errData, as: UTF8.self) : "",
             timedOut: timedOut,
             stopped: stopped
         )
     }
-
-    private static let childrenWait: TimeInterval = 5
-    private static let childrenPoll: useconds_t = 20_000
-
-    // Process starts git as the leader of its own process group, so the group is empty once git and everything it started have exited.
-    // A killed git ends its children itself; this waits for them, so nothing still writes into a folder about to be removed.
-    private static func waitForChildren(of pid: pid_t) {
-        let deadline = Date().addingTimeInterval(childrenWait)
-        while kill(-pid, 0) == 0, Date() < deadline { usleep(childrenPoll) }
-    }
 }
 
-// The git a stoppable run started, so a stop from another thread terminates it and only it.
-private final class RunningCommand: @unchecked Sendable {
+// The git a stoppable run started, so a stop from another thread signals it and only it.
+// Process starts git as the leader of its own process group, so the group is git and everything it started.
+final class RunningCommand: @unchecked Sendable {
+    static let pipeGrace: TimeInterval = 2
+    private static let poll: TimeInterval = 0.02
+
     private let lock = NSLock()
+    private let grace: TimeInterval
+    private let signal: (pid_t, Int32) -> Int32
     private var process: Process?
     private var stopRequested = false
+    // Set as git is reaped, so nothing signals a pid that may already belong to another process.
     private var exited = false
+
+    init(grace: TimeInterval = 2, signal: @escaping (pid_t, Int32) -> Int32 = kill) {
+        self.grace = grace
+        self.signal = signal
+    }
 
     var isStopped: Bool {
         lock.lock()
@@ -138,26 +141,66 @@ private final class RunningCommand: @unchecked Sendable {
         return stopRequested
     }
 
-    func started(_ process: Process) {
+    // Throws without starting anything when the stop came first.
+    func launch(_ process: Process, onExit: @escaping () -> Void) throws {
+        process.terminationHandler = { [self] _ in
+            lock.lock()
+            exited = true
+            lock.unlock()
+            onExit()
+        }
         lock.lock()
+        defer { lock.unlock() }
+        guard !stopRequested else { throw CancellationError() }
+        try process.run()
         self.process = process
-        let stopNow = stopRequested
-        lock.unlock()
-        if stopNow { process.terminate() }
-    }
-
-    func finished() {
-        lock.lock()
-        exited = true
-        lock.unlock()
     }
 
     func stop() {
         lock.lock()
         stopRequested = true
-        let running = exited ? nil : process
         lock.unlock()
-        running?.terminate()
+        end()
+    }
+
+    // SIGTERM to the group first, as Process.terminate does, so git cleans up after itself; SIGKILL if git is still there after the grace period.
+    func end() {
+        guard signalWhileRunning(pid: { -$0 }, SIGTERM) else { return }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + grace) { [self] in
+            _ = signalWhileRunning(pid: { -$0 }, SIGKILL)
+        }
+    }
+
+    // After git exits, waits for anything it started, killing the group if it outlasts the grace period.
+    func waitForGroup() {
+        guard let pid = lockedPid() else { return }
+        if waitUntilGroupEnds(pid, for: grace) { return }
+        _ = signal(-pid, SIGKILL)
+        _ = waitUntilGroupEnds(pid, for: grace)
+    }
+
+    private func signalWhileRunning(pid target: (pid_t) -> pid_t, _ number: Int32) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let process, !exited, process.isRunning else { return false }
+        _ = signal(target(process.processIdentifier), number)
+        return true
+    }
+
+    private func lockedPid() -> pid_t? {
+        lock.lock()
+        defer { lock.unlock() }
+        return process?.processIdentifier
+    }
+
+    // While any process is left in the group its id can't be reused, so polling it never reaches another process.
+    private func waitUntilGroupEnds(_ pid: pid_t, for seconds: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while signal(-pid, 0) == 0 {
+            if Date() >= deadline { return false }
+            Thread.sleep(forTimeInterval: Self.poll)
+        }
+        return true
     }
 }
 

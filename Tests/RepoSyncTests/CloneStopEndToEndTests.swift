@@ -51,6 +51,8 @@ final class CloneStopEndToEndTests: XCTestCase {
         XCTAssertTrue(inHooks, "the clones never reached their hooks")
         XCTAssertEqual(tooltip(model), "Cloning 1 of 6")
         XCTAssertTrue(model.canStopCloning)
+        let hookPids = held.flatMap { SlowClones.pids(in: URL(fileURLWithPath: world.path("Code/.\($0)\(Cloner.inProgressSuffix)"))) }
+        XCTAssertEqual(hookPids.count, 8)
 
         model.stopCloning()
 
@@ -63,6 +65,8 @@ final class CloneStopEndToEndTests: XCTestCase {
         XCTAssertEqual(world.entries(in: "Code"), ["api", "docs"])
         XCTAssertEqual(try head("Code/api"), apiHead)
         XCTAssertFalse(tooltip(model).hasPrefix("Cloning"), tooltip(model))
+        let hooksEnded = await SlowClones.wait(seconds: 2) { hookPids.allSatisfy(SlowClones.isGone) }
+        XCTAssertTrue(hooksEnded, "a held clone's hook outlived the stop")
 
         let copy = "Stopped. 1 repo cloned; the rest clone on the next sync."
         let run = try XCTUnwrap(model.history.first)
@@ -92,7 +96,6 @@ final class CloneStopEndToEndTests: XCTestCase {
         XCTAssertFalse(next.stoppedCloning)
         XCTAssertEqual(model.pendingDeletionPaths, [])
         XCTAssertEqual(try head("Code/api"), apiHead)
-        for name in held { XCTAssertFalse(world.exists("Code/\(name)/\(SlowClones.lateFile)"), name) }
     }
 
     func testStopIsOfferedOnlyWhileReposAreCloning() async throws {

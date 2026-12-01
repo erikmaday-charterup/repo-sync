@@ -1,22 +1,29 @@
 import Foundation
 
 // Holds clones in git's own post-checkout hook, so a test can stop one that's really running with its folder written.
-// The hook marks the folder when it starts and writes a late file if it's ever left to finish.
+// The hook writes its own pid and its sleep's, then marks the folder.
 enum SlowClones {
     static let startedMarker = "hook-started"
-    static let lateFile = "late-file"
+    static let hookPidFile = "hook-pid"
+    static let sleepPidFile = "sleep-pid"
     private static let templateKey = "init.templateDir"
 
-    // Only clones whose folder name contains `marker` are held.
-    static func makeTemplate(in root: URL, marker: String) throws -> URL {
-        let template = root.appendingPathComponent("slow-template", isDirectory: true)
+    // Only clones whose folder name contains `marker` are held. `ignoringTerm` makes the hook and its sleep ignore SIGTERM.
+    static func makeTemplate(in root: URL, marker: String, ignoringTerm: Bool = false) throws -> URL {
+        let template = root.appendingPathComponent(ignoringTerm ? "stubborn-template" : "slow-template", isDirectory: true)
         let hooks = template.appendingPathComponent("hooks", isDirectory: true)
         try FileManager.default.createDirectory(at: hooks, withIntermediateDirectories: true)
         let hook = hooks.appendingPathComponent("post-checkout")
         let script = """
         #!/bin/sh
         case "$(basename "$PWD")" in
-          *\(marker)*) touch "$PWD/\(startedMarker)"; sleep 30; touch "$PWD/\(lateFile)" ;;
+          *\(marker)*)
+            \(ignoringTerm ? "trap '' TERM" : ":")
+            sleep 30 &
+            echo $! > "$PWD/\(sleepPidFile)"
+            echo $$ > "$PWD/\(hookPidFile)"
+            touch "$PWD/\(startedMarker)"
+            wait ;;
         esac
 
         """
@@ -33,6 +40,17 @@ enum SlowClones {
         environment["GIT_CONFIG_VALUE_\(index)"] = template.path
         environment["GIT_CONFIG_COUNT"] = String(index + 1)
         return environment
+    }
+
+    static func pids(in folder: URL) -> [pid_t] {
+        [hookPidFile, sleepPidFile].compactMap { name in
+            (try? String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8))
+                .flatMap { pid_t($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        }
+    }
+
+    static func isGone(_ pid: pid_t) -> Bool {
+        kill(pid, 0) != 0
     }
 
     // Polls instead of sleeping a fixed time; false when `condition` never held.

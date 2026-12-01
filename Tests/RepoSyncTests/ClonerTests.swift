@@ -109,14 +109,83 @@ final class ClonerTests: XCTestCase {
         let held = await SlowClones.wait { FileManager.default.fileExists(atPath: started.path) }
         XCTAssertTrue(held, "the clone never reached its hook")
         XCTAssertTrue(FileManager.default.fileExists(atPath: partial.appendingPathComponent(".git").path))
+        let pids = SlowClones.pids(in: partial)
+        XCTAssertEqual(pids.count, 2)
         clone.cancel()
         let outcome = await clone.value
 
         XCTAssertEqual(outcome, .stopped)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: sandbox.folder.path), [])
         // Nothing git started is left to write into the folder after it's gone.
-        try await Task.sleep(nanoseconds: 300_000_000)
+        let ended = await SlowClones.wait(seconds: 2) { pids.allSatisfy(SlowClones.isGone) }
+        XCTAssertTrue(ended, "the hook or its sleep outlived the stop")
+    }
+
+    // A hook that ignores SIGTERM would otherwise hold the stop for its whole sleep.
+    func testAStopEndsAHookThatIgnoresTermWithinAFewSeconds() async throws {
+        try sandbox.makeRemote("slow-x", commits: 1)
+        let template = try SlowClones.makeTemplate(in: sandbox.root, marker: "slow-", ignoringTerm: true)
+        Git.environment = SlowClones.environment(Git.environment, template: template)
+        let partial = partialCloneFolder("slow-x")
+        let started = partial.appendingPathComponent(SlowClones.startedMarker)
+
+        let clone = Task { await Cloner.clone(repo("slow-x"), into: sandbox.folder) }
+        let held = await SlowClones.wait { FileManager.default.fileExists(atPath: started.path) }
+        XCTAssertTrue(held, "the clone never reached its hook")
+        let pids = SlowClones.pids(in: partial)
+        let stoppedAt = Date()
+        clone.cancel()
+        let outcome = await clone.value
+
+        XCTAssertEqual(outcome, .stopped)
+        XCTAssertLessThan(Date().timeIntervalSince(stoppedAt), 8)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: sandbox.folder.path), [])
+        let ended = await SlowClones.wait(seconds: 2) { pids.allSatisfy(SlowClones.isGone) }
+        XCTAssertTrue(ended, "the hook or its sleep outlived the stop")
+    }
+
+    func testAGitRunStoppedBeforeItStartsRunsNothing() async {
+        let run = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await Git.run(["--version"], in: sandbox.root, stopsWhenCancelled: true)
+        }
+        let result = await run.value
+
+        XCTAssertTrue(result.stopped)
+        XCTAssertFalse(result.ok)
+        XCTAssertEqual(result.stdout, "")
+    }
+
+    func testAStopAfterTheProcessExitedSignalsNothing() throws {
+        let signals = SignalLog()
+        let command = RunningCommand(grace: 0.05, signal: signals.record)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        let exited = DispatchSemaphore(value: 0)
+        try command.launch(process) { exited.signal() }
+        exited.wait()
+
+        command.stop()
+        Thread.sleep(forTimeInterval: 0.2)
+
+        XCTAssertEqual(signals.sent, [])
+        XCTAssertTrue(command.isStopped)
+    }
+
+    func testAStopSignalsTheProcessThenKillsItsGroupIfItLingers() throws {
+        let signals = SignalLog()
+        let command = RunningCommand(grace: 0.05, signal: signals.record)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        process.arguments = ["5"]
+        try command.launch(process) {}
+        defer { process.terminate() }
+        let pid = process.processIdentifier
+
+        command.stop()
+        Thread.sleep(forTimeInterval: 0.3)
+
+        XCTAssertEqual(signals.sent, [SignalLog.Sent(pid: -pid, signal: SIGTERM), SignalLog.Sent(pid: -pid, signal: SIGKILL)])
     }
 
     func testACloneStoppedBeforeItStartsTouchesNothing() async throws {
@@ -189,5 +258,29 @@ final class ClonerTests: XCTestCase {
 
         XCTAssertEqual(Cloner.lastReceivingPercent(in: stderr), 100)
         XCTAssertNil(Cloner.lastReceivingPercent(in: "fatal: nope"))
+    }
+}
+
+// Records the signals a RunningCommand sends instead of sending them.
+private final class SignalLog: @unchecked Sendable {
+    struct Sent: Equatable {
+        let pid: pid_t
+        let signal: Int32
+    }
+
+    private let lock = NSLock()
+    private var log: [Sent] = []
+
+    var sent: [Sent] {
+        lock.lock()
+        defer { lock.unlock() }
+        return log
+    }
+
+    func record(_ pid: pid_t, _ signal: Int32) -> Int32 {
+        lock.lock()
+        log.append(Sent(pid: pid, signal: signal))
+        lock.unlock()
+        return 0
     }
 }
