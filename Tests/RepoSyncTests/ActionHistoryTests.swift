@@ -104,6 +104,20 @@ final class ActionHistoryTests: XCTestCase {
         XCTAssertEqual(ActionSummary.clearedStale(count: 1), "Cleared 1 worktree entry whose folder was gone.")
         XCTAssertEqual(ActionSummary.clearedEntry(branch: "fix/a", repo: "api"), "Cleared the fix/a worktree entry from api. The branch stays.")
         XCTAssertEqual(ActionSummary.entryChanged(folder: "api-fix"), "api-fix changed while this was open, so nothing was cleared.")
+        XCTAssertEqual(ActionSummary.keptEntry(repo: "api"), "Nothing was cleared: this worktree in api has commits that are on no branch.")
+        XCTAssertEqual(ActionSummary.cleanedUp(WorktreeCleanUp(cleared: 2)).summary, "Cleared 2 worktree entries whose folders were gone.")
+        XCTAssertFalse(ActionSummary.cleanedUp(WorktreeCleanUp(cleared: 2)).failed)
+        XCTAssertEqual(
+            ActionSummary.cleanedUp(WorktreeCleanUp(cleared: 1, kept: 1)).summary,
+            "Cleared 1 worktree entry whose folder was gone. Kept 1 whose commits are on no branch."
+        )
+        let nothing = ActionSummary.cleanedUp(WorktreeCleanUp(cleared: 0, failures: ["/x/a: boom"]))
+        XCTAssertEqual(nothing.summary, "Nothing was cleared: the worktrees changed while this was open.")
+        XCTAssertTrue(nothing.failed)
+        XCTAssertEqual(
+            ActionSummary.cleanedUp(WorktreeCleanUp(cleared: 0, kept: 2)).summary,
+            "Nothing was cleared: the worktrees changed while this was open. Kept 2 whose commits are on no branch."
+        )
         XCTAssertEqual(ActionSummary.clearedStale(count: 4), "Cleared 4 worktree entries whose folders were gone.")
         XCTAssertEqual(ActionSummary.deletedStash(branch: "fix/a", repo: "api"), "Deleted the stash from fix/a in api.")
         XCTAssertEqual(ActionSummary.worktreeChanged(folder: "api-fix"), "api-fix changed while this was open, so nothing was removed.")

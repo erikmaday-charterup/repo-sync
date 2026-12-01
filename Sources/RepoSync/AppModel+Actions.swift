@@ -90,10 +90,12 @@ extension AppModel {
         let branch = confirmed.worktree.branch
         runAction { [self] in
             switch await WorktreeActions.clearEntry(confirmed) {
-            case .removed:
+            case .cleared:
                 return (ActionSummary.clearedEntry(branch: branch, repo: confirmed.repoName), false)
             case .changed:
                 return (ActionSummary.entryChanged(folder: confirmed.worktree.folderName), true)
+            case .keptCommits:
+                return (ActionSummary.keptEntry(repo: confirmed.repoName), true)
             case .failed(let reason):
                 log("Couldn't clear the worktree entry for \(confirmed.worktree.path): \(reason)")
                 return ("Couldn't clear the \(branch) worktree entry from \(confirmed.repoName)", true)
@@ -103,7 +105,11 @@ extension AppModel {
 
     func cleanUpStaleWorktrees() {
         let all = worktreeDetails
-        runAction { (ActionSummary.clearedStale(count: await WorktreeActions.cleanUpStale(all)), false) }
+        runAction { [self] in
+            let result = await WorktreeActions.cleanUpStale(all)
+            for failure in result.failures { log("Couldn't clear a worktree entry: \(failure)") }
+            return ActionSummary.cleanedUp(result)
+        }
     }
 
     // Opening a worktree outside the repos folder is the person asking, so its folder is read now, never in the background.

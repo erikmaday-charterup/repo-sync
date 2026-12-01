@@ -101,6 +101,8 @@ enum ActionPaneCopy {
         switch absence {
         case .folderGone:
             return restoreLeadFolderGone(branch: branch)
+        case .cantTell:
+            return Phrase(.text("This was stashed from "), .code(branch), .text(", which is checked out in a worktree folder Repo Sync can't find."))
         case .driveNotConnected(let drive?):
             return Phrase(.text("This was stashed from "), .code(branch), .text(", which is checked out in a worktree on \(drive). That drive isn't connected."))
         case .driveNotConnected(nil):
@@ -111,6 +113,7 @@ enum ActionPaneCopy {
     static func restoreNextStep(_ absence: WorktreeAbsence) -> String {
         switch absence {
         case .folderGone: return "Clear the entry in \(ReposWindow.title) > Worktrees, then restore here."
+        case .cantTell: return "If it's on a drive or share, connect it, then restore here."
         case .driveNotConnected: return "Connect the drive, then restore here."
         }
     }
@@ -118,12 +121,20 @@ enum ActionPaneCopy {
     static func absentWorktree(_ absence: WorktreeAbsence) -> String {
         switch absence {
         case .folderGone: return "This folder is already gone. Clearing the entry removes it from the list; the branch stays."
+        case .cantTell: return "Repo Sync can't tell if this folder is gone or on a drive or share that isn't connected, so it leaves the entry alone."
         case .driveNotConnected(let drive?): return "This worktree is on \(drive), which isn't connected. Connect the drive to remove it."
         case .driveNotConnected(nil): return "This worktree is on a drive that isn't connected. Connect the drive to remove it."
         }
     }
 
     static let clearEntry = "Clear entry"
+
+    static func unkeptCommits(head: String, repo: String) -> Phrase {
+        Phrase(
+            .text("This folder is gone, but its last commits are on no branch, so clearing the entry would lose them. Keep them with "),
+            .code("git branch <name> \(head.prefix(7))"), .text(" in \(repo) first.")
+        )
+    }
 
     static func restoreButton(_ mode: RestoreMode) -> String {
         switch mode {
@@ -726,7 +737,11 @@ struct RemoveWorktreeContent: View {
             }
         case .absent(let absence):
             PathBox(path: path)
-            PaneHint(Phrase(.text(ActionPaneCopy.absentWorktree(absence))))
+            if WorktreeListing.losesCommits(details) && absence == .folderGone {
+                PaneHint(ActionPaneCopy.unkeptCommits(head: details.worktree.head, repo: details.repoName))
+            } else {
+                PaneHint(Phrase(.text(ActionPaneCopy.absentWorktree(absence))))
+            }
             PaneButtons {
                 if WorktreeListing.canClear(details) {
                     Button("Cancel", action: cancel)

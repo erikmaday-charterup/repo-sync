@@ -5,14 +5,14 @@ final class WorktreeListingTests: XCTestCase {
     private func details(
         repo: String = "api", path: String = "/Users/someone/Code/api-fix", branch: String = "fix/login",
         repoPath: String? = nil, prunable: Bool = false, locked: String? = nil, connected: Bool = true,
-        changes: Int = 0, readError: String? = nil
+        changes: Int = 0, readError: String? = nil, headIsKept: Bool = true, folderCheck: FolderCheck = .gone
     ) -> WorktreeDetails {
         WorktreeDetails(
             repoName: repo, repoPath: repoPath ?? "/Users/someone/Code/\(repo)",
             worktree: Worktree(path: path, branch: branch, locked: locked, prunable: prunable),
             changes: (0..<changes).map { ChangedFile(status: "M", path: "f\($0)") },
-            ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: true,
-            lastCommit: nil, driveConnected: connected, readError: readError
+            ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: headIsKept,
+            lastCommit: nil, driveConnected: connected, readError: readError, folderCheck: prunable ? folderCheck : nil
         )
     }
 
@@ -73,11 +73,21 @@ final class WorktreeListingTests: XCTestCase {
         XCTAssertFalse(WorktreeListing.canClear(details(path: "/Volumes/Off/c", prunable: true, connected: false)))
         XCTAssertFalse(WorktreeListing.canClear(details(prunable: true, locked: "")))
         XCTAssertFalse(WorktreeListing.canClear(details()))
+        XCTAssertFalse(WorktreeListing.canClear(details(prunable: true, folderCheck: .unsure)))
+        XCTAssertFalse(WorktreeListing.canClear(details(branch: "detached", prunable: true, headIsKept: false)))
+        XCTAssertTrue(WorktreeListing.canClear(details(branch: "detached", prunable: true, headIsKept: true)))
     }
 
     func testAbsenceNamesTheDrive() {
         XCTAssertEqual(WorktreeAbsence(details(path: "/Volumes/Backup/api", prunable: true, connected: false)), .driveNotConnected(drive: "Backup"))
         XCTAssertEqual(WorktreeAbsence(details(prunable: true)), .folderGone)
+        XCTAssertEqual(WorktreeAbsence(details(prunable: true, folderCheck: .unsure)), .cantTell)
+        XCTAssertEqual(WorktreeChanges(details(prunable: true, folderCheck: .unsure)).text, "Folder not found")
+        let unchecked = WorktreeDetails(
+            repoName: "api", repoPath: "/r", worktree: Worktree(path: "/x/a", branch: "b", prunable: true), changes: [], ignoredCount: 0,
+            firstIgnored: nil, hasSubmodules: false, headIsKept: true, lastCommit: nil, driveConnected: true, readError: nil
+        )
+        XCTAssertEqual(WorktreeAbsence(unchecked), .cantTell, "an entry nobody checked is never read as gone")
         XCTAssertNil(WorktreeAbsence(details()))
         let all = [details(path: "/Volumes/Backup/api", prunable: true, connected: false), details(path: "/x/gone", prunable: true)]
         let repo = "/Users/someone/Code/api"
@@ -85,6 +95,17 @@ final class WorktreeListingTests: XCTestCase {
         XCTAssertEqual(WorktreeAbsence.of(.inWorktree(branch: "b", path: "/Volumes/Backup/api"), repoPath: repo, in: all), .driveNotConnected(drive: "Backup"))
         XCTAssertNil(WorktreeAbsence.of(.usual(branch: "b"), repoPath: repo, in: all))
         XCTAssertNil(WorktreeAbsence.of(WorktreeKey(repoPath: repo, path: "/x/elsewhere"), in: all))
+    }
+
+    func testKeptCountsGoneDetachedEntriesWhoseCommitsNoBranchKeeps() {
+        let all = [
+            details(path: "/x/a", branch: "detached", prunable: true, headIsKept: false),
+            details(path: "/x/b", branch: "detached", prunable: true, headIsKept: true),
+            details(path: "/x/c", branch: "detached", prunable: true, locked: "", headIsKept: false),
+            details(path: "/Volumes/Off/d", branch: "detached", prunable: true, connected: false, headIsKept: false)
+        ]
+        XCTAssertEqual(WorktreeListing.keptCount(all), 1)
+        XCTAssertEqual(WorktreeListing.staleCount(all), 1)
     }
 
     func testStaleCountLeavesOutLockedEntriesBecausePruneKeepsThem() {

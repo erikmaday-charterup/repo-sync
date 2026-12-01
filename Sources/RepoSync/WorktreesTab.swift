@@ -136,6 +136,8 @@ struct WorktreesTab: View {
             Text(changes.text).foregroundStyle(.secondary).help(error)
         case .notChecked:
             Text(changes.text).foregroundStyle(.tertiary).help(WorktreeListing.notCheckedHelp(folderCount: model.sources.distinctFolderCount))
+        case .cantTell:
+            Text(changes.text).foregroundStyle(.secondary).help(WorktreeListing.cantTellHelp)
         case .driveNotConnected, .clean:
             Text(changes.text).foregroundStyle(.secondary)
         case .files:

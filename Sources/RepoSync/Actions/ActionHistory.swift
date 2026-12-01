@@ -101,6 +101,16 @@ enum ActionSummary {
         "\(folder) changed while this was open, so nothing was cleared."
     }
 
+    static func keptEntry(repo: String) -> String {
+        "Nothing was cleared: this worktree in \(repo) has commits that are on no branch."
+    }
+
+    static func cleanedUp(_ result: WorktreeCleanUp) -> (summary: String, failed: Bool) {
+        let kept = result.kept > 0 ? " Kept \(result.kept) whose commits are on no branch." : ""
+        guard result.cleared > 0 else { return ("Nothing was cleared: the worktrees changed while this was open." + kept, true) }
+        return (clearedStale(count: result.cleared) + kept, false)
+    }
+
     static func clearedStale(count: Int) -> String {
         count == 1 ? "Cleared 1 worktree entry whose folder was gone." : "Cleared \(count) worktree entries whose folders were gone."
     }

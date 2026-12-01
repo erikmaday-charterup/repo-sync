@@ -14,6 +14,8 @@ struct WorktreeDetails: Equatable, Identifiable {
     let readError: String?
     // false for a folder outside the repos folder, which is only read when the person acts on it.
     var inspected = true
+    // Read only for an entry git can't find; nil reads as unsure.
+    var folderCheck: FolderCheck? = nil
 
     var key: WorktreeKey { WorktreeKey(repoPath: repoPath, path: worktree.path) }
     // Two repos can each have had a worktree at the same path, so the repo is part of what names one.
@@ -31,6 +33,19 @@ enum WorktreeRemovalResult: Equatable {
     case failed(reason: String)
 }
 
+enum WorktreeClearResult: Equatable {
+    case cleared
+    case changed
+    case keptCommits
+    case failed(reason: String)
+}
+
+struct WorktreeCleanUp: Equatable {
+    var cleared = 0
+    var kept = 0
+    var failures: [String] = []
+}
+
 enum WorktreeRemoval: Equatable {
     case clean
     case withChanges
@@ -42,16 +57,14 @@ enum WorktreeRemoval: Equatable {
 }
 
 enum WorktreeActions {
-    static func details(repoName: String, repo: URL, worktree: Worktree, inspect: Bool = true) async -> WorktreeDetails {
+    static let detached = "detached"
+
+    static func details(repoName: String, repo: URL, worktree: Worktree, inspect: Bool = true, probe: FolderProbe = .live) async -> WorktreeDetails {
         let folder = URL(fileURLWithPath: worktree.path)
         let connected = isDriveConnected(path: worktree.path, mountedVolumes: mountedVolumeNames())
-        let isDetached = worktree.branch == "detached"
+        let isDetached = worktree.branch == detached
 
-        var headIsKept = true
-        if isDetached {
-            let kept = await Git.run(["for-each-ref", "--contains", worktree.head, "--count=1", "--format=%(refname)", "refs/heads", "refs/tags", "refs/remotes"], in: repo, timeout: 10)
-            headIsKept = kept.ok && !kept.trimmed.isEmpty
-        }
+        let headIsKept = isDetached ? await headIsKept(worktree.head, in: repo) : true
 
         var lastCommit: Date?
         if !worktree.head.isEmpty {
@@ -60,7 +73,7 @@ enum WorktreeActions {
         }
 
         guard !worktree.prunable, inspect else {
-            return WorktreeDetails(repoName: repoName, repoPath: repo.path, worktree: worktree, changes: [], ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: headIsKept, lastCommit: lastCommit, driveConnected: connected, readError: nil, inspected: worktree.prunable)
+            return WorktreeDetails(repoName: repoName, repoPath: repo.path, worktree: worktree, changes: [], ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: headIsKept, lastCommit: lastCommit, driveConnected: connected, readError: nil, inspected: worktree.prunable, folderCheck: worktree.prunable ? FolderCheck.of(worktree.path, probe: probe) : nil)
         }
 
         var readError: String?
@@ -95,7 +108,7 @@ enum WorktreeActions {
             return .blocked(reason: reason.isEmpty ? "Locked" : "Locked: \(reason)")
         }
         if let absence { return .absent(absence) }
-        if details.worktree.branch == "detached" && !details.headIsKept {
+        if details.worktree.branch == detached && !details.headIsKept {
             return .blocked(reason: "Detached on commits no branch keeps")
         }
         if !details.inspected { return .blocked(reason: WorktreeRemoval.checking) }
@@ -114,16 +127,26 @@ enum WorktreeActions {
         return mountedVolumes.contains(volume)
     }
 
-    // Entry and drives read again so one only away, or whose folder came back, is left; on a missing folder this deletes only the entry's record, never its branch.
-    static func clearEntry(_ confirmed: WorktreeDetails, isConnected: (String) -> Bool = { _ in true }) async -> WorktreeRemovalResult {
+    // Everything is read again, the folder last: an entry only away, unreadable or come back is left. On a missing folder this deletes only the entry's record, never its branch.
+    // A folder that comes back as a clean checkout in the moment between that last read and git's would still be removed by git, ignored files with it.
+    static func clearEntry(
+        _ confirmed: WorktreeDetails, isConnected: (String) -> Bool = { _ in true }, probe: FolderProbe = .live
+    ) async -> WorktreeClearResult {
         let repo = URL(fileURLWithPath: confirmed.repoPath)
         guard let current = await SyncEngine.worktrees(in: repo).first(where: { $0.path == confirmed.worktree.path }),
               current.prunable, current.locked == nil,
-              isConnected(current.path), connectedNow()(current.path),
-              (try? FileManager.default.attributesOfItem(atPath: current.path)) == nil
+              isConnected(current.path), connectedNow()(current.path)
         else { return .changed }
+        if current.branch == detached, !(await headIsKept(current.head, in: repo)) { return .keptCommits }
+        guard FolderCheck.of(current.path, probe: probe) == .gone else { return .changed }
         let result = await Git.run(["worktree", "remove", current.path], in: repo, timeout: 30)
-        return result.ok ? .removed : .failed(reason: failureText(result))
+        return result.ok ? .cleared : .failed(reason: failureText(result))
+    }
+
+    static func headIsKept(_ head: String, in repo: URL) async -> Bool {
+        guard !head.isEmpty else { return false }
+        let kept = await Git.run(["for-each-ref", "--contains", head, "--count=1", "--format=%(refname)", "refs/heads", "refs/tags", "refs/remotes"], in: repo, timeout: 10)
+        return kept.ok && !kept.trimmed.isEmpty
     }
 
     // Read again when the person confirms, so a folder that changed after the confirmation was shown is never removed.
@@ -155,12 +178,19 @@ enum WorktreeActions {
     }
 
     // Each entry is cleared on its own rather than with a repo-wide `git worktree prune`, which would also drop an entry whose drive was unplugged after the listing.
-    static func cleanUpStale(_ all: [WorktreeDetails], isConnected: (String) -> Bool = { _ in true }) async -> Int {
-        var cleared = 0
+    static func cleanUpStale(
+        _ all: [WorktreeDetails], isConnected: (String) -> Bool = { _ in true }, probe: FolderProbe = .live
+    ) async -> WorktreeCleanUp {
+        var result = WorktreeCleanUp(kept: WorktreeListing.keptCount(all))
         for entry in all where WorktreeListing.canClear(entry) {
-            if await clearEntry(entry, isConnected: isConnected) == .removed { cleared += 1 }
+            switch await clearEntry(entry, isConnected: isConnected, probe: probe) {
+            case .cleared: result.cleared += 1
+            case .keptCommits: result.kept += 1
+            case .changed: break
+            case .failed(let reason): result.failures.append("\(entry.worktree.path): \(reason)")
+            }
         }
-        return cleared
+        return result
     }
 
     static func connectedNow() -> (String) -> Bool {

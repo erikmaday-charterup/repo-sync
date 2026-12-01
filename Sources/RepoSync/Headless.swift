@@ -653,10 +653,12 @@ enum Headless {
         }
 
         private func details(_ repo: String, _ tree: Worktree, changes: [ChangedFile] = [], ignored: Int = 0, firstIgnored: String? = nil,
-                             readError: String? = nil, driveConnected: Bool = true) -> WorktreeDetails {
+                             readError: String? = nil, driveConnected: Bool = true, headIsKept: Bool = true,
+                             folderCheck: FolderCheck = .gone) -> WorktreeDetails {
             WorktreeDetails(
                 repoName: repo, repoPath: path(repo), worktree: tree, changes: changes, ignoredCount: ignored, firstIgnored: firstIgnored,
-                hasSubmodules: false, headIsKept: true, lastCommit: now.addingTimeInterval(-7200), driveConnected: driveConnected, readError: readError
+                hasSubmodules: false, headIsKept: headIsKept, lastCommit: now.addingTimeInterval(-7200), driveConnected: driveConnected,
+                readError: readError, folderCheck: tree.prunable ? folderCheck : nil
             )
         }
 
@@ -674,7 +676,11 @@ enum Headless {
                 WorktreeEntry(name: "gone", details: details("docs-site", Worktree(path: path("docs-site-search"), branch: "feature/search", head: "c3d9e04",
                                                                                   prunable: true))),
                 WorktreeEntry(name: "drive", details: details("api", Worktree(path: "/Volumes/Backup/api-archive", branch: "old/experiment", head: "71ce0aa",
-                                                                             prunable: true), driveConnected: false))
+                                                                             prunable: true), driveConnected: false)),
+                WorktreeEntry(name: "cant-tell", details: details("web-app", Worktree(path: path("team-share/web-app-demo"), branch: "demo/q3-review",
+                                                                                 head: "2f7a1c4", prunable: true), folderCheck: .unsure)),
+                WorktreeEntry(name: "gone-detached", details: details("infra", Worktree(path: path("infra-bisect"), branch: "detached", head: "8b21f4e",
+                                                                                      prunable: true), headIsKept: false))
             ]
         }
     }

@@ -4,12 +4,14 @@ import Foundation
 enum WorktreeAbsence: Equatable {
     case driveNotConnected(drive: String?)
     case folderGone
+    // Missing, but Repo Sync can't rule out a share, another drive or a folder it isn't allowed to read.
+    case cantTell
 
     init?(_ details: WorktreeDetails) {
         if !details.driveConnected {
             self = .driveNotConnected(drive: WorktreeActions.volumeName(of: details.worktree.path))
         } else if details.worktree.prunable {
-            self = .folderGone
+            self = details.folderCheck == .gone ? .folderGone : .cantTell
         } else {
             return nil
         }
@@ -28,12 +30,14 @@ enum WorktreeAbsence: Equatable {
         switch self {
         case .driveNotConnected: return "Drive not connected"
         case .folderGone: return WorktreeRemoval.folderGone
+        case .cantTell: return "Folder not found"
         }
     }
 }
 
 enum WorktreeChanges: Equatable {
     case driveNotConnected
+    case cantTell
     case folderGone
     case notChecked
     case unreadable(String)
@@ -42,7 +46,11 @@ enum WorktreeChanges: Equatable {
 
     init(_ details: WorktreeDetails) {
         if let absence = WorktreeAbsence(details) {
-            self = absence == .folderGone ? .folderGone : .driveNotConnected
+            switch absence {
+            case .driveNotConnected: self = .driveNotConnected
+            case .cantTell: self = .cantTell
+            case .folderGone: self = .folderGone
+            }
         } else if !details.inspected {
             self = .notChecked
         } else if let error = details.readError {
@@ -58,6 +66,7 @@ enum WorktreeChanges: Equatable {
         switch self {
         case .driveNotConnected: return WorktreeAbsence.driveNotConnected(drive: nil).text
         case .folderGone: return WorktreeAbsence.folderGone.text
+        case .cantTell: return WorktreeAbsence.cantTell.text
         case .notChecked: return "Not checked"
         case .unreadable: return "Couldn't read"
         case .clean: return "Clean"
@@ -69,9 +78,10 @@ enum WorktreeChanges: Equatable {
         switch self {
         case .clean: return 0
         case .files(let count): return count
-        case .notChecked: return Int.max - 3
-        case .unreadable: return Int.max - 2
-        case .driveNotConnected: return Int.max - 1
+        case .notChecked: return Int.max - 4
+        case .unreadable: return Int.max - 3
+        case .driveNotConnected: return Int.max - 2
+        case .cantTell: return Int.max - 1
         case .folderGone: return Int.max
         }
     }
@@ -88,7 +98,18 @@ enum WorktreeListing {
 
     // Only a folder gone from a connected drive; one on a drive that isn't plugged in is only away, and git keeps a locked entry.
     static func canClear(_ details: WorktreeDetails) -> Bool {
-        WorktreeAbsence(details) == .folderGone && details.worktree.locked == nil
+        WorktreeAbsence(details) == .folderGone && details.worktree.locked == nil && !losesCommits(details)
+    }
+
+    // A detached worktree's entry holds the only record of commits no branch keeps, so clearing it would lose them.
+    static func losesCommits(_ details: WorktreeDetails) -> Bool {
+        details.worktree.branch == WorktreeActions.detached && !details.headIsKept
+    }
+
+    static let cantTellHelp = ActionPaneCopy.absentWorktree(.cantTell)
+
+    static func keptCount(_ all: [WorktreeDetails]) -> Int {
+        all.filter { WorktreeAbsence($0) == .folderGone && $0.worktree.locked == nil && losesCommits($0) }.count
     }
 
     static func staleCount(_ all: [WorktreeDetails]) -> Int {

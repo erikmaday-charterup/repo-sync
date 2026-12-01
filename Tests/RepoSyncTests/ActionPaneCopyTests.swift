@@ -84,6 +84,11 @@ final class ActionPaneCopyTests: XCTestCase {
             "This was stashed from old/experiment, which is checked out in a worktree on a drive that isn't connected."
         )
         XCTAssertEqual(ActionPaneCopy.restoreNextStep(.driveNotConnected(drive: "Backup")), "Connect the drive, then restore here.")
+        XCTAssertEqual(
+            ActionPaneCopy.restoreLead(branch: "feature/shared", absence: .cantTell).plain,
+            "This was stashed from feature/shared, which is checked out in a worktree folder Repo Sync can't find."
+        )
+        XCTAssertEqual(ActionPaneCopy.restoreNextStep(.cantTell), "If it's on a drive or share, connect it, then restore here.")
     }
 
     func testRemoveWorktreeWhenTheFolderIsAway() {
@@ -100,6 +105,15 @@ final class ActionPaneCopyTests: XCTestCase {
             "This worktree is on a drive that isn't connected. Connect the drive to remove it."
         )
         XCTAssertEqual(ActionPaneCopy.clearEntry, "Clear entry")
+        XCTAssertEqual(
+            ActionPaneCopy.absentWorktree(.cantTell),
+            "Repo Sync can't tell if this folder is gone or on a drive or share that isn't connected, so it leaves the entry alone."
+        )
+        XCTAssertEqual(WorktreeListing.cantTellHelp, ActionPaneCopy.absentWorktree(.cantTell))
+        XCTAssertEqual(
+            ActionPaneCopy.unkeptCommits(head: "c3d9e04b2a", repo: "docs-site").plain,
+            "This folder is gone, but its last commits are on no branch, so clearing the entry would lose them. Keep them with git branch <name> c3d9e04 in docs-site first."
+        )
     }
 
     func testLineBreaksKeepShortNamesWholeAndLetLongOnesBreak() {
