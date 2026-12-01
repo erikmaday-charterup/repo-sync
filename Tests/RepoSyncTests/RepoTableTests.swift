@@ -123,8 +123,10 @@ final class RepoTableTests: XCTestCase {
         let withFolder = ColumnWidths.withFolder
         XCTAssertGreaterThanOrEqual(withFolder.status.ideal, 240)
         XCTAssertNil(withFolder.status.max)
-        for other in [withFolder.repo, withFolder.branch, withFolder.lastPulled, withFolder.worktrees] {
-            XCTAssertEqual(other.max, other.ideal)
+        XCTAssertGreaterThan(withFolder.branch.max ?? .infinity, withFolder.branch.ideal)
+        XCTAssertGreaterThan(withFolder.repo.max ?? .infinity, withFolder.repo.ideal)
+        for fixed in [withFolder.lastPulled, withFolder.worktrees] {
+            XCTAssertEqual(fixed.max, fixed.ideal)
         }
     }
 
@@ -143,5 +145,27 @@ final class RepoTableTests: XCTestCase {
 
     func testTheWindowIsTitledLikeTheMenuRow() {
         XCTAssertEqual(ReposWindow.title, "All repos")
+    }
+
+    func testAMenuNamesOnlyTheVisibleRowWhenAFilterHidesAnotherSelectedOne() {
+        let rows = RepoTable.rows(live: sameNamed, statuses: [], exclusions: [])
+        let selection: Set<String> = ["\(eng)/docs", "\(eng)/api"]
+        let shown = rows.filter { RepoTable.matches($0, query: "api") }
+
+        XCTAssertEqual(RepoTable.target(of: selection, in: shown)?.path, "\(eng)/api")
+        XCTAssertEqual(RepoTable.targets(of: selection, in: shown).map(\.path), ["\(eng)/api"])
+    }
+
+    func testASelectionIsPrunedToTheRowsOfTheTabShown() {
+        let rows = RepoTable.rows(
+            live: [live("acme-web", in: eng), live("acme-api", in: eng, branch: "feature/x")],
+            statuses: [], exclusions: []
+        )
+        let offMain = rows.filter(\.isOffDefault)
+        let selection: Set<String> = ["\(eng)/acme-web", "\(eng)/acme-api"]
+
+        XCTAssertEqual(RepoTable.pruned(selection, to: offMain), ["\(eng)/acme-api"])
+        XCTAssertEqual(RepoTable.target(of: selection, in: offMain)?.path, "\(eng)/acme-api")
+        XCTAssertEqual(RepoTable.pruned(selection, to: []), [])
     }
 }

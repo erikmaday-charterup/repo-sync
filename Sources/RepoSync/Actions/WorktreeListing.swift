@@ -68,6 +68,11 @@ enum WorktreeListing {
         paths.count == 1 ? paths.first : nil
     }
 
+    // Only a worktree still shown can be the target; the selection may hold ones a filter has hidden.
+    static func singlePath(_ paths: Set<String>, among shown: [String]) -> String? {
+        singlePath(paths.intersection(shown))
+    }
+
     static func footer(shown: Int, all: [WorktreeDetails]) -> String {
         let repos = Set(all.map(\.repoPath)).count
         let total = all.count

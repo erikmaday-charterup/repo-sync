@@ -92,7 +92,7 @@ struct WorktreesTab: View {
                 }
             }
             .contextMenu(forSelectionType: String.self) { paths in
-                if let path = WorktreeListing.singlePath(paths) {
+                if let path = WorktreeListing.singlePath(paths, among: shown.map(\.id)) {
                     Button("Open in Terminal") { model.openInTerminal(path) }
                     Button("Show in Finder") { model.showInFinder(path) }
                     Button("Copy path") {
@@ -103,7 +103,7 @@ struct WorktreesTab: View {
                     Button("Remove worktree…") { removing = RemovalTarget(id: path) }
                 }
             } primaryAction: { paths in
-                if let path = WorktreeListing.singlePath(paths) { model.openInTerminal(path) }
+                if let path = WorktreeListing.singlePath(paths, among: shown.map(\.id)) { model.openInTerminal(path) }
             }
 
             HStack(spacing: 12) {
@@ -120,6 +120,7 @@ struct WorktreesTab: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
         }
+        .onChange(of: query) { _ in selection = selection.intersection(shown.map(\.id)) }
         .sheet(item: $removing) { target in
             RemoveWorktreeSheet(path: target.id)
         }

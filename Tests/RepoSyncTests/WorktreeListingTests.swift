@@ -83,4 +83,10 @@ final class WorktreeListingTests: XCTestCase {
         XCTAssertEqual(WorktreeListing.cleanUpTitle(stale: 1), "Clean up 1 stale entry")
         XCTAssertEqual(WorktreeListing.cleanUpTitle(stale: 3), "Clean up 3 stale entries")
     }
+
+    func testASingleWorktreeTargetIgnoresSelectedOnesThatAreHidden() {
+        XCTAssertEqual(WorktreeListing.singlePath(["/a", "/b"], among: ["/b", "/c"]), "/b")
+        XCTAssertNil(WorktreeListing.singlePath(["/a", "/b"], among: ["/a", "/b"]))
+        XCTAssertNil(WorktreeListing.singlePath(["/a"], among: ["/b"]))
+    }
 }

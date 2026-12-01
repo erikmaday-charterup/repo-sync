@@ -97,9 +97,14 @@ enum RepoTable {
     }
 
     static func target(of selection: Set<String>, in rows: [RepoTableRow]) -> RepoTableRow? {
-        guard selection.count == 1, let path = selection.first else { return nil }
-        let key = RepoPaths.key(path)
-        return rows.first { RepoPaths.key($0.path) == key }
+        let picked = targets(of: selection, in: rows)
+        return picked.count == 1 ? picked.first : nil
+    }
+
+    // The selection can hold rows a filter or tab has since hidden, so it keeps only paths still in the rows shown.
+    static func pruned(_ selection: Set<String>, to rows: [RepoTableRow]) -> Set<String> {
+        let shownKeys = Set(rows.map { RepoPaths.key($0.path) })
+        return selection.filter { shownKeys.contains(RepoPaths.key($0)) }
     }
 
     private static func describe(_ outcome: RepoOutcome?) -> (String, Int, Color?) {
@@ -128,7 +133,7 @@ struct ColumnWidths {
         status: Span(min: 120, ideal: 200), lastPulled: Span(min: 80, ideal: 95), worktrees: Span(min: 80, ideal: 130)
     )
     static let withFolder = ColumnWidths(
-        repo: Span(min: 105, ideal: 130, max: 130), folder: Span(min: 80, ideal: 100, max: 100), branch: Span(min: 75, ideal: 80, max: 80),
+        repo: Span(min: 105, ideal: 130, max: 220), folder: Span(min: 80, ideal: 100, max: 100), branch: Span(min: 75, ideal: 80, max: 240),
         status: Span(min: 120, ideal: 255), lastPulled: Span(min: 70, ideal: 75, max: 75), worktrees: Span(min: 70, ideal: 75, max: 75)
     )
 
@@ -210,6 +215,8 @@ struct ReposView: View {
             }
         }
         .frame(minWidth: 620, minHeight: 320)
+        .onChange(of: query) { _ in selection = RepoTable.pruned(selection, to: filtered(rows)) }
+        .onChange(of: scope) { _ in selection = RepoTable.pruned(selection, to: filtered(rows)) }
         .onAppear { model.refreshLive() }
     }
 
@@ -241,8 +248,8 @@ struct ReposView: View {
                 }
             }
             .contextMenu(forSelectionType: String.self) { paths in
-                let picked = RepoTable.targets(of: paths, in: all)
-                if let row = RepoTable.target(of: paths, in: all) {
+                let picked = RepoTable.targets(of: paths, in: shown)
+                if let row = RepoTable.target(of: paths, in: shown) {
                     Button("Open in Terminal") { model.openInTerminal(row.path) }
                     Button("Show in Finder") { model.showInFinder(row.path) }
                     Button("Copy path") {
@@ -271,7 +278,7 @@ struct ReposView: View {
                     if !excluded.isEmpty { Button("Include \(excluded.count) repos") { excluded.forEach { model.unexclude(path: $0.path) } } }
                 }
             } primaryAction: { paths in
-                if let row = RepoTable.target(of: paths, in: all) {
+                if let row = RepoTable.target(of: paths, in: shown) {
                     model.openInTerminal(row.path)
                 }
             }
