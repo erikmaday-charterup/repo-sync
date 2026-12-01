@@ -370,9 +370,21 @@ enum MenuListCopy {
     }
 
     static let availableAfterSync = "Available when the sync finishes"
+    static let availableAfterAction = "Available when the current action finishes"
 
-    static func disabledHelp(_ busy: Bool) -> String {
-        busy ? availableAfterSync : ""
+    static func disabledHelp(syncing: Bool, acting: Bool) -> String {
+        if syncing { return availableAfterSync }
+        return acting ? availableAfterAction : ""
+    }
+
+    static func help(_ idle: String, syncing: Bool, acting: Bool) -> String {
+        let busy = disabledHelp(syncing: syncing, acting: acting)
+        return busy.isEmpty ? idle : busy
+    }
+
+    // A pull that couldn't reach GitHub is tried again by the next sync, which the stored reason doesn't say.
+    static func attentionReason(_ reason: String) -> String {
+        reason == SyncEngine.unreachableReason ? "\(reason). It tries again on the next sync." : reason
     }
 }
 
@@ -394,6 +406,13 @@ enum MenuRowAction: Equatable {
     case openInTerminal
     case showInFinder
     case removeWorktree
+    case exclude
+
+    // A repo that failed can be left out for good; one that is only waiting on the person can't.
+    static func attention(_ outcome: RepoOutcome) -> [MenuRowAction] {
+        if case .failed = outcome { return notPulled + [.exclude] }
+        return notPulled
+    }
 
     static let notPulled: [MenuRowAction] = [.openInTerminal, .showInFinder]
     static let worktree: [MenuRowAction] = [.openInTerminal, .showInFinder, .removeWorktree]
@@ -411,6 +430,7 @@ enum MenuRowAction: Equatable {
         case .openInTerminal: return "Open in Terminal"
         case .showInFinder: return "Show in Finder"
         case .removeWorktree: return "Remove worktree…"
+        case .exclude: return "Exclude"
         }
     }
 
@@ -418,7 +438,17 @@ enum MenuRowAction: Equatable {
     var waitsForIdle: Bool {
         switch self {
         case .backToMain, .removeWorktree: return true
-        case .openInTerminal, .showInFinder: return false
+        case .openInTerminal, .showInFinder, .exclude: return false
+        }
+    }
+
+    @MainActor func perform(on path: String, model: AppModel) {
+        switch self {
+        case .backToMain: model.backToMain(path: path)
+        case .openInTerminal: model.openInTerminal(path)
+        case .showInFinder: model.showInFinder(path)
+        case .removeWorktree: model.pane = .removeWorktree(path: path)
+        case .exclude: model.exclude(path: path)
         }
     }
 }
@@ -448,12 +478,7 @@ private struct MenuRowActions: ViewModifier {
     }
 
     private func perform(_ action: MenuRowAction) {
-        switch action {
-        case .backToMain: model.backToMain(path: path)
-        case .openInTerminal: model.openInTerminal(path)
-        case .showInFinder: model.showInFinder(path)
-        case .removeWorktree: model.pane = .removeWorktree(path: path)
-        }
+        action.perform(on: path, model: model)
     }
 }
 
@@ -519,7 +544,7 @@ private struct RepoLists: View {
                                     if let path = link.onlyPath { model.backToMain(path: path) } else { model.openBackToMainAll() }
                                 }
                                 .disabled(model.isSyncing || model.isActing)
-                                .help(MenuListCopy.disabledHelp(model.isSyncing || model.isActing))
+                                .help(MenuListCopy.disabledHelp(syncing: model.isSyncing, acting: model.isActing))
                                 .padding(.trailing, -6)
                             }
                         }
@@ -613,12 +638,12 @@ private struct StashRow: View {
                     Spacer(minLength: 8)
                     TextButton(title: "Restore") { model.pane = .restore(hash: stash.hash) }
                         .disabled(model.isSyncing || model.isActing)
-                        .help(MenuListCopy.disabledHelp(model.isSyncing || model.isActing))
+                        .help(MenuListCopy.disabledHelp(syncing: model.isSyncing, acting: model.isActing))
                 }
                 detail
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .lineLimit(2)
                     .truncationMode(.tail)
             }
         }
@@ -706,10 +731,10 @@ private struct AttentionRow: View {
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .padding(.leading, 14)
-                    .lineLimit(2)
+                    .lineLimit(3)
             }
         }
-        .menuRowActions(MenuRowAction.notPulled, path: status.path)
+        .menuRowActions(MenuRowAction.attention(status.outcome), path: status.path)
     }
 
     private var dotColor: Color {
@@ -724,7 +749,7 @@ private struct AttentionRow: View {
 
     private var reason: String {
         switch status.outcome {
-        case .skipped(let reason, _), .failed(let reason): return reason
+        case .skipped(let reason, _), .failed(let reason): return MenuListCopy.attentionReason(reason)
         default: return ""
         }
     }
@@ -794,7 +819,7 @@ private struct RepoRow: View {
             case .ready, .needsChoice:
                 TextButton(title: BackToMainLabel.row(defaultBranch: item.defaultBranch)) { model.backToMain(path: path) }
                     .disabled(model.isSyncing || model.isActing)
-                    .help(MenuListCopy.disabledHelp(model.isSyncing || model.isActing))
+                    .help(MenuListCopy.disabledHelp(syncing: model.isSyncing, acting: model.isActing))
             case .blocked(let reason):
                 Text(reason)
                     .font(.system(size: 12))
@@ -831,7 +856,7 @@ private struct WorktreeRow: View {
                 HStack(spacing: 4) {
                     RowActions(path: tree.path)
                     Color.clear.frame(width: 8, height: 1)
-                    IconButton(symbol: "trash", help: model.isSyncing || model.isActing ? MenuListCopy.availableAfterSync : "Remove worktree") { model.pane = .removeWorktree(path: tree.path) }
+                    IconButton(symbol: "trash", help: MenuListCopy.help("Remove worktree", syncing: model.isSyncing, acting: model.isActing)) { model.pane = .removeWorktree(path: tree.path) }
                         .disabled(model.isSyncing || model.isActing)
                 }
             }
@@ -984,7 +1009,7 @@ private struct UpdateRow: View {
 }
 
 enum UpdateCopy {
-    static let failed = "Couldn't update. The download page is open in your browser."
+    static let failed = "Couldn't update. The download page opened in your browser."
 
     static func title(version: Version, installing: Bool, failed: Bool) -> String {
         if installing { return "Updating…" }

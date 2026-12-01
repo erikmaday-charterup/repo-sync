@@ -12,7 +12,7 @@ enum SyncEngine {
     ]
 
     static let unreachableReason = "Couldn't reach GitHub"
-    static let repoNotFoundReason = "GitHub says this repo doesn't exist or you can't see it. Exclude it if you no longer need it."
+    static let repoNotFoundReason = "GitHub says this repo doesn't exist or you can't see it. Right-click to exclude it if you no longer need it."
 
     enum FailureKind {
         case auth, network, other

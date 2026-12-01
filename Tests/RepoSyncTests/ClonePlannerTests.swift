@@ -12,6 +12,13 @@ final class ClonePlannerTests: XCTestCase {
         )
     }
 
+    func testRepoWhoseCloneFailedIsPlannedAgainNextSync() {
+        let plan = ClonePlanner.plan(orgRepos: [repo("big")], present: [], occupiedBy: [:], known: ["other"], excluded: [])
+
+        XCTAssertEqual(plan.toClone.map(\.name), ["big"])
+        XCTAssertEqual(plan.deleted, [])
+    }
+
     func testRepoOfThisOrgAlreadyInAnotherConfiguredFolderIsNotCloned() {
         let plan = ClonePlanner.plan(orgRepos: [repo("left-behind"), repo("new")], present: ["left-behind"], occupiedBy: [:], known: nil, excluded: [])
 

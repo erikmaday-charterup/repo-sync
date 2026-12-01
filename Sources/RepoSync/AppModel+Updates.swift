@@ -40,23 +40,25 @@ extension AppModel {
                 log("Update to \(update.version) couldn't start: no GitHub login from gh")
                 updateFailed = true
                 isInstallingUpdate = false
-                NSWorkspace.shared.open(update.release.htmlURL)
+                openURL(update.release.htmlURL)
                 return
             }
             do {
                 try await updater.install(update.release, appURL: Bundle.main.bundleURL)
             } catch UpdateError.notWritable(let releasePage) {
-                NSWorkspace.shared.open(releasePage)
+                openURL(releasePage)
                 isInstallingUpdate = false
             } catch GitHubError.unauthorized {
                 log("Update to \(update.version) failed: GitHub rejected gh's login")
                 githubRejectedLogin()
+                updateFailed = true
                 isInstallingUpdate = false
+                openURL(update.release.htmlURL)
             } catch {
                 log("Update to \(update.version) failed: \(error)")
                 updateFailed = true
                 isInstallingUpdate = false
-                NSWorkspace.shared.open(update.release.htmlURL)
+                openURL(update.release.htmlURL)
             }
         }
     }

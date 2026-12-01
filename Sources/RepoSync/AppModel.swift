@@ -197,16 +197,20 @@ final class AppModel: ObservableObject {
     let githubTransport: HTTPTransport
     // How a check after wake or a network return waits; tests pass one that doesn't, so nothing outlives them on the real clock.
     let wait: (TimeInterval) async -> Void
+    // Tests pass one that records the URL, so nothing opens a real browser.
+    let openURL: (URL) -> Void
     var isPreview: Bool { mode == .preview }
 
     // Preview and sandbox keep their state, history, log and repos apart from the real ones and never reach GitHub, check for updates or register at login.
     init(
         mode: RunMode = .live, sandboxSettingsSuite: String = RunMode.sandboxSettingsSuite,
-        wait: @escaping (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }
+        wait: @escaping (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) },
+        openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }
     ) {
         let fileManager = FileManager.default
         self.mode = mode
         self.wait = wait
+        self.openURL = openURL
         let folders = mode.folders(
             applicationSupport: fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0],
             home: fileManager.homeDirectoryForCurrentUser,

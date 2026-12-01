@@ -11,7 +11,7 @@ final class MenuRowPolishTests: XCTestCase {
         let version = try XCTUnwrap(Version("1.2.0"))
         XCTAssertEqual(UpdateCopy.title(version: version, installing: false, failed: false), "Update available: 1.2.0")
         XCTAssertEqual(UpdateCopy.title(version: version, installing: true, failed: true), "Updating…")
-        XCTAssertEqual(UpdateCopy.title(version: version, installing: false, failed: true), "Couldn't update. The download page is open in your browser.")
+        XCTAssertEqual(UpdateCopy.title(version: version, installing: false, failed: true), "Couldn't update. The download page opened in your browser.")
         XCTAssertEqual(UpdateCopy.button(failed: false), "Update")
         XCTAssertEqual(UpdateCopy.button(failed: true), "Try again")
     }
@@ -20,7 +20,7 @@ final class MenuRowPolishTests: XCTestCase {
         XCTAssertEqual(Cloner.timedOutReason, "Clone timed out. It tries again on the next sync.")
         XCTAssertEqual(
             SyncEngine.repoNotFoundReason,
-            "GitHub says this repo doesn't exist or you can't see it. Exclude it if you no longer need it."
+            "GitHub says this repo doesn't exist or you can't see it. Right-click to exclude it if you no longer need it."
         )
     }
 
@@ -29,8 +29,11 @@ final class MenuRowPolishTests: XCTestCase {
     }
 
     func testDisabledActionsSayWhenTheyComeBack() {
-        XCTAssertEqual(MenuListCopy.disabledHelp(true), "Available when the sync finishes")
-        XCTAssertEqual(MenuListCopy.disabledHelp(false), "")
+        XCTAssertEqual(MenuListCopy.disabledHelp(syncing: true, acting: false), "Available when the sync finishes")
+        XCTAssertEqual(MenuListCopy.disabledHelp(syncing: false, acting: true), "Available when the current action finishes")
+        XCTAssertEqual(MenuListCopy.disabledHelp(syncing: false, acting: false), "")
+        XCTAssertEqual(MenuListCopy.help("Remove worktree", syncing: false, acting: false), "Remove worktree")
+        XCTAssertEqual(MenuListCopy.help("Remove worktree", syncing: false, acting: true), "Available when the current action finishes")
     }
 
     func testOnlyOffMainAndNotPulledFadeWhenAccessIsRefused() {
@@ -47,9 +50,9 @@ final class MenuRowPolishTests: XCTestCase {
     func testALockedWorktreeSaysHowToUnlockIt() {
         XCTAssertEqual(
             ActionPaneCopy.lockedWorktree(reason: "kept for the release build").plain,
-            "Locked: kept for the release build. Unlock it with git worktree unlock to remove it."
+            "Locked: kept for the release build. Unlock it with git worktree unlock followed by the folder above, then remove it."
         )
-        XCTAssertEqual(ActionPaneCopy.lockedWorktree(reason: "").plain, "Locked. Unlock it with git worktree unlock to remove it.")
+        XCTAssertEqual(ActionPaneCopy.lockedWorktree(reason: "").plain, "Locked. Unlock it with git worktree unlock followed by the folder above, then remove it.")
     }
 
     func testTheListingRowExplainsWhyItHasNotBeenChecked() {
@@ -60,5 +63,43 @@ final class MenuRowPolishTests: XCTestCase {
         XCTAssertNil(note(nil))
         XCTAssertNil(note(.ghLogin))
         XCTAssertNil(note(.git, checking: true))
+    }
+
+    func testAFailedRowOffersExcludeAndASkippedOneDoesNot() {
+        XCTAssertTrue(MenuRowAction.attention(.failed(reason: "x")).contains(.exclude))
+        XCTAssertFalse(MenuRowAction.attention(.skipped(reason: "x", behind: 1)).contains(.exclude))
+        XCTAssertEqual(MenuRowAction.exclude.title, "Exclude")
+        XCTAssertFalse(MenuRowAction.exclude.waitsForIdle)
+    }
+
+    @MainActor func testExcludeActionExcludesExactlyThatRepo() {
+        let model = AppModel(mode: .preview)
+        MenuRowAction.exclude.perform(on: "/work/acme/docs", model: model)
+        XCTAssertEqual(model.exclusions.map(RepoPaths.key), [RepoPaths.key("/work/acme/docs")])
+    }
+
+    func testRepoNotFoundPointsAtTheRightClickMenu() {
+        XCTAssertTrue(SyncEngine.repoNotFoundReason.hasSuffix("Right-click to exclude it if you no longer need it."))
+    }
+
+    func testAnUnreachablePullSaysItTriesAgain() {
+        XCTAssertEqual(MenuListCopy.attentionReason(SyncEngine.unreachableReason), "Couldn't reach GitHub. It tries again on the next sync.")
+        XCTAssertEqual(MenuListCopy.attentionReason("Uncommitted changes on main"), "Uncommitted changes on main")
+    }
+
+    @MainActor func testUpdateWithNoGhLoginOpensTheReleasePage() throws {
+        let page = try XCTUnwrap(URL(string: "https://example.com/acme/releases/tag/v9.9.9"))
+        let opened = expectation(description: "release page opened")
+        var urls: [URL] = []
+        let model = AppModel(mode: .preview, openURL: { urls.append($0); opened.fulfill() })
+        model.showPreviewUpdate(
+            AppModel.AvailableUpdate(version: try XCTUnwrap(Version("9.9.9")), release: Release(tag: "v9.9.9", htmlURL: page, zipAssetID: nil)),
+            failed: false
+        )
+        model.installUpdate()
+        wait(for: [opened], timeout: 5)
+        XCTAssertEqual(urls, [page])
+        XCTAssertTrue(model.updateFailed)
+        XCTAssertFalse(model.isInstallingUpdate)
     }
 }

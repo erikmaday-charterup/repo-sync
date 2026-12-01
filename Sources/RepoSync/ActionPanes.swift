@@ -90,7 +90,7 @@ enum ActionPaneCopy {
 
     static func lockedWorktree(reason: String) -> Phrase {
         let why = reason.isEmpty ? "Locked." : "Locked: \(reason)."
-        return Phrase(.text("\(why) Unlock it with "), .code("git worktree unlock"), .text(" to remove it."))
+        return Phrase(.text("\(why) Unlock it with "), .code("git worktree unlock"), .text(" followed by the folder above, then remove it."))
     }
 
     static func restoreLeadFolderGone(branch: String) -> Phrase {
