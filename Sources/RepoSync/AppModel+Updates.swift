@@ -31,6 +31,12 @@ extension AppModel {
         }
     }
 
+    // Only opens the release page; nothing is downloaded or installed.
+    func openReleaseNotes() {
+        guard let update = availableUpdate else { return }
+        openURL(update.release.htmlURL)
+    }
+
     func installUpdate() {
         guard let update = availableUpdate, !isInstallingUpdate else { return }
         isInstallingUpdate = true

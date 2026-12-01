@@ -963,9 +963,10 @@ private struct Footer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let update = model.availableUpdate {
-                UpdateRow(version: update.version, installing: model.isInstallingUpdate, failed: model.updateFailed) {
-                    model.installUpdate()
-                }
+                UpdateRow(
+                    version: update.version, installing: model.isInstallingUpdate, failed: model.updateFailed,
+                    install: { model.installUpdate() }, showNotes: { model.openReleaseNotes() }
+                )
             }
             if model.hasSources && model.repoCount > 0 {
                 FooterItem(title: "All repos", shortcut: MenuListCopy.allReposShortcut(count: model.repoCount)) {
@@ -989,15 +990,19 @@ private struct UpdateRow: View {
     let installing: Bool
     let failed: Bool
     let install: () -> Void
+    let showNotes: () -> Void
 
     var body: some View {
-        HStack {
+        HStack(spacing: 4) {
             if failed && !installing {
                 WarningText(text: title, color: .red)
             } else {
                 Text(title).font(.system(size: 12)).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
+            if !failed && !installing {
+                TextButton(title: UpdateCopy.notes, action: showNotes)
+            }
             Button(UpdateCopy.button(failed: failed && !installing), action: install)
                 .controlSize(.small)
                 .disabled(installing)
@@ -1012,6 +1017,7 @@ private struct UpdateRow: View {
 }
 
 enum UpdateCopy {
+    static let notes = "What's new"
     static let failed = "Couldn't update. The download page opened in your browser."
 
     static func title(version: Version, installing: Bool, failed: Bool) -> String {

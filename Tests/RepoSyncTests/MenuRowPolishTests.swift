@@ -102,4 +102,21 @@ final class MenuRowPolishTests: XCTestCase {
         XCTAssertTrue(model.updateFailed)
         XCTAssertFalse(model.isInstallingUpdate)
     }
+
+    @MainActor func testWhatsNewLinkOpensTheReleasePageAndChangesNothing() throws {
+        let page = try XCTUnwrap(URL(string: "https://example.com/acme/releases/tag/v9.9.9"))
+        var urls: [URL] = []
+        let model = AppModel(mode: .preview, openURL: { urls.append($0) })
+        model.openReleaseNotes()
+        XCTAssertEqual(urls, [])
+        model.showPreviewUpdate(
+            AppModel.AvailableUpdate(version: try XCTUnwrap(Version("9.9.9")), release: Release(tag: "v9.9.9", htmlURL: page, zipAssetID: nil)),
+            failed: false
+        )
+        model.openReleaseNotes()
+        XCTAssertEqual(urls, [page])
+        XCTAssertFalse(model.updateFailed)
+        XCTAssertFalse(model.isInstallingUpdate)
+        XCTAssertNotNil(model.availableUpdate)
+    }
 }

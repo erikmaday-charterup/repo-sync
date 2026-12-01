@@ -96,6 +96,8 @@ enum Headless {
         model.showPreviewOrganizations(plain, memberships: nil, problems: [:], repoCount: 86)
         model.showPreviewAccess(access)
         let release = Release(tag: "v1.1.0", htmlURL: URL(string: "https://github.com/\(Updater.owner)/\(Updater.repo)/releases/tag/v1.1.0")!, zipAssetID: 1)
+        model.showPreviewUpdate(AppModel.AvailableUpdate(version: Version("1.1.0")!, release: release), failed: false)
+        render("main-update-available")
         model.showPreviewUpdate(AppModel.AvailableUpdate(version: Version("1.1.0")!, release: release), failed: true)
         render("main-update-failed")
         model.showPreviewUpdate(nil, failed: false)
