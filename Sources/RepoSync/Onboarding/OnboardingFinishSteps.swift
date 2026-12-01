@@ -14,7 +14,7 @@ struct CloningStep: View {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         FailureMark(size: 15)
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(fix.headline).font(.system(size: 13, weight: .medium)).fixedSize(horizontal: false, vertical: true)
+                            Text(LineBreaks.keepingNamesWhole(fix.headline)).font(.system(size: 13, weight: .medium)).fixedSize(horizontal: false, vertical: true)
                             if let command = fix.command { CopyableCommand(command: command) }
                         }
                         Spacer(minLength: 8)
