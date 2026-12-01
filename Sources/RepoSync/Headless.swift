@@ -50,6 +50,7 @@ enum Headless {
             renderHiddenStates(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderRecovery(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderCloneStop(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            renderCloneHold(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
         }
         exit(0)
     }
@@ -896,6 +897,30 @@ enum Headless {
         model.pane = .main
     }
 
+    // The menu after state.json couldn't be read, and Choose repos opened from its note with the repos known to be gone unticked.
+    @MainActor
+    private static func renderCloneHold(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        let sources = model.sources
+        let memberships = model.memberships
+        let sample = OnboardingSample()
+        model.showPreviewOrganizations(sample.migrated, memberships: sample.memberships, problems: [:], repoCount: 86)
+        model.showPreviewCloneHold(true)
+        model.pane = .main
+        snapshot(MenuPanel().environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("main-clone-held-\(suffix).png"))
+
+        let onboarding = OnboardingModel(
+            settings: model, start: .repos, choosing: ["acme-engineering"], checkSetup: { readySetup }, requestGitInstall: {}, makeClient: { nil },
+            sleep: { _ in }, homeDirectory: model.onboardingHome
+        )
+        onboarding.showPreview(memberships: sample.memberships, orgRepos: sample.held, choosing: ["acme-engineering"])
+        onboarding.loadPreview(step: .repos, flow: .existing, setup: readySetup)
+        snapshot(OnboardingView().environmentObject(onboarding).environmentObject(model), appearance: appearance,
+                 to: outDir.appendingPathComponent("onboarding-4-repos-clone-held-\(suffix).png"))
+
+        model.showPreviewCloneHold(false)
+        model.showPreviewOrganizations(sources, memberships: memberships, problems: [:], repoCount: 86)
+    }
+
     // Being offline, and each failure with the one next step it offers.
     @MainActor
     private static func renderRecovery(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
@@ -1028,7 +1053,7 @@ enum Headless {
 
         private func org(_ name: String, _ names: [String], folder relative: String = "Code", here: Set<String> = [], archived: Set<String> = [],
                          unticked: Set<String> = [], taken: [String: String] = [:], inTheWay: Set<String> = [],
-                         state: ReposLoadState = .loaded, expanded: Bool = false) -> OrgRepos {
+                         state: ReposLoadState = .loaded, expanded: Bool = false, removed: Set<String> = []) -> OrgRepos {
             let repos = names.enumerated().map { index, repo in
                 GitHubRepo(
                     name: repo, cloneURL: URL(string: "https://github.com/\(name)/\(repo).git")!,
@@ -1041,7 +1066,8 @@ enum Headless {
                 inTheWay: RepoName.keys(inTheWay)
             )
             let choices = OnboardingModel.choices(
-                for: repos, folder: path, disk: disk, excluded: Set(unticked.map { RepoPaths.path(of: $0, in: path) }), known: nil
+                for: repos, folder: path, disk: disk, excluded: Set(unticked.map { RepoPaths.path(of: $0, in: path) }),
+                known: removed.isEmpty ? nil : Set(removed.map { RepoPaths.path(of: $0, in: path) })
             )
             return OrgRepos(org: name, folder: folder(relative), state: state, choices: state == .loaded ? choices : [], expanded: expanded)
         }
@@ -1094,6 +1120,12 @@ enum Headless {
                 org("acme-engineering", engineeringNames, here: Set(engineeringNames)),
                 org("acme-sales", salesNames, here: Set(salesNames))
             ]
+        }
+
+        // Known from history and gone, so unticked; the rest are new since.
+        var held: [OrgRepos] {
+            let here = Set(engineeringNames.dropFirst(9))
+            return [org("acme-engineering", engineeringNames, here: here, expanded: true, removed: ["driver-app", "docs-site", "mobile-app"])]
         }
 
         var singleSignOn: [OrgRepos] {

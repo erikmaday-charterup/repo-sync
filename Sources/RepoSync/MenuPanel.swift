@@ -286,6 +286,16 @@ private struct AccessBanner: View {
                 Text(gone).font(.system(size: 12)).foregroundStyle(Color.primary).fixedSize(horizontal: false, vertical: true)
             }
         }
+        if model.showsCloneHoldNote {
+            BannerBox(stopped: false) {
+                Text(CloneHoldCopy.note).font(.system(size: 12)).foregroundStyle(Color.primary).fixedSize(horizontal: false, vertical: true)
+                TextButton(title: CloneHoldCopy.chooseRepos) {
+                    PanelControl.close()
+                    OnboardingWindow.show(model: model, start: .repos, choosing: model.cloneHoldOwners)
+                }
+                .padding(.leading, -6)
+            }
+        }
     }
 }
 
@@ -1165,4 +1175,9 @@ struct Hairline: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
     }
+}
+
+enum CloneHoldCopy {
+    static let note = "Repo Sync lost its record of which repos you deleted, so it isn't cloning new ones until you check."
+    static let chooseRepos = "Choose repos"
 }

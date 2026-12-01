@@ -128,6 +128,10 @@ extension AppModel {
         cloneStopped = stopped
     }
 
+    func showPreviewCloneHold(_ held: Bool) {
+        cloneHold = held ? CloneHold() : nil
+    }
+
     func showPreviewResult(_ result: String?, failed: Bool = false) {
         actionResult = result
         actionResultFailed = failed

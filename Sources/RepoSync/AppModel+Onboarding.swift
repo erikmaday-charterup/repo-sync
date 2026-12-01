@@ -25,6 +25,9 @@ extension AppModel {
         saveState()
     }
 
+    // Choose repos for the orgs that clone, which is what the hold waits on.
+    var cloneHoldOwners: [String] { sources.cloneTargets().map(\.owner) }
+
     func scanRepos() async -> [RepoRef] {
         await scanRepos(adding: [])
     }
