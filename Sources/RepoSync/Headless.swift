@@ -978,7 +978,7 @@ enum Headless {
         model.pane = .main
     }
 
-    // One organization waiting for single sign-on and nothing else, so the summary above the stats names it.
+    // One organization waiting for single sign-on and nothing else; one notice shows no summary above the stats.
     @MainActor
     static func showOneProblem(_ model: AppModel) {
         showEveryBanner(model)

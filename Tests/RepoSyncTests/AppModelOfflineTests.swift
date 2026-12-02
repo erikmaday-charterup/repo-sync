@@ -346,7 +346,7 @@ final class AppModelOfflineTests: XCTestCase {
 
         XCTAssertNil(model.accessGuidance)
         let problem = try XCTUnwrap(model.cloneProblem)
-        XCTAssertEqual(problem, "GitHub hides acme-web's repos until gh's login is approved for its single sign-on.")
+        XCTAssertEqual(problem, "GitHub hides acme-web's repos until gh's login is approved for its single sign\u{2011}on.")
         XCTAssertEqual(
             CloningStopCopy(problem: problem, guidance: model.accessGuidance, nextStep: model.cloneNextStep).body, ListingStopCopy.singleSignOnStep
         )

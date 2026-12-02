@@ -120,16 +120,16 @@ enum OrganizationRows {
         sources.orgs.filter { $0.enabled && notOrganizations.contains($0.id) && listedOwners.contains($0.id) }.map(\.owner)
     }
     static let stopCloning = "Stop cloning"
-    static let cloneHeldNote = "Not cloning new repos until you choose them. If its repos won't load, approve single sign-on or stop cloning to end this."
+    static let cloneHeldNote = "Not cloning new repos until you choose them. If its repos won't load, approve \(SSOText.phrase) or stop cloning to end this."
     static let notCloningSubtitle = "Repos already here keep syncing. Nothing new is cloned."
     static let otherReposSubtitle = "Other repos in this folder keep syncing. Nothing is cloned."
     static let otherReposLabel = "Other GitHub repos"
     static let chooseReposToClone = "Choose repos to clone"
-    static let ssoNote = "GitHub hides this organization's repos until gh's login is approved for its single sign-on."
+    static let ssoNote = "GitHub hides this organization's repos until gh's login is approved for its \(SSOText.phrase)."
     static let howToFix = "How to fix"
     static let ssoSteps = [
         "1. Open github.com and sign in.",
-        "2. Open the organization's page and sign in through its single sign-on.",
+        "2. Open the organization's page and sign in through its \(SSOText.phrase).",
         "3. In Terminal, run the command below (or gh auth login again) so gh's login is approved for the organization.",
         "4. Come back and try again, or wait for the next sync."
     ]

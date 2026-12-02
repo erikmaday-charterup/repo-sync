@@ -242,7 +242,7 @@ final class GhStatusTests: XCTestCase {
 
         XCTAssertEqual(
             guidance.message,
-            "GitHub refused git's SSH key for an organization with single sign-on, so nothing was pulled. Authorize the key for it on github.com under Settings, SSH and GPG keys, Configure SSO, then sync again."
+            "GitHub refused git's SSH key for an organization with single sign\u{2011}on, so nothing was pulled. Authorize the key for it on github.com under Settings, SSH and GPG keys, Configure SSO, then sync again."
         )
         XCTAssertNil(guidance.command)
         XCTAssertFalse(guidance.message.contains("gh auth refresh"))
@@ -263,7 +263,7 @@ final class GhStatusTests: XCTestCase {
         let overSSH = try XCTUnwrap(AccessGuidance.settingsNote(access: detail, setupProblem: nil, overHTTPS: false))
         XCTAssertEqual(
             overSSH.message,
-            "GitHub refused git's SSH key for an organization with single sign-on, so nothing was pulled. Authorize the key for it on github.com under Settings, SSH and GPG keys, Configure SSO, then press Check again."
+            "GitHub refused git's SSH key for an organization with single sign\u{2011}on, so nothing was pulled. Authorize the key for it on github.com under Settings, SSH and GPG keys, Configure SSO, then press Check again."
         )
         XCTAssertFalse(overSSH.message.contains("gh auth refresh"))
         XCTAssertNil(overSSH.command)
@@ -421,10 +421,10 @@ final class GhStatusTests: XCTestCase {
         XCTAssertNil(error.nextStep)
 
         let singleSignOn = ListingStopCopy.make(owners: ["acme-web", "acme-data"], problems: [.ssoRequired(nil), .ssoRequired(nil)])
-        XCTAssertEqual(singleSignOn.problem, "GitHub hides 2 organizations' repos until gh's login is approved for their single sign-on.")
+        XCTAssertEqual(singleSignOn.problem, "GitHub hides 2 organizations' repos until gh's login is approved for their single sign\u{2011}on.")
         XCTAssertEqual(
             CloningStopCopy(problem: singleSignOn.problem, guidance: nil, nextStep: singleSignOn.nextStep).body,
-            "Nothing was cloned yet. Sign in through the organization's single sign-on on github.com, run gh auth refresh -h github.com, then press Try again."
+            "Nothing was cloned yet. Sign in through the organization's single sign\u{2011}on on github.com, run gh auth refresh -h github.com, then press Try again."
         )
     }
 

@@ -126,8 +126,8 @@ final class OrgAccessTests: XCTestCase {
         func notice(_ problem: OrgProblem?) -> [String] {
             AccessGuidance.notices(troubledOrgs: ["acme-sales"], missingFolders: [], problems: problem.map { ["acme-sales": $0] } ?? [:])
         }
-        XCTAssertEqual(notice(.ssoRequired(nil)), ["acme-sales needs single sign-on approval."])
-        XCTAssertEqual(notice(.ssoRequired(URL(string: "https://github.com/orgs/acme-sales/sso"))), ["acme-sales needs single sign-on approval."])
+        XCTAssertEqual(notice(.ssoRequired(nil)), ["acme-sales needs single sign\u{2011}on approval."])
+        XCTAssertEqual(notice(.ssoRequired(URL(string: "https://github.com/orgs/acme-sales/sso"))), ["acme-sales needs single sign\u{2011}on approval."])
         XCTAssertEqual(notice(.accessRefused("403")), ["GitHub refused access to acme-sales."])
         XCTAssertEqual(notice(nil), ["There's a problem with acme-sales."])
         XCTAssertEqual(

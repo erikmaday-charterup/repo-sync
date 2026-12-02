@@ -1,5 +1,10 @@
 import Foundation
 
+// A non-breaking hyphen keeps the phrase from wrapping as "sign-" and "on".
+enum SSOText {
+    static let phrase = "single sign\u{2011}on"
+}
+
 enum GitCredential {
     private static let githubRequest = "protocol=https\nhost=github.com\n\n"
     private static let passwordField = "password="
@@ -315,22 +320,18 @@ enum ProblemAction: Equatable {
 struct MenuNotice: Equatable, Hashable {
     let message: String
     let action: ProblemAction
-    // The message cut to what's wrong, for the summary above the stats: "~/Code is missing".
-    let headline: String
 }
 
 // The line above the stats that leads to the red notices further down, which may have scrolled out of view.
+// One notice is already in view as its own red box, so the summary appears only for two or more.
 enum ProblemSummary {
     static let help = "Show the problems below"
 
     static func text(notices: [MenuNotice], guidance: AccessGuidance?) -> String? {
         // A red box above the stats already leads with the one thing to fix.
         if let guidance, guidance.syncStopped, !guidance.isQuiet { return nil }
-        switch notices.count {
-        case 0: return nil
-        case 1: return notices[0].headline
-        default: return "\(notices.count) problems need your attention"
-        }
+        guard notices.count >= 2 else { return nil }
+        return "\(notices.count) problems need your attention"
     }
 }
 
@@ -347,9 +348,9 @@ struct AccessGuidance: Equatable {
     static let refusedKeyInSettings = "GitHub refused git's SSH key, \(stoppedPulling). Check that your key is added to GitHub, then press Check again."
     static let refusedRequest = "GitHub refused git's request, \(stoppedPulling)."
     static let sshCheckCommand = "ssh -T git@github.com"
-    static let refusedSingleSignOn = "GitHub refused git's login for an organization with single sign-on, \(stoppedPulling). This approves gh's login for it:"
-    static let refusedSingleSignOnKey = "GitHub refused git's SSH key for an organization with single sign-on, \(stoppedPulling). Authorize the key for it on github.com under Settings, SSH and GPG keys, Configure SSO, then sync again."
-    static let refusedSingleSignOnKeyInSettings = "GitHub refused git's SSH key for an organization with single sign-on, \(stoppedPulling). Authorize the key for it on github.com under Settings, SSH and GPG keys, Configure SSO, then press Check again."
+    static let refusedSingleSignOn = "GitHub refused git's login for an organization with \(SSOText.phrase), \(stoppedPulling). This approves gh's login for it:"
+    static let refusedSingleSignOnKey = "GitHub refused git's SSH key for an organization with \(SSOText.phrase), \(stoppedPulling). Authorize the key for it on github.com under Settings, SSH and GPG keys, Configure SSO, then sync again."
+    static let refusedSingleSignOnKeyInSettings = "GitHub refused git's SSH key for an organization with \(SSOText.phrase), \(stoppedPulling). Authorize the key for it on github.com under Settings, SSH and GPG keys, Configure SSO, then press Check again."
     static let refusedOverHTTPS = "GitHub refused git's login, \(stoppedPulling). This makes git use gh's login:"
 
 
@@ -465,7 +466,7 @@ struct AccessGuidance: Equatable {
 
     static func orgHeadline(_ org: String, problem: OrgProblem?) -> String {
         switch problem {
-        case .ssoRequired?: return "\(org) needs single sign-on approval"
+        case .ssoRequired?: return "\(org) needs \(SSOText.phrase) approval"
         case .accessRefused?: return "GitHub refused access to \(org)"
         case .unreachable?, nil: return "There's a problem with \(org)"
         }
@@ -479,7 +480,7 @@ struct AccessGuidance: Equatable {
         var items: [MenuNotice] = []
         if let org = troubledOrgs.first {
             let headline = troubledOrgs.count == 1 ? orgHeadline(org, problem: problems[org]) : "There's a problem with \(troubledOrgs.count) organizations"
-            items.append(MenuNotice(message: "\(headline).", action: .openSettings, headline: headline))
+            items.append(MenuNotice(message: "\(headline).", action: .openSettings))
         }
         let missing = missingFolders.filter { !RepoPaths.contains(unreadable, $0) }
         if let folder = missing.first {
@@ -488,13 +489,10 @@ struct AccessGuidance: Equatable {
             let message = one
                 ? "\(headline), so its repos aren't syncing. Choose it again in Settings."
                 : "\(headline), so their repos aren't syncing. Choose them again in Settings."
-            items.append(MenuNotice(message: message, action: .openSettings, headline: headline))
+            items.append(MenuNotice(message: message, action: .openSettings))
         }
-        if let folder = unreadable.first {
-            let headline = unreadable.count == 1
-                ? "Repo Sync can't read \(RepoPaths.normalized(folder).abbreviatingHome)"
-                : "Repo Sync can't read \(unreadable.count) folders"
-            items.append(MenuNotice(message: Self.unreadable(unreadable), action: .openPrivacy, headline: headline))
+        if !unreadable.isEmpty {
+            items.append(MenuNotice(message: Self.unreadable(unreadable), action: .openPrivacy))
         }
         return items
     }
@@ -547,7 +545,7 @@ enum ListingStopCopy {
         let nextStep: String?
     }
 
-    static let singleSignOnStep = "Nothing was cloned yet. Sign in through the organization's single sign-on on github.com, run gh auth refresh -h github.com, then press Try again."
+    static let singleSignOnStep = "Nothing was cloned yet. Sign in through the organization's \(SSOText.phrase) on github.com, run gh auth refresh -h github.com, then press Try again."
 
     static func make(owners: [String], problems: [OrgProblem]) -> Copy {
         let who = owners.count == 1 ? owners[0] : "\(owners.count) organizations"
@@ -555,7 +553,7 @@ enum ListingStopCopy {
         if singleSignOn {
             let whose = owners.count == 1 ? "\(owners[0])'s" : "\(owners.count) organizations'"
             let its = owners.count == 1 ? "its" : "their"
-            return Copy(problem: "GitHub hides \(whose) repos until gh's login is approved for \(its) single sign-on.", nextStep: singleSignOnStep)
+            return Copy(problem: "GitHub hides \(whose) repos until gh's login is approved for \(its) \(SSOText.phrase).", nextStep: singleSignOnStep)
         }
         let reason = problems.lazy.compactMap { problem -> String? in
             if case .accessRefused(let description) = problem { return description }
