@@ -47,8 +47,7 @@ final class CloneStopEndToEndTests: XCTestCase {
         try world.holdClones(containing: "slow-")
         let sync = try XCTUnwrap(model.syncNow())
         let started = held.map { world.path("Code/.\($0)\(Cloner.inProgressSuffix)/\(SlowClones.startedMarker)") }
-        let inHooks = await SlowClones.wait { started.allSatisfy { FileManager.default.fileExists(atPath: $0) } }
-        XCTAssertTrue(inHooks, "the clones never reached their hooks")
+        await waitUntil("the clones to reach their hooks") { started.allSatisfy { FileManager.default.fileExists(atPath: $0) } }
         XCTAssertEqual(tooltip(model), "Repo Sync: cloning 1 of 6")
         XCTAssertTrue(model.canStopCloning)
         let hookPids = held.flatMap { SlowClones.pids(in: URL(fileURLWithPath: world.path("Code/.\($0)\(Cloner.inProgressSuffix)"))) }
@@ -67,8 +66,7 @@ final class CloneStopEndToEndTests: XCTestCase {
         XCTAssertEqual(world.entries(in: "Code"), ["api", "docs"])
         XCTAssertEqual(try head("Code/api"), apiHead)
         XCTAssertFalse(tooltip(model).hasPrefix("Cloning"), tooltip(model))
-        let hooksEnded = await SlowClones.wait(seconds: 2) { hookPids.allSatisfy(SlowClones.isGone) }
-        XCTAssertTrue(hooksEnded, "a held clone's hook outlived the stop")
+        await waitUntil("the held clones' hooks to end after the stop") { hookPids.allSatisfy(SlowClones.isGone) }
 
         let copy = "Stopped. 1 repo cloned; the rest clone on the next sync."
         let run = try XCTUnwrap(model.history.first)
@@ -112,8 +110,7 @@ final class CloneStopEndToEndTests: XCTestCase {
         try world.holdClones(containing: "slow-")
         model.syncNow()
         let started = ["slow-a", "slow-b"].map { world.path("Code/.\($0)\(Cloner.inProgressSuffix)/\(SlowClones.startedMarker)") }
-        let inHooks = await SlowClones.wait { started.allSatisfy { FileManager.default.fileExists(atPath: $0) } }
-        XCTAssertTrue(inHooks, "the clones never reached their hooks")
+        await waitUntil("the clones to reach their hooks") { started.allSatisfy { FileManager.default.fileExists(atPath: $0) } }
 
         model.requestSync()
         model.stopCloning()
@@ -167,17 +164,15 @@ final class CloneStopEndToEndTests: XCTestCase {
         try world.holdClones(containing: "slow-")
         model.syncNow()
         let partials = ["slow-a", "slow-b"].map { URL(fileURLWithPath: world.path("Code/.\($0)\(Cloner.inProgressSuffix)")) }
-        let inHooks = await SlowClones.wait {
+        await waitUntil("the clones to reach their hooks") {
             partials.allSatisfy { FileManager.default.fileExists(atPath: $0.appendingPathComponent(SlowClones.startedMarker).path) }
         }
-        XCTAssertTrue(inHooks, "the clones never reached their hooks")
         let pids = partials.flatMap(SlowClones.pids)
         XCTAssertTrue(model.clonesNeedEndingBeforeQuit)
 
         var replies = 0
         model.endCloningForQuit { replies += 1 }
-        let replied = await SlowClones.wait(seconds: 10) { replies == 1 }
-        XCTAssertTrue(replied, "Quit never got its answer")
+        await waitUntil("Quit to get its answer") { replies == 1 }
 
         XCTAssertEqual(world.entries(in: "Code"), ["api"])
         XCTAssertTrue(pids.allSatisfy(SlowClones.isGone), "a clone outlived Quit")
@@ -189,25 +184,26 @@ final class CloneStopEndToEndTests: XCTestCase {
         try world.makeOrigin("acme-web", "api")
         _ = try world.folder("Code")
         world.save(RepoSources(orgs: [org("acme-web", "Code")], other: nil))
+        let stuck = StuckClone()
         let model = try await world.launch(cloneRepo: { repo, folder in
             guard repo.name == "stuck" else { return await Cloner.clone(repo, into: folder) }
-            // Waits without ever looking at cancellation.
-            await withCheckedContinuation { done in DispatchQueue.global().asyncAfter(deadline: .now() + 3) { done.resume() } }
+            // Waits without ever looking at cancellation, until the test lets it go.
+            await stuck.hold()
             return .stopped
         })
         try world.makeOrigin("acme-web", "stuck")
         model.syncNow()
-        let cloning = await SlowClones.wait { model.canStopCloning }
-        XCTAssertTrue(cloning)
+        await waitUntil("the stuck clone to start") { model.canStopCloning && stuck.isHeld }
 
         var replies = 0
         let quitAt = Date()
         model.endCloningForQuit(within: 0.5) { replies += 1 }
-        let replied = await SlowClones.wait(seconds: 10) { replies > 0 }
-        let waited = Date().timeIntervalSince(quitAt)
+        await waitUntil("Quit to get its answer") { replies > 0 }
 
-        XCTAssertTrue(replied)
-        XCTAssertLessThan(waited, 1.5, "Quit waited for the clone step instead of its limit")
+        // Answered while the clone step still ran, so the limit answered, not the step ending.
+        XCTAssertTrue(stuck.isHeld, "Quit waited for the clone step instead of its limit")
+        XCTAssertLessThan(Date().timeIntervalSince(quitAt), 30)
+        stuck.release()
         await world.settle(model)
         XCTAssertEqual(replies, 1)
     }
@@ -231,4 +227,22 @@ final class CloneStopEndToEndTests: XCTestCase {
 @MainActor
 private final class ModelBox {
     var model: AppModel?
+}
+
+// A clone that waits until the test releases it.
+@MainActor
+private final class StuckClone {
+    private var waiting: CheckedContinuation<Void, Never>?
+    private(set) var isHeld = false
+
+    func hold() async {
+        isHeld = true
+        await withCheckedContinuation { waiting = $0 }
+        isHeld = false
+    }
+
+    func release() {
+        waiting?.resume()
+        waiting = nil
+    }
 }

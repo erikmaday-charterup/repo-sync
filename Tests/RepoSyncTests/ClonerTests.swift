@@ -106,8 +106,7 @@ final class ClonerTests: XCTestCase {
         let started = partial.appendingPathComponent(SlowClones.startedMarker)
 
         let clone = Task { await Cloner.clone(repo("slow-x"), into: sandbox.folder) }
-        let held = await SlowClones.wait { FileManager.default.fileExists(atPath: started.path) }
-        XCTAssertTrue(held, "the clone never reached its hook")
+        await waitUntil("the clone to reach its hook") { FileManager.default.fileExists(atPath: started.path) }
         XCTAssertTrue(FileManager.default.fileExists(atPath: partial.appendingPathComponent(".git").path))
         let pids = SlowClones.pids(in: partial)
         XCTAssertEqual(pids.count, 2)
@@ -117,31 +116,29 @@ final class ClonerTests: XCTestCase {
         XCTAssertEqual(outcome, .stopped)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: sandbox.folder.path), [])
         // Nothing git started is left to write into the folder after it's gone.
-        let ended = await SlowClones.wait(seconds: 2) { pids.allSatisfy(SlowClones.isGone) }
-        XCTAssertTrue(ended, "the hook or its sleep outlived the stop")
+        await waitUntil("the hook and its sleep to end after the stop") { pids.allSatisfy(SlowClones.isGone) }
     }
 
     // A hook that ignores SIGTERM would otherwise hold the stop for its whole sleep.
     func testAStopEndsAHookThatIgnoresTermWithinAFewSeconds() async throws {
         try sandbox.makeRemote("slow-x", commits: 1)
-        let template = try SlowClones.makeTemplate(in: sandbox.root, marker: "slow-", ignoringTerm: true)
+        let template = try SlowClones.makeTemplate(in: sandbox.root, marker: "slow-", ignoringTerm: true, sleepSeconds: 300)
         Git.environment = SlowClones.environment(Git.environment, template: template)
         let partial = partialCloneFolder("slow-x")
         let started = partial.appendingPathComponent(SlowClones.startedMarker)
 
         let clone = Task { await Cloner.clone(repo("slow-x"), into: sandbox.folder) }
-        let held = await SlowClones.wait { FileManager.default.fileExists(atPath: started.path) }
-        XCTAssertTrue(held, "the clone never reached its hook")
+        await waitUntil("the clone to reach its hook") { FileManager.default.fileExists(atPath: started.path) }
         let pids = SlowClones.pids(in: partial)
         let stoppedAt = Date()
         clone.cancel()
         let outcome = await clone.value
 
         XCTAssertEqual(outcome, .stopped)
-        XCTAssertLessThan(Date().timeIntervalSince(stoppedAt), 8)
+        // The hook would sleep 300 s; a SIGKILL after the grace period ends it long before.
+        XCTAssertLessThan(Date().timeIntervalSince(stoppedAt), 60)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: sandbox.folder.path), [])
-        let ended = await SlowClones.wait(seconds: 2) { pids.allSatisfy(SlowClones.isGone) }
-        XCTAssertTrue(ended, "the hook or its sleep outlived the stop")
+        await waitUntil("the hook and its sleep to end after the stop") { pids.allSatisfy(SlowClones.isGone) }
     }
 
     func testAGitRunStoppedBeforeItStartsRunsNothing() async {
@@ -172,7 +169,8 @@ final class ClonerTests: XCTestCase {
         XCTAssertTrue(command.isStopped)
     }
 
-    func testAStopSignalsTheProcessThenKillsItsGroupIfItLingers() throws {
+    @MainActor
+    func testAStopSignalsTheProcessThenKillsItsGroupIfItLingers() async throws {
         let signals = SignalLog()
         let command = RunningCommand(grace: 0.05, signal: signals.record)
         let process = Process()
@@ -183,7 +181,7 @@ final class ClonerTests: XCTestCase {
         let pid = process.processIdentifier
 
         command.stop()
-        Thread.sleep(forTimeInterval: 0.3)
+        await waitUntil("the SIGKILL after the grace period") { signals.sent.count >= 2 }
 
         XCTAssertEqual(signals.sent, [SignalLog.Sent(pid: -pid, signal: SIGTERM), SignalLog.Sent(pid: -pid, signal: SIGKILL)])
     }
@@ -213,10 +211,9 @@ final class ClonerTests: XCTestCase {
 
         let stopped = Task { await Cloner.clone(repo("slow-x"), into: sandbox.folder) }
         let kept = Task { await Cloner.clone(repo("slow-y"), into: sandbox.folder) }
-        let held = await SlowClones.wait {
+        await waitUntil("the clones to reach their hooks") {
             FileManager.default.fileExists(atPath: startedX.path) && FileManager.default.fileExists(atPath: startedY.path)
         }
-        XCTAssertTrue(held, "the clones never reached their hooks")
         stopped.cancel()
         let stoppedOutcome = await stopped.value
         XCTAssertEqual(stoppedOutcome, .stopped)

@@ -187,8 +187,7 @@ final class CloneCoordinatorTests: XCTestCase {
                 progressCalls.append([done, total])
             }
         }
-        let held = await SlowClones.wait { started.count == 5 }
-        XCTAssertTrue(held)
+        await waitUntil("five clones to start") { started.count == 5 }
         run.cancel()
         let result = await run.value
 

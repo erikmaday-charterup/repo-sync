@@ -169,6 +169,7 @@ final class AppModel: ObservableObject {
     var discoveryTask: Task<Void, Never>?
     private var timer: Timer?
     private var networkMonitor: NWPathMonitor?
+    private var systemObservers: [NSObjectProtocol] = []
     private var lastTick: Date?
     private static let tickInterval: TimeInterval = 30
     var repos: [RepoRef] = []
@@ -210,6 +211,8 @@ final class AppModel: ObservableObject {
     let openURL: (URL) -> Void
     // Tests wrap it to act at a chosen moment of a real clone.
     let cloneRepo: (GitHubRepo, URL) async -> CloneOutcome
+    // Off in tests, which call timerTicked and macDidWake themselves, so no real tick or wake lands in the middle of one.
+    private let watchesSystem: Bool
     var isPreview: Bool { mode == .preview }
 
     // Preview and sandbox keep their state, history, log and repos apart from the real ones and never reach GitHub, check for updates or register at login.
@@ -217,13 +220,15 @@ final class AppModel: ObservableObject {
         mode: RunMode = .live, sandboxSettingsSuite: String = RunMode.sandboxSettingsSuite,
         wait: @escaping (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) },
         openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
-        cloneRepo: @escaping (GitHubRepo, URL) async -> CloneOutcome = { await Cloner.clone($0, into: $1) }
+        cloneRepo: @escaping (GitHubRepo, URL) async -> CloneOutcome = { await Cloner.clone($0, into: $1) },
+        watchesSystem: Bool = true
     ) {
         let fileManager = FileManager.default
         self.mode = mode
         self.wait = wait
         self.openURL = openURL
         self.cloneRepo = cloneRepo
+        self.watchesSystem = watchesSystem
         let folders = mode.folders(
             applicationSupport: fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0],
             home: fileManager.homeDirectoryForCurrentUser,
@@ -307,22 +312,33 @@ final class AppModel: ObservableObject {
     }
 
     private func start() {
+        if watchesSystem { watchSystem() }
+        launchSweep = Task { await sweepPartialClones() }
+        startup = Task {
+            await launchSweep?.value
+            await refreshRepos()
+            syncIfDue()
+        }
+        Task { await checkForUpdate() }
+    }
+
+    // The repeating tick, sleep and wake, and the network path.
+    private func watchSystem() {
         timer = Timer.scheduledTimer(withTimeInterval: Self.tickInterval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.timerTicked()
                 self?.checkForUpdateIfDue()
             }
         }
-        NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.macWillSleep() }
-        }
-        NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.macDidWake() }
-        }
+        let center = NSWorkspace.shared.notificationCenter
+        systemObservers = [
+            center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.macWillSleep() }
+            },
+            center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.macDidWake() }
+            }
+        ]
         // The sandbox's GitHub is a folder, so only the live app watches the network.
         if mode.isLive {
             let monitor = NWPathMonitor()
@@ -333,14 +349,17 @@ final class AppModel: ObservableObject {
             monitor.start(queue: .main)
             networkMonitor = monitor
         }
+    }
 
-        launchSweep = Task { await sweepPartialClones() }
-        startup = Task {
-            await launchSweep?.value
-            await refreshRepos()
-            syncIfDue()
-        }
-        Task { await checkForUpdate() }
+    var isWatchingSystem: Bool { timer != nil }
+
+    func stopWatchingSystem() {
+        timer?.invalidate()
+        timer = nil
+        for observer in systemObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+        systemObservers = []
+        networkMonitor?.cancel()
+        networkMonitor = nil
     }
 
     // A long gap since the last tick means the Mac slept, even if the wake notification hasn't come yet.

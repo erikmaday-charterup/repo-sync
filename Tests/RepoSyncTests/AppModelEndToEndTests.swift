@@ -620,8 +620,8 @@ final class AppModelEndToEndTests: XCTestCase {
 
         let onboarding = OnboardingModel.live(settings: model, start: .repos, freeSpace: { _ in nil })
         onboarding.begin()
-        for _ in 0..<400 where onboarding.orgRepos.isEmpty || onboarding.orgRepos.contains(where: { $0.state == .loading }) {
-            try await Task.sleep(nanoseconds: 5_000_000)
+        await waitUntil("Choose repos to list every org") {
+            !onboarding.orgRepos.isEmpty && !onboarding.orgRepos.contains(where: { $0.state == .loading })
         }
         XCTAssertEqual(onboarding.orgRepos.map(\.org), ["acme-web"])
         onboarding.close()
@@ -682,8 +682,8 @@ final class AppModelEndToEndTests: XCTestCase {
         model.onRevealPanel { reveals += 1 }
 
         model.backToMain(path: repo.path, revealingPanel: true)
-        for _ in 0..<150 where model.pane != .backToMainOne(path: repo.path) { try await Task.sleep(nanoseconds: 20_000_000) }
-        for _ in 0..<150 where reveals == 0 { try await Task.sleep(nanoseconds: 20_000_000) }
+        await waitUntil("the Back to main choice to show") { model.pane == .backToMainOne(path: repo.path) }
+        await waitUntil("the panel to come up") { reveals > 0 }
 
         XCTAssertEqual(reveals, 1)
         XCTAssertEqual(model.pane, .backToMainOne(path: repo.path))
@@ -703,7 +703,7 @@ final class AppModelEndToEndTests: XCTestCase {
         model.onRevealPanel { reveals += 1 }
 
         model.backToMain(path: repo.path)
-        for _ in 0..<150 where model.pane != .backToMainOne(path: repo.path) { try await Task.sleep(nanoseconds: 20_000_000) }
+        await waitUntil("the Back to main choice to show") { model.pane == .backToMainOne(path: repo.path) }
 
         XCTAssertEqual(reveals, 0)
     }

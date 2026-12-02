@@ -135,10 +135,21 @@ final class SandboxWorld {
     }
 
     // The support folder is made first, as make-sandbox.sh does, so the launch keeps the settings seeded here.
+    // No real tick, sleep or wake reaches the model; a test that needs one calls timerTicked or macDidWake.
     func launch(cloneRepo: @escaping (GitHubRepo, URL) async -> CloneOutcome = { await Cloner.clone($0, into: $1) }) async throws -> AppModel {
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         // Checks after wake or a network return run at once, so none is left waiting on the real clock after a test.
-        let model = AppModel(mode: .sandbox(root: root), sandboxSettingsSuite: settings.name, wait: { _ in }, cloneRepo: cloneRepo)
+        let model = AppModel(mode: .sandbox(root: root), sandboxSettingsSuite: settings.name, wait: { _ in }, cloneRepo: cloneRepo, watchesSystem: false)
+        return await started(model)
+    }
+
+    // Built the way the app builds its model, with every default.
+    func launchAsTheAppDoes() async throws -> AppModel {
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        return await started(AppModel(mode: .sandbox(root: root), sandboxSettingsSuite: settings.name))
+    }
+
+    private func started(_ model: AppModel) async -> AppModel {
         models.append(model)
         await model.startup?.value
         await settle(model)
@@ -155,28 +166,13 @@ final class SandboxWorld {
 
     @discardableResult
     func git(_ arguments: [String], in directory: URL) throws -> String {
-        let process = Process()
-        process.executableURL = Git.executable
-        process.arguments = ["-C", directory.path] + arguments
-        process.environment = Git.environment
-        process.standardInput = FileHandle.nullDevice
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = output
-        // waitUntilExit spins the main run loop in 50 ms steps, so the exit is awaited with a semaphore.
-        let exited = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in exited.signal() }
-        try process.run()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        exited.wait()
-        let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard process.terminationStatus == 0 else { throw TestRepos.GitFailure(arguments: arguments, output: text) }
-        return text
+        try TestRepos.runGit(arguments, in: directory, environment: Git.environment)
     }
 
     // The root goes before the real git environment comes back, so nothing still running can reach a repo with it.
     func cleanup() async {
         for model in models {
+            model.stopWatchingSystem()
             model.discoveryTask?.cancel()
             await model.discoveryTask?.value
             await settle(model)

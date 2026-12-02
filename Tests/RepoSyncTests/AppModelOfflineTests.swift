@@ -198,6 +198,20 @@ final class AppModelOfflineTests: XCTestCase {
         XCTAssertEqual(model.nextSync(at: attempt), attempt.addingTimeInterval(60))
     }
 
+    // The app keeps its repeating tick and sleep and wake observers; models built for tests leave them off and drive them by hand.
+    func testTheAppWatchesTheClockAndTestModelsDont() async throws {
+        world.save(RepoSources(orgs: [org("acme-web", "Code")], other: nil))
+        _ = try world.folder("Code")
+
+        let app = try await world.launchAsTheAppDoes()
+        let test = try await world.launch()
+
+        XCTAssertTrue(app.isWatchingSystem)
+        XCTAssertFalse(test.isWatchingSystem)
+        app.stopWatchingSystem()
+        XCTAssertFalse(app.isWatchingSystem)
+    }
+
     // The wake notification can come after the first timer tick; a long gap between ticks counts as a wake.
     func testALongGapBetweenTicksCountsAsAWake() async throws {
         let model = try await launchedOnline()

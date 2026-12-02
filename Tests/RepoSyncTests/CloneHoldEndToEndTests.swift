@@ -79,8 +79,8 @@ final class CloneHoldEndToEndTests: XCTestCase {
             settings: model, start: .repos, choosing: model.sources.cloneTargets().map(\.owner), freeSpace: { _ in nil }
         )
         onboarding.begin()
-        for _ in 0..<400 where onboarding.orgRepos.isEmpty || onboarding.orgRepos.contains(where: { $0.state == .loading }) {
-            try await Task.sleep(nanoseconds: 5_000_000)
+        await waitUntil("Choose repos to list every org") {
+            !onboarding.orgRepos.isEmpty && !onboarding.orgRepos.contains(where: { $0.state == .loading })
         }
         return onboarding
     }
@@ -226,8 +226,8 @@ final class CloneHoldEndToEndTests: XCTestCase {
 
         let onboarding = OnboardingModel.live(settings: model, start: .repos, choosing: ["acme-web"], freeSpace: { _ in nil })
         onboarding.begin()
-        for _ in 0..<400 where onboarding.orgRepos.isEmpty || onboarding.orgRepos.contains(where: { $0.state == .loading }) {
-            try await Task.sleep(nanoseconds: 5_000_000)
+        await waitUntil("Choose repos to list every org") {
+            !onboarding.orgRepos.isEmpty && !onboarding.orgRepos.contains(where: { $0.state == .loading })
         }
         onboarding.setSelected(true, repo: "new-tool", in: "acme-web")
         XCTAssertEqual(onboarding.cloneCount, 1)

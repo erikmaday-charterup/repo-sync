@@ -9,7 +9,7 @@ enum SlowClones {
     private static let templateKey = "init.templateDir"
 
     // Only clones whose folder name contains `marker` are held. `ignoringTerm` makes the hook and its sleep ignore SIGTERM.
-    static func makeTemplate(in root: URL, marker: String, ignoringTerm: Bool = false) throws -> URL {
+    static func makeTemplate(in root: URL, marker: String, ignoringTerm: Bool = false, sleepSeconds: Int = 30) throws -> URL {
         let template = root.appendingPathComponent(ignoringTerm ? "stubborn-template" : "slow-template", isDirectory: true)
         let hooks = template.appendingPathComponent("hooks", isDirectory: true)
         try FileManager.default.createDirectory(at: hooks, withIntermediateDirectories: true)
@@ -19,7 +19,7 @@ enum SlowClones {
         case "$(basename "$PWD")" in
           *\(marker)*)
             \(ignoringTerm ? "trap '' TERM" : ":")
-            sleep 30 &
+            sleep \(sleepSeconds) &
             echo $! > "$PWD/\(sleepPidFile)"
             echo $$ > "$PWD/\(hookPidFile)"
             touch "$PWD/\(startedMarker)"
@@ -51,15 +51,5 @@ enum SlowClones {
 
     static func isGone(_ pid: pid_t) -> Bool {
         kill(pid, 0) != 0
-    }
-
-    // Polls instead of sleeping a fixed time; false when `condition` never held.
-    static func wait(seconds: Double = 20, until condition: () -> Bool) async -> Bool {
-        let deadline = Date().addingTimeInterval(seconds)
-        while !condition() {
-            if Date() > deadline { return false }
-            try? await Task.sleep(nanoseconds: 20_000_000)
-        }
-        return true
     }
 }

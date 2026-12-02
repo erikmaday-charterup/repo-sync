@@ -12,6 +12,15 @@ final class GitEnvironmentTests: XCTestCase {
         sandbox.cleanup()
     }
 
+    // A stuck git fails the test that ran it instead of holding up the suite.
+    func testTheTestGitHelperGivesUpOnAStuckGit() throws {
+        XCTAssertThrowsError(
+            try TestRepos.runGit(["-c", "alias.stuck=!sleep 120", "stuck"], in: sandbox.root, environment: Git.environment, timeout: 1)
+        ) { error in
+            XCTAssertTrue(error is TestRepos.GitTimedOut, "\(error)")
+        }
+    }
+
     func testOptionalLocksAreOff() {
         XCTAssertEqual(Git.environment["GIT_OPTIONAL_LOCKS"], "0")
     }

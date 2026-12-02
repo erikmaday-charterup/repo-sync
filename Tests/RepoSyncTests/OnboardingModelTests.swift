@@ -23,6 +23,9 @@ private final class FakeSettings: OnboardingSettings {
     var folderChanges: [String] = []
     var left: [MovePlan] = []
     var moved: [MovePlan] = []
+    // Owners whose plan was asked for, and those whose plan came back, in order.
+    var planRequests: [String] = []
+    var planReturns: [String] = []
 
     func exclude(path: String) { exclusions.insert(path) }
 
@@ -58,7 +61,10 @@ private final class FakeSettings: OnboardingSettings {
     func scanRepos(adding folders: [String]) async -> [RepoRef] { localRepos }
 
     func movePlan(for owner: String, to folder: String) async -> MovePlan {
-        if slowPlans.contains(owner.lowercased()) { try? await Task.sleep(nanoseconds: 5_000_000_000) }
+        planRequests.append(owner.lowercased())
+        // A slow plan lasts until its task is cancelled.
+        if slowPlans.contains(owner.lowercased()) { try? await Task.sleep(nanoseconds: 300_000_000_000) }
+        planReturns.append(owner.lowercased())
         return plans[owner.lowercased()] ?? MovePlan(org: owner, from: [], to: folder, moving: [], staying: [])
     }
 
@@ -165,12 +171,6 @@ final class OnboardingModelTests: XCTestCase {
         )
     }
 
-    private func waitUntil(_ condition: () -> Bool) async {
-        for _ in 0..<400 where !condition() {
-            try? await Task.sleep(nanoseconds: 5_000_000)
-        }
-    }
-
     private func reposURL(_ org: String) -> String {
         "https://api.github.com/orgs/\(org)/repos?per_page=100&type=all"
     }
@@ -270,7 +270,7 @@ final class OnboardingModelTests: XCTestCase {
         http.respond(membershipsURL, body: membershipsBody(orgs))
         let model = makeNetworkedModel(start: .folder, http: http)
         model.begin()
-        await waitUntil { model.orgsState != .loading }
+        await waitUntil("model.orgsState != .loading") { model.orgsState != .loading }
         return model
     }
 
@@ -369,7 +369,7 @@ final class OnboardingModelTests: XCTestCase {
         for org in orgs { model.setTicked(org, true) }
         for (org, folder) in folders { model.setFolder(folder, for: org) }
         model.confirmFolder()
-        await waitUntil { !model.orgRepos.isEmpty && !model.orgRepos.contains { $0.state == .loading } }
+        await waitUntil("every org to list its repos") { !model.orgRepos.isEmpty && !model.orgRepos.contains { $0.state == .loading } }
         return model
     }
 
@@ -429,7 +429,7 @@ final class OnboardingModelTests: XCTestCase {
 
         http.respond(reposURL("data"), body: reposBody("data", ["etl"]))
         model.retry("data")
-        await waitUntil { (try? self.org("data", in: model).state) == .loaded }
+        await waitUntil("data to load") { (try? self.org("data", in: model).state) == .loaded }
         XCTAssertEqual(model.cloneCount, 5)
         model.close()
     }
@@ -473,14 +473,14 @@ final class OnboardingModelTests: XCTestCase {
         http.respond(reposURL("eng"), body: reposBody("eng", ["api"]))
         let model = makeNetworkedModel(start: .folder, http: http)
         model.begin()
-        await waitUntil { model.orgsState != .loading }
+        await waitUntil("model.orgsState != .loading") { model.orgsState != .loading }
         XCTAssertEqual(model.draft.orgs.map(\.owner), ["data", "eng"])
         XCTAssertEqual(model.memberships?.ssoHidden, ["data"])
         model.setTicked("data", true)
         model.setTicked("eng", true)
 
         model.confirmFolder()
-        await waitUntil { !model.orgRepos.contains { $0.state == .loading } }
+        await waitUntil("every org to finish loading") { !model.orgRepos.contains { $0.state == .loading } }
 
         XCTAssertEqual(try org("data", in: model).state, .ssoRequired(nil))
         model.close()
@@ -519,7 +519,7 @@ final class OnboardingModelTests: XCTestCase {
         settings.sources = sources
         let model = makeNetworkedModel(start: .repos, http: http, choosing: choosing)
         model.begin()
-        await waitUntil { !model.orgRepos.isEmpty && !model.orgRepos.contains { $0.state == .loading } }
+        await waitUntil("every org to list its repos") { !model.orgRepos.isEmpty && !model.orgRepos.contains { $0.state == .loading } }
         return model
     }
 
@@ -589,12 +589,12 @@ final class OnboardingModelTests: XCTestCase {
         let model = await chooseReposModel(ticking: ["data", "web"], http: http, folders: ["web": infra])
         http.respond(reposURL("web"), status: 500)
         model.retry("web")
-        await waitUntil { (try? self.org("web", in: model).state) == .failed(OnboardingModel.reposUnreachable) }
+        await waitUntil("web to fail as unreachable") { (try? self.org("web", in: model).state) == .failed(OnboardingModel.reposUnreachable) }
         stubThreeOrgs(http)
 
         model.retry("data")
         model.retry("web")
-        await waitUntil { model.orgRepos.allSatisfy { $0.state == .loaded } }
+        await waitUntil("every org to load") { model.orgRepos.allSatisfy { $0.state == .loaded } }
 
         XCTAssertEqual(model.orgRepos.map(\.state), [.loaded, .loaded])
         model.close()
@@ -651,7 +651,7 @@ final class OnboardingModelTests: XCTestCase {
         settings.sources = RepoSources(orgs: [OrgFolder(owner: "pat", folderPath: code, enabled: true, clones: false)], other: nil)
         let model = makeNetworkedModel(start: .repos, http: http)
         model.begin()
-        await waitUntil { model.orgRepos.isEmpty && !model.leftOut.isEmpty }
+        await waitUntil("model.orgRepos.isEmpty && !model.leftOut.isEmpty") { model.orgRepos.isEmpty && !model.leftOut.isEmpty }
 
         XCTAssertEqual(model.leftOut, ["pat"])
         XCTAssertEqual(
@@ -714,7 +714,7 @@ final class OnboardingModelTests: XCTestCase {
         stubThreeOrgs(http)
         let model = makeNetworkedModel(start: .repos, http: http)
         model.begin()
-        await waitUntil { !model.orgRepos.isEmpty && !model.orgRepos.contains { $0.state == .loading } }
+        await waitUntil("every org to list its repos") { !model.orgRepos.isEmpty && !model.orgRepos.contains { $0.state == .loading } }
         return model
     }
 
@@ -799,7 +799,7 @@ final class OnboardingModelTests: XCTestCase {
         let model = makeNetworkedModel(start: .repos, http: http)
 
         model.begin()
-        await waitUntil { !model.orgRepos.contains { $0.state == .loading } }
+        await waitUntil("every org to finish loading") { !model.orgRepos.contains { $0.state == .loading } }
         XCTAssertEqual(model.orgRepos.map(\.org), ["eng", "web"])
         XCTAssertEqual(try org("eng", in: model).choices.map(\.repo.name), ["here", "was-deleted", "was-excluded"])
         XCTAssertEqual(try org("eng", in: model).choices.map(\.selected), [true, false, false])
@@ -832,7 +832,7 @@ final class OnboardingModelTests: XCTestCase {
         let model = makeNetworkedModel(start: .repos, http: http, choosing: ["Web"])
 
         model.begin()
-        await waitUntil { !model.orgRepos.contains { $0.state == .loading } }
+        await waitUntil("every org to finish loading") { !model.orgRepos.contains { $0.state == .loading } }
         XCTAssertNil(model.dotSteps)
         XCTAssertEqual(model.orgRepos.map(\.org), ["web"])
         XCTAssertEqual(model.orgRepos.map(\.expanded), [true])
@@ -855,7 +855,7 @@ final class OnboardingModelTests: XCTestCase {
         let model = makeNetworkedModel(start: .repos, http: http, choosing: ["web"])
 
         model.begin()
-        await waitUntil { !model.orgRepos.contains { $0.state == .loading } }
+        await waitUntil("every org to finish loading") { !model.orgRepos.contains { $0.state == .loading } }
         model.windowClosed()
 
         XCTAssertEqual(settings.sources.orgs.map(\.clones), [true, false, false])
@@ -871,7 +871,7 @@ final class OnboardingModelTests: XCTestCase {
         let model = makeNetworkedModel(start: .repos, http: http, choosing: ["web"])
 
         model.begin()
-        await waitUntil { !model.orgRepos.contains { $0.state == .loading } }
+        await waitUntil("every org to finish loading") { !model.orgRepos.contains { $0.state == .loading } }
         model.finishRepos()
 
         XCTAssertEqual(settings.sources.orgs.map(\.clones), [true, false, false])
@@ -887,7 +887,7 @@ final class OnboardingModelTests: XCTestCase {
         let model = makeNetworkedModel(start: .repos, http: http)
 
         model.begin()
-        await waitUntil { !model.orgRepos.isEmpty && !model.orgRepos.contains { $0.state == .loading } }
+        await waitUntil("every org to list its repos") { !model.orgRepos.isEmpty && !model.orgRepos.contains { $0.state == .loading } }
         XCTAssertEqual(try org("eng", in: model).clonesAlready, true)
         XCTAssertEqual(try org("web", in: model).clonesAlready, false)
         model.finishRepos()
@@ -941,7 +941,7 @@ final class OnboardingModelTests: XCTestCase {
         stubThreeOrgs(http)
         let model = makeNetworkedModel(start: .repos, http: http, choosing: ["web"])
         model.begin()
-        await waitUntil { !model.orgRepos.contains { $0.state == .loading } }
+        await waitUntil("every org to finish loading") { !model.orgRepos.contains { $0.state == .loading } }
 
         model.finishRepos()
 
@@ -1190,7 +1190,7 @@ final class OnboardingModelTests: XCTestCase {
         settings.defaultFolder = code
         let model = makeNetworkedModel(start: .whatsNew, http: http)
         model.begin()
-        await waitUntil { model.orgsState != .loading }
+        await waitUntil("model.orgsState != .loading") { model.orgsState != .loading }
         return model
     }
 
@@ -1207,7 +1207,7 @@ final class OnboardingModelTests: XCTestCase {
         ]
 
         let model = await whatsNewModel(saved: migrated, http: http)
-        await waitUntil { model.repoCounts["web"] != nil && !model.localRepos.isEmpty }
+        await waitUntil("web's repo count and the local scan") { model.repoCounts["web"] != nil && !model.localRepos.isEmpty }
 
         XCTAssertEqual(model.whatsNewRows.map(\.owner), ["eng", "data", "web"])
         XCTAssertEqual(model.whatsNewRows.map(\.enabled), [true, false, false])
@@ -1236,7 +1236,7 @@ final class OnboardingModelTests: XCTestCase {
         model.continueWhatsNew()
         XCTAssertTrue(model.isPlanningMoves)
         model.notNow()
-        await waitUntil { model.step != .whatsNew }
+        await waitUntil("model.step != .whatsNew") { model.step != .whatsNew }
 
         XCTAssertEqual(settings.folderChanges, ["eng → \(infra)"])
         XCTAssertEqual(model.step, .done)
@@ -1247,7 +1247,7 @@ final class OnboardingModelTests: XCTestCase {
         http.respond(membershipsURL, body: membershipsBody(["data", "eng"]))
         let model = makeNetworkedModel(start: .folder, http: http)
         model.begin()
-        await waitUntil { model.orgsState == .loaded }
+        await waitUntil("model.orgsState == .loaded") { model.orgsState == .loaded }
 
         XCTAssertEqual(model.dotSteps, [.folder, .repos, .cloning, .done])
         model.setTicked("eng", true)
@@ -1287,7 +1287,7 @@ final class OnboardingModelTests: XCTestCase {
         let model = await whatsNewModel(saved: saved, http: http)
 
         model.continueWhatsNew()
-        await waitUntil { model.step == .repos && !model.orgRepos.contains { $0.state == .loading } }
+        await waitUntil("Choose repos to finish loading") { model.step == .repos && !model.orgRepos.contains { $0.state == .loading } }
 
         XCTAssertTrue(settings.whatsNewShown)
         XCTAssertEqual(model.orgRepos.map(\.org), ["eng"])
@@ -1305,7 +1305,7 @@ final class OnboardingModelTests: XCTestCase {
         model.setTicked("web", true)
 
         model.continueWhatsNew()
-        await waitUntil { model.step == .repos && !model.orgRepos.contains { $0.state == .loading } }
+        await waitUntil("Choose repos to finish loading") { model.step == .repos && !model.orgRepos.contains { $0.state == .loading } }
         model.finishRepos()
 
         XCTAssertEqual(settings.sources.orgs, [
@@ -1327,10 +1327,10 @@ final class OnboardingModelTests: XCTestCase {
         model.setFolder(infra, for: "eng")
 
         model.continueWhatsNew()
-        try? await Task.sleep(nanoseconds: 100_000_000)
+        await waitUntil("web's plan to come back and eng's to start") { settings.planRequests == ["web", "eng"] }
         XCTAssertTrue(model.isPlanningMoves)
         model.windowClosed()
-        try? await Task.sleep(nanoseconds: 100_000_000)
+        await waitUntil("eng's cancelled plan to come back") { settings.planReturns == ["web", "eng"] }
 
         XCTAssertEqual(settings.left, [webPlan()])
         XCTAssertEqual(settings.folderChanges, ["eng → \(infra)"])
@@ -1362,7 +1362,7 @@ final class OnboardingModelTests: XCTestCase {
         model.setTicked("web", true)
         model.setFolder(infra, for: "web")
         model.continueWhatsNew()
-        await waitUntil { model.step == .move }
+        await waitUntil("model.step == .move") { model.step == .move }
 
         model.windowClosed()
 
@@ -1378,7 +1378,7 @@ final class OnboardingModelTests: XCTestCase {
 
         model.continueWhatsNew()
         XCTAssertEqual(model.planningFolder, infra)
-        await waitUntil { model.step != .whatsNew }
+        await waitUntil("model.step != .whatsNew") { model.step != .whatsNew }
 
         XCTAssertNil(model.planningFolder)
         XCTAssertFalse(model.isPlanningMoves)
@@ -1389,7 +1389,7 @@ final class OnboardingModelTests: XCTestCase {
         let model = await whatsNewModel(saved: migrated)
         model.setTicked("web", true)
         model.continueWhatsNew()
-        await waitUntil { model.step == .move }
+        await waitUntil("model.step == .move") { model.step == .move }
 
         model.confirmMove()
         model.close()
@@ -1404,7 +1404,7 @@ final class OnboardingModelTests: XCTestCase {
         let model = await whatsNewModel(saved: migrated)
 
         model.continueWhatsNew()
-        await waitUntil { model.step != .whatsNew }
+        await waitUntil("model.step != .whatsNew") { model.step != .whatsNew }
 
         XCTAssertEqual(model.step, .done)
         XCTAssertEqual(settings.sources, migrated)
@@ -1417,7 +1417,7 @@ final class OnboardingModelTests: XCTestCase {
         model.setFolder(infra, for: "eng")
 
         model.continueWhatsNew()
-        await waitUntil { model.step != .whatsNew }
+        await waitUntil("model.step != .whatsNew") { model.step != .whatsNew }
 
         XCTAssertEqual(settings.folderChanges, ["eng → \(infra)"])
         XCTAssertEqual(model.step, .done)
@@ -1437,7 +1437,7 @@ final class OnboardingModelTests: XCTestCase {
         model.setFolder(infra, for: "web")
 
         model.continueWhatsNew()
-        await waitUntil { model.step != .whatsNew }
+        await waitUntil("model.step != .whatsNew") { model.step != .whatsNew }
 
         XCTAssertEqual(model.step, .move)
         XCTAssertEqual(model.currentMove, webPlan())
@@ -1460,11 +1460,11 @@ final class OnboardingModelTests: XCTestCase {
         XCTAssertNil(model.dotSteps)
         model.setFolder(infra, for: "web")
         model.continueWhatsNew()
-        await waitUntil { model.step == .move }
+        await waitUntil("model.step == .move") { model.step == .move }
         XCTAssertEqual(model.dotSteps, [.whatsNew, .move, .repos, .cloning, .done])
 
         model.confirmMove()
-        await waitUntil { model.step != .move }
+        await waitUntil("model.step != .move") { model.step != .move }
 
         XCTAssertEqual(settings.moved, [webPlan()])
         XCTAssertEqual(settings.left, [])
@@ -1601,7 +1601,7 @@ final class OnboardingModelTests: XCTestCase {
         let model = makeNetworkedModel(start: .folder, http: http, checkSetup: SetupReport(gitInstalled: true, ghInstalled: true))
 
         model.begin()
-        await waitUntil { model.step == .checklist }
+        await waitUntil("model.step == .checklist") { model.step == .checklist }
 
         XCTAssertEqual(model.step, .checklist)
         XCTAssertEqual(model.setup?.firstProblem, .ghLogin)
@@ -1618,7 +1618,7 @@ final class OnboardingModelTests: XCTestCase {
         let model = makeNetworkedModel(start: .repos, http: http)
 
         model.begin()
-        await waitUntil { model.step == .checklist }
+        await waitUntil("model.step == .checklist") { model.step == .checklist }
 
         XCTAssertEqual(model.step, .checklist)
         XCTAssertFalse(model.canGoBack)
@@ -1631,7 +1631,7 @@ final class OnboardingModelTests: XCTestCase {
         let model = makeNetworkedModel(start: .repos, http: FixtureTransport(), token: nil)
 
         model.begin()
-        await waitUntil { model.step == .checklist }
+        await waitUntil("model.step == .checklist") { model.step == .checklist }
 
         XCTAssertEqual(model.step, .checklist)
         XCTAssertFalse(model.canGoBack)

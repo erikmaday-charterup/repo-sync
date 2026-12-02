@@ -31,8 +31,7 @@ final class FreeSpaceEndToEndTests: XCTestCase {
 
         let onboarding = OnboardingModel.live(settings: model, start: .repos, freeSpace: reads.read)
         onboarding.begin()
-        let warned = await SlowClones.wait { onboarding.freeSpaceWarning != nil }
-        XCTAssertTrue(warned)
+        await waitUntil("the free space warning") { onboarding.freeSpaceWarning != nil }
 
         XCTAssertEqual(ChooseRepos.summary(onboarding.orgRepos), "2 of 2 ticked · about 262 KB")
         XCTAssertEqual(onboarding.freeSpaceWarning, "Only 410 KB free on this Mac. Checked out, these may need about 524 KB.")
