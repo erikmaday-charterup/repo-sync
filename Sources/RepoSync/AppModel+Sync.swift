@@ -288,7 +288,11 @@ extension AppModel {
         } else if cloneRun.result.listingFailed {
             cloneProblem = StopReason.listingFailed
         }
-        guard let bookkeeping = cloneRun.bookkeeping else { return }
+        guard let bookkeeping = cloneRun.bookkeeping else {
+            // What this run cloned is known even when the rest waits, so one deleted before the next sync is asked about, not cloned again.
+            if !cloneRun.result.clonedPaths.isEmpty { knownPaths = RepoPaths.union(knownPaths ?? [], cloneRun.result.clonedPaths) }
+            return
+        }
         knownPaths = bookkeeping.knownPaths
         pendingDeletionPaths = bookkeeping.pendingDeletionPaths
     }

@@ -459,6 +459,40 @@ final class AppModelEndToEndTests: XCTestCase {
         XCTAssertEqual(world.defaults.stringArray(forKey: AppModel.Key.pathExclusions), [api.path, world.path("Code/new-tool")].sorted())
     }
 
+    // MARK: Deleted repos
+
+    // The clone targets changed while new-tool cloned, so that run's bookkeeping waited; new-tool is still known, so deleting it before
+    // the next sync asks about it instead of cloning it again.
+    func testARepoClonedWhileTheTargetsChangedAndDeletedBeforeTheNextSyncIsntClonedAgain() async throws {
+        try world.makeOrigin("acme-web", "api")
+        try world.makeOrigin("acme-data", "billing")
+        try world.clone("acme-data", "billing", into: "Data")
+        _ = try world.folder("Code")
+        world.save(RepoSources(orgs: [org("acme-web", "Code"), org("acme-data", "Data", clones: false)], other: nil))
+        let afterClone = AfterClone()
+        let model = try await world.launch(cloneRepo: { repo, folder in
+            let outcome = await Cloner.clone(repo, into: folder)
+            await afterClone.run(repo.name)
+            return outcome
+        })
+        XCTAssertEqual(world.entries(in: "Code"), ["api"])
+        try world.makeOrigin("acme-web", "new-tool")
+        afterClone.actions["new-tool"] = {
+            model.sources = RepoSources(orgs: [self.org("acme-web", "Code"), self.org("acme-data", "Data")], other: nil)
+        }
+
+        model.syncNow()
+        await world.settle(model)
+        XCTAssertEqual(try XCTUnwrap(model.history.first).cloned, ["new-tool"])
+        try FileManager.default.removeItem(atPath: world.path("Code/new-tool"))
+        model.syncNow()
+        await world.settle(model)
+
+        XCTAssertEqual(world.entries(in: "Code"), ["api"])
+        XCTAssertEqual(try XCTUnwrap(model.history.first).cloned, [])
+        XCTAssertEqual(model.pendingDeletionPaths, [world.path("Code/new-tool")])
+    }
+
     // MARK: Organizations you've left
 
     private func row(_ owner: String, in model: AppModel) throws -> OrgRow {
@@ -706,5 +740,15 @@ final class AppModelEndToEndTests: XCTestCase {
         await waitUntil("the Back to main choice to show") { model.pane == .backToMainOne(path: repo.path) }
 
         XCTAssertEqual(reveals, 0)
+    }
+}
+
+// What a test does right after a named repo clones, while the clone step is still running.
+@MainActor
+private final class AfterClone {
+    var actions: [String: () -> Void] = [:]
+
+    func run(_ name: String) {
+        actions.removeValue(forKey: name)?()
     }
 }
