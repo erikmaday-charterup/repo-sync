@@ -26,20 +26,28 @@ extension AppModel {
     }
 
     func loadHistory() {
-        guard let data = try? Data(contentsOf: historyURL),
-              let runs = try? JSONDecoder().decode([SyncRun].self, from: data) else { return }
+        guard let data = try? Data(contentsOf: historyURL) else { return }
+        guard let runs = try? JSONDecoder().decode([SyncRun].self, from: data) else {
+            // History helps rebuild lost clone records, and the next run recorded overwrites it, so a file that can't be read is kept first.
+            return keepUnreadable(data, of: historyURL, what: "history.json", startedWith: "without it")
+        }
         history = runs
     }
 
-    // A state.json that's there but can't be read, or whose clone records can't, holds cloning; a missing one is a new install.
-    func loadState() {
-        guard FileManager.default.fileExists(atPath: stateURL.path) else { return }
+    // A state.json that's there but can't be read, or whose clone records can't, holds cloning. So does one that's gone while
+    // settings saved before this launch say an org clones; a new install or an update from 1.0.1 has none saved yet.
+    func loadState(sourcesWereSaved: Bool) {
+        guard FileManager.default.fileExists(atPath: stateURL.path) else {
+            guard sourcesWereSaved, !sources.cloneTargets().isEmpty else { return }
+            log("state.json is missing, though Repo Sync was set up before")
+            return holdCloning(salvaging: nil)
+        }
         guard let data = try? Data(contentsOf: stateURL) else {
-            log("Couldn't open state.json, so the app started without it")
+            moveUnopenableState()
             return holdCloning(salvaging: nil)
         }
         guard let state = try? JSONDecoder().decode(PersistedState.self, from: data) else {
-            keepUnreadableState(data, what: "state.json")
+            keepUnreadable(data, of: stateURL, what: "state.json", startedWith: "without it")
             return holdCloning(salvaging: data)
         }
         lastSync = state.lastSync
@@ -57,21 +65,33 @@ extension AppModel {
         if cloneHold != nil, cloneHold?.heldOwners == nil { cloneHold?.heldOwners = Set(sources.cloneTargets().map(\.id)) }
         pruneCloneHold()
         if state.cloneRecordsLost {
-            keepUnreadableState(data, what: "the clone records in state.json")
+            keepUnreadable(data, of: stateURL, what: "the clone records in state.json", startedWith: "with the rest of it")
             holdCloning(salvaging: data)
         }
     }
 
-    // The next save overwrites state.json, so a file that can't be read is kept beside it first.
-    private func keepUnreadableState(_ data: Data, what: String) {
+    private func unreadableCopy(of url: URL) -> URL {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd-HHmmss"
-        let name = "\(stateURL.lastPathComponent).unreadable-\(formatter.string(from: Date()))"
-        let copy = stateURL.deletingLastPathComponent().appendingPathComponent(name)
+        return url.deletingLastPathComponent().appendingPathComponent("\(url.lastPathComponent).unreadable-\(formatter.string(from: Date()))")
+    }
+
+    // The next save overwrites the file, so one that can't be read is kept beside it first.
+    private func keepUnreadable(_ data: Data, of url: URL, what: String, startedWith: String) {
+        let copy = unreadableCopy(of: url)
         let saved = (try? data.write(to: copy, options: .withoutOverwriting)) != nil
-        log(saved ? "Couldn't read \(what), so it was kept as \(name) and the app started without it"
-            : "Couldn't read \(what), and couldn't keep a copy as \(name)")
+        log(saved ? "Couldn't read \(what), so it was kept as \(copy.lastPathComponent) and the app started \(startedWith)"
+            : "Couldn't read \(what), and couldn't keep a copy as \(copy.lastPathComponent)")
+    }
+
+    // A file that can't be opened, like one whose permissions changed, may be fine once they're fixed, so it's moved aside, not replaced.
+    // Moving needs only the folder to be writable.
+    private func moveUnopenableState() {
+        let copy = unreadableCopy(of: stateURL)
+        let moved = (try? FileManager.default.moveItem(at: stateURL, to: copy)) != nil
+        log(moved ? "Couldn't open state.json, so it was moved aside as \(copy.lastPathComponent) and the app started without it"
+            : "Couldn't open state.json or move it aside, so the next save replaces it")
     }
 
     // Without the clone records a deleted repo looks new, so the orgs that clone wait for Choose repos. Meanwhile every repo the

@@ -121,8 +121,17 @@ final class SandboxWorld {
         FileManager.default.fileExists(atPath: path(relative))
     }
 
+    // The app writes state.json as soon as it has sources, so an install with saved sources has one, with nothing listed yet.
     func save(_ sources: RepoSources) {
         SourcesStorage.save(sources, defaults: defaults)
+        let state = support.appendingPathComponent("state.json")
+        guard !FileManager.default.fileExists(atPath: state.path) else { return }
+        let legacy = LegacyMirror.of(sources: sources, lastFolder: nil, exclusions: [], knownPaths: nil, pendingDeletionPaths: [], syncedPaths: [])
+        let saved = PersistedState.saving(
+            lastSync: nil, statuses: [], access: .unknown, accessChecked: nil, knownPaths: nil, pendingDeletionPaths: [], legacy: legacy, resolvedOwners: [:]
+        )
+        try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(saved).write(to: state)
     }
 
     // The support folder is made first, as make-sandbox.sh does, so the launch keeps the settings seeded here.

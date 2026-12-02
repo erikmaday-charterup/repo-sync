@@ -270,6 +270,8 @@ final class AppModel: ObservableObject {
         whatsNewShown = defaults.bool(forKey: Key.whatsNewShown)
         let storedInterval = defaults.integer(forKey: Key.intervalMinutes)
         intervalMinutes = Self.intervalChoices.contains(storedInterval) ? storedInterval : 60
+        // Read before loading, which migrates 1.0.1's settings and saves them.
+        let sourcesWereSaved = mode != .preview && defaults.data(forKey: Key.repoSources) != nil
         let stored = mode == .preview ? nil : SourcesStorage.load(defaults: defaults)
         let initialSources = stored ?? SourcesStorage.derived(from: legacy) ?? Self.noSources
         let sourcesRefused = !mode.allowsSources(initialSources)
@@ -281,7 +283,7 @@ final class AppModel: ObservableObject {
 
         // History first, since a state file that can't be read is partly rebuilt from it.
         loadHistory()
-        loadState()
+        loadState(sourcesWereSaved: sourcesWereSaved)
         // A saved state that couldn't reach GitHub gets a sync at launch, rather than a promise of one in a few minutes.
         if case .unreachable = access { schedule = schedule.attempted(at: .distantPast, outcome: .unreachable) }
         actionHistory = actionHistoryStore.load()

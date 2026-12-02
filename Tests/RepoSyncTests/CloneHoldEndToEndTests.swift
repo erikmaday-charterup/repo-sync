@@ -280,6 +280,28 @@ final class CloneHoldEndToEndTests: XCTestCase {
         XCTAssertEqual(world.entries(in: "Code"), ["storefront", "api"])
     }
 
+    // A permission problem can make the file unreadable for now, so it's moved aside rather than replaced.
+    func testAStateFileThatCantBeOpenedIsMovedAsideNotOverwritten() async throws {
+        for name in ["storefront", "gone-repo"] { try world.makeOrigin("acme-web", name) }
+        world.save(RepoSources(orgs: [org("acme-web", "Code")], other: nil))
+        _ = try world.folder("Code")
+        _ = try await world.launch()
+        try FileManager.default.removeItem(atPath: world.path("Code/gone-repo"))
+        let original = try Data(contentsOf: stateURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: stateURL.path)
+
+        let model = try await world.launch()
+
+        XCTAssertTrue(model.cloneHeld)
+        XCTAssertEqual(world.entries(in: "Code"), ["storefront"])
+        let kept = try XCTUnwrap(try keptCopies().first)
+        let keptURL = world.support.appendingPathComponent(kept)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: keptURL.path)
+        XCTAssertEqual(try Data(contentsOf: keptURL), original)
+        XCTAssertNotNil(try JSONDecoder().decode(PersistedState.self, from: Data(contentsOf: stateURL)).cloneHold)
+        XCTAssertTrue(try String(contentsOf: model.logURL, encoding: .utf8).contains("Couldn't open state.json, so it was moved aside as \(kept)"))
+    }
+
     func testA101ShapedFileWhoseNamesDontDecodeHolds() async throws {
         for name in ["storefront", "gone-repo"] { try world.makeOrigin("acme-web", name) }
         try world.clone("acme-web", "storefront", into: "Code")
@@ -294,6 +316,91 @@ final class CloneHoldEndToEndTests: XCTestCase {
 
         XCTAssertTrue(model.cloneHeld)
         XCTAssertEqual(world.entries(in: "Code"), ["storefront"])
+    }
+
+    func testAnUnreadableHistoryIsKeptAside() async throws {
+        try world.makeOrigin("acme-web", "storefront")
+        world.save(RepoSources(orgs: [org("acme-web", "Code")], other: nil))
+        _ = try world.folder("Code")
+        let garbage = Data("not json at all".utf8)
+        try garbage.write(to: world.support.appendingPathComponent("history.json"))
+
+        let model = try await world.launch()
+
+        let kept = try FileManager.default.contentsOfDirectory(atPath: world.support.path).filter { $0.hasPrefix("history.json.unreadable-") }
+        XCTAssertEqual(kept.count, 1)
+        XCTAssertEqual(try Data(contentsOf: world.support.appendingPathComponent(try XCTUnwrap(kept.first))), garbage)
+        XCTAssertTrue(try String(contentsOf: model.logURL, encoding: .utf8).contains("Couldn't read history.json, so it was kept as"))
+    }
+
+    // MARK: When the state file is missing
+
+    // Settings survived but the support folder didn't, so the record of deleted repos is gone.
+    func testAnExistingInstallWhoseStateFileIsGoneHolds() async throws {
+        for name in ["storefront", "api", "gone-repo"] { try world.makeOrigin("acme-web", name) }
+        world.save(RepoSources(orgs: [org("acme-web", "Code")], other: nil))
+        _ = try world.folder("Code")
+        _ = try await world.launch()
+        try FileManager.default.removeItem(atPath: world.path("Code/gone-repo"))
+        try world.makeOrigin("acme-web", "new-tool")
+        try FileManager.default.removeItem(at: stateURL)
+
+        let model = try await world.launch()
+
+        XCTAssertTrue(model.cloneHeld)
+        XCTAssertTrue(model.showsCloneHoldNote)
+        XCTAssertEqual(try XCTUnwrap(model.history.first).cloned, [])
+        XCTAssertEqual(world.entries(in: "Code"), ["storefront", "api"])
+        XCTAssertEqual(model.pendingDeletionPaths, [world.path("Code/gone-repo")])
+        XCTAssertEqual(try keptCopies(), [])
+    }
+
+    // Nothing is set up when a new install launches; onboarding sets the sources later, in the same run.
+    func testATrueFreshInstallHasNoHold() async throws {
+        for name in ["storefront", "api"] { try world.makeOrigin("acme-web", name) }
+        _ = try world.folder("Code")
+
+        let model = try await world.launch()
+        model.sources = RepoSources(orgs: [org("acme-web", "Code")], other: nil)
+        model.syncNow()
+        await world.settle(model)
+
+        XCTAssertFalse(model.cloneHeld)
+        XCTAssertFalse(model.showsCloneHoldNote)
+        XCTAssertEqual(try XCTUnwrap(model.history.first).cloned.sorted(), ["api", "storefront"])
+        XCTAssertEqual(try keptCopies(), [])
+    }
+
+    func testUpdatingFrom101HasNoHold() async throws {
+        for name in ["storefront", "gone-repo", "new-tool"] { try world.makeOrigin("acme-web", name) }
+        try world.clone("acme-web", "storefront", into: "Code")
+        world.defaults.set(world.path("Code"), forKey: AppModel.Key.folderPath)
+        world.defaults.set(RepoFilter.organizations.rawValue, forKey: AppModel.Key.filter)
+        world.defaults.set("acme-web", forKey: AppModel.Key.organizations)
+        world.defaults.set(["acme-web"], forKey: AppModel.Key.cloneOrgs)
+        try FileManager.default.createDirectory(at: world.support, withIntermediateDirectories: true)
+        try Data(#"{"statuses":[],"access":{"working":{}},"knownRepos":["storefront","gone-repo"],"pendingDeletions":[]}"#.utf8).write(to: stateURL)
+
+        let model = try await world.launch()
+
+        XCTAssertFalse(model.cloneHeld)
+        XCTAssertEqual(try XCTUnwrap(model.history.first).cloned, ["new-tool"])
+        XCTAssertEqual(model.pendingDeletionPaths, [world.path("Code/gone-repo")])
+    }
+
+    // 1.0.1 never wrote a state file here, so it would have cloned everything itself; updating changes nothing.
+    func testUpdatingFrom101WithoutAStateFileHasNoHold() async throws {
+        for name in ["storefront", "api"] { try world.makeOrigin("acme-web", name) }
+        _ = try world.folder("Code")
+        world.defaults.set(world.path("Code"), forKey: AppModel.Key.folderPath)
+        world.defaults.set(RepoFilter.organizations.rawValue, forKey: AppModel.Key.filter)
+        world.defaults.set("acme-web", forKey: AppModel.Key.organizations)
+        world.defaults.set(["acme-web"], forKey: AppModel.Key.cloneOrgs)
+
+        let model = try await world.launch()
+
+        XCTAssertFalse(model.cloneHeld)
+        XCTAssertEqual(try XCTUnwrap(model.history.first).cloned.sorted(), ["api", "storefront"])
     }
 
     // MARK: Not held
