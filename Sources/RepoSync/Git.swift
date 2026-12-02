@@ -97,20 +97,19 @@ enum Git {
             finished.wait()
         }
         let stopped = command.isStopped
-        // A child that outlived a kill could hold the pipes open, so a stopped run reads them only briefly.
+        // A child that outlived a kill, or one git left running after it exited, could hold the pipes open, so they get a short grace, then the group ends.
         var drained = true
-        if timedOut || stopped {
+        if timedOut || stopped || readGroup.wait(timeout: .now() + RunningCommand.pipeGrace) == .timedOut {
             command.waitForGroup()
             drained = readGroup.wait(timeout: .now() + RunningCommand.pipeGrace) == .success
-        } else {
-            readGroup.wait()
         }
 
         return CommandResult(
             status: process.terminationStatus,
             stdout: drained ? String(decoding: outData, as: UTF8.self) : "",
             stderr: drained ? String(decoding: errData, as: UTF8.self) : "",
-            timedOut: timedOut,
+            // Output cut short isn't a clean run, whatever git's own status was.
+            timedOut: timedOut || (!drained && !stopped),
             stopped: stopped
         )
     }

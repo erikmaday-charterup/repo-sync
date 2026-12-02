@@ -12,6 +12,19 @@ final class GitEnvironmentTests: XCTestCase {
         sandbox.cleanup()
     }
 
+    // git exits at once, but the alias's background sleep keeps git's output open for two minutes.
+    func testAGitWhoseChildKeepsItsOutputOpenStillReturns() async throws {
+        let pidFile = sandbox.root.appendingPathComponent("linger-pid")
+        let started = Date()
+
+        let result = await Git.run(["-c", "alias.linger=!sleep 120 & echo $! > '\(pidFile.path)'", "linger"], in: sandbox.root, timeout: 30)
+
+        XCTAssertLessThan(Date().timeIntervalSince(started), 60, "the run waited for the child that held its output")
+        XCTAssertEqual(result.status, 0)
+        let pid = try XCTUnwrap(pid_t(String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+        await waitUntil("the lingering child to be ended") { SlowClones.isGone(pid) }
+    }
+
     // A stuck git fails the test that ran it instead of holding up the suite.
     func testTheTestGitHelperGivesUpOnAStuckGit() throws {
         XCTAssertThrowsError(
