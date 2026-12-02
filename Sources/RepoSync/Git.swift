@@ -62,19 +62,11 @@ enum Git {
         process.standardOutput = outPipe
         process.standardError = errPipe
 
-        var outData = Data()
-        var errData = Data()
+        let outCollector = PipeCollector()
+        let errCollector = PipeCollector()
         let readGroup = DispatchGroup()
-        readGroup.enter()
-        DispatchQueue.global(qos: .utility).async {
-            outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-            readGroup.leave()
-        }
-        readGroup.enter()
-        DispatchQueue.global(qos: .utility).async {
-            errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-            readGroup.leave()
-        }
+        outCollector.collect(from: outPipe.fileHandleForReading, in: readGroup)
+        errCollector.collect(from: errPipe.fileHandleForReading, in: readGroup)
 
         let finished = DispatchSemaphore(value: 0)
         do {
@@ -104,14 +96,44 @@ enum Git {
             drained = readGroup.wait(timeout: .now() + RunningCommand.pipeGrace) == .success
         }
 
+        let status = process.terminationStatus
+        // Output cut short by a child that left git's group is only a failure when git's own run was one.
+        if !drained && !stopped && status == 0 && !timedOut {
+            NSLog("RepoSync: git %@ exited 0 but a child outside its process group held its output open, so the output was cut short", args.first ?? "")
+        }
         return CommandResult(
-            status: process.terminationStatus,
-            stdout: drained ? String(decoding: outData, as: UTF8.self) : "",
-            stderr: drained ? String(decoding: errData, as: UTF8.self) : "",
-            // Output cut short isn't a clean run, whatever git's own status was.
-            timedOut: timedOut || (!drained && !stopped),
+            status: status,
+            stdout: String(decoding: outCollector.snapshot(), as: UTF8.self),
+            stderr: String(decoding: errCollector.snapshot(), as: UTF8.self),
+            timedOut: timedOut || (!drained && !stopped && status != 0),
             stopped: stopped
         )
+    }
+}
+
+// Collects what a pipe delivers as it arrives, so output read before a cut stays available.
+private final class PipeCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data = Data()
+
+    func collect(from handle: FileHandle, in group: DispatchGroup) {
+        group.enter()
+        DispatchQueue.global(qos: .utility).async { [self] in
+            while true {
+                let chunk = handle.availableData
+                if chunk.isEmpty { break }
+                lock.lock()
+                data.append(chunk)
+                lock.unlock()
+            }
+            group.leave()
+        }
+    }
+
+    func snapshot() -> Data {
+        lock.lock()
+        defer { lock.unlock() }
+        return data
     }
 }
 

@@ -25,6 +25,49 @@ final class GitEnvironmentTests: XCTestCase {
         await waitUntil("the lingering child to be ended") { SlowClones.isGone(pid) }
     }
 
+    // The stray child starts its own session, so it holds git's output open from outside git's process group.
+    static func strayChildScript(pidFile: URL, sleepSeconds: Int = 30) -> String {
+        """
+        perl -MPOSIX -e 'if (fork() == 0) { POSIX::setsid(); open(F, ">", $ARGV[0]); print F $$; close F; sleep \(sleepSeconds); exit }' '\(pidFile.path)'
+        """
+    }
+
+    private func endStrayChild(pidFile: URL) {
+        addTeardownBlock {
+            if let text = try? String(contentsOf: pidFile, encoding: .utf8), let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                kill(pid, SIGKILL)
+            }
+        }
+    }
+
+    func testASuccessfulGitStaysOkWhenAStrayChildInAnotherSessionHoldsItsOutput() async throws {
+        let pidFile = sandbox.root.appendingPathComponent("stray-pid")
+        endStrayChild(pidFile: pidFile)
+        let script = sandbox.root.appendingPathComponent("stray.sh")
+        try (Self.strayChildScript(pidFile: pidFile) + "\necho hello\nexit 0\n").write(to: script, atomically: true, encoding: .utf8)
+        let started = Date()
+
+        let result = await Git.run(["-c", "alias.stray=!sh '\(script.path)'", "stray"], in: sandbox.root, timeout: 30)
+
+        XCTAssertLessThan(Date().timeIntervalSince(started), 10, "the run waited for the stray child")
+        XCTAssertEqual(result.status, 0)
+        XCTAssertFalse(result.timedOut, "git succeeded, only its output was cut short")
+        XCTAssertTrue(result.ok)
+        XCTAssertEqual(result.trimmed, "hello", "the output read before the cut is kept")
+    }
+
+    func testAFailingGitIsStillNotOkWhenAStrayChildHoldsItsOutput() async throws {
+        let pidFile = sandbox.root.appendingPathComponent("stray-fail-pid")
+        endStrayChild(pidFile: pidFile)
+        let script = sandbox.root.appendingPathComponent("stray-fail.sh")
+        try (Self.strayChildScript(pidFile: pidFile) + "\nexit 3\n").write(to: script, atomically: true, encoding: .utf8)
+
+        let result = await Git.run(["-c", "alias.stray=!sh '\(script.path)'", "stray"], in: sandbox.root, timeout: 30)
+
+        XCTAssertTrue(result.timedOut)
+        XCTAssertFalse(result.ok)
+    }
+
     // A stuck git fails the test that ran it instead of holding up the suite.
     func testTheTestGitHelperGivesUpOnAStuckGit() throws {
         XCTAssertThrowsError(

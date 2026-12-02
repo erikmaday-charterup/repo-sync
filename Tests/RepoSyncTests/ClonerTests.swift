@@ -38,6 +38,30 @@ final class ClonerTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: partialCloneFolder("x").path))
     }
 
+    func testASuccessfulCloneIsKeptWhenAStrayHookChildHoldsItsOutput() async throws {
+        try sandbox.makeRemote("x", commits: 2)
+        let pidFile = sandbox.root.appendingPathComponent("hook-stray-pid")
+        addTeardownBlock {
+            if let text = try? String(contentsOf: pidFile, encoding: .utf8), let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                kill(pid, SIGKILL)
+            }
+        }
+        let template = sandbox.root.appendingPathComponent("stray-template", isDirectory: true)
+        let hooks = template.appendingPathComponent("hooks", isDirectory: true)
+        try FileManager.default.createDirectory(at: hooks, withIntermediateDirectories: true)
+        let hook = hooks.appendingPathComponent("post-checkout")
+        try ("#!/bin/sh\n" + GitEnvironmentTests.strayChildScript(pidFile: pidFile) + "\nexit 0\n").write(to: hook, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
+        let previous = Git.environment
+        Git.environment = SlowClones.environment(previous, template: template)
+        defer { Git.environment = previous }
+
+        let outcome = await Cloner.clone(repo("x"), into: sandbox.folder)
+
+        XCTAssertEqual(outcome, .cloned)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sandbox.folder.appendingPathComponent("x/.git").path))
+    }
+
     func testExistingGitRepoIsLeftAlone() async throws {
         try sandbox.makeRemote("x", commits: 1)
         let existing = try sandbox.clone("x")

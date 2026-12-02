@@ -33,6 +33,19 @@ final class BackToMainRunnerTests: XCTestCase {
         XCTAssertEqual(BackToMainRunner.stashMessage(branch: "feature/x", head: "1a2b3c4d5e"), "repo-sync: from feature/x")
     }
 
+    func testTheStashNoteFollowsGitsLineWithoutDoubledPunctuation() {
+        let git = SyncEngine.firstLine("error: Your local changes would be overwritten by checkout:\n\tfile.txt\n")
+        XCTAssertEqual(
+            BackToMainRunner.switchFailureReason(git, stashed: true),
+            "Your local changes would be overwritten by checkout. Your changes are under Stashed in the menu."
+        )
+        XCTAssertEqual(
+            BackToMainRunner.switchFailureReason("pathspec 'main' did not match any file(s) known to git.  ", stashed: true),
+            "pathspec 'main' did not match any file(s) known to git. Your changes are under Stashed in the menu."
+        )
+        XCTAssertEqual(BackToMainRunner.switchFailureReason("Something broke:", stashed: false), "Something broke:")
+    }
+
     func testCleanRepoMovesAndPulls() async throws {
         let url = try makeOnBranch("app")
         try sandbox.advance("app", by: 2)

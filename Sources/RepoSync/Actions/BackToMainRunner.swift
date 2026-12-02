@@ -39,8 +39,7 @@ enum BackToMainRunner {
             : ["switch", "-c", item.defaultBranch, "--track", "origin/\(item.defaultBranch)"]
         let switched = await Git.run(switchArguments, in: url, timeout: 60)
         guard switched.ok else {
-            let reason = SyncEngine.firstLine(switched.stderr)
-            return .failed(reason: stashHash == nil ? reason : "\(reason). \(stashedNextStep)")
+            return .failed(reason: switchFailureReason(SyncEngine.firstLine(switched.stderr), stashed: stashHash != nil))
         }
 
         let synced = await SyncEngine.sync(RepoRef(name: item.name, url: url, owner: owner, folder: RepoPaths.normalized(url.deletingLastPathComponent().path)))
@@ -51,6 +50,12 @@ enum BackToMainRunner {
         }
         if let stashHash { return .movedAndStashed(stashHash: stashHash, pulled: pulled) }
         return .moved(pulled: pulled)
+    }
+
+    static func switchFailureReason(_ reason: String, stashed: Bool) -> String {
+        guard stashed else { return reason }
+        let trimmed = reason.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ":.")))
+        return "\(trimmed). \(stashedNextStep)"
     }
 
     static func runAll(
