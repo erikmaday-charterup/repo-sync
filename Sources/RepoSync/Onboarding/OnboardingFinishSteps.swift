@@ -142,6 +142,19 @@ private struct CloneRow: View {
     }
 }
 
+enum DoneResult {
+    static let showInFinder = "Show in Finder"
+    static let lookForIcon = "Look for this icon in your menu bar"
+
+    // `folders` are the folders repos sync into; one is named, several are counted.
+    static func line(repoCount: Int, folders: [String]) -> String {
+        let repos = repoCount == 1 ? "1 repo" : "\(repoCount) repos"
+        guard let first = folders.first else { return repoCount == 0 ? "No repos yet" : repos }
+        let place = folders.count == 1 ? first.abbreviatingHome : "\(folders.count) folders"
+        return repoCount == 0 ? "No repos in \(place) yet" : "\(repos) in \(place)"
+    }
+}
+
 struct DoneStep: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var onboarding: OnboardingModel
@@ -149,43 +162,43 @@ struct DoneStep: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             StepTitle("You're set")
-            StepBody("Repo Sync lives in your menu bar now. Click the stack icon any time to see what's current, what was skipped and what changed.")
+            HStack(spacing: 12) {
+                Text(DoneResult.line(repoCount: model.repoCount, folders: model.sources.folders))
+                    .font(.system(size: 15, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 8)
+                if let folder = model.sources.folders.first {
+                    Button(DoneResult.showInFinder) { model.showInFinder(folder) }
+                }
+            }
             ForEach([ChooseRepos.notCloningNote(onboarding.notCloning), ChooseRepos.stillHeldNote(onboarding.stillHeld)].compactMap { $0 }, id: \.self) { note in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Circle().fill(Color.orange).frame(width: 6, height: 6).alignmentGuide(.firstTextBaseline) { $0[.bottom] }
                     Text(note).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
+            HStack(spacing: 8) {
+                Text(DoneResult.lookForIcon).font(.system(size: 13)).foregroundStyle(.secondary)
+                Image(nsImage: MenuBarIcon.image(for: .idle))
+            }
             StepBox(padding: 0) {
-                VStack(spacing: 0) {
-                    row("Open at login") {
-                        Toggle("Open at login", isOn: Binding(get: { model.openAtLogin }, set: { model.setOpenAtLogin($0) }))
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Open at login").font(.system(size: 13))
+                        Text(LoginItemCopy.reason).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
-                    RowDivider(inset: 14)
-                    row("Sync every") {
-                        Picker("Sync every", selection: $model.intervalMinutes) {
-                            ForEach(AppModel.intervalChoices, id: \.self) { Text(IntervalTitle.text($0)).tag($0) }
-                        }
+                    Spacer(minLength: 8)
+                    Toggle("Open at login", isOn: Binding(get: { model.openAtLogin }, set: { model.setOpenAtLogin($0) }))
                         .labelsHidden()
-                        .pickerStyle(.menu)
-                        .fixedSize()
-                    }
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
                 }
+                .frame(minHeight: 40)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
             }
             .padding(.top, 6)
         }
-    }
-
-    private func row<Control: View>(_ label: String, @ViewBuilder control: () -> Control) -> some View {
-        HStack {
-            Text(label).font(.system(size: 13))
-            Spacer()
-            control()
-        }
-        .frame(minHeight: 40)
-        .padding(.horizontal, 14)
     }
 }

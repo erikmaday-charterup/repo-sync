@@ -245,6 +245,19 @@ enum GitHubSettingsRows {
         case listing, pulling
     }
 
+    struct Mark: Equatable {
+        enum Tone: Equatable {
+            case good, problem, unknown
+        }
+
+        let symbol: String
+        let tone: Tone
+
+        static let works = Mark(symbol: "checkmark.circle.fill", tone: .good)
+        static let broken = Mark(symbol: "xmark.circle.fill", tone: .problem)
+        static let unknown = Mark(symbol: "questionmark.circle", tone: .unknown)
+    }
+
     // gh lists the repos, git pulls them; each problem shows on the row whose tool it is about.
     static func row(of problem: SetupItem) -> Row {
         switch problem {
@@ -282,6 +295,27 @@ enum GitHubSettingsRows {
     // The listing row waits behind git, so its "Not checked yet" says why.
     static func listingNote(setupChecked: Bool, isChecking: Bool, problem: SetupItem?, login: String?) -> String? {
         listing(setupChecked: setupChecked, isChecking: isChecking, problem: problem, login: login).text == notChecked ? notCheckedNote : nil
+    }
+
+    // nil while checking, when the row shows a spinner instead.
+    static func listingMark(setupChecked: Bool, isChecking: Bool, problem: SetupItem?) -> Mark? {
+        if isChecking || !setupChecked { return nil }
+        guard let problem else { return .works }
+        switch row(of: problem) {
+        case .listing: return .broken
+        case .pulling: return problem == .git ? .unknown : .works
+        }
+    }
+
+    static func pullingMark(access: AccessState, reachability: Reachability, isChecking: Bool, problem: SetupItem?) -> Mark? {
+        if isChecking { return nil }
+        if let problem, row(of: problem) == .pulling { return .broken }
+        switch access {
+        case .working: return .works
+        case .unknown: return .unknown
+        case .refused: return .broken
+        case .unreachable: return reachability == .offline ? .unknown : .broken
+        }
     }
 
     static func pulling(access: AccessState, reachability: Reachability, overHTTPS: Bool, isChecking: Bool, problem: SetupItem?) -> Value {

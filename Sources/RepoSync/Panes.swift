@@ -349,9 +349,18 @@ struct SettingsPane: View {
     }
 
     // gh not checked yet counts as still loading, since the listing waits for it.
+    private var isLoadingOrganizations: Bool { model.isLoadingMemberships || model.setup == nil }
+
+    private var organizationsCallout: String? {
+        OrganizationRows.listCallout(
+            memberships: model.memberships, sources: model.sources, isLoading: isLoadingOrganizations,
+            login: model.githubLogin, notOrganizations: model.notOrganizations
+        )
+    }
+
     private var organizationsFooter: String {
-        let note = OrganizationRows.listNote(
-            memberships: model.memberships, sources: model.sources, isLoading: model.isLoadingMemberships || model.setup == nil,
+        let note = OrganizationRows.listFooterNote(
+            memberships: model.memberships, sources: model.sources, isLoading: isLoadingOrganizations,
             login: model.githubLogin, notOrganizations: model.notOrganizations
         )
         let count = OrganizationRows.footer(repoCount: model.repoCount, folderCount: model.sources.distinctFolderCount)
@@ -364,7 +373,9 @@ struct SettingsPane: View {
                 githubRows
             }
 
-            SettingsGroup(title: "Organizations", footer: organizationsFooter) {
+            SettingsGroup(title: "Organizations", footer: organizationsFooter, callout: organizationsCallout.map { message in
+                OrganizationsCallout(message: message, retrying: model.isLoadingMemberships) { Task { await model.loadMemberships() } }
+            }) {
                 ForEach(orgRows) { row in
                     OrgSettingsRow(row: row)
                     RowDivider()
@@ -393,6 +404,7 @@ struct SettingsPane: View {
                         .toggleStyle(.switch)
                         .controlSize(.mini)
                 }
+                RowNotes { RowNote(text: LoginItemCopy.reason) }.padding(.horizontal, 10)
             }
 
             let excluded = ExcludedRepos.rows(Array(model.exclusions))
@@ -430,8 +442,10 @@ struct SettingsPane: View {
             problem: model.setupProblem
         )
         SettingsRow(GitHubSettingsRows.listingLabel) {
-            if listing.status == .problem { Image(systemName: "xmark.circle").foregroundStyle(.red) }
-            Text(listing.text).font(.system(size: 12)).foregroundStyle(listing.status == .problem ? .primary : .secondary).lineLimit(1)
+            HStack(spacing: 4) {
+                GitHubStatusMark(mark: listingMark)
+                Text(listing.text).font(.system(size: 12)).foregroundStyle(listing.status == .problem ? .primary : .secondary).lineLimit(1)
+            }
             checkAgainButton
         }
         if let problem = model.setupProblem, GitHubSettingsRows.row(of: problem) == .listing { setupProblemNote(problem) }
@@ -445,11 +459,10 @@ struct SettingsPane: View {
             HStack(spacing: 6) {
                 Text(GitHubSettingsRows.pullingLabel).font(.system(size: 12)).fixedSize()
                 Spacer(minLength: 8)
-                if !model.isCheckingAccess {
-                    Image(systemName: pulling.status == .problem ? "xmark.circle" : accessSymbol)
-                        .foregroundStyle(pulling.status == .problem ? Color.red : accessColor)
+                HStack(spacing: 4) {
+                    GitHubStatusMark(mark: pullingMark)
+                    Text(pulling.text).font(.system(size: 12)).lineLimit(1)
                 }
-                Text(pulling.text).font(.system(size: 12)).lineLimit(1)
                 Text(checkedText(now: context.date)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 Button(GitHubSettingsRows.checkAgain) { model.checkAccessNow() }.controlSize(.small)
             }
@@ -493,27 +506,67 @@ struct SettingsPane: View {
         OnboardingWindow.show(model: model, start: step)
     }
 
-    private var accessSymbol: String {
-        switch model.access {
-        case .working: return "checkmark.circle"
-        case .unknown: return "circle.dashed"
-        case .refused: return "xmark.circle"
-        case .unreachable: return model.reachability == .offline ? "wifi.slash" : "xmark.circle"
-        }
+    private var listingMark: GitHubSettingsRows.Mark? {
+        GitHubSettingsRows.listingMark(setupChecked: model.setup != nil, isChecking: model.isCheckingSetup, problem: model.setupProblem)
     }
 
-    private var accessColor: Color {
-        switch model.access {
-        case .working: return .green
-        case .unknown: return .secondary
-        case .unreachable: return model.reachability == .failing ? .red : .secondary
-        case .refused: return .red
-        }
+    private var pullingMark: GitHubSettingsRows.Mark? {
+        GitHubSettingsRows.pullingMark(
+            access: model.access, reachability: model.reachability, isChecking: model.isCheckingAccess, problem: model.setupProblem
+        )
     }
 
     private func checkedText(now: Date) -> String {
         guard let checked = model.accessChecked, !model.isCheckingAccess else { return "" }
         return RelativeTime.ago(checked, now: now)
+    }
+}
+
+enum LoginItemCopy {
+    static let reason = "Starts Repo Sync when you log in, so syncing keeps going."
+}
+
+private struct OrganizationsCallout: View {
+    let message: String
+    let retrying: Bool
+    let retry: () -> Void
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.system(size: 11))
+            Text(message).font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button(OrganizationRows.tryAgain, action: retry).controlSize(.small).disabled(retrying)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.08)))
+    }
+}
+
+private struct GitHubStatusMark: View {
+    let mark: GitHubSettingsRows.Mark?
+
+    var body: some View {
+        Group {
+            if let mark {
+                Image(systemName: mark.symbol).foregroundStyle(color(mark.tone))
+            } else {
+                ProgressView().controlSize(.mini)
+            }
+        }
+        .font(.system(size: 12))
+        .frame(width: 14)
+        .accessibilityHidden(true)
+    }
+
+    private func color(_ tone: GitHubSettingsRows.Mark.Tone) -> Color {
+        switch tone {
+        case .good: return .green
+        case .problem: return .red
+        case .unknown: return .secondary
+        }
     }
 }
 
@@ -527,10 +580,18 @@ enum IntervalTitle {
     }
 }
 
-private struct SettingsGroup<Content: View>: View {
+private struct SettingsGroup<Content: View, Callout: View>: View {
     let title: String
     let footer: String?
+    let callout: Callout?
     @ViewBuilder let content: Content
+
+    init(title: String, footer: String?, callout: Callout?, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.footer = footer
+        self.callout = callout
+        self.content = content()
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -544,6 +605,9 @@ private struct SettingsGroup<Content: View>: View {
             }
             .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
             .padding(.horizontal, 12)
+            if let callout {
+                callout.padding(.horizontal, 12).padding(.top, 6)
+            }
             if let footer {
                 Text(footer)
                     .font(.system(size: 11))
@@ -553,6 +617,12 @@ private struct SettingsGroup<Content: View>: View {
                     .padding(.top, 5)
             }
         }
+    }
+}
+
+extension SettingsGroup where Callout == EmptyView {
+    init(title: String, footer: String?, @ViewBuilder content: () -> Content) {
+        self.init(title: title, footer: footer, callout: nil, content: content)
     }
 }
 

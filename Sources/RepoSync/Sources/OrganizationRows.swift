@@ -167,6 +167,23 @@ enum OrganizationRows {
         return isComplete(memberships, sources: sources, login: login, notOrganizations: notOrganizations) ? nil : listIncomplete
     }
 
+    static let tryAgain = "Try again"
+
+    // The incomplete-list warning is its own callout with Try again; the loading line stays footer text.
+    static func listCallout(
+        memberships: Memberships?, sources: RepoSources, isLoading: Bool, login: String? = nil, notOrganizations: Set<String> = []
+    ) -> String? {
+        let note = listNote(memberships: memberships, sources: sources, isLoading: isLoading, login: login, notOrganizations: notOrganizations)
+        return note == listIncomplete ? note : nil
+    }
+
+    static func listFooterNote(
+        memberships: Memberships?, sources: RepoSources, isLoading: Bool, login: String? = nil, notOrganizations: Set<String> = []
+    ) -> String? {
+        let note = listNote(memberships: memberships, sources: sources, isLoading: isLoading, login: login, notOrganizations: notOrganizations)
+        return note == listIncomplete ? nil : note
+    }
+
     // A hidden org that couldn't be named, or an empty list while any org is ticked (as a fine-grained token gets), can leave out an org you're in.
     // Your own account and owners GitHub has no organization for aren't organizations, so they don't count as ticked orgs.
     static func isComplete(_ memberships: Memberships, sources: RepoSources, login: String? = nil, notOrganizations: Set<String> = []) -> Bool {
