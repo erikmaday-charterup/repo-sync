@@ -160,6 +160,9 @@ final class OnboardingModel: ObservableObject {
     private var spaceFolders: Set<String> = []
     // In the clone planner's order, so a name two orgs in one folder list is counted once.
     var orgRepos: [OrgRepos] { ChooseRepos.claiming(listedRepos) }
+    // Whether the person has changed a tick since the step loaded, which tells a start with nothing ticked from unticking it all.
+    @Published private(set) var ticksChanged = false
+    var startsUnticked: Bool { ChooseRepos.startsUnticked(orgRepos, ticksChanged: ticksChanged) }
     // Ticked owners GitHub has no organization for, so the step can say why they aren't listed.
     @Published private(set) var leftOut: [String] = []
     // Orgs left syncing without cloning because their repos couldn't load, for the done step.
@@ -635,6 +638,7 @@ final class OnboardingModel: ObservableObject {
     // MARK: Repos
 
     func toggleOrg(_ org: String) {
+        ticksChanged = true
         update(org) { $0.state == .loaded ? $0.toggled() : $0 }
     }
 
@@ -647,14 +651,17 @@ final class OnboardingModel: ObservableObject {
     }
 
     func setSelected(_ selected: Bool, repo: String, in org: String) {
+        ticksChanged = true
         update(org) { $0.setting(repo, selected: selected) }
     }
 
     func selectAll() {
+        ticksChanged = true
         listedRepos = orgRepos.map { $0.selecting(true) }
     }
 
     func selectNone() {
+        ticksChanged = true
         listedRepos = orgRepos.map { $0.selecting(false) }
     }
 
@@ -720,6 +727,7 @@ final class OnboardingModel: ObservableObject {
 
     private func loadRepos() {
         cancelRepos()
+        ticksChanged = false
         let list = reposTargets()
         let listedIDs = Set(list.map(\.id))
         let login = settings.githubLogin?.lowercased()

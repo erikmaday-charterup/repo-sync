@@ -32,6 +32,9 @@ struct ReposStep: View {
                 }
                 .padding(.top, 2)
                 OrgReposList()
+                if onboarding.startsUnticked {
+                    Text(ChooseRepos.nothingTickedYet).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                }
             }
         }
         .task { await onboarding.refreshFreeSpace() }

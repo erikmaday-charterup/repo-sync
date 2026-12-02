@@ -389,4 +389,23 @@ final class WhatsNewTests: XCTestCase {
         XCTAssertEqual(ChooseRepos.buttonTitle(cloneCount: 1), "Clone 1 repo")
         XCTAssertEqual(ChooseRepos.buttonTitle(cloneCount: 127), "Clone 127 repos")
     }
+
+    func testAStepThatStartedUntickedJustContinues() {
+        XCTAssertEqual(ChooseRepos.buttonTitle(cloneCount: 0, startsUnticked: true), "Continue")
+        XCTAssertEqual(ChooseRepos.buttonTitle(cloneCount: 3, startsUnticked: true), "Clone 3 repos")
+        XCTAssertEqual(ChooseRepos.nothingTickedYet, "Nothing is ticked yet, so nothing will be cloned.")
+    }
+
+    func testOnlyAHeldOrgWithNothingTickedAndNoChangeStartsUnticked() {
+        var doubtful = choice("a", selected: false)
+        doubtful.inDoubt = true
+        let held = org("eng", [doubtful, choice("b", selected: false)])
+        let ordinary = org("eng", [choice("a", selected: false)])
+        let ticked = org("eng", [choice("a")])
+        XCTAssertTrue(ChooseRepos.startsUnticked([held], ticksChanged: false))
+        XCTAssertFalse(ChooseRepos.startsUnticked([held], ticksChanged: true))
+        XCTAssertFalse(ChooseRepos.startsUnticked([ordinary], ticksChanged: false), "a step with no held org keeps its wording")
+        XCTAssertFalse(ChooseRepos.startsUnticked([held, ticked], ticksChanged: false))
+        XCTAssertFalse(ChooseRepos.startsUnticked([org("eng", [], state: .loading)], ticksChanged: false))
+    }
 }

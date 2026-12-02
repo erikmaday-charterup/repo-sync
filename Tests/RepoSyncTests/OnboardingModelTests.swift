@@ -1003,6 +1003,27 @@ final class OnboardingModelTests: XCTestCase {
         model.close()
     }
 
+    func testAHeldStepThatStartsUntickedContinuesUntilATickChanges() async throws {
+        settings.heldCloneOwners = ["web"]
+        let http = FixtureTransport()
+        stubThreeOrgs(http)
+        let model = await settingsModel(twoCloningOrgs, http: http, choosing: ["web"])
+        XCTAssertEqual(model.cloneCount, 0)
+        XCTAssertTrue(model.startsUnticked)
+        XCTAssertEqual(ChooseRepos.buttonTitle(cloneCount: model.cloneCount, startsUnticked: model.startsUnticked), "Continue")
+
+        let first = try XCTUnwrap(try org("web", in: model).choices.first?.repo.name)
+        model.setSelected(true, repo: first, in: "web")
+        XCTAssertFalse(model.startsUnticked)
+        XCTAssertEqual(ChooseRepos.buttonTitle(cloneCount: model.cloneCount, startsUnticked: model.startsUnticked), "Clone 1 repo")
+
+        model.setSelected(false, repo: first, in: "web")
+        XCTAssertEqual(model.cloneCount, 0)
+        XCTAssertFalse(model.startsUnticked)
+        XCTAssertEqual(ChooseRepos.buttonTitle(cloneCount: model.cloneCount, startsUnticked: model.startsUnticked), "Continue without cloning")
+        model.close()
+    }
+
     func testFinishingWaitsWhileAnOrgIsStillLoading() {
         settings.sources = RepoSources(orgs: [OrgFolder(owner: "eng", folderPath: code, enabled: true)], other: nil)
         let model = makeModel(start: .repos)

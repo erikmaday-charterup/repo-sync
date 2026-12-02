@@ -196,7 +196,7 @@ private struct ActionBar: View {
                 PrimaryButton(MovePaneCopy.leave) { onboarding.leaveMove() }
             }
         case .repos:
-            PrimaryButton(ChooseRepos.buttonTitle(cloneCount: onboarding.cloneCount), enabled: onboarding.canFinishRepos) {
+            PrimaryButton(ChooseRepos.buttonTitle(cloneCount: onboarding.cloneCount, startsUnticked: onboarding.startsUnticked), enabled: onboarding.canFinishRepos) {
                 onboarding.finishRepos()
             }
         case .cloning:

@@ -102,6 +102,8 @@ enum ChooseRepos {
     static let tickAll = "Tick all"
     static let untickAll = "Untick all"
     static let withoutCloning = "Continue without cloning"
+    static let continueTitle = "Continue"
+    static let nothingTickedYet = "Nothing is ticked yet, so nothing will be cloned."
     static let noOrganizations = "Your GitHub account isn't in any organizations, so there's nothing to clone."
     static let notCloningYet = "Not cloning yet. Choose its repos later in Settings."
     static let alreadyHere = "Already here"
@@ -187,9 +189,16 @@ enum ChooseRepos {
         count > 0 ? "\(text), \(count) won't sync" : text
     }
 
-    static func buttonTitle(cloneCount: Int) -> String {
+    // Held orgs start with their uncertain repos unticked. Until a tick changes, nothing was chosen, so the step says nothing will clone.
+    static func startsUnticked(_ orgs: [OrgRepos], ticksChanged: Bool) -> Bool {
+        let loaded = orgs.filter { $0.state == .loaded }
+        return !ticksChanged && loaded.contains { $0.choices.contains(where: \.inDoubt) } && loaded.allSatisfy { $0.cloneCount == 0 }
+    }
+
+    // "Without cloning" is for someone who unticked what was ticked; a step that began unticked just continues.
+    static func buttonTitle(cloneCount: Int, startsUnticked: Bool = false) -> String {
         switch cloneCount {
-        case 0: return withoutCloning
+        case 0: return startsUnticked ? continueTitle : withoutCloning
         case 1: return "Clone 1 repo"
         default: return "Clone \(cloneCount) repos"
         }
