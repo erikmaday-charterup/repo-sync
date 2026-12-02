@@ -52,6 +52,7 @@ enum Headless {
             renderCloneStop(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderCloneHold(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderEveryBanner(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            snapshot(MenuBarIconSheet(), appearance: appearance, to: outDir.appendingPathComponent("menu-bar-icon-\(suffix).png"))
         }
         exit(0)
     }
@@ -1299,5 +1300,44 @@ enum Headless {
             let pulledCommits = result.commits.map { "\($0.sha) \($0.subject)" }.joined(separator: "; ")
             print("\(repo.name): \(outcome)\(pulledCommits.isEmpty ? "" : " [\(pulledCommits)]") | on \(live.branch) (default \(live.defaultBranch))\(trees.isEmpty ? "" : " | worktrees: \(trees)")")
         }
+    }
+}
+
+// Each menu bar icon state at menu bar size and enlarged, on a strip shaded like the menu bar.
+private struct MenuBarIconSheet: View {
+    private static let variants: [(String, MenuBarIconState, CGFloat)] = [
+        ("Idle", .idle, 1),
+        ("Syncing", MenuBarIconState(badge: nil, isSyncing: true), 1),
+        ("Syncing, faintest", MenuBarIconState(badge: nil, isSyncing: true), MenuBarIconPulse.faintest),
+        ("Attention", MenuBarIconState(badge: .attention, isSyncing: false), 1),
+        ("Failure", MenuBarIconState(badge: .failure, isSyncing: false), 1),
+        ("Attention, syncing", MenuBarIconState(badge: .attention, isSyncing: true), 1),
+        ("Failure, syncing", MenuBarIconState(badge: .failure, isSyncing: true), 1)
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            row(scale: 1)
+            row(scale: 4)
+            HStack(spacing: 0) {
+                ForEach(Self.variants.indices, id: \.self) { index in
+                    Text(Self.variants[index].0).font(.caption).foregroundStyle(.secondary).frame(width: 96)
+                }
+            }
+        }
+        .padding(16)
+    }
+
+    private func row(scale: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            ForEach(Self.variants.indices, id: \.self) { index in
+                let variant = Self.variants[index]
+                Image(nsImage: MenuBarIcon.image(for: variant.1, discOpacity: variant.2))
+                    .resizable()
+                    .frame(width: MenuBarIcon.size.width * scale, height: MenuBarIcon.size.height * scale)
+                    .frame(width: 96, height: 24 * scale)
+            }
+        }
+        .background(Color(nsColor: .windowBackgroundColor).brightness(-0.03))
     }
 }

@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let panelScreen = PanelScreen()
     private var iconUpdates: AnyCancellable?
     private var tooltipTimer: Timer?
+    private var icon: MenuBarIconAnimator?
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let model else { return .terminateNow }
@@ -64,6 +65,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         PanelControl.close = { [weak self] in self?.popover.performClose(nil) }
         PanelControl.show = { [weak self] in self?.showPanel() }
 
+        icon = MenuBarIconAnimator { [weak self] image in self?.statusItem.button?.image = image }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.icon?.refresh() }
+        }
         updateIcon()
         iconUpdates = model.objectWillChange
             .receive(on: RunLoop.main)
@@ -129,13 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func updateIcon() {
-        let badge: NSColor?
-        switch model.menuBadge {
-        case .failure: badge = .systemRed
-        case .attention: badge = .systemOrange
-        case nil: badge = nil
-        }
-        statusItem.button?.image = MenuBarIcon.image(badge: badge)
+        icon?.update(MenuBarIconState(badge: model.menuBadge, isSyncing: model.isSyncing, isCloning: model.clonesInProgress))
         let tooltip = MenuBarTooltip.text(
             isSyncing: model.isSyncing, isCloning: model.clonesInProgress, progress: model.progress, attentionCount: model.needsAttention.count,
             needsFix: model.menuBadge != nil, lastSync: model.lastSync, now: Date()
@@ -168,37 +169,4 @@ enum PanelControl {
     static var close: () -> Void = {}
     // Opens the panel on the pane it was showing.
     static var show: () -> Void = {}
-}
-
-enum MenuBarIcon {
-    static func image(badge: NSColor?) -> NSImage {
-        let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
-        guard let symbol = NSImage(systemSymbolName: "square.stack.3d.down.right", accessibilityDescription: "Repo Sync")?
-            .withSymbolConfiguration(config) else {
-            return NSImage()
-        }
-        guard let badge else {
-            symbol.isTemplate = true
-            return symbol
-        }
-
-        let size = NSSize(width: symbol.size.width + 3, height: max(symbol.size.height, 16))
-        let image = NSImage(size: size, flipped: false) { rect in
-            let symbolRect = NSRect(
-                x: 0, y: (rect.height - symbol.size.height) / 2,
-                width: symbol.size.width, height: symbol.size.height
-            )
-            symbol.draw(in: symbolRect)
-            NSColor.labelColor.set()
-            symbolRect.fill(using: .sourceAtop)
-
-            let dot = NSRect(x: rect.maxX - 6, y: rect.maxY - 6, width: 6, height: 6)
-            badge.setFill()
-            NSBezierPath(ovalIn: dot).fill()
-            return true
-        }
-        image.isTemplate = false
-        image.accessibilityDescription = "Repo Sync, needs attention"
-        return image
-    }
 }
