@@ -227,7 +227,7 @@ enum Headless {
         let problems: [String: OrgProblem] = ["acme-infrastructure": .ssoRequired(nil)]
 
         private var blockedNames: [String] {
-            ["crm-sync", "lead-scoring", "quote-tool"] + (1...11).map { String(format: "sales-%02d", $0) }
+            ["crm-sync", "lead-scoring", "email-sync"] + (1...11).map { String(format: "sales-%02d", $0) }
         }
 
         var blockedStatuses: [RepoStatus] {
@@ -236,7 +236,7 @@ enum Headless {
                     name: name, path: folder("Code/\(name)"), outcome: .failed(reason: OrgAccess.refusedReason),
                     lastPulled: Date().addingTimeInterval(-26 * 3600)
                 )
-            } + [RepoStatus(name: "pricing-engine", path: folder("Code/pricing-engine"),
+            } + [RepoStatus(name: "search-service", path: folder("Code/search-service"),
                             outcome: .skipped(reason: "Uncommitted changes on main", behind: 3), lastPulled: nil)]
         }
 
@@ -1092,15 +1092,15 @@ enum Headless {
         }
 
         private var engineeringNames: [String] {
-            ["admin-portal", "api", "billing-service", "checkout-service", "docs-site", "driver-app", "mobile-app", "notifications",
-             "pricing-engine"] + (1...77).map { String(format: "service-%02d", $0) }
+            ["admin-portal", "api", "billing-service", "checkout-service", "docs-site", "legacy-app", "mobile-app", "notifications",
+             "search-service"] + (1...77).map { String(format: "service-%02d", $0) }
         }
 
         private let infrastructureNames = ["shared-ci", "terraform-modules", "vpc-config", "dns-records", "k8s-manifests", "legacy-ansible",
                                            "monitoring", "alerting", "ci-runners", "secrets-sync", "backup-jobs", "edge-proxy", "status-page"]
 
         private var salesNames: [String] {
-            ["crm-sync", "lead-scoring", "quote-tool"] + (1...28).map { String(format: "sales-%02d", $0) }
+            ["crm-sync", "lead-scoring", "email-sync"] + (1...28).map { String(format: "sales-%02d", $0) }
         }
 
         var arrival: [OrgRepos] {
@@ -1113,7 +1113,7 @@ enum Headless {
 
         var choosing: [OrgRepos] {
             [
-                org("acme-engineering", engineeringNames, here: ["api", "docs-site"], unticked: ["driver-app", "mobile-app"]),
+                org("acme-engineering", engineeringNames, here: ["api", "docs-site"], unticked: ["legacy-app", "mobile-app"]),
                 org("acme-infrastructure", infrastructureNames, folder: "Code/infra", here: ["shared-ci"], archived: ["legacy-ansible"],
                     unticked: ["vpc-config", "dns-records", "alerting", "ci-runners"], expanded: true),
                 org("acme-sales", [], state: .failed(OnboardingModel.reposUnreachable))
@@ -1144,7 +1144,7 @@ enum Headless {
         // Known from history and gone, or with nothing to say whether they were here, so all start unticked.
         var held: [OrgRepos] {
             let here = Set(engineeringNames.dropFirst(9))
-            return [org("acme-engineering", engineeringNames, here: here, expanded: true, removed: ["driver-app", "docs-site", "mobile-app"], held: true)]
+            return [org("acme-engineering", engineeringNames, here: here, expanded: true, removed: ["legacy-app", "docs-site", "mobile-app"], held: true)]
         }
 
         var partlyHeld: RepoSources {
@@ -1172,11 +1172,11 @@ enum Headless {
     private static let readySetup = SetupReport(gitVersion: "2.54", gitInstalled: true, ghInstalled: true, ghSignedIn: true, gitUsesLogin: true)
 
     private static let sampleRepoNames = [
-        "admin-portal", "api-gateway", "billing-service", "booking-widget", "customer-web", "orders-ci",
-        "orders-quotes", "orders-reservations", "orders-user", "data-warehouse", "driver-app",
-        "driver-app-config", "email-templates", "fleet-tracker", "gpstracking", "infra-terraform", "invoice-exports",
-        "marketplace", "notifications", "operator-portal", "payments", "pricing", "quote-engine", "reporting",
-        "route-planner", "shuttle-mcp", "shuttle-mcp-tools", "shuttle-realtime", "support-tools", "trip-scheduler"
+        "admin-portal", "api-gateway", "billing-service", "booking-widget", "web-app", "build-cache",
+        "search-index", "notifications-api", "user-service", "data-warehouse", "mobile-app",
+        "mobile-config", "email-templates", "feature-flags", "auth-service", "infra-terraform", "invoice-exports",
+        "storefront", "notifications", "docs-site", "payments", "pricing", "search-service", "reporting",
+        "job-scheduler", "sdk-core", "sdk-tools", "realtime-gateway", "support-tools", "task-runner"
     ]
 
     private static func sampleHistory() -> [SyncRun] {
@@ -1186,22 +1186,22 @@ enum Headless {
         return [
             SyncRun(started: ago(0.2), duration: 8, trigger: .manual, repoCount: 78,
                     pulled: [
-                        PulledRepo(name: "shuttle-mcp", count: 14, commits: [
-                            Commit(sha: "4e1a9c2", subject: "Add trip lookup tool"),
-                            Commit(sha: "b77d013", subject: "Handle missing driver phone numbers"),
-                            Commit(sha: "09fc5e1", subject: "Bump MCP SDK")
+                        PulledRepo(name: "sdk-core", count: 14, commits: [
+                            Commit(sha: "4e1a9c2", subject: "Add search endpoint"),
+                            Commit(sha: "b77d013", subject: "Fix date parsing"),
+                            Commit(sha: "09fc5e1", subject: "Bump HTTP client")
                         ]),
-                        PulledRepo(name: "orders-reservations", count: 1, commits: [
-                            Commit(sha: "e90b1d7", subject: "Save changes before calling the billing service")
+                        PulledRepo(name: "user-service", count: 1, commits: [
+                            Commit(sha: "e90b1d7", subject: "Fix login redirect")
                         ])
                     ],
                     skipped: skipped,
-                    cloned: ["shuttle-mcp-tools", "invoice-exports", "driver-app-config"]),
+                    cloned: ["sdk-tools", "invoice-exports", "mobile-config"]),
             SyncRun(started: ago(1), duration: 7, trigger: .schedule, repoCount: 78, skipped: skipped),
             SyncRun(started: ago(2), duration: 7, trigger: .schedule, repoCount: 78, skipped: skipped),
             SyncRun(started: ago(3), duration: 30, trigger: .schedule, repoCount: 78, stopped: "Couldn't reach GitHub"),
             SyncRun(started: ago(4), duration: 9, trigger: .schedule, repoCount: 78,
-                    pulled: [PulledRepo(name: "gpstracking", count: 5, commits: [])]),
+                    pulled: [PulledRepo(name: "realtime-gateway", count: 5, commits: [])]),
             SyncRun(started: ago(26), duration: 8, trigger: .schedule, repoCount: 78,
                     pulled: [PulledRepo(name: "pricing", count: 2, commits: [])]),
             SyncRun(started: ago(27), duration: 8, trigger: .schedule, repoCount: 78)

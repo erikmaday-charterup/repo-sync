@@ -472,7 +472,7 @@ final class GhStatusTests: XCTestCase {
     }
 
     func testCredentialOutputNeedsANonEmptyPassword() {
-        XCTAssertTrue(GitCredential.containsPassword("protocol=https\nhost=github.com\nusername=erik\npassword=gho_abc\n"))
+        XCTAssertTrue(GitCredential.containsPassword("protocol=https\nhost=github.com\nusername=jdoe\npassword=gho_abc\n"))
         XCTAssertFalse(GitCredential.containsPassword("protocol=https\nhost=github.com\nusername=\npassword=\n"))
         XCTAssertFalse(GitCredential.containsPassword(""))
     }
