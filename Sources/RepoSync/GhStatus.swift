@@ -315,6 +315,23 @@ enum ProblemAction: Equatable {
 struct MenuNotice: Equatable, Hashable {
     let message: String
     let action: ProblemAction
+    // The message cut to what's wrong, for the summary above the stats: "~/Code is missing".
+    let headline: String
+}
+
+// The line above the stats that leads to the red notices further down, which may have scrolled out of view.
+enum ProblemSummary {
+    static let help = "Show the problems below"
+
+    static func text(notices: [MenuNotice], guidance: AccessGuidance?) -> String? {
+        // A red box above the stats already leads with the one thing to fix.
+        if let guidance, guidance.syncStopped, !guidance.isQuiet { return nil }
+        switch notices.count {
+        case 0: return nil
+        case 1: return notices[0].headline
+        default: return "\(notices.count) problems need your attention"
+        }
+    }
 }
 
 // What the panel says above the repo list when something keeps Repo Sync from syncing or cloning.
@@ -443,10 +460,14 @@ struct AccessGuidance: Equatable {
 
     // The short reason an organization isn't syncing, in the owner's name; `problem` nil when it isn't known.
     static func orgNotice(_ org: String, problem: OrgProblem?) -> String {
+        "\(orgHeadline(org, problem: problem))."
+    }
+
+    static func orgHeadline(_ org: String, problem: OrgProblem?) -> String {
         switch problem {
-        case .ssoRequired?: return "\(org) needs single sign-on approval."
-        case .accessRefused?: return "GitHub refused access to \(org)."
-        case .unreachable?, nil: return "There's a problem with \(org)."
+        case .ssoRequired?: return "\(org) needs single sign-on approval"
+        case .accessRefused?: return "GitHub refused access to \(org)"
+        case .unreachable?, nil: return "There's a problem with \(org)"
         }
     }
 
@@ -457,17 +478,24 @@ struct AccessGuidance: Equatable {
     ) -> [MenuNotice] {
         var items: [MenuNotice] = []
         if let org = troubledOrgs.first {
-            let message = troubledOrgs.count == 1 ? orgNotice(org, problem: problems[org]) : "There's a problem with \(troubledOrgs.count) organizations."
-            items.append(MenuNotice(message: message, action: .openSettings))
+            let headline = troubledOrgs.count == 1 ? orgHeadline(org, problem: problems[org]) : "There's a problem with \(troubledOrgs.count) organizations"
+            items.append(MenuNotice(message: "\(headline).", action: .openSettings, headline: headline))
         }
         let missing = missingFolders.filter { !RepoPaths.contains(unreadable, $0) }
         if let folder = missing.first {
-            let message = missing.count == 1
-                ? "\(RepoPaths.normalized(folder).abbreviatingHome) is missing, so its repos aren't syncing. Choose it again in Settings."
-                : "\(missing.count) folders are missing, so their repos aren't syncing. Choose them again in Settings."
-            items.append(MenuNotice(message: message, action: .openSettings))
+            let one = missing.count == 1
+            let headline = one ? "\(RepoPaths.normalized(folder).abbreviatingHome) is missing" : "\(missing.count) folders are missing"
+            let message = one
+                ? "\(headline), so its repos aren't syncing. Choose it again in Settings."
+                : "\(headline), so their repos aren't syncing. Choose them again in Settings."
+            items.append(MenuNotice(message: message, action: .openSettings, headline: headline))
         }
-        if !unreadable.isEmpty { items.append(MenuNotice(message: Self.unreadable(unreadable), action: .openPrivacy)) }
+        if let folder = unreadable.first {
+            let headline = unreadable.count == 1
+                ? "Repo Sync can't read \(RepoPaths.normalized(folder).abbreviatingHome)"
+                : "Repo Sync can't read \(unreadable.count) folders"
+            items.append(MenuNotice(message: Self.unreadable(unreadable), action: .openPrivacy, headline: headline))
+        }
         return items
     }
 

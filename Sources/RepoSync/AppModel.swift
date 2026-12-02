@@ -512,6 +512,8 @@ final class AppModel: ObservableObject {
 
     var menuNotices: [String] { menuNoticeItems.map(\.message) }
 
+    var problemSummary: String? { ProblemSummary.text(notices: menuNoticeItems, guidance: accessGuidance) }
+
     var troubledOrgs: [String] { OrgAccess.troubledOrgs(orgProblems, in: sources) }
 
     // Missing folders a row can choose again; the icon, the menu notice and the history line all read this one list.

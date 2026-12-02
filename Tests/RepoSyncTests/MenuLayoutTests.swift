@@ -33,6 +33,7 @@ final class MenuLayoutTests: XCTestCase {
         let limit = Headless.shortScreenLimit
         XCTAssertNotNil(model.accessGuidance)
         XCTAssertEqual(model.menuNoticeItems.count, 3)
+        XCTAssertNotNil(model.problemSummary)
         XCTAssertNotNil(AccessGuidance.goneNotice(model.goneOrganizations))
         XCTAssertTrue(model.showsCloneHoldNote)
         XCTAssertNotNil(model.actionResult)

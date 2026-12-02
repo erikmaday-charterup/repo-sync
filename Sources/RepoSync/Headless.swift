@@ -951,6 +951,10 @@ enum Headless {
         snapshot(MenuPanel().environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("main-every-banner-\(suffix).png"))
         snapshot(MenuPanel().environmentObject(model).environment(\.panelHeightLimit, shortScreenLimit), appearance: appearance,
                  to: outDir.appendingPathComponent("main-every-banner-short-screen-\(suffix).png"))
+        showOneProblem(model)
+        snapshot(MenuPanel().environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("main-one-problem-\(suffix).png"))
+        snapshot(MenuPanel().environmentObject(model).environment(\.panelHeightLimit, shortScreenLimit), appearance: appearance,
+                 to: outDir.appendingPathComponent("main-one-problem-short-screen-\(suffix).png"))
         model.showPreviewCloneHold(false)
         model.showPreviewSetup(readySetup, login: "jdoe")
         model.showPreviewOrganizations(sources, memberships: memberships, problems: [:], repoCount: 86)
@@ -972,6 +976,18 @@ enum Headless {
         model.showPreviewCloneHold(true, owners: ["acme-engineering"])
         model.showPreviewSetup(SetupReport(gitVersion: "2.54", gitInstalled: true, ghInstalled: true), login: nil)
         model.pane = .main
+    }
+
+    // One organization waiting for single sign-on and nothing else, so the summary above the stats names it.
+    @MainActor
+    static func showOneProblem(_ model: AppModel) {
+        showEveryBanner(model)
+        model.showPreviewOrganizations(
+            model.sources, memberships: model.memberships, problems: ["acme-infrastructure": .ssoRequired(nil)], repoCount: 117
+        )
+        model.showPreviewCloneHold(false)
+        model.showPreviewSetup(readySetup, login: "jdoe")
+        model.showPreviewResult(nil)
     }
 
     // Being offline, and each failure with the one next step it offers.

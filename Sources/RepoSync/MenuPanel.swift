@@ -104,23 +104,28 @@ private struct MainPane: View {
     @State private var footerHeight: CGFloat = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if !model.hasSources {
-                FinishSetupPrompt()
-            } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    AccessBanner()
-                    SyncHeader()
-                    ResultLine()
-                }
-                .readingHeight { headerHeight = $0 }
-                lists
-            }
+        ScrollViewReader { scroller in
             VStack(alignment: .leading, spacing: 0) {
-                Hairline()
-                Footer()
+                if !model.hasSources {
+                    FinishSetupPrompt()
+                } else {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ProblemSummaryLine {
+                            withAnimation(.easeOut(duration: 0.25)) { scroller.scrollTo(MenuNotices.problemsID, anchor: .top) }
+                        }
+                        AccessBanner()
+                        SyncHeader()
+                        ResultLine()
+                    }
+                    .readingHeight { headerHeight = $0 }
+                    lists
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    Hairline()
+                    Footer()
+                }
+                .readingHeight { footerHeight = $0 }
             }
-            .readingHeight { footerHeight = $0 }
         }
     }
 
@@ -279,8 +284,43 @@ private struct AccessBanner: View {
     }
 }
 
+// One line at the top of the panel naming the red notices, which can sit below the fold; clicking it scrolls to them.
+private struct ProblemSummaryLine: View {
+    @EnvironmentObject private var model: AppModel
+    let showProblems: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        if let summary = model.problemSummary {
+            Button(action: showProblems) {
+                // WarningText's look, held to one line so it never pushes the stats down.
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    FailureMark(color: .red)
+                    Text(summary).font(.system(size: 12)).foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(hovering ? 0.06 : 0)))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            .help(ProblemSummary.help)
+            .accessibilityHint(ProblemSummary.help)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 6)
+        }
+    }
+}
+
 // The parts of what's configured that aren't syncing or cloning, at the top of the lists.
 private struct MenuNotices: View {
+    static let problemsID = "menu-problems"
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
@@ -291,6 +331,7 @@ private struct MenuNotices: View {
                     ProblemButton(action: notice.action)
                 }
             }
+            .id(Self.problemsID)
         }
         if let gone = AccessGuidance.goneNotice(model.goneOrganizations) {
             BannerBox(stopped: false) {
