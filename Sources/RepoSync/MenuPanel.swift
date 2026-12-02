@@ -1168,32 +1168,23 @@ struct CopyableCommand: View {
     private static let copiedSeconds: UInt64 = 2
 
     let command: String
-    // A command with full paths can be wider than a pane, so it wraps instead of running off the edge.
-    var wraps = false
     @State private var copied = false
-
-    // Wrapped, a path breaks only where it must, so nobody retyping it adds a space at the line end.
-    static func shown(_ command: String, wraps: Bool) -> String {
-        wraps ? LineBreaks.keepingNamesWhole(command) : command
-    }
 
     var body: some View {
         HStack(spacing: 6) {
-            let text = Text(Self.shown(command, wraps: wraps))
+            Text(command)
                 .font(.system(size: 11, design: .monospaced))
-                .lineLimit(wraps ? nil : 1)
-                .fixedSize(horizontal: !wraps, vertical: true)
-                .frame(maxWidth: wraps ? .infinity : nil, alignment: .leading)
-            // The shown text holds invisible joiners, so a wrapped command is copied with the button only.
-            if wraps { text } else { text.textSelection(.enabled) }
+                .lineLimit(1)
+                .fixedSize()
+                .textSelection(.enabled)
             Button(copied ? "Copied" : "Copy") { copy() }
                 .controlSize(.small)
         }
         .padding(.leading, 8)
         .padding(.trailing, 2)
-        .padding(.vertical, wraps ? 4 : 2)
+        .padding(.vertical, 2)
         .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
-        .fixedSize(horizontal: !wraps, vertical: true)
+        .fixedSize()
     }
 
     private func copy() {

@@ -877,15 +877,62 @@ private struct PaneLead: View {
     }
 }
 
+// Where copied text goes; tests hand in a recorder so they never touch the real pasteboard.
+struct TextPasteboard {
+    let write: (String) -> Void
+
+    static let general = TextPasteboard { text in
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+}
+
+enum PaneCommandCopy {
+    static let copy = "Copy command"
+    static let copied = "Copied"
+    static let show = "Show command"
+    static let hide = "Hide command"
+
+    // The command goes out exactly as generated, so what runs is what was reviewed.
+    static func copy(_ command: String, to pasteboard: TextPasteboard) {
+        pasteboard.write(command)
+    }
+}
+
+// A long guarded command stays out of the way: Copy command takes it as is, and Show command opens it to read or select.
 private struct PaneCommand: View {
+    private static let copiedSeconds: UInt64 = 2
+
     let lead: String
     let command: String
+    var pasteboard = TextPasteboard.general
+    @State private var showing = false
+    @State private var copied = false
 
     var body: some View {
         PaneHint(Phrase(.text(lead)))
-        CopyableCommand(command: command, wraps: true)
-            .padding(.horizontal, 16)
-            .padding(.top, 4)
+        HStack(spacing: 4) {
+            TextButton(title: copied ? PaneCommandCopy.copied : PaneCommandCopy.copy) { copy() }
+            TextButton(title: showing ? PaneCommandCopy.hide : PaneCommandCopy.show) { showing.toggle() }
+        }
+        .padding(.leading, 10)
+        .padding(.top, 4)
+        if showing {
+            Text(command)
+                .font(.system(size: 11, design: .monospaced))
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .modifier(PaneBox())
+        }
+    }
+
+    private func copy() {
+        PaneCommandCopy.copy(command, to: pasteboard)
+        copied = true
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: Self.copiedSeconds * 1_000_000_000)
+            copied = false
+        }
     }
 }
 

@@ -255,12 +255,30 @@ final class ActionPaneCopyTests: XCTestCase {
         XCTAssertEqual(ActionPaneCopy.connectAndCheck, "If it's on a drive or share, connect it and check again.")
     }
 
-    // Copy always takes the command as is; only what's shown gets the joiners that keep a path from breaking mid-name.
-    func testAWrappedCommandBreaksBetweenWordsNotInsidePaths() {
-        let command = ActionPaneCopy.removeEntryCommand(repo: "/Users/jdoe/Code/web-app", path: "/Users/jdoe/Code/team-share/web-app-demo", home: "/Users/jdoe")
-        XCTAssertEqual(CopyableCommand.shown(command, wraps: false), command)
-        let shown = CopyableCommand.shown(command, wraps: true)
-        XCTAssertTrue(shown.contains("~/\u{2060}Code/\u{2060}team-\u{2060}share/\u{2060}web-\u{2060}app-\u{2060}demo"), shown)
-        XCTAssertEqual(shown.replacingOccurrences(of: "\u{2060}", with: ""), command)
+    private func copied(_ command: String) -> [String] {
+        var written: [String] = []
+        PaneCommandCopy.copy(command, to: TextPasteboard { written.append($0) })
+        return written
+    }
+
+    // The button writes the generated command untouched, guard and quoting included, and only once.
+    func testCopyCommandWritesExactlyTheGeneratedCommand() throws {
+        let remove = try XCTUnwrap(ActionPaneCopy.absentCommand(absent()))
+        XCTAssertEqual(copied(remove.command), [ActionPaneCopy.removeEntryCommand(repo: "/Users/jdoe/Code/web-app", path: "/Users/jdoe/Code/team-share/web-app-demo")])
+
+        let restore = ActionPaneCopy.restoreCommand(repo: "/Volumes/My Work/web-app", path: "/Volumes/My Work/web-app-demo")
+        XCTAssertEqual(copied(restore.command), [ActionPaneCopy.removeEntryCommand(repo: "/Volumes/My Work/web-app", path: "/Volumes/My Work/web-app-demo")])
+        XCTAssertTrue(try XCTUnwrap(copied(restore.command).first).contains("Nothing was cleared: the folder is still there."))
+
+        let keep = try XCTUnwrap(ActionPaneCopy.absentCommand(absent(branch: "detached", headIsKept: false)))
+        XCTAssertEqual(copied(keep.command), [ActionPaneCopy.keepCommitsCommand(repo: "/Users/jdoe/Code/web-app", head: "2f7a1c4d9e")])
+        XCTAssertEqual(copied(keep.command).first, "git -C /Users/jdoe/Code/web-app branch keep-2f7a1c4 2f7a1c4")
+    }
+
+    func testCommandButtonsSayWhatTheyDo() {
+        XCTAssertEqual(PaneCommandCopy.copy, "Copy command")
+        XCTAssertEqual(PaneCommandCopy.copied, "Copied")
+        XCTAssertEqual(PaneCommandCopy.show, "Show command")
+        XCTAssertEqual(PaneCommandCopy.hide, "Hide command")
     }
 }
