@@ -1181,9 +1181,9 @@ enum CloneHoldCopy {
     private static let namedLimit = 3
 
     static func note(owners: [String]) -> String {
-        let who = owners.count == 1 ? "\(owners[0]) isn't"
-            : owners.count <= namedLimit ? "\(MoveSummary.names(owners)) aren't" : "\(owners.count) organizations aren't"
-        return "Repo Sync lost its record of which repos you deleted, so \(who) cloning new ones until you check."
+        let who = owners.count == 1 ? owners[0]
+            : owners.count <= namedLimit ? MoveSummary.names(owners) : "\(owners.count) organizations"
+        return "Repo Sync lost its record of which repos you deleted, so it isn't cloning new repos for \(who) until you look through \(chooseRepos)."
     }
     static let chooseRepos = "Choose repos"
 }

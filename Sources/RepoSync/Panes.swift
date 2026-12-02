@@ -198,7 +198,7 @@ struct RunDetailPane: View {
             if let run = model.run(id: id) {
                 PaneHeader(
                     title: "\(DayLabel.title(for: run.started)) at \(DayLabel.time(run.started))",
-                    backTitle: "History",
+                    backTitle: "Sync history",
                     back: .history
                 )
                 Text(subtitle(run))
@@ -210,7 +210,7 @@ struct RunDetailPane: View {
                     RunDetails(run: run, hints: FolderHints(paths: run.listedPaths + model.live.map(\.path))).padding(.bottom, 6)
                 }
             } else {
-                PaneHeader(title: "Sync history", backTitle: "History", back: .history)
+                PaneHeader(title: "Sync history", backTitle: "Sync history", back: .history)
                 Text("This run is no longer in the history.")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)

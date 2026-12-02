@@ -9,6 +9,7 @@ enum BackToMainOutcome: Equatable {
 enum BackToMainRunner {
     static let stashMarker = "repo-sync: from "
     private static let shortShaLength = 7
+    static let stashedNextStep = "Your changes are under Stashed in the menu."
 
     static func stashMessage(branch: String?, head: String) -> String {
         if let branch { return "\(stashMarker)\(branch)" }
@@ -37,7 +38,10 @@ enum BackToMainRunner {
             ? ["switch", item.defaultBranch]
             : ["switch", "-c", item.defaultBranch, "--track", "origin/\(item.defaultBranch)"]
         let switched = await Git.run(switchArguments, in: url, timeout: 60)
-        guard switched.ok else { return .failed(reason: SyncEngine.firstLine(switched.stderr)) }
+        guard switched.ok else {
+            let reason = SyncEngine.firstLine(switched.stderr)
+            return .failed(reason: stashHash == nil ? reason : "\(reason). \(stashedNextStep)")
+        }
 
         let synced = await SyncEngine.sync(RepoRef(name: item.name, url: url, owner: owner, folder: RepoPaths.normalized(url.deletingLastPathComponent().path)))
         let pulled: Bool

@@ -66,8 +66,15 @@ final class BackToMainPlannerTests: XCTestCase {
 
     func testDefaultBranchOpenInWorktreeBlocks() {
         XCTAssertEqual(
-            BackToMainPlanner.status(of: checkout(defaultBranchWorktree: "/other")),
+            BackToMainPlanner.status(of: checkout(defaultBranchWorktree: "/other"), folderExists: { _ in true }),
             .blocked(reason: "main is open in a worktree")
+        )
+    }
+
+    func testDefaultBranchWorktreeWithMissingFolderPointsToTheWorktreesTab() {
+        XCTAssertEqual(
+            BackToMainPlanner.status(of: checkout(defaultBranchWorktree: "/gone"), folderExists: { _ in false }),
+            .blocked(reason: "main is open in a worktree. See the Worktrees tab in All repos.")
         )
     }
 
@@ -107,7 +114,7 @@ final class BackToMainPlannerTests: XCTestCase {
             .blocked(reason: "Untracked files would be overwritten by master")
         )
         XCTAssertEqual(
-            BackToMainPlanner.status(of: checkout(defaultBranch: "master", defaultBranchWorktree: "/w")),
+            BackToMainPlanner.status(of: checkout(defaultBranch: "master", defaultBranchWorktree: "/w"), folderExists: { _ in true }),
             .blocked(reason: "master is open in a worktree")
         )
     }

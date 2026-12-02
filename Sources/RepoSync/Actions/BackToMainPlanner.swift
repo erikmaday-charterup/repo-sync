@@ -49,12 +49,20 @@ struct BackToMainRunList {
 }
 
 enum BackToMainPlanner {
-    static func status(of checkout: RepoCheckout) -> BackToMainStatus {
+    static let worktreesNextStep = "See the Worktrees tab in \(ReposWindow.title)."
+
+    static func status(
+        of checkout: RepoCheckout,
+        folderExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> BackToMainStatus {
         let defaultBranch = checkout.defaultBranch
         if checkout.branch == defaultBranch { return .onDefault }
         if let error = checkout.inspectionError { return .blocked(reason: "Couldn't read this repo: \(error)") }
         if let operation = checkout.operation { return .blocked(reason: reason(for: operation)) }
-        if checkout.defaultBranchWorktree != nil { return .blocked(reason: "\(defaultBranch) is open in a worktree") }
+        if let worktree = checkout.defaultBranchWorktree {
+            let reason = "\(defaultBranch) is open in a worktree"
+            return .blocked(reason: folderExists(worktree) ? reason : "\(reason). \(worktreesNextStep)")
+        }
         if checkout.branch == nil && !checkout.headIsKept { return .blocked(reason: "Detached on commits no branch keeps") }
         if !checkout.untrackedCollisions.isEmpty { return .blocked(reason: "Untracked files would be overwritten by \(defaultBranch)") }
         if checkout.submoduleChanged { return .blocked(reason: "A submodule has changes") }

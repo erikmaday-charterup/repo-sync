@@ -83,6 +83,31 @@ final class BackToMainRunnerTests: XCTestCase {
         XCTAssertEqual(try sandbox.git(["rev-parse", "--abbrev-ref", "HEAD"], in: url), "feature")
     }
 
+    func testSwitchFailureAfterStashingSaysWhereTheChangesWent() async throws {
+        let url = try makeOnBranch("app")
+        try "one".write(to: url.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+        try sandbox.git(["add", "file.txt"], in: url)
+        try sandbox.git(["commit", "-q", "-m", "add file"], in: url)
+        try "two".write(to: url.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+        try sandbox.git(["worktree", "add", "-q", sandbox.folder.appendingPathComponent("app-main").path, "main"], in: url)
+
+        let outcome = await BackToMainRunner.run(item("app"), owner: "test-org", stash: true)
+
+        guard case .failed(let reason) = outcome else { return XCTFail("got \(outcome)") }
+        XCTAssertTrue(reason.hasSuffix(". Your changes are under Stashed in the menu."), reason)
+        XCTAssertTrue(try sandbox.git(["stash", "list", "--format=%gs"], in: url).contains("repo-sync: from feature"))
+    }
+
+    func testSwitchFailureWithoutStashingAddsNoStashNote() async throws {
+        _ = try makeOnBranch("app")
+        try sandbox.git(["worktree", "add", "-q", sandbox.folder.appendingPathComponent("app-main").path, "main"], in: repoURL("app"))
+
+        let outcome = await BackToMainRunner.run(item("app"), owner: "test-org", stash: false)
+
+        guard case .failed(let reason) = outcome else { return XCTFail("got \(outcome)") }
+        XCTAssertFalse(reason.contains("Stashed"), reason)
+    }
+
     func testFetchFailureStillCountsAsMoved() async throws {
         let url = try makeOnBranch("app")
         try FileManager.default.removeItem(at: sandbox.remotes.appendingPathComponent("app.git"))

@@ -49,7 +49,7 @@ final class CloneStopEndToEndTests: XCTestCase {
         let started = held.map { world.path("Code/.\($0)\(Cloner.inProgressSuffix)/\(SlowClones.startedMarker)") }
         let inHooks = await SlowClones.wait { started.allSatisfy { FileManager.default.fileExists(atPath: $0) } }
         XCTAssertTrue(inHooks, "the clones never reached their hooks")
-        XCTAssertEqual(tooltip(model), "Cloning 1 of 6")
+        XCTAssertEqual(tooltip(model), "Repo Sync: cloning 1 of 6")
         XCTAssertTrue(model.canStopCloning)
         let hookPids = held.flatMap { SlowClones.pids(in: URL(fileURLWithPath: world.path("Code/.\($0)\(Cloner.inProgressSuffix)"))) }
         XCTAssertEqual(hookPids.count, 8)

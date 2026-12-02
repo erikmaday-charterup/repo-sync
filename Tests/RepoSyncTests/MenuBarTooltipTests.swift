@@ -29,13 +29,13 @@ final class MenuBarTooltipTests: XCTestCase {
     }
 
     func testCloningShowsProgressAndWinsOverTheRest() {
-        XCTAssertEqual(text(cloning: true, progress: (21, 74), attention: 2, lastSync: now), "Cloning 21 of 74")
+        XCTAssertEqual(text(cloning: true, progress: (21, 74), attention: 2, lastSync: now), "Repo Sync: cloning 21 of 74")
         XCTAssertEqual(text(cloning: true, progress: (0, 0), lastSync: now.addingTimeInterval(-240)), "Repo Sync: synced 4 min ago")
     }
 
     func testASyncInProgressSaysSoInsteadOfTheLastAge() {
         XCTAssertEqual(text(syncing: true, lastSync: now.addingTimeInterval(-240)), "Repo Sync: syncing")
-        XCTAssertEqual(text(syncing: true, cloning: true, progress: (3, 10), lastSync: now), "Cloning 3 of 10")
+        XCTAssertEqual(text(syncing: true, cloning: true, progress: (3, 10), lastSync: now), "Repo Sync: cloning 3 of 10")
     }
 
     func testAnUnchangedTooltipIsNotAssignedAgain() {

@@ -121,15 +121,15 @@ final class CloneHoldTests: XCTestCase {
     func testTheMenuNoteNamesTheOrgsStillHeld() {
         XCTAssertEqual(
             CloneHoldCopy.note(owners: ["acme-web"]),
-            "Repo Sync lost its record of which repos you deleted, so acme-web isn't cloning new ones until you check."
+            "Repo Sync lost its record of which repos you deleted, so it isn't cloning new repos for acme-web until you look through Choose repos."
         )
         XCTAssertEqual(
             CloneHoldCopy.note(owners: ["acme-web", "acme-data"]),
-            "Repo Sync lost its record of which repos you deleted, so acme-web and acme-data aren't cloning new ones until you check."
+            "Repo Sync lost its record of which repos you deleted, so it isn't cloning new repos for acme-web and acme-data until you look through Choose repos."
         )
         XCTAssertEqual(
             CloneHoldCopy.note(owners: ["a", "b", "c", "d"]),
-            "Repo Sync lost its record of which repos you deleted, so 4 organizations aren't cloning new ones until you check."
+            "Repo Sync lost its record of which repos you deleted, so it isn't cloning new repos for 4 organizations until you look through Choose repos."
         )
     }
 

@@ -11,7 +11,7 @@ enum MenuBarTooltip {
     static func text(
         isSyncing: Bool, isCloning: Bool, progress: (done: Int, total: Int), attentionCount: Int, needsFix: Bool, lastSync: Date?, now: Date
     ) -> String {
-        if isCloning && progress.total > 0 { return "Cloning \(progress.done) of \(progress.total)" }
+        if isCloning && progress.total > 0 { return "\(name): cloning \(progress.done) of \(progress.total)" }
         if isSyncing { return "\(name): syncing" }
         if attentionCount > 0 {
             return "\(name): \(attentionCount) \(attentionCount == 1 ? "repo needs" : "repos need") attention"
