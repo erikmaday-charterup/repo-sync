@@ -43,7 +43,12 @@ private final class FakeSettings: OnboardingSettings {
         knownPaths?.remove(path)
     }
 
-    func requestSync() { syncRequests += 1 }
+    func requestSync(clonesAfterStop: Bool) {
+        syncRequests += 1
+        syncsClonedAfterStop.append(clonesAfterStop)
+    }
+
+    var syncsClonedAfterStop: [Bool] = []
 
     var heldCloneOwners: [String] = []
     var released: [Set<String>] = []
@@ -759,6 +764,7 @@ final class OnboardingModelTests: XCTestCase {
             other: nil
         ))
         XCTAssertEqual(settings.syncRequests, 1)
+        XCTAssertEqual(settings.syncsClonedAfterStop, [true], "Clone N asks for its clones even right after a Stop")
         XCTAssertEqual(model.step, .cloning)
     }
 

@@ -8,12 +8,14 @@ extension AppModel {
     }
 
     // Starts a sync now, or right after the one in flight so it sees settings changed meanwhile.
-    func requestSync() {
-        if followUpSync.request(whileSyncing: isSyncing) { syncNow() }
+    // Choose repos passes `clonesAfterStop`, since Clone N asks for those clones even right after a Stop.
+    func requestSync(clonesAfterStop: Bool = false) {
+        if followUpSync.request(whileSyncing: isSyncing, clonesAfterStop: clonesAfterStop) { syncNow() }
     }
 
     // Returns the sync, or nil when none started; a follow-up starts as its own sync.
-    // A follow-up after a Stop doesn't clone, so the rest wait for the next scheduled sync or Sync now as the stop copy says.
+    // A follow-up after a Stop doesn't clone unless Choose repos asked for it, so the rest wait for the next scheduled sync or Sync now
+    // as the stop copy says.
     @discardableResult
     func syncNow(trigger: SyncTrigger = .manual, cloning: Bool = true) -> Task<Void, Never>? {
         guard mode.syncs, !isSyncing, !sources.folders.isEmpty, actionGate.requestSync(isActing: isActing, trigger: trigger) else { return nil }
@@ -24,7 +26,7 @@ extension AppModel {
             isSyncing = false
             pruneLeftFolders()
             updateLeftRepos()
-            if followUpSync.finishSync() { syncNow(cloning: !cloneStopped) }
+            if case .sync(let clonesAfterStop) = followUpSync.finishSync() { syncNow(cloning: clonesAfterStop || !cloneStopped) }
         }
         syncTask = sync
         return sync

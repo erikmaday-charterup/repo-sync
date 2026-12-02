@@ -41,21 +41,32 @@ enum LastSeen {
 }
 
 struct FollowUpSync {
+    enum Next: Equatable {
+        case none
+        // `clonesAfterStop` when Choose repos asked for it, so it clones even if the sync before it was stopped.
+        case sync(clonesAfterStop: Bool)
+    }
+
     private var requested = false
+    private var clonesAfterStop = false
 
     // Returns true when the caller should start a sync now.
-    mutating func request(whileSyncing isSyncing: Bool) -> Bool {
+    mutating func request(whileSyncing isSyncing: Bool, clonesAfterStop clones: Bool = false) -> Bool {
         if isSyncing {
             requested = true
+            clonesAfterStop = clonesAfterStop || clones
             return false
         }
         return true
     }
 
-    // Returns true when a sync was requested during the one that just finished.
-    mutating func finishSync() -> Bool {
-        defer { requested = false }
-        return requested
+    // Whether a sync was requested during the one that just finished.
+    mutating func finishSync() -> Next {
+        defer {
+            requested = false
+            clonesAfterStop = false
+        }
+        return requested ? .sync(clonesAfterStop: clonesAfterStop) : .none
     }
 }
 

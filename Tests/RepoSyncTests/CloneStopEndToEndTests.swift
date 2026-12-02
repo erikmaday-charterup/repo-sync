@@ -128,6 +128,33 @@ final class CloneStopEndToEndTests: XCTestCase {
         XCTAssertEqual(world.entries(in: "Code"), ["api", "slow-a", "slow-b"])
     }
 
+    // Clone N in Choose repos asks for those clones, so the sync it asks for clones them even right after a Stop.
+    func testChoosingReposRightAfterAStopClonesThemInTheFollowUp() async throws {
+        try world.makeOrigin("acme-web", "api")
+        _ = try world.folder("Code")
+        world.save(RepoSources(orgs: [org("acme-web", "Code")], other: nil))
+        let model = try await world.launch()
+        for name in ["slow-a", "slow-b"] { try world.makeOrigin("acme-web", name) }
+        try world.holdClones(containing: "slow-")
+        model.syncNow()
+        let started = ["slow-a", "slow-b"].map { world.path("Code/.\($0)\(Cloner.inProgressSuffix)/\(SlowClones.startedMarker)") }
+        await waitUntil("the clones to reach their hooks") { started.allSatisfy { FileManager.default.fileExists(atPath: $0) } }
+        let onboarding = OnboardingModel.live(settings: model, start: .repos, choosing: ["acme-web"], freeSpace: { _ in nil })
+        onboarding.begin()
+        await waitUntil("Choose repos to list acme-web") { onboarding.orgRepos.first?.state == .loaded }
+        XCTAssertEqual(onboarding.cloneCount, 2)
+
+        model.stopCloning()
+        onboarding.finishRepos()
+        world.releaseClones()
+        await world.settle(model)
+        onboarding.close()
+
+        XCTAssertEqual(world.entries(in: "Code"), ["api", "slow-a", "slow-b"])
+        XCTAssertEqual(model.history.first?.cloned, ["slow-a", "slow-b"])
+        XCTAssertFalse(model.cloneStopped)
+    }
+
     // Stop pressed as the last clone finished has nothing left to stop, so nothing says it stopped.
     func testAStopAfterTheLastCloneFinishedIsAnOrdinaryFinish() async throws {
         try world.makeOrigin("acme-web", "api")

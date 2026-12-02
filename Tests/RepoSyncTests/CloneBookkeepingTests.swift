@@ -141,15 +141,26 @@ final class CloneBookkeepingTests: XCTestCase {
         var followUp = FollowUpSync()
 
         XCTAssertFalse(followUp.request(whileSyncing: true))
-        XCTAssertTrue(followUp.finishSync())
-        XCTAssertFalse(followUp.finishSync())
+        XCTAssertEqual(followUp.finishSync(), .sync(clonesAfterStop: false))
+        XCTAssertEqual(followUp.finishSync(), .none)
     }
 
     func testRequestWhileIdleStartsImmediately() {
         var followUp = FollowUpSync()
 
         XCTAssertTrue(followUp.request(whileSyncing: false))
-        XCTAssertFalse(followUp.finishSync())
+        XCTAssertEqual(followUp.finishSync(), .none)
+    }
+
+    // Choose repos asking for clones wins over any other request made during the same sync, and lasts for that one follow-up.
+    func testAFollowUpClonesAfterAStopWhenAnyRequestAskedForIt() {
+        var followUp = FollowUpSync()
+
+        XCTAssertFalse(followUp.request(whileSyncing: true, clonesAfterStop: true))
+        XCTAssertFalse(followUp.request(whileSyncing: true))
+        XCTAssertEqual(followUp.finishSync(), .sync(clonesAfterStop: true))
+        XCTAssertFalse(followUp.request(whileSyncing: true))
+        XCTAssertEqual(followUp.finishSync(), .sync(clonesAfterStop: false))
     }
 
     private func repo(_ name: String) -> GitHubRepo {

@@ -92,7 +92,7 @@ protocol OnboardingSettings: AnyObject {
     func exclude(path: String)
     func unexclude(path: String)
     func noteNotOrganization(_ owner: String)
-    func requestSync()
+    func requestSync(clonesAfterStop: Bool)
     // Lowercased owners released, after Choose repos showed their repos and finished, so cloning held after a lost state file can go on.
     func releaseCloneHold(owners: Set<String>)
     // Orgs that clone and still wait for Choose repos.
@@ -686,7 +686,7 @@ final class OnboardingModel: ObservableObject {
         // Only the orgs whose repos were shown stop waiting, before the sync, so it clones what was ticked for them.
         settings.releaseCloneHold(owners: Set(loadedOrgs.map(\.id)))
         stillHeld = settings.heldCloneOwners
-        if !orgRepos.isEmpty { settings.requestSync() }
+        if !orgRepos.isEmpty { settings.requestSync(clonesAfterStop: true) }
         history.append(step)
         move(to: cloning ? .cloning : .done)
     }
