@@ -972,6 +972,19 @@ final class OnboardingModelTests: XCTestCase {
         XCTAssertEqual(notHeld.map(\.inDoubt), [false, false, false, false])
     }
 
+    func testAHeldChooseReposIntroSaysTickInBothFlows() {
+        let disk = ChoiceDisk()
+        let held = OnboardingModel.choices(for: [repo("new-tool")], folder: code, disk: disk, excluded: [], known: [], held: true)
+        let notHeld = OnboardingModel.choices(for: [repo("new-tool")], folder: code, disk: disk, excluded: [], known: [])
+        let heldOrg = OrgRepos(org: "web", folder: code, state: .loaded, choices: held, expanded: false)
+        let otherOrg = OrgRepos(org: "eng", folder: code, state: .loaded, choices: notHeld, expanded: false)
+
+        XCTAssertEqual(ChooseRepos.introText(newInstall: true, orgs: [otherOrg, heldOrg]), "Tick the repos you want to clone.")
+        XCTAssertEqual(ChooseRepos.introText(newInstall: false, orgs: [heldOrg]), "Tick the repos you want to clone.")
+        XCTAssertEqual(ChooseRepos.introText(newInstall: true, orgs: [otherOrg]), ChooseRepos.intro)
+        XCTAssertEqual(ChooseRepos.introText(newInstall: false, orgs: [otherOrg]), ChooseRepos.introFromSettings)
+    }
+
     func testAHeldOrgsChoicesLoadUnticked() async throws {
         settings.heldCloneOwners = ["web"]
         let http = FixtureTransport()

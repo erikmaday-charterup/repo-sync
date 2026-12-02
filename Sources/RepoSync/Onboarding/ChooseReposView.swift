@@ -18,7 +18,7 @@ struct ReposStep: View {
                         .multilineTextAlignment(.center)
                 }
             } else {
-                StepBody(onboarding.flow == .newInstall ? ChooseRepos.intro : ChooseRepos.introFromSettings)
+                StepBody(ChooseRepos.introText(newInstall: onboarding.flow == .newInstall, orgs: onboarding.orgRepos))
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 14) {
                         Text(ChooseRepos.summary(onboarding.orgRepos) ?? "").font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()

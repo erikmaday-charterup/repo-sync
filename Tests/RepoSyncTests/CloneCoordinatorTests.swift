@@ -32,6 +32,20 @@ final class CloneCoordinatorTests: XCTestCase {
         )
     }
 
+    // The hold is checked against the org it planned for, not the owner GitHub's listing names on a repo.
+    func testAHeldOrgStaysHeldWhenTheListingNamesAnotherOwner() async {
+        var cloned: [String] = []
+        let coordinator = CloneCoordinator(
+            listRepos: { _ in [self.repo("a", owner: "renamed-org")] },
+            clone: { repo, _ in cloned.append(repo.name); return .cloned }
+        )
+
+        let result = await coordinator.run(targets: [target("Acme")], disk: disk(), known: nil, excluded: [], holding: ["acme"]) { _, _ in }
+
+        XCTAssertEqual(cloned, [])
+        XCTAssertEqual(result.held, ["a"])
+    }
+
     func testClonesPlannedReposAndReportsProgress() async {
         var progressCalls: [[Int]] = []
         let coordinator = CloneCoordinator(

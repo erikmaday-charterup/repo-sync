@@ -74,7 +74,7 @@ struct CloneCoordinator {
             listings: listed, disk: disk.resolving(resolved), known: known, excluded: excluded, unconfirmed: Set(unconfirmed)
         )
         failed += plan.clashes
-        let isHeld = { (job: CloneJob) in holding.contains(job.repo.owner.lowercased()) && !RepoPaths.contains(allowed, job.path) }
+        let isHeld = { (job: CloneJob) in holding.contains(job.targetID) && !RepoPaths.contains(allowed, job.path) }
         let jobs = plan.jobs.filter { !isHeld($0) }
         let total = jobs.count
         var cloned: [CloneJob] = []

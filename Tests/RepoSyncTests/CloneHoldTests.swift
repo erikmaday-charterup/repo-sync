@@ -151,4 +151,19 @@ final class CloneHoldTests: XCTestCase {
         XCTAssertFalse(free.offersChoosingRepos)
         XCTAssertFalse(free.offersStoppingCloning)
     }
+
+    // MARK: Pruning
+
+    // Unticking an org stops it cloning for now, but it still clones when ticked again, so its hold stays.
+    @MainActor
+    func testUntickingAHeldOrgThatStillClonesKeepsItsHold() {
+        let model = AppModel(mode: .preview)
+        let folder = model.onboardingHome.appendingPathComponent("Code").path
+        model.sources = RepoSources(orgs: [OrgFolder(owner: "Acme", folderPath: folder, enabled: false)], other: nil)
+        model.showPreviewCloneHold(true, owners: ["acme"])
+
+        model.pruneCloneHold()
+
+        XCTAssertEqual(model.cloneHold?.heldOwners, ["acme"])
+    }
 }

@@ -95,6 +95,7 @@ enum ChooseRepos {
     static let title = "Choose repos"
     static let intro = "Untick anything you don't want. You can change this later in Settings."
     static let introFromSettings = "Untick anything you don't want to clone."
+    static let introHeld = "Tick the repos you want to clone."
     static let loading = "Loading…"
     static let failed = "Couldn't load these repos"
     static let tryAgain = "Try again"
@@ -111,6 +112,11 @@ enum ChooseRepos {
     static let archived = "Archived"
     static let noRepos = "No repos"
     private static let namedLimit = 3
+
+    static func introText(newInstall: Bool, orgs: [OrgRepos]) -> String {
+        if orgs.contains(where: { $0.choices.contains(where: \.inDoubt) }) { return introHeld }
+        return newInstall ? intro : introFromSettings
+    }
 
     static func offersBulkTicking(_ orgs: [OrgRepos]) -> Bool {
         orgs.contains { $0.state == .loaded && !$0.cloneable.isEmpty }

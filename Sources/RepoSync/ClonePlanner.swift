@@ -111,6 +111,8 @@ struct CloneDisk: Equatable {
 struct CloneJob: Equatable {
     let repo: GitHubRepo
     let folder: String
+    // The planned org's id, which a hold is checked against rather than the owner GitHub's listing names.
+    let targetID: String
 
     var path: String { RepoPaths.path(of: repo.name, in: folder) }
     var folderURL: URL { URL(fileURLWithPath: folder, isDirectory: true) }
@@ -156,7 +158,7 @@ extension ClonePlanner {
                 excluded: Set(RepoPaths.names(in: folder, of: excluded))
             )
             claimed[folderKey, default: [:]].merge(orgPlan.toClone.map { ($0.name, target.owner) }) { current, _ in current }
-            jobs += orgPlan.toClone.map { CloneJob(repo: $0, folder: folder) }
+            jobs += orgPlan.toClone.map { CloneJob(repo: $0, folder: folder, targetID: target.id) }
             let knownHere = RepoName.keys(known.map { RepoPaths.names(in: folder, of: $0) } ?? [])
             deleted.formUnion(orgPlan.deleted.map { name in
                 knownHere.contains(RepoName.key(name)) ? RepoPaths.path(of: name, in: folder) : left.gone[name] ?? RepoPaths.path(of: name, in: folder)

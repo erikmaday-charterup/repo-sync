@@ -34,8 +34,8 @@ extension AppModel {
     @discardableResult
     func pruneCloneHold() -> Bool {
         guard var hold = cloneHold else { return false }
-        let targets = Set(sources.cloneTargets().map(\.id))
-        let held = (hold.heldOwners ?? targets).intersection(targets)
+        let cloning = Set(sources.orgs.filter(\.clones).map(\.id))
+        let held = (hold.heldOwners ?? cloning).intersection(cloning)
         hold.heldOwners = held
         let next = held.isEmpty ? nil : hold
         guard next != cloneHold else { return false }
