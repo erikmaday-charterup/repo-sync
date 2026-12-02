@@ -897,16 +897,23 @@ enum Headless {
         model.pane = .main
     }
 
-    // The menu after state.json couldn't be read, and Choose repos opened from its note with the repos known to be gone unticked.
+    // The menu after state.json couldn't be read, Choose repos opened from its note, and a hold left on one org.
     @MainActor
     private static func renderCloneHold(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        func render(_ name: String) {
+            snapshot(MenuPanel().environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        func renderOnboarding(_ name: String, _ onboarding: OnboardingModel) {
+            snapshot(OnboardingView().environmentObject(onboarding).environmentObject(model), appearance: appearance,
+                     to: outDir.appendingPathComponent("onboarding-\(name)-\(suffix).png"))
+        }
         let sources = model.sources
         let memberships = model.memberships
         let sample = OnboardingSample()
         model.showPreviewOrganizations(sample.migrated, memberships: sample.memberships, problems: [:], repoCount: 86)
         model.showPreviewCloneHold(true)
         model.pane = .main
-        snapshot(MenuPanel().environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("main-clone-held-\(suffix).png"))
+        render("main-clone-held")
 
         let onboarding = OnboardingModel(
             settings: model, start: .repos, choosing: ["acme-engineering"], checkSetup: { readySetup }, requestGitInstall: {}, makeClient: { nil },
@@ -914,8 +921,20 @@ enum Headless {
         )
         onboarding.showPreview(memberships: sample.memberships, orgRepos: sample.held, choosing: ["acme-engineering"])
         onboarding.loadPreview(step: .repos, flow: .existing, setup: readySetup)
-        snapshot(OnboardingView().environmentObject(onboarding).environmentObject(model), appearance: appearance,
-                 to: outDir.appendingPathComponent("onboarding-4-repos-clone-held-\(suffix).png"))
+        renderOnboarding("4-repos-clone-held", onboarding)
+
+        // acme-engineering was chosen; acme-research's repos couldn't load, so it stays held.
+        model.showPreviewOrganizations(sample.partlyHeld, memberships: sample.hiddenMemberships, problems: ["acme-research": .ssoRequired(nil)],
+                                       repoCount: 86)
+        model.showPreviewCloneHold(true, owners: ["acme-research"])
+        render("main-clone-held-partly")
+        model.pane = .settings
+        snapshot(SettingsPane(maxHeight: 1400).modifier(MenuPanelFrame()).environmentObject(model), appearance: appearance,
+                 to: outDir.appendingPathComponent("settings-clone-held-partly-\(suffix).png"))
+        model.pane = .main
+        onboarding.showPreview(memberships: sample.memberships, stillHeld: ["acme-research"])
+        onboarding.loadPreview(step: .done, flow: .existing, setup: readySetup)
+        renderOnboarding("6-done-clone-held-partly", onboarding)
 
         model.showPreviewCloneHold(false)
         model.showPreviewOrganizations(sources, memberships: memberships, problems: [:], repoCount: 86)
@@ -1053,7 +1072,7 @@ enum Headless {
 
         private func org(_ name: String, _ names: [String], folder relative: String = "Code", here: Set<String> = [], archived: Set<String> = [],
                          unticked: Set<String> = [], taken: [String: String] = [:], inTheWay: Set<String> = [],
-                         state: ReposLoadState = .loaded, expanded: Bool = false, removed: Set<String> = []) -> OrgRepos {
+                         state: ReposLoadState = .loaded, expanded: Bool = false, removed: Set<String> = [], held: Bool = false) -> OrgRepos {
             let repos = names.enumerated().map { index, repo in
                 GitHubRepo(
                     name: repo, cloneURL: URL(string: "https://github.com/\(name)/\(repo).git")!,
@@ -1067,7 +1086,7 @@ enum Headless {
             )
             let choices = OnboardingModel.choices(
                 for: repos, folder: path, disk: disk, excluded: Set(unticked.map { RepoPaths.path(of: $0, in: path) }),
-                known: removed.isEmpty ? nil : Set(removed.map { RepoPaths.path(of: $0, in: path) })
+                known: removed.isEmpty ? nil : Set(removed.map { RepoPaths.path(of: $0, in: path) }), held: held
             )
             return OrgRepos(org: name, folder: folder(relative), state: state, choices: state == .loaded ? choices : [], expanded: expanded)
         }
@@ -1122,10 +1141,17 @@ enum Headless {
             ]
         }
 
-        // Known from history and gone, so unticked; the rest are new since.
+        // Known from history and gone, or with nothing to say whether they were here, so all start unticked.
         var held: [OrgRepos] {
             let here = Set(engineeringNames.dropFirst(9))
-            return [org("acme-engineering", engineeringNames, here: here, expanded: true, removed: ["driver-app", "docs-site", "mobile-app"])]
+            return [org("acme-engineering", engineeringNames, here: here, expanded: true, removed: ["driver-app", "docs-site", "mobile-app"], held: true)]
+        }
+
+        var partlyHeld: RepoSources {
+            RepoSources(orgs: [
+                OrgFolder(owner: "acme-engineering", folderPath: folder("Code"), enabled: true),
+                OrgFolder(owner: "acme-research", folderPath: folder("Code/research"), enabled: true)
+            ], other: nil)
         }
 
         var singleSignOn: [OrgRepos] {

@@ -128,8 +128,9 @@ extension AppModel {
         cloneStopped = stopped
     }
 
-    func showPreviewCloneHold(_ held: Bool) {
-        cloneHold = held ? CloneHold() : nil
+    // nil owners holds every org that clones.
+    func showPreviewCloneHold(_ held: Bool, owners: Set<String>? = nil) {
+        cloneHold = held ? CloneHold(heldOwners: owners) : nil
     }
 
     func showPreviewResult(_ result: String?, failed: Bool = false) {
