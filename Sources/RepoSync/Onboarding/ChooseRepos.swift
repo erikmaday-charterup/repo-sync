@@ -232,10 +232,14 @@ enum ChooseRepos {
         }
     }
 
-    // Every org that clones had its repos shown, so nothing clones that wasn't seen. An owner GitHub has no organization for clones nothing.
-    static func coversCloning(_ orgs: [OrgRepos], targets: [OrgFolder], notOrganizations: Set<String>, login: String?) -> Bool {
-        let shown = Set(orgs.filter { $0.state == .loaded }.map(\.id))
-        return targets.allSatisfy { shown.contains($0.id) || notOrganizations.contains($0.id) || $0.id == login?.lowercased() }
+    static let heldNote = "Unticked because Repo Sync can't tell if you deleted them."
+
+    // Orgs still waiting for Choose repos after it finished, like one whose repos couldn't load.
+    static func stillHeldNote(_ orgs: [String]) -> String? {
+        guard let first = orgs.first else { return nil }
+        if orgs.count == 1 { return "\(first) still isn't cloning new repos until its repos load in Choose repos." }
+        let who = orgs.count <= namedLimit ? MoveSummary.names(orgs) : "\(orgs.count) organizations"
+        return "\(who) still aren't cloning new repos until their repos load in Choose repos."
     }
 
     // Orgs whose repos weren't shown when the step finished, so they sync without cloning for now.

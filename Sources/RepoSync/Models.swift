@@ -244,17 +244,30 @@ struct PersistedState: Codable {
 
 // Cloning waits for Choose repos after the record of deleted repos was lost. `listedNames` are the names the orgs listed meanwhile.
 struct CloneHold: Codable, Equatable {
+    // Lowercased owners still waiting; nil in a file saved before owners were kept, which holds every org that clones.
+    var heldOwners: Set<String>?
     var listedNames: Set<String> = []
+    // Repos the person asked to clone again from the Deleted list, which clone even while their org is held.
+    var allowedPaths: Set<String> = []
+
+    func holds(_ owner: String) -> Bool {
+        heldOwners?.contains(owner.lowercased()) ?? true
+    }
 }
 
 extension CloneHold {
     private enum CodingKeys: String, CodingKey {
-        case listedNames
+        case heldOwners, listedNames, allowedPaths
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        listedNames = Set(((try? container.decodeIfPresent([Lossy<String>].self, forKey: .listedNames)) ?? []).compactMap(\.value))
+        func strings(_ key: CodingKeys) -> [String]? {
+            (try? container.decodeIfPresent([Lossy<String>].self, forKey: key))?.compactMap(\.value)
+        }
+        heldOwners = strings(.heldOwners).map { Set($0.map { $0.lowercased() }) }
+        listedNames = Set(strings(.listedNames) ?? [])
+        allowedPaths = Set(strings(.allowedPaths) ?? [])
     }
 }
 

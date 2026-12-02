@@ -104,4 +104,51 @@ final class CloneHoldTests: XCTestCase {
         XCTAssertEqual(heldBeforeAnyRecord.knownRepos, [])
         XCTAssertNil(notHeld.knownRepos)
     }
+
+    // MARK: Held per organization
+
+    func testAHoldSavedBeforeOwnersWereKeptHoldsEveryOrg() throws {
+        let old = try decode(#"{"statuses":[],"cloneHold":{"listedNames":["api"]}}"#).cloneHold
+        let current = try decode(#"{"statuses":[],"cloneHold":{"heldOwners":["Acme-Web"],"allowedPaths":["/Users/jdoe/Code/gone"]}}"#).cloneHold
+
+        XCTAssertEqual(old?.heldOwners, nil)
+        XCTAssertEqual(old?.holds("acme-data"), true)
+        XCTAssertEqual(current?.holds("acme-web"), true)
+        XCTAssertEqual(current?.holds("acme-data"), false)
+        XCTAssertEqual(current?.allowedPaths, ["/Users/jdoe/Code/gone"])
+    }
+
+    func testTheMenuNoteNamesTheOrgsStillHeld() {
+        XCTAssertEqual(
+            CloneHoldCopy.note(owners: ["acme-web"]),
+            "Repo Sync lost its record of which repos you deleted, so acme-web isn't cloning new ones until you check."
+        )
+        XCTAssertEqual(
+            CloneHoldCopy.note(owners: ["acme-web", "acme-data"]),
+            "Repo Sync lost its record of which repos you deleted, so acme-web and acme-data aren't cloning new ones until you check."
+        )
+        XCTAssertEqual(
+            CloneHoldCopy.note(owners: ["a", "b", "c", "d"]),
+            "Repo Sync lost its record of which repos you deleted, so 4 organizations aren't cloning new ones until you check."
+        )
+    }
+
+    func testAHeldOrgsSettingsRowSaysHowToEndTheHold() throws {
+        let sources = RepoSources(
+            orgs: [OrgFolder(owner: "acme-web", folderPath: code, enabled: true), OrgFolder(owner: "acme-data", folderPath: code, enabled: true)],
+            other: nil
+        )
+        let memberships = Memberships(logins: ["acme-web", "acme-data"], ssoHidden: [])
+
+        let rows = OrganizationRows.rows(sources: sources, memberships: memberships, defaultFolder: code, heldOwners: ["acme-web"])
+
+        let held = try XCTUnwrap(rows.first { $0.owner == "acme-web" })
+        let free = try XCTUnwrap(rows.first { $0.owner == "acme-data" })
+        XCTAssertEqual(held.subtitle, OrganizationRows.cloneHeldNote)
+        XCTAssertTrue(held.offersChoosingRepos)
+        XCTAssertTrue(held.offersStoppingCloning)
+        XCTAssertNil(free.subtitle)
+        XCTAssertFalse(free.offersChoosingRepos)
+        XCTAssertFalse(free.offersStoppingCloning)
+    }
 }

@@ -60,9 +60,10 @@ final class AppModel: ObservableObject {
             let previousFirst = Self.firstFolder(of: oldValue, lastFolder: lastFolder)
             if let first = sources.folders.first { lastFolder = first }
             guard !isPreview else { return }
+            let holdChanged = pruneCloneHold()
             let firstChanged = firstFolder != previousFirst
             SourcesStorage.save(sources, legacy: legacyMirror, exclusions: firstChanged ? exclusions : nil, defaults: defaults)
-            if firstChanged { saveState() }
+            if firstChanged || holdChanged { saveState() }
             settingsChanged()
         }
     }
@@ -416,8 +417,14 @@ final class AppModel: ObservableObject {
 
     var cloneHeld: Bool { cloneHold != nil }
 
-    // Only while some org clones, since the hold changes nothing otherwise.
-    var showsCloneHoldNote: Bool { cloneHeld && !sources.cloneTargets().isEmpty }
+    // Orgs that clone and still wait for Choose repos, as named in the settings. An owner GitHub has no organization for clones nothing.
+    var heldCloneOwners: [String] {
+        guard let cloneHold else { return [] }
+        let login = githubLogin?.lowercased()
+        return sources.cloneTargets().filter { cloneHold.holds($0.id) && !notOrganizations.contains($0.id) && $0.id != login }.map(\.owner)
+    }
+
+    var showsCloneHoldNote: Bool { !heldCloneOwners.isEmpty }
 
     var setupProblem: SetupItem? { setup?.firstProblem }
 

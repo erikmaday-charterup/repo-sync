@@ -18,15 +18,31 @@ extension AppModel {
         })
     }
 
-    func releaseCloneHold() {
-        guard cloneHold != nil else { return }
-        cloneHold = nil
-        log("Cloning goes on: repos were chosen again")
+    func releaseCloneHold(owners: Set<String>) {
+        guard var hold = cloneHold else { return }
+        let ids = Set(owners.map { $0.lowercased() })
+        let released = heldCloneOwners.filter { ids.contains($0.lowercased()) }
+        let login = githubLogin.map { Set([$0.lowercased()]) } ?? []
+        hold.heldOwners = (hold.heldOwners ?? Set(sources.cloneTargets().map(\.id))).subtracting(ids).subtracting(notOrganizations).subtracting(login)
+        cloneHold = hold
+        pruneCloneHold()
+        if !released.isEmpty { log("Cloning goes on for \(MoveSummary.names(released)): its repos were chosen again") }
         saveState()
     }
 
-    // Choose repos for the orgs that clone, which is what the hold waits on.
-    var cloneHoldOwners: [String] { sources.cloneTargets().map(\.owner) }
+    // An org stops waiting once it no longer clones; with none left the hold ends. Returns whether anything changed.
+    @discardableResult
+    func pruneCloneHold() -> Bool {
+        guard var hold = cloneHold else { return false }
+        let targets = Set(sources.cloneTargets().map(\.id))
+        let held = (hold.heldOwners ?? targets).intersection(targets)
+        hold.heldOwners = held
+        let next = held.isEmpty ? nil : hold
+        guard next != cloneHold else { return false }
+        cloneHold = next
+        if next == nil { log("Cloning goes on: no organization is waiting for its repos to be chosen") }
+        return true
+    }
 
     func scanRepos() async -> [RepoRef] {
         await scanRepos(adding: [])

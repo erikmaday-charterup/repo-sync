@@ -3,6 +3,8 @@ import Foundation
 @MainActor
 extension AppModel {
     func recloneDeleted(path: String) {
+        // Asked for by name, so it clones even while its org waits for Choose repos.
+        cloneHold?.allowedPaths.insert(RepoPaths.normalized(path))
         forgetDeletion(path)
         saveState()
         requestSync()

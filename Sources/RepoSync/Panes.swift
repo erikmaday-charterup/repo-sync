@@ -343,7 +343,8 @@ struct SettingsPane: View {
     private var orgRows: [OrgRow] {
         OrganizationRows.rows(
             sources: model.sources, memberships: model.memberships, defaultFolder: model.defaultFolder, judging: model.judgesMemberships,
-            login: model.githubLogin, notOrganizations: model.notOrganizations, listedOwners: model.listedOwners
+            login: model.githubLogin, notOrganizations: model.notOrganizations, listedOwners: model.listedOwners,
+            heldOwners: Set(model.heldCloneOwners.map { $0.lowercased() })
         )
     }
 

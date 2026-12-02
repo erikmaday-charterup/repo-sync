@@ -19,8 +19,10 @@ struct CloneStepSettings {
     let resolvedOwners: [String: ResolvedOwner]
     // Paths of repos that synced from folders that are missing now.
     var lastSeen: Set<String> = []
-    // The orgs are listed and deletions checked, but nothing clones.
-    var holdsClones = false
+    // Lowercased owners whose new repos wait for Choose repos; they're listed and their deletions checked, but nothing of theirs clones
+    // apart from the paths in `allowedWhileHeld`, which the person asked to clone again.
+    var heldOwners: Set<String> = []
+    var allowedWhileHeld: Set<String> = []
 }
 
 struct CloneRun {
@@ -99,7 +101,7 @@ struct CloneStep {
 
         onStart()
         let result = await makeCoordinator(token).run(
-            targets: targets, disk: disk, known: initial.known, excluded: initial.exclusions, holding: initial.holdsClones, progress: progress
+            targets: targets, disk: disk, known: initial.known, excluded: initial.exclusions, holding: initial.heldOwners, allowed: initial.allowedWhileHeld, progress: progress
         )
 
         if result.tokenRevoked {

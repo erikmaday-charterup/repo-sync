@@ -40,7 +40,8 @@ struct CloneCoordinator {
         disk: CloneDisk,
         known: Set<String>?,
         excluded: Set<String>,
-        holding: Bool = false,
+        holding: Set<String> = [],
+        allowed: Set<String> = [],
         progress: @escaping (Int, Int) -> Void
     ) async -> CloneStepResult {
         var listed: [(target: OrgFolder, repos: [GitHubRepo])] = []
@@ -73,7 +74,8 @@ struct CloneCoordinator {
             listings: listed, disk: disk.resolving(resolved), known: known, excluded: excluded, unconfirmed: Set(unconfirmed)
         )
         failed += plan.clashes
-        let jobs = holding ? [] : plan.jobs
+        let isHeld = { (job: CloneJob) in holding.contains(job.repo.owner.lowercased()) && !RepoPaths.contains(allowed, job.path) }
+        let jobs = plan.jobs.filter { !isHeld($0) }
         let total = jobs.count
         var cloned: [CloneJob] = []
         var done = 0
@@ -115,7 +117,7 @@ struct CloneCoordinator {
             stopped: stopped,
             cloneDone: done,
             cloneTotal: total,
-            held: holding ? plan.jobs.map(\.repo.name).sorted() : []
+            held: plan.jobs.filter(isHeld).map(\.repo.name).sorted()
         )
     }
 

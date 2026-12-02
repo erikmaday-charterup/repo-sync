@@ -150,7 +150,7 @@ struct DoneStep: View {
         VStack(alignment: .leading, spacing: 12) {
             StepTitle("You're set")
             StepBody("Repo Sync lives in your menu bar now. Click the stack icon any time to see what's current, what was skipped and what changed.")
-            if let note = ChooseRepos.notCloningNote(onboarding.notCloning) {
+            ForEach([ChooseRepos.notCloningNote(onboarding.notCloning), ChooseRepos.stillHeldNote(onboarding.stillHeld)].compactMap { $0 }, id: \.self) { note in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Circle().fill(Color.orange).frame(width: 6, height: 6).alignmentGuide(.firstTextBaseline) { $0[.bottom] }
                     Text(note).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

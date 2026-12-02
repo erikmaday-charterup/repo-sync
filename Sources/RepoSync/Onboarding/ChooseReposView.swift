@@ -88,6 +88,13 @@ private struct OrgReposRow: View {
             if case .ssoRequired(let url) = org.state {
                 SingleSignOnHelp(url: url).padding(.leading, 48)
             }
+            if org.state == .loaded && org.choices.contains(where: \.inDoubt) {
+                Text(ChooseRepos.heldNote)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 48)
+            }
             if showsNotCloning {
                 Text(ChooseRepos.notCloningYet)
                     .font(.system(size: 11.5))

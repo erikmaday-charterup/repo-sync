@@ -42,12 +42,14 @@ private final class FakeSettings: OnboardingSettings {
 
     func requestSync() { syncRequests += 1 }
 
-    var holdReleases = 0
+    var heldCloneOwners: [String] = []
+    var released: [Set<String>] = []
     // How many syncs were asked for when the hold was released, so a test can tell the sync came after.
     var syncRequestsAtRelease: Int?
 
-    func releaseCloneHold() {
-        holdReleases += 1
+    func releaseCloneHold(owners: Set<String>) {
+        released.append(owners)
+        heldCloneOwners.removeAll { owners.contains($0.lowercased()) }
         syncRequestsAtRelease = syncRequests
     }
 
@@ -897,37 +899,44 @@ final class OnboardingModelTests: XCTestCase {
 
     // MARK: Cloning held after a lost state file
 
-    func testFinishingWithEveryCloningOrgShownReleasesTheHoldBeforeTheSync() async throws {
+    private var twoCloningOrgs: RepoSources {
+        RepoSources(
+            orgs: [OrgFolder(owner: "eng", folderPath: code, enabled: true), OrgFolder(owner: "web", folderPath: infra, enabled: true)], other: nil
+        )
+    }
+
+    func testFinishingReleasesTheShownOrgsBeforeTheSync() async throws {
         let http = FixtureTransport()
         stubThreeOrgs(http)
-        let sources = RepoSources(
-            orgs: [OrgFolder(owner: "eng", folderPath: code, enabled: true), OrgFolder(owner: "web", folderPath: infra, enabled: true)], other: nil
-        )
-        let model = await settingsModel(sources, http: http, choosing: ["eng", "web"])
+        settings.heldCloneOwners = ["eng", "web"]
+        let model = await settingsModel(twoCloningOrgs, http: http, choosing: ["eng", "web"])
 
         model.finishRepos()
 
-        XCTAssertEqual(settings.holdReleases, 1)
+        XCTAssertEqual(settings.released, [["eng", "web"]])
         XCTAssertEqual(settings.syncRequestsAtRelease, 0)
         XCTAssertEqual(settings.syncRequests, 1)
+        XCTAssertEqual(model.stillHeld, [])
     }
 
-    func testACloningOrgWhoseReposDidntLoadKeepsTheHold() async throws {
+    func testAnOrgWhoseReposDidntLoadStaysHeldAndTheDoneStepSaysSo() async throws {
         let http = FixtureTransport()
         stubThreeOrgs(http, failing: "eng")
-        let sources = RepoSources(
-            orgs: [OrgFolder(owner: "eng", folderPath: code, enabled: true), OrgFolder(owner: "web", folderPath: infra, enabled: true)], other: nil
-        )
-        let model = await settingsModel(sources, http: http, choosing: ["eng", "web"])
+        settings.heldCloneOwners = ["eng", "web"]
+        let model = await settingsModel(twoCloningOrgs, http: http, choosing: ["eng", "web"])
 
         model.finishRepos()
 
-        XCTAssertEqual(settings.holdReleases, 0)
-        XCTAssertEqual(settings.syncRequests, 1)
+        XCTAssertEqual(settings.released, [["web"]])
+        XCTAssertEqual(model.stillHeld, ["eng"])
+        // web was held too, so nothing of its was ticked and nothing clones.
+        XCTAssertEqual(model.step, .done)
+        XCTAssertEqual(ChooseRepos.stillHeldNote(model.stillHeld), "eng still isn't cloning new repos until its repos load in Choose repos.")
     }
 
-    func testChoosingOnlyANewlyTickedOrgsReposKeepsTheHoldForTheOrgThatClonesAlready() async throws {
+    func testChoosingOnlyANewlyTickedOrgsReposReleasesOnlyThatOrg() async throws {
         settingsWithANewlyTickedOrg()
+        settings.heldCloneOwners = ["eng"]
         let http = FixtureTransport()
         stubThreeOrgs(http)
         let model = makeNetworkedModel(start: .repos, http: http, choosing: ["web"])
@@ -936,19 +945,43 @@ final class OnboardingModelTests: XCTestCase {
 
         model.finishRepos()
 
-        XCTAssertEqual(settings.holdReleases, 0)
+        XCTAssertEqual(settings.released, [["web"]])
+        XCTAssertEqual(model.stillHeld, ["eng"])
     }
 
-    func testOwnersGitHubHasNoOrganizationForDontKeepTheHold() {
-        let shown = [OrgRepos(org: "eng", folder: code, state: .loaded, choices: [], expanded: true)]
-        let targets = [
-            OrgFolder(owner: "eng", folderPath: code, enabled: true), OrgFolder(owner: "pat", folderPath: code, enabled: true),
-            OrgFolder(owner: "jdoe", folderPath: code, enabled: true)
-        ]
+    func testStillHeldOrgsAreNamed() {
+        XCTAssertNil(ChooseRepos.stillHeldNote([]))
+        XCTAssertEqual(
+            ChooseRepos.stillHeldNote(["acme-web", "acme-data"]),
+            "acme-web and acme-data still aren't cloning new repos until their repos load in Choose repos."
+        )
+    }
 
-        XCTAssertTrue(ChooseRepos.coversCloning(shown, targets: targets, notOrganizations: ["pat"], login: "JDoe"))
-        XCTAssertFalse(ChooseRepos.coversCloning(shown, targets: targets, notOrganizations: [], login: "jdoe"))
-        XCTAssertTrue(ChooseRepos.coversCloning([], targets: [], notOrganizations: [], login: nil))
+    // A held org's repo that isn't here and that nothing recorded may be one the person deleted, so it waits to be ticked.
+    func testInAHeldOrgReposNothingRecordedStartUnticked() {
+        let disk = ChoiceDisk(here: [RepoName.key("api"): code + "/api"], takenBy: [:], inTheWay: [])
+        let repos = [repo("api"), repo("gone"), repo("new-tool"), repo("old", archived: true)]
+
+        let held = OnboardingModel.choices(for: repos, folder: code, disk: disk, excluded: [], known: [code + "/api", code + "/gone"], held: true)
+        let notHeld = OnboardingModel.choices(for: repos, folder: code, disk: disk, excluded: [], known: [code + "/api", code + "/gone"])
+
+        XCTAssertEqual(held.map(\.selected), [true, false, false, false])
+        XCTAssertEqual(held.map(\.inDoubt), [false, false, true, false])
+        XCTAssertEqual(held.map(\.removedBefore), [false, true, false, false])
+        XCTAssertEqual(notHeld.map(\.selected), [true, false, true, false])
+        XCTAssertEqual(notHeld.map(\.inDoubt), [false, false, false, false])
+    }
+
+    func testAHeldOrgsChoicesLoadUnticked() async throws {
+        settings.heldCloneOwners = ["web"]
+        let http = FixtureTransport()
+        stubThreeOrgs(http)
+        let model = await settingsModel(twoCloningOrgs, http: http, choosing: ["eng", "web"])
+
+        XCTAssertEqual(try org("web", in: model).choices.map(\.selected), [false, false])
+        XCTAssertEqual(try org("web", in: model).choices.map(\.inDoubt), [true, true])
+        XCTAssertEqual(try org("eng", in: model).choices.map(\.inDoubt), [false, false, false])
+        model.close()
     }
 
     func testFinishingWaitsWhileAnOrgIsStillLoading() {

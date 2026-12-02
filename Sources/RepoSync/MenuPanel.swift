@@ -288,10 +288,10 @@ private struct AccessBanner: View {
         }
         if model.showsCloneHoldNote {
             BannerBox(stopped: false) {
-                Text(CloneHoldCopy.note).font(.system(size: 12)).foregroundStyle(Color.primary).fixedSize(horizontal: false, vertical: true)
+                Text(CloneHoldCopy.note(owners: model.heldCloneOwners)).font(.system(size: 12)).foregroundStyle(Color.primary).fixedSize(horizontal: false, vertical: true)
                 TextButton(title: CloneHoldCopy.chooseRepos) {
                     PanelControl.close()
-                    OnboardingWindow.show(model: model, start: .repos, choosing: model.cloneHoldOwners)
+                    OnboardingWindow.show(model: model, start: .repos, choosing: model.heldCloneOwners)
                 }
                 .padding(.leading, -6)
             }
@@ -1178,6 +1178,12 @@ struct Hairline: View {
 }
 
 enum CloneHoldCopy {
-    static let note = "Repo Sync lost its record of which repos you deleted, so it isn't cloning new ones until you check."
+    private static let namedLimit = 3
+
+    static func note(owners: [String]) -> String {
+        let who = owners.count == 1 ? "\(owners[0]) isn't"
+            : owners.count <= namedLimit ? "\(MoveSummary.names(owners)) aren't" : "\(owners.count) organizations aren't"
+        return "Repo Sync lost its record of which repos you deleted, so \(who) cloning new ones until you check."
+    }
     static let chooseRepos = "Choose repos"
 }

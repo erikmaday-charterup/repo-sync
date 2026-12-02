@@ -34,6 +34,8 @@ struct OrgRow: Equatable, Identifiable {
     var notOrganization = false
     // Its repos were listed before, so having no organization now means it was renamed or deleted.
     var wasOrganization = false
+    // Cloning waits for Choose repos after Repo Sync lost its record of deleted repos.
+    var cloneHeld = false
 
     var id: String { owner.lowercased() }
 
@@ -41,15 +43,18 @@ struct OrgRow: Equatable, Identifiable {
         guard enabled else { return nil }
         if isOwnLogin { return OrganizationRows.ownAccountNote }
         if notOrganization { return wasOrganization ? OrganizationRows.goneOrganization(owner) : OrganizationRows.notOrganizationNote }
+        if cloneHeld { return OrganizationRows.cloneHeldNote }
         if notMember { return clones ? OrganizationRows.notMemberCloningNote : OrganizationRows.notMemberSubtitle }
         return clones ? nil : OrganizationRows.notCloningSubtitle
     }
 
     // Cloning is only offered once the owner is known to be one of yours, or known not to be, and so can be chosen again.
-    var offersChoosingRepos: Bool { enabled && !clones && !notOrganization && (isMember || notMember) }
+    // A held org offers it too, since choosing its repos is what ends the hold.
+    var offersChoosingRepos: Bool { enabled && !notOrganization && (cloneHeld || (!clones && (isMember || notMember))) }
 
     // Cloning carries on for an org you're not in until you stop it; it's never stopped for you.
-    var offersStoppingCloning: Bool { enabled && clones && notMember && !notOrganization }
+    // A held org can stop cloning too, the way out when its repos never load.
+    var offersStoppingCloning: Bool { enabled && clones && !notOrganization && (notMember || cloneHeld) }
 
     var removable: Bool { isSaved && (notMember || notOrganization) }
 }
@@ -115,6 +120,7 @@ enum OrganizationRows {
         sources.orgs.filter { $0.enabled && notOrganizations.contains($0.id) && listedOwners.contains($0.id) }.map(\.owner)
     }
     static let stopCloning = "Stop cloning"
+    static let cloneHeldNote = "Not cloning new repos until you choose them. If its repos won't load, approve single sign-on or stop cloning to end this."
     static let notCloningSubtitle = "Repos already here keep syncing. Nothing new is cloned."
     static let otherReposSubtitle = "Other repos in this folder keep syncing. Nothing is cloned."
     static let otherReposLabel = "Other GitHub repos"
@@ -178,7 +184,7 @@ enum OrganizationRows {
     // `notOrganizations` holds lowercased owners GitHub has no organization for; `listedOwners` those whose repos ever listed.
     static func rows(
         sources: RepoSources, memberships: Memberships?, defaultFolder: String, judging: Bool = true, login: String? = nil,
-        notOrganizations: Set<String> = [], listedOwners: Set<String> = []
+        notOrganizations: Set<String> = [], listedOwners: Set<String> = [], heldOwners: Set<String> = []
     ) -> [OrgRow] {
         let trusted = memberships.flatMap {
             judging && isComplete($0, sources: sources, login: login, notOrganizations: notOrganizations) ? $0 : nil
@@ -190,7 +196,7 @@ enum OrganizationRows {
                 notMember: trusted.map { !$0.contains(org.owner) } ?? false, isMember: memberships?.contains(org.owner) ?? false,
                 ssoHidden: memberships?.hides(org.owner) ?? false,
                 isOwnLogin: isOwnLogin, notOrganization: isOwnLogin || notOrganizations.contains(org.id),
-                wasOrganization: listedOwners.contains(org.id)
+                wasOrganization: listedOwners.contains(org.id), cloneHeld: org.enabled && org.clones && heldOwners.contains(org.id)
             )
         }
         guard let memberships else { return saved }

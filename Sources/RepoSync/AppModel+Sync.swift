@@ -303,7 +303,9 @@ extension AppModel {
             settings: { [unowned self] in
                 CloneStepSettings(
                     folders: sources.folders, orgs: syncedOrgs, targets: sources.cloneTargets(), known: knownPaths, exclusions: exclusions,
-                    pending: pendingDeletionPaths, resolvedOwners: resolvedOwners, lastSeen: lastSeen, holdsClones: cloneHeld
+                    pending: pendingDeletionPaths, resolvedOwners: resolvedOwners, lastSeen: lastSeen,
+                    heldOwners: cloneHold.map { hold in Set(sources.cloneTargets().map(\.id).filter(hold.holds)) } ?? [],
+                    allowedWhileHeld: cloneHold?.allowedPaths ?? []
                 )
             },
             folderExists: CloneStep.folderIsReadable,

@@ -67,6 +67,8 @@ struct RepoChoice: Identifiable, Equatable {
     var claimedBy: String?
     // It was here and was deleted, so it's asked about rather than cloned unless it's ticked.
     var removedBefore = false
+    // Its org is held and nothing says whether it was here, so it may be one the person deleted.
+    var inDoubt = false
 
     var id: String { repo.name }
     // The clone planner never clones archived repos or over anything holding the name, so only ones already here can be ticked then.
@@ -91,8 +93,10 @@ protocol OnboardingSettings: AnyObject {
     func unexclude(path: String)
     func noteNotOrganization(_ owner: String)
     func requestSync()
-    // Choose repos finished for every org that clones, so cloning held after a lost state file can go on.
-    func releaseCloneHold()
+    // Lowercased owners released, after Choose repos showed their repos and finished, so cloning held after a lost state file can go on.
+    func releaseCloneHold(owners: Set<String>)
+    // Orgs that clone and still wait for Choose repos.
+    var heldCloneOwners: [String] { get }
     func scanRepos() async -> [RepoRef]
     func scanRepos(adding folders: [String]) async -> [RepoRef]
     func namesInMissingFolders() -> Set<String>
@@ -160,6 +164,8 @@ final class OnboardingModel: ObservableObject {
     @Published private(set) var leftOut: [String] = []
     // Orgs left syncing without cloning because their repos couldn't load, for the done step.
     @Published private(set) var notCloning: [String] = []
+    // Orgs still waiting for Choose repos when the step finished, for the done step.
+    @Published private(set) var stillHeld: [String] = []
     // Worked out when a step is entered, so the dots never change while you stay on it.
     @Published private(set) var dotSteps: [OnboardingStep]?
     // nil until known: whether What's new shows the move step, and whether Choose repos started a clone.
@@ -252,7 +258,8 @@ final class OnboardingModel: ObservableObject {
     // `excluded` and `known` hold paths; a repo that's here is looked up where it is, one that isn't where it would be cloned.
     // `leftIn` are the folders the org left repos in, where a known repo that's gone was deleted, as in the org's own folder.
     nonisolated static func choices(
-        for repos: [GitHubRepo], folder: String, disk: ChoiceDisk, excluded: Set<String>, known: Set<String>?, leftIn: [String] = []
+        for repos: [GitHubRepo], folder: String, disk: ChoiceDisk, excluded: Set<String>, known: Set<String>?, leftIn: [String] = [],
+        held: Bool = false
     ) -> [RepoChoice] {
         repos
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
@@ -268,7 +275,9 @@ final class OnboardingModel: ObservableObject {
                     inUnreadableFolder: elsewhere && disk.inUnreadableFolder.contains(key),
                     removedBefore: elsewhere && known.map { known in knownAt.contains { RepoPaths.contains(known, $0) } } == true
                 )
-                choice.selected = !RepoPaths.contains(excluded, path) && (choice.alreadyHere || (choice.isSelectable && !choice.removedBefore))
+                choice.inDoubt = held && elsewhere && !choice.removedBefore && choice.isSelectable
+                choice.selected = !RepoPaths.contains(excluded, path)
+                    && (choice.alreadyHere || (choice.isSelectable && !choice.removedBefore && !choice.inDoubt))
                 return choice
             }
     }
@@ -672,16 +681,11 @@ final class OnboardingModel: ObservableObject {
         let cloning = cloneCount > 0
         notCloning = ChooseRepos.notCloning(orgRepos)
         startedCloning = cloning
-        if !orgRepos.isEmpty {
-            // An org whose repos weren't shown keeps syncing without cloning; Settings' "Choose repos to clone" brings it back here.
-            let loaded = orgRepos.filter { $0.state == .loaded }
-            settings.sources = loaded.reduce(settings.sources) { OrganizationRows.cloningNewRepos($1.org, in: $0) }
-        }
-        if ChooseRepos.coversCloning(
-            orgRepos, targets: settings.sources.cloneTargets(), notOrganizations: settings.notOrganizations, login: settings.githubLogin
-        ) {
-            settings.releaseCloneHold()
-        }
+        // An org whose repos weren't shown keeps syncing without cloning; Settings' "Choose repos to clone" brings it back here.
+        if !orgRepos.isEmpty { settings.sources = loadedOrgs.reduce(settings.sources) { OrganizationRows.cloningNewRepos($1.org, in: $0) } }
+        // Only the orgs whose repos were shown stop waiting, before the sync, so it clones what was ticked for them.
+        settings.releaseCloneHold(owners: Set(loadedOrgs.map(\.id)))
+        stillHeld = settings.heldCloneOwners
         if !orgRepos.isEmpty { settings.requestSync() }
         history.append(step)
         move(to: cloning ? .cloning : .done)
@@ -794,7 +798,7 @@ final class OnboardingModel: ObservableObject {
         disk.inUnreadableFolder = RepoName.keys(settings.namesInUnreadableFolders())
         return Self.choices(
             for: repos, folder: target.folderPath, disk: disk, excluded: settings.exclusions, known: settings.knownPaths,
-            leftIn: OrganizationRows.leftFolders(of: target)
+            leftIn: OrganizationRows.leftFolders(of: target), held: settings.heldCloneOwners.contains { $0.lowercased() == target.id }
         )
     }
 
@@ -857,8 +861,9 @@ final class OnboardingModel: ObservableObject {
     func showPreview(
         memberships: Memberships? = nil, draft: RepoSources? = nil, localRepos: [RepoRef] = [], repoCounts: [String: Int] = [:],
         orgRepos: [OrgRepos] = [], moves: [MovePlan] = [], notCloning: [String] = [], choosing: [String]? = nil, planningFolder: String? = nil,
-        leftOut: [String] = [], moving: Bool = false, volumeSpaces: [String: VolumeSpace] = [:]
+        leftOut: [String] = [], moving: Bool = false, volumeSpaces: [String: VolumeSpace] = [:], stillHeld: [String] = []
     ) {
+        self.stillHeld = stillHeld
         self.volumeSpaces = volumeSpaces
         self.leftOut = leftOut
         isMoving = moving

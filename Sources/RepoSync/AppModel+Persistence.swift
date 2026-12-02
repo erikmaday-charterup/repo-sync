@@ -53,6 +53,9 @@ extension AppModel {
         lastSeen = state.lastSeen
         listedOwners = state.listedOwners
         cloneHold = state.cloneHold
+        // A hold saved before owners were kept holds every org that clones.
+        if cloneHold != nil, cloneHold?.heldOwners == nil { cloneHold?.heldOwners = Set(sources.cloneTargets().map(\.id)) }
+        pruneCloneHold()
         if state.cloneRecordsLost {
             keepUnreadableState(data, what: "the clone records in state.json")
             holdCloning(salvaging: data)
@@ -71,7 +74,7 @@ extension AppModel {
             : "Couldn't read \(what), and couldn't keep a copy as \(name)")
     }
 
-    // Without the clone records a deleted repo looks new, so nothing clones until Choose repos finishes. Meanwhile every repo the
+    // Without the clone records a deleted repo looks new, so the orgs that clone wait for Choose repos. Meanwhile every repo the
     // file, history and the folders still name counts as known, so one that's gone is asked about rather than ticked.
     private func holdCloning(salvaging data: Data?) {
         let folders = recordFolders
@@ -83,8 +86,14 @@ extension AppModel {
             onDisk
         )
         knownPaths = RepoPaths.union(knownPaths ?? [], recovered)
-        if cloneHold == nil { cloneHold = CloneHold() }
-        log("Cloning is held until repos are chosen again; \(RepoCount.text(recovered.count)) known from state.json, history and the repos folders")
+        let owners = sources.cloneTargets()
+        if !owners.isEmpty {
+            var hold = cloneHold ?? CloneHold()
+            hold.heldOwners = (hold.heldOwners ?? []).union(owners.map(\.id))
+            cloneHold = hold
+            log("Cloning for \(MoveSummary.names(owners.map(\.owner))) is held until its repos are chosen again; "
+                + "\(RepoCount.text(recovered.count)) known from state.json, history and the repos folders")
+        }
         saveState()
     }
 
