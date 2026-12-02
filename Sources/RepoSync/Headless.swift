@@ -52,6 +52,7 @@ enum Headless {
             renderCloneStop(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderCloneHold(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderEveryBanner(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            renderAllGood(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             snapshot(MenuBarIconSheet(), appearance: appearance, to: outDir.appendingPathComponent("menu-bar-icon-\(suffix).png"))
         }
         exit(0)
@@ -958,6 +959,22 @@ enum Headless {
         model.showPreviewCloneHold(false)
         model.showPreviewSetup(readySetup, login: "jdoe")
         model.showPreviewOrganizations(sources, memberships: memberships, problems: [:], repoCount: 86)
+        showMenuSample(model)
+    }
+
+    // Nothing needs the person, so the panel shows its one quiet line.
+    @MainActor
+    private static func renderAllGood(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        let sample = ActionSample()
+        let live = ["api", "docs-site", "web-app"].map { RepoLive(name: $0, path: sample.path($0), branch: "main", defaultBranch: "main", worktrees: []) }
+        model.showPreviewIdle()
+        model.showPreviewAccess(.working)
+        model.showPreviewActions(live: live, repoCount: 86, lastSync: sample.lastSync, stashes: [], restoreModes: [:], worktrees: [], plan: nil, result: nil)
+        model.showPreviewStatuses(live.map { RepoStatus(name: $0.name, path: $0.path, outcome: .current, lastPulled: Date()) })
+        model.pane = .main
+        snapshot(MenuPanel().environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("main-all-good-\(suffix).png"))
+        snapshot(MenuPanel().environmentObject(model).environment(\.panelHeightLimit, shortScreenLimit), appearance: appearance,
+                 to: outDir.appendingPathComponent("main-all-good-short-screen-\(suffix).png"))
         showMenuSample(model)
     }
 

@@ -120,3 +120,57 @@ final class MenuRowPolishTests: XCTestCase {
         XCTAssertNotNil(model.availableUpdate)
     }
 }
+
+final class RestingLineTests: XCTestCase {
+    private func clean(count: Int = 86) -> RestingLine.State {
+        RestingLine.State(repoCount: count, outcomes: [.current, .pulled(commits: 2)])
+    }
+
+    func testCleanPanelSaysEveryRepoIsUpToDate() {
+        XCTAssertEqual(RestingLine.text(clean()), "All 86 repos are up to date.")
+    }
+
+    func testOneRepoReadsInTheSingular() {
+        XCTAssertEqual(RestingLine.text(clean(count: 1)), "Your repo is up to date.")
+    }
+
+    func testNothingSyncedOrNoReposShowsNothing() {
+        XCTAssertNil(RestingLine.text(RestingLine.State(repoCount: 3, outcomes: [])))
+        XCTAssertNil(RestingLine.text(RestingLine.State(repoCount: 0, outcomes: [.current])))
+    }
+
+    func testEachConditionHidesIt() {
+        let changes: [(String, (inout RestingLine.State) -> Void)] = [
+            ("problem", { $0.hasProblemNotices = true }), ("calm", { $0.hasCalmNotices = true }),
+            ("stopped", { $0.syncStopped = true }), ("result", { $0.hasResult = true }),
+            ("offMain", { $0.hasOffMain = true }), ("stash", { $0.hasStashes = true }),
+            ("worktree", { $0.hasWorktrees = true }), ("attention", { $0.hasAttention = true }),
+            ("deleted", { $0.hasDeleted = true }), ("busy", { $0.isBusy = true }),
+            ("unreachable", { $0.isReachable = false }),
+            ("skipped", { $0.outcomes.append(.skipped(reason: "Uncommitted changes", behind: 1)) }),
+            ("failed", { $0.outcomes.append(.failed(reason: "Timed out")) })
+        ]
+        for (name, change) in changes {
+            var state = clean()
+            change(&state)
+            XCTAssertNil(RestingLine.text(state), name)
+        }
+    }
+}
+
+final class TextButtonTintTests: XCTestCase {
+    func testQuietActionsRestSecondaryAndTakeTheAccentWhenActive() {
+        XCTAssertEqual(TextButtonTint.resolve(quiet: true, enabled: true, active: false), .secondary)
+        XCTAssertEqual(TextButtonTint.resolve(quiet: true, enabled: true, active: true), .accent)
+    }
+
+    func testOrdinaryButtonsStayAccentAndDisabledStaysTertiary() {
+        XCTAssertEqual(TextButtonTint.resolve(quiet: false, enabled: true, active: false), .accent)
+        XCTAssertEqual(TextButtonTint.resolve(quiet: true, enabled: false, active: true), .tertiary)
+        XCTAssertEqual(TextButtonTint.resolve(quiet: false, enabled: false, active: false), .tertiary)
+    }
+
+    func testRowsReserveTheHoverActionHeight() {
+        XCTAssertEqual(MenuRowMetrics.actionHeight, 18)
+    }
+}

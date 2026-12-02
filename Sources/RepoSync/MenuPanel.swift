@@ -115,6 +115,7 @@ private struct MainPane: View {
                         }
                         AccessBanner()
                         SyncHeader()
+                        RestingLineView()
                         ResultLine()
                     }
                     .readingHeight { headerHeight = $0 }
@@ -176,6 +177,41 @@ private struct SyncHeader: View {
 
     private var githubTint: Color {
         model.accessRefused || model.reachability == .failing ? .red : .primary
+    }
+}
+
+private extension AppModel {
+    var restingLineState: RestingLine.State {
+        RestingLine.State(
+            repoCount: repoCount, outcomes: statuses.map(\.outcome),
+            hasProblemNotices: !menuNoticeItems.isEmpty,
+            hasCalmNotices: AccessGuidance.goneNotice(goneOrganizations) != nil || showsCloneHoldNote,
+            syncStopped: accessGuidance.map { $0.syncStopped && !$0.isQuiet } ?? false,
+            hasResult: actionResult != nil,
+            hasOffMain: live.contains { $0.branch != $0.defaultBranch },
+            hasStashes: !stashes.isEmpty,
+            hasWorktrees: live.contains { !$0.worktrees.isEmpty },
+            hasAttention: !notPulledRows.isEmpty,
+            hasDeleted: !pendingDeletionPaths.isEmpty,
+            isBusy: isSyncing || isCloning || isActing,
+            isReachable: reachability == .reachable
+        )
+    }
+}
+
+private struct RestingLineView: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        if let text = RestingLine.text(model.restingLineState) {
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.circle.fill").font(.system(size: 11)).foregroundStyle(.green).accessibilityHidden(true)
+                Text(text).font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+            .accessibilityElement(children: .combine)
+        }
     }
 }
 
@@ -263,7 +299,9 @@ private struct AccessBanner: View {
         if let guidance = model.accessGuidance {
             let stopped = guidance.syncStopped && !guidance.isQuiet
             BannerBox(stopped: stopped) {
-                if stopped {
+                if guidance.command == nil && !guidance.offersSetup {
+                    ProblemNote(text: guidance.message, warning: stopped, action: guidance.action)
+                } else if stopped {
                     WarningText(text: guidance.message, color: .red)
                 } else {
                     Text(guidance.message).font(.system(size: 12)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
@@ -278,7 +316,7 @@ private struct AccessBanner: View {
                         }
                     }
                 }
-                if let action = guidance.action { ProblemButton(action: action) }
+                if (guidance.command != nil || guidance.offersSetup), let action = guidance.action { ProblemButton(action: action) }
             }
         }
     }
@@ -327,8 +365,7 @@ private struct MenuNotices: View {
         if !model.menuNoticeItems.isEmpty {
             BannerBox(stopped: true) {
                 ForEach(model.menuNoticeItems, id: \.self) { notice in
-                    WarningText(text: notice.message, color: .red)
-                    ProblemButton(action: notice.action)
+                    ProblemNote(text: notice.message, warning: true, action: notice.action)
                 }
             }
             .id(Self.problemsID)
@@ -351,16 +388,51 @@ private struct MenuNotices: View {
     }
 }
 
+// The action trails the text on one line when both fit, and sits below it otherwise.
+private struct ProblemNote: View {
+    let text: String
+    let warning: Bool
+    let action: ProblemAction?
+
+    var body: some View {
+        if let action {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    message
+                    Spacer(minLength: 8)
+                    ProblemButton(action: action, inline: true)
+                }
+                VStack(alignment: .leading, spacing: 7) {
+                    message
+                    ProblemButton(action: action)
+                }
+            }
+        } else {
+            message
+        }
+    }
+
+    @ViewBuilder private var message: some View {
+        if warning {
+            WarningText(text: text, color: .red)
+        } else {
+            Text(text).font(.system(size: 12)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 // Left-aligned with the text above, since a text button carries its own padding.
 private struct ProblemButton: View {
     @EnvironmentObject private var model: AppModel
     let action: ProblemAction
+    var inline = false
 
     var body: some View {
         TextButton(title: action.title) {
             action.perform(showSettings: { model.pane = .settings }, open: { NSWorkspace.shared.open($0) })
         }
-        .padding(.leading, -6)
+        .padding(.leading, inline ? 0 : -6)
+        .padding(.trailing, inline ? -6 : 0)
     }
 }
 
@@ -373,7 +445,10 @@ private struct BannerBox<Content: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 8).fill(stopped ? Color.red.opacity(0.08) : Color.primary.opacity(0.045)))
+            .background(
+                RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.045))
+                    .overlay(RoundedRectangle(cornerRadius: 8).fill(Color.red.opacity(stopped ? 0.03 : 0)))
+            )
             .padding(.horizontal, 10)
             .padding(.bottom, 8)
     }
@@ -465,6 +540,33 @@ enum MenuListCopy {
     // A pull that couldn't reach GitHub is tried again by the next sync, which the stored reason doesn't say.
     static func attentionReason(_ reason: String) -> String {
         reason == SyncEngine.unreachableReason ? "\(reason). It tries again on the next sync." : reason
+    }
+}
+
+// One calm line for when nothing in the panel needs the person and the last sync left every repo current or pulled.
+enum RestingLine {
+    struct State {
+        var repoCount = 0
+        var outcomes: [RepoOutcome] = []
+        var hasProblemNotices = false
+        var hasCalmNotices = false
+        var syncStopped = false
+        var hasResult = false
+        var hasOffMain = false
+        var hasStashes = false
+        var hasWorktrees = false
+        var hasAttention = false
+        var hasDeleted = false
+        var isBusy = false
+        var isReachable = true
+    }
+
+    static func text(_ state: State) -> String? {
+        guard state.repoCount > 0, !state.outcomes.isEmpty else { return nil }
+        let quiet = !(state.hasProblemNotices || state.hasCalmNotices || state.syncStopped || state.hasResult || state.hasOffMain
+            || state.hasStashes || state.hasWorktrees || state.hasAttention || state.hasDeleted || state.isBusy) && state.isReachable
+        guard quiet, state.outcomes.allSatisfy({ !$0.needsAttention }) else { return nil }
+        return state.repoCount == 1 ? "Your repo is up to date." : "All \(state.repoCount) repos are up to date."
     }
 }
 
@@ -648,7 +750,7 @@ private struct RepoLists: View {
         }
         .onChange(of: closings) { _ in expanded = [] }
 
-        if attention.isEmpty && offDefault.isEmpty && deleted.isEmpty && model.repoCount > 0 {
+        if attention.isEmpty && offDefault.isEmpty && deleted.isEmpty && model.repoCount > 0 && RestingLine.text(model.restingLineState) == nil {
             Text(MenuListCopy.allCurrent(defaultBranches: model.live.map(\.defaultBranch)))
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
@@ -718,7 +820,7 @@ private struct StashRow: View {
                 HStack(spacing: 8) {
                     RepoLabel.text(stash.repoName, hint: folderHint).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 8)
-                    TextButton(title: "Restore") { model.pane = .restore(hash: stash.hash) }
+                    TextButton(title: "Restore", quiet: true) { model.pane = .restore(hash: stash.hash) }
                         .disabled(model.isSyncing || model.isActing)
                         .help(MenuListCopy.disabledHelp(syncing: model.isSyncing, acting: model.isActing))
                 }
@@ -809,6 +911,7 @@ private struct AttentionRow: View {
                         Text(behind).font(.system(size: 12)).foregroundStyle(.secondary)
                     }
                 }
+                .frame(minHeight: MenuRowMetrics.actionHeight)
                 Text(reason)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
@@ -854,8 +957,8 @@ private struct DeletedRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 6) {
-                TextButton(title: "Clone again") { model.recloneDeleted(path: path) }
-                TextButton(title: "Exclude") { model.exclude(path: path) }
+                TextButton(title: "Clone again", quiet: true) { model.recloneDeleted(path: path) }
+                TextButton(title: "Exclude", quiet: true) { model.exclude(path: path) }
             }
             .padding(.leading, 8)
         }
@@ -891,6 +994,7 @@ private struct RepoRow: View {
                         .truncationMode(.middle)
                 }
             }
+            .frame(minHeight: MenuRowMetrics.actionHeight)
         }
         .menuRowActions(MenuRowAction.offMain(item), path: path)
     }
@@ -899,7 +1003,7 @@ private struct RepoRow: View {
         if let item {
             switch item.status {
             case .ready, .needsChoice:
-                TextButton(title: BackToMainLabel.row(defaultBranch: item.defaultBranch)) { model.backToMain(path: path) }
+                TextButton(title: BackToMainLabel.row(defaultBranch: item.defaultBranch), quiet: true) { model.backToMain(path: path) }
                     .disabled(model.isSyncing || model.isActing)
                     .help(MenuListCopy.disabledHelp(syncing: model.isSyncing, acting: model.isActing))
             case .blocked(let reason):
@@ -999,7 +1103,7 @@ private struct IconButton: View {
             Image(systemName: symbol)
                 .font(.system(size: 12))
                 .foregroundStyle(hovering ? .primary : .secondary)
-                .frame(width: 22, height: 18)
+                .frame(width: 22, height: MenuRowMetrics.actionHeight)
                 .background(RoundedRectangle(cornerRadius: 4).fill(hovering ? Color.primary.opacity(0.08) : .clear))
                 .contentShape(Rectangle())
         }
@@ -1011,23 +1115,55 @@ private struct IconButton: View {
     }
 }
 
+enum MenuRowMetrics {
+    // The tallest thing a row swaps in on hover, so resting and hovered rows are the same height.
+    static let actionHeight: CGFloat = 18
+}
+
+enum TextButtonTint: Equatable {
+    case accent, secondary, tertiary
+
+    // Repeating row actions rest quiet and take the accent when pointed at or focused; disabled reads the same either way.
+    static func resolve(quiet: Bool, enabled: Bool, active: Bool) -> TextButtonTint {
+        if !enabled { return .tertiary }
+        return quiet && !active ? .secondary : .accent
+    }
+
+    var style: AnyShapeStyle {
+        switch self {
+        case .accent: return AnyShapeStyle(Color.accentColor)
+        case .secondary: return AnyShapeStyle(.secondary)
+        case .tertiary: return AnyShapeStyle(.tertiary)
+        }
+    }
+}
+
 struct TextButton: View {
     let title: String
+    var quiet = false
     let action: () -> Void
     @State private var hovering = false
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.isFocused) private var isFocused
+
+    init(title: String, quiet: Bool = false, action: @escaping () -> Void) {
+        self.title = title
+        self.quiet = quiet
+        self.action = action
+    }
 
     var body: some View {
+        let tint = TextButtonTint.resolve(quiet: quiet, enabled: isEnabled, active: hovering || isFocused)
         Button(action: action) {
             Text(title)
                 .font(.system(size: 12))
                 // Disabled reads like the app's other unavailable text, which stays legible in dark mode.
-                .foregroundStyle(isEnabled ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.tertiary))
+                .foregroundStyle(tint.style)
                 .lineLimit(1)
                 .fixedSize()
                 .padding(.horizontal, 6)
                 .padding(.vertical, 1)
-                .background(RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity(hovering && isEnabled ? 0.10 : 0)))
+                .background(RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity((hovering || isFocused) && isEnabled ? 0.10 : 0)))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
