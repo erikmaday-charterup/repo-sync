@@ -54,6 +54,7 @@ enum MoveBookkeeping {
 
 enum MoveRunner {
     // Quitting partway must leave every repo in a configured folder, so the folders are settled before the first rename and each result is recorded as it lands.
+    // Cancelling lets the repo being moved finish and starts no more; the rest stay where they are, left there to move later.
     @MainActor
     static func run(
         _ plan: MovePlan, commitIntent: () -> Void, move: (MoveItem) async -> MoveOutcome, record: (MoveResult) -> Void
@@ -61,6 +62,7 @@ enum MoveRunner {
         commitIntent()
         var results: [MoveResult] = []
         for item in plan.moving {
+            guard !Task.isCancelled else { break }
             let result = MoveResult(item: item, outcome: await move(item))
             record(result)
             results.append(result)

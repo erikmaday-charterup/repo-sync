@@ -27,9 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var tooltipTimer: Timer?
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let model, model.clonesNeedEndingBeforeQuit else { return .terminateNow }
-        model.endCloningForQuit { sender.reply(toApplicationShouldTerminate: true) }
-        return .terminateLater
+        guard let model else { return .terminateNow }
+        return model.prepareForQuit { sender.reply(toApplicationShouldTerminate: true) } ? .terminateLater : .terminateNow
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

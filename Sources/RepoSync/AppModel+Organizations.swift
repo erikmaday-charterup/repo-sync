@@ -225,18 +225,24 @@ extension AppModel {
         let destination = URL(fileURLWithPath: plan.to, isDirectory: true)
         return runAction(total: total, moving: Set(plan.moving.map(\.repo.url.path))) { [self] in
             var done = 0
-            let results = await MoveRunner.run(
-                plan,
-                commitIntent: { leave(plan) },
-                move: { await RepoMover.move($0, to: destination) },
-                record: { result in
-                    if case .failed(let reason) = result.outcome { log("Couldn't move \(result.item.repo.url.path): \(reason)") }
-                    adopt(MoveBookkeeping.applying([result], to: pathState))
-                    saveState()
-                    done += 1
-                    advanceActionProgress(done: done, total: total)
-                }
-            )
+            // In a task of its own, so Quit can let the repo being moved finish and start no more.
+            let moving = Task {
+                await MoveRunner.run(
+                    plan,
+                    commitIntent: { leave(plan) },
+                    move: { await moveRepo($0, destination) },
+                    record: { result in
+                        if case .failed(let reason) = result.outcome { log("Couldn't move \(result.item.repo.url.path): \(reason)") }
+                        adopt(MoveBookkeeping.applying([result], to: pathState))
+                        saveState()
+                        done += 1
+                        advanceActionProgress(done: done, total: total)
+                    }
+                )
+            }
+            moveTask = moving
+            let results = await moving.value
+            moveTask = nil
             saveState()
             // The gate holds both until the move ends: the repos are scanned again where they are now, then synced.
             _ = actionGate.requestDiscovery(isActing: true)

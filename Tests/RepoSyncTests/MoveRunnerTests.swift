@@ -111,6 +111,30 @@ final class MoveRunnerTests: XCTestCase {
         }
     }
 
+    // Quit cancels the run: the repo being moved finishes and is recorded, and no other starts.
+    func testACancelledRunFinishesTheRepoBeingMovedAndStartsNoMore() async {
+        var moved: [String] = []
+        var recorded: [String] = []
+        let plan = plan
+        let run = Task {
+            await MoveRunner.run(
+                plan,
+                commitIntent: {},
+                move: { item in
+                    moved.append(item.repo.name)
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    return .moved(newPath: self.infraFolder + "/" + item.repo.name)
+                },
+                record: { recorded.append($0.item.repo.name) }
+            )
+        }
+        let results = await run.value
+
+        XCTAssertEqual(moved, ["vpc"])
+        XCTAssertEqual(recorded, ["vpc"])
+        XCTAssertEqual(results.map(\.item.repo.name), ["vpc"])
+    }
+
     func testEachResultIsRecordedBeforeTheNextRepoMoves() async {
         let (snapshots, results) = await savedAtEveryStep()
 

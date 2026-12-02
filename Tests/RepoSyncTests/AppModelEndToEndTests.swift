@@ -273,6 +273,78 @@ final class AppModelEndToEndTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(model.history.first).cloned, [])
     }
 
+    // MARK: Quit during a move
+
+    private func launchHoldingTheFirstMove(_ gate: MoveGate) async throws -> AppModel {
+        for name in Self.webRepos { try world.makeOrigin("acme-web", name) }
+        _ = try world.folder("Code")
+        world.save(RepoSources(orgs: [org("acme-web", "Code")], other: nil))
+        let model = try await world.launch(moveRepo: { item, folder in
+            let outcome = await RepoMover.move(item, to: folder)
+            await gate.pass(item.repo.name)
+            return outcome
+        })
+        await model.changeFolder(of: "acme-web", to: world.path("Work/web"))?.value
+        return model
+    }
+
+    // Quit lets the repo being moved finish and starts no more; the rest stay in Code, left there to move later.
+    func testQuitDuringAMoveWaitsForTheRepoBeingMovedAndStartsNoMore() async throws {
+        let gate = MoveGate()
+        let model = try await launchHoldingTheFirstMove(gate)
+        let move = try XCTUnwrap(model.moveRepos())
+        await waitUntil("the first repo to be moved and held") { gate.holding != nil }
+        let first = try XCTUnwrap(gate.holding)
+
+        var replies = 0
+        var repliedWhileHolding = false
+        let waits = model.prepareForQuit(within: 60) {
+            replies += 1
+            repliedWhileHolding = gate.holding != nil
+        }
+        XCTAssertTrue(waits, "Quit didn't wait for the move")
+        gate.release()
+        await waitUntil("Quit to get its answer") { replies > 0 }
+
+        XCTAssertFalse(repliedWhileHolding, "Quit answered before the repo being moved was done")
+        XCTAssertEqual(world.entries(in: "Work/web"), [first])
+        XCTAssertEqual(world.entries(in: "Code"), Set(Self.webRepos).subtracting([first]))
+        var web = org("acme-web", "Work/web")
+        web.leftIn = [world.path("Code")]
+        XCTAssertEqual(model.sources, RepoSources(orgs: [web], other: nil))
+        await move.value
+        await world.settle(model)
+        XCTAssertEqual(replies, 1)
+    }
+
+    // A move that won't end can't hold Quit past its limit, and Quit is answered once.
+    func testQuitDuringAMoveIsAnsweredOnceWithinItsLimit() async throws {
+        let gate = MoveGate()
+        let model = try await launchHoldingTheFirstMove(gate)
+        let move = try XCTUnwrap(model.moveRepos())
+        await waitUntil("the first repo to be moved and held") { gate.holding != nil }
+
+        var replies = 0
+        XCTAssertTrue(model.prepareForQuit(within: 0.5) { replies += 1 })
+        await waitUntil("Quit to get its answer") { replies > 0 }
+
+        XCTAssertNotNil(gate.holding, "Quit waited for the move instead of its limit")
+        gate.release()
+        await move.value
+        await world.settle(model)
+        XCTAssertEqual(replies, 1)
+    }
+
+    func testQuitWithNothingInFlightGoesAheadAtOnce() async throws {
+        try world.makeOrigin("acme-web", "api")
+        world.save(RepoSources(orgs: [org("acme-web", "Code")], other: nil))
+        let model = try await world.launch()
+
+        var replies = 0
+        XCTAssertFalse(model.prepareForQuit { replies += 1 })
+        XCTAssertEqual(replies, 0)
+    }
+
     // MARK: Downgrade after a move
 
     private func assert101ClonesNothing(file: StaticString = #filePath, line: UInt = #line) async throws {
@@ -472,7 +544,7 @@ final class AppModelEndToEndTests: XCTestCase {
         let afterClone = AfterClone()
         let model = try await world.launch(cloneRepo: { repo, folder in
             let outcome = await Cloner.clone(repo, into: folder)
-            await afterClone.run(repo.name)
+            afterClone.run(repo.name)
             return outcome
         })
         XCTAssertEqual(world.entries(in: "Code"), ["api"])
@@ -750,5 +822,26 @@ private final class AfterClone {
 
     func run(_ name: String) {
         actions.removeValue(forKey: name)?()
+    }
+}
+
+// Holds the first repo moved, after its move and before the next starts, until the test releases it.
+@MainActor
+private final class MoveGate {
+    private(set) var holding: String?
+    private var used = false
+    private var waiting: CheckedContinuation<Void, Never>?
+
+    func pass(_ name: String) async {
+        guard !used else { return }
+        used = true
+        holding = name
+        await withCheckedContinuation { waiting = $0 }
+        holding = nil
+    }
+
+    func release() {
+        waiting?.resume()
+        waiting = nil
     }
 }

@@ -166,6 +166,8 @@ final class AppModel: ObservableObject {
     var syncTask: Task<Void, Never>?
     // The clone step of the sync in flight, which Stop cancels.
     var cloneTask: Task<CloneRun?, Never>?
+    // The repos being moved, which Quit waits for.
+    var moveTask: Task<[MoveResult], Never>?
     var discoveryTask: Task<Void, Never>?
     private var timer: Timer?
     private var networkMonitor: NWPathMonitor?
@@ -209,8 +211,9 @@ final class AppModel: ObservableObject {
     let wait: (TimeInterval) async -> Void
     // Tests pass one that records the URL, so nothing opens a real browser.
     let openURL: (URL) -> Void
-    // Tests wrap it to act at a chosen moment of a real clone.
+    // Tests wrap these to act at a chosen moment of a real clone or move.
     let cloneRepo: (GitHubRepo, URL) async -> CloneOutcome
+    let moveRepo: (MoveItem, URL) async -> MoveOutcome
     // Off in tests, which call timerTicked and macDidWake themselves, so no real tick or wake lands in the middle of one.
     private let watchesSystem: Bool
     var isPreview: Bool { mode == .preview }
@@ -221,6 +224,7 @@ final class AppModel: ObservableObject {
         wait: @escaping (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) },
         openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
         cloneRepo: @escaping (GitHubRepo, URL) async -> CloneOutcome = { await Cloner.clone($0, into: $1) },
+        moveRepo: @escaping (MoveItem, URL) async -> MoveOutcome = { await RepoMover.move($0, to: $1) },
         watchesSystem: Bool = true
     ) {
         let fileManager = FileManager.default
@@ -228,6 +232,7 @@ final class AppModel: ObservableObject {
         self.wait = wait
         self.openURL = openURL
         self.cloneRepo = cloneRepo
+        self.moveRepo = moveRepo
         self.watchesSystem = watchesSystem
         let folders = mode.folders(
             applicationSupport: fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0],

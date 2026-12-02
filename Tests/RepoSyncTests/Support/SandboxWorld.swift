@@ -136,10 +136,16 @@ final class SandboxWorld {
 
     // The support folder is made first, as make-sandbox.sh does, so the launch keeps the settings seeded here.
     // No real tick, sleep or wake reaches the model; a test that needs one calls timerTicked or macDidWake.
-    func launch(cloneRepo: @escaping (GitHubRepo, URL) async -> CloneOutcome = { await Cloner.clone($0, into: $1) }) async throws -> AppModel {
+    func launch(
+        cloneRepo: @escaping (GitHubRepo, URL) async -> CloneOutcome = { await Cloner.clone($0, into: $1) },
+        moveRepo: @escaping (MoveItem, URL) async -> MoveOutcome = { await RepoMover.move($0, to: $1) }
+    ) async throws -> AppModel {
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         // Checks after wake or a network return run at once, so none is left waiting on the real clock after a test.
-        let model = AppModel(mode: .sandbox(root: root), sandboxSettingsSuite: settings.name, wait: { _ in }, cloneRepo: cloneRepo, watchesSystem: false)
+        let model = AppModel(
+            mode: .sandbox(root: root), sandboxSettingsSuite: settings.name, wait: { _ in }, cloneRepo: cloneRepo, moveRepo: moveRepo,
+            watchesSystem: false
+        )
         return await started(model)
     }
 
