@@ -87,6 +87,7 @@ struct WorktreesTab: View {
                 }
                 .width(min: 80, ideal: 85)
             }
+            .withoutStripedRows()
             .overlay {
                 if let message = RepoTable.emptyMessage(scope: .worktrees, query: query, shown: shown.count, loaded: model.liveLoaded) {
                     Text(message).foregroundStyle(.secondary)

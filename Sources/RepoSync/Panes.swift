@@ -74,13 +74,17 @@ private struct PaneSectionLabel: View {
 }
 
 enum DayLabel {
-    static func title(for date: Date, now: Date = Date()) -> String {
-        let calendar = Calendar.current
+    static func title(for date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         if calendar.isDate(date, inSameDayAs: now) { return "Today" }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
             return "Yesterday"
         }
-        return date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US")
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.dateFormat = calendar.component(.year, from: date) == calendar.component(.year, from: now) ? "MMMM d" : "MMMM d, yyyy"
+        return formatter.string(from: date)
     }
 
     static func time(_ date: Date) -> String {
@@ -91,23 +95,57 @@ enum DayLabel {
 // MARK: History
 
 enum HistoryCopy {
-    static func empty(syncsSomething: Bool) -> String {
-        syncsSomething ? "No syncs yet." : "No syncs yet. The first one runs once an organization is ticked."
+    static func empty(syncsSomething: Bool, next: Date?, now: Date, reachability: Reachability) -> String {
+        guard syncsSomething else { return "The first sync runs once an organization is ticked." }
+        return "Next sync: \(NextSyncText.text(next: next, now: now, reachability: reachability))."
+    }
+
+    static let emptyTitle = "Nothing synced yet"
+}
+
+struct HistoryIssue: Equatable {
+    let name: String
+    let path: String?
+    let reason: String
+    let isFailure: Bool
+}
+
+enum HistoryRunMark {
+    static func symbol(for run: SyncRun) -> StatusSymbol {
+        if let stopped = run.stopped {
+            return stopped == AppModel.StopReason.unreachable
+                ? StatusSymbol(name: "wifi.slash", tone: .secondary)
+                : StatusSymbol(name: "xmark.circle.fill", tone: .red)
+        }
+        if !run.failed.isEmpty { return StatusSymbol(name: "xmark.circle.fill", tone: .red) }
+        if !run.skipped.isEmpty || run.stoppedCloning { return StatusSymbol(name: "exclamationmark.triangle.fill", tone: .orange) }
+        return StatusSymbol(name: "checkmark.circle", tone: .secondary)
+    }
+
+    // Failures first, then skips; a stopped run has no per-repo detail to open.
+    static func issues(in run: SyncRun) -> [HistoryIssue] {
+        let failed = run.failed.map { HistoryIssue(name: $0.name, path: $0.path, reason: $0.reason, isFailure: true) }
+        let skipped = run.skipped.map {
+            HistoryIssue(name: $0.name, path: $0.path, reason: $0.behind > 0 ? "\($0.reason), \($0.behind) behind" : $0.reason, isFailure: false)
+        }
+        return failed + skipped
     }
 }
 
 struct HistoryPane: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expanded: Set<UUID>
+
+    init(expanded: Set<UUID> = []) {
+        _expanded = State(initialValue: expanded)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PaneHeader(title: "Sync history", backTitle: "Back", back: .main)
             if model.history.isEmpty && model.actionHistory.isEmpty {
-                Text(HistoryCopy.empty(syncsSomething: !model.sources.folders.isEmpty))
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
+                emptyState
             } else {
                 FittedScroll {
                     VStack(alignment: .leading, spacing: 0) {
@@ -115,7 +153,8 @@ struct HistoryPane: View {
                             PaneSectionLabel(day.title)
                             ForEach(day.notable) { entry in
                                 switch entry {
-                                case .sync(let run): RunRow(run: run)
+                                case .sync(let run):
+                                    RunRow(run: run, expanded: expanded.contains(run.id)) { toggle(run.id) }
                                 case .action(let run): ActionRow(run: run)
                                 }
                             }
@@ -132,8 +171,46 @@ struct HistoryPane: View {
                 }
             }
             Hairline()
-            FooterItem(title: "Open raw log", shortcut: "") { model.openLog() }
+            RawLogLink { model.openLog() }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 6)
         }
+    }
+
+    private var emptyState: some View {
+        let syncsSomething = !model.sources.folders.isEmpty
+        return VStack(spacing: 6) {
+            Image(systemName: "clock.arrow.circlepath")
+                .font(.system(size: 34, weight: .light))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+                .padding(.bottom, 4)
+            Text(HistoryCopy.emptyTitle).font(.system(size: 13, weight: .medium))
+            TimelineView(.periodic(from: .now, by: 15)) { context in
+                Text(HistoryCopy.empty(syncsSomething: syncsSomething, next: model.nextSync, now: context.date, reachability: model.reachability))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if syncsSomething {
+                Button("Sync now") { model.syncNow() }
+                    .controlSize(.small)
+                    .disabled(model.isSyncing)
+                    .padding(.top, 6)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 24)
+    }
+
+    private func toggle(_ id: UUID) {
+        let change = {
+            if expanded.contains(id) { expanded.remove(id) } else { expanded.insert(id) }
+        }
+        if reduceMotion { change() } else { withAnimation(.easeOut(duration: 0.15), change) }
     }
 
     private var days: [HistoryDay] {
@@ -141,21 +218,39 @@ struct HistoryPane: View {
     }
 }
 
+private struct RawLogLink: View {
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Text("Open raw log")
+                .font(.system(size: 11))
+                .foregroundStyle(hovering ? .primary : .secondary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
 private struct ActionRow: View {
     let run: ActionRun
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(DayLabel.time(run.started))
-                .font(.system(size: 13))
-                .monospacedDigit()
-                .frame(width: 66, alignment: .leading)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             if run.failed { FailureMark() }
             Text(run.summary)
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer()
+            Spacer(minLength: 8)
+            Text(DayLabel.time(run.started))
+                .font(.system(size: 12))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 4)
@@ -165,27 +260,93 @@ private struct ActionRow: View {
 private struct RunRow: View {
     @EnvironmentObject private var model: AppModel
     let run: SyncRun
+    let expanded: Bool
+    let toggle: () -> Void
 
     var body: some View {
-        Button {
-            model.pane = .run(run.id)
-        } label: {
+        let issues = HistoryRunMark.issues(in: run)
+        let symbol = HistoryRunMark.symbol(for: run)
+        VStack(alignment: .leading, spacing: 0) {
             HoverRow(verticalPadding: 4) { _ in
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(DayLabel.time(run.started))
-                        .font(.system(size: 13))
-                        .monospacedDigit()
-                        .frame(width: 66, alignment: .leading)
-                    Text(run.summary)
-                        .font(.system(size: 12))
-                        // Not reaching GitHub isn't a failure on its own, so only other stops are red.
-                        .foregroundStyle(run.stopped == nil || run.stopped == AppModel.StopReason.unreachable ? Color.secondary : Color.red)
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    disclosure(hasIssues: !issues.isEmpty)
+                    Button {
+                        model.pane = .run(run.id)
+                    } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: symbol.name)
+                                .symbolRenderingMode(.hierarchical)
+                                .font(.system(size: 12))
+                                .foregroundStyle(symbol.color)
+                                .accessibilityHidden(true)
+                            Text(run.summary)
+                                .font(.system(size: 12))
+                                .foregroundStyle(.primary)
+                            Spacer(minLength: 8)
+                            Text(DayLabel.time(run.started))
+                                .font(.system(size: 12))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
             }
+            if expanded && !issues.isEmpty {
+                IssueList(issues: issues, hints: FolderHints(paths: run.listedPaths + model.live.map(\.path)))
+            }
         }
-        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder private func disclosure(hasIssues: Bool) -> some View {
+        if hasIssues {
+            Button(action: toggle) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(expanded ? 90 : 0))
+                    .frame(width: 12, height: 16)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(expanded ? "Hide repos" : "Show repos")
+            .accessibilityLabel(expanded ? "Hide repos" : "Show repos")
+        } else {
+            Color.clear.frame(width: 12, height: 16)
+        }
+    }
+}
+
+private struct IssueList: View {
+    let issues: [HistoryIssue]
+    let hints: FolderHints
+    private static let limit = 6
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(Array(issues.prefix(Self.limit).enumerated()), id: \.offset) { _, issue in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    RepoLabel.text(issue.name, hint: issue.path.flatMap(hints.hint(for:)))
+                        .font(.system(size: 12, weight: .medium))
+                    Text(issue.reason)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if issues.count > Self.limit {
+                Text("and \(issues.count - Self.limit) more, in the run's details")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.leading, 56)
+        .padding(.trailing, 16)
+        .padding(.top, 1)
+        .padding(.bottom, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

@@ -24,8 +24,19 @@ final class MenuCopyTests: XCTestCase {
     }
 
     func testEmptyHistorySaysWhatStartsTheFirstSync() {
-        XCTAssertEqual(HistoryCopy.empty(syncsSomething: false), "No syncs yet. The first one runs once an organization is ticked.")
-        XCTAssertEqual(HistoryCopy.empty(syncsSomething: true), "No syncs yet.")
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        XCTAssertEqual(
+            HistoryCopy.empty(syncsSomething: false, next: nil, now: now, reachability: .reachable),
+            "The first sync runs once an organization is ticked."
+        )
+        XCTAssertEqual(
+            HistoryCopy.empty(syncsSomething: true, next: now.addingTimeInterval(12 * 60), now: now, reachability: .reachable),
+            "Next sync: in 12 min."
+        )
+        XCTAssertEqual(
+            HistoryCopy.empty(syncsSomething: true, next: now.addingTimeInterval(12 * 60), now: now, reachability: .offline),
+            "Next sync: When online."
+        )
     }
 
     func testRepoCountsAreSingularOrPlural() {

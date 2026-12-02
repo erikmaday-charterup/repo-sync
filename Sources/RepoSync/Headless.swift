@@ -486,6 +486,12 @@ enum Headless {
         model.loadPreviewHistory(sampleHistory(), actions: actions)
         model.pane = .history
         snapshot(MenuPanel().environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("history-actions-\(suffix).png"))
+        model.loadPreviewHistory(sampleHistory())
+        let withIssues = Set(model.history.filter { !$0.skipped.isEmpty || !$0.failed.isEmpty }.map(\.id))
+        snapshot(HistoryPane(expanded: withIssues).environmentObject(model).frame(width: 360),
+                 appearance: appearance, to: outDir.appendingPathComponent("history-expanded-\(suffix).png"))
+        model.loadPreviewHistory([])
+        snapshot(MenuPanel().environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("history-empty-\(suffix).png"))
         model.loadPreviewHistory(previousHistory)
         model.pane = .main
     }
@@ -1271,7 +1277,11 @@ enum Headless {
                     pulled: [PulledRepo(name: "realtime-gateway", count: 5, commits: [])]),
             SyncRun(started: ago(26), duration: 8, trigger: .schedule, repoCount: 78,
                     pulled: [PulledRepo(name: "pricing", count: 2, commits: [])]),
-            SyncRun(started: ago(27), duration: 8, trigger: .schedule, repoCount: 78)
+            SyncRun(started: ago(27), duration: 8, trigger: .schedule, repoCount: 78),
+            SyncRun(started: ago(24 * 6), duration: 9, trigger: .schedule, repoCount: 78,
+                    skipped: skipped, failed: [FailedRepo(name: "billing-service", reason: "Timed out after 60 seconds")]),
+            SyncRun(started: ago(24 * 400), duration: 8, trigger: .schedule, repoCount: 70,
+                    pulled: [PulledRepo(name: "api", count: 2, commits: [])])
         ]
     }
 

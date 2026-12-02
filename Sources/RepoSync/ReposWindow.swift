@@ -11,6 +11,7 @@ struct RepoTableRow: Identifiable {
     let status: String
     let statusRank: Int
     let mark: Color?
+    let symbol: StatusSymbol?
     let lastPulled: Date?
     let worktrees: String
     let isOffDefault: Bool
@@ -19,6 +20,22 @@ struct RepoTableRow: Identifiable {
 
     var id: String { path }
     var lastPulledSort: Date { lastPulled ?? .distantPast }
+}
+
+struct StatusSymbol: Equatable {
+    enum Tone { case secondary, tertiary, orange, red }
+
+    let name: String
+    let tone: Tone
+
+    var color: Color {
+        switch tone {
+        case .secondary: return .secondary
+        case .tertiary: return Color(nsColor: .tertiaryLabelColor)
+        case .orange: return .orange
+        case .red: return .red
+        }
+    }
 }
 
 // Rows, selection and exclusion go by path, since two folders can hold repos with one name.
@@ -33,6 +50,7 @@ enum RepoTable {
             let status = byPath[RepoPaths.key(repo.path)]
             let excluded = excludedKeys.contains(RepoPaths.key(repo.path))
             let (text, rank, mark) = excluded ? ("Excluded", 0, nil) : describe(status?.outcome)
+            let symbol = excluded ? nil : statusSymbol(for: status?.outcome)
             return RepoTableRow(
                 name: repo.name,
                 path: repo.path,
@@ -42,6 +60,7 @@ enum RepoTable {
                 status: text,
                 statusRank: rank,
                 mark: mark,
+                symbol: symbol,
                 lastPulled: status?.lastPulled,
                 worktrees: repo.worktrees.map(\.branch).joined(separator: ", "),
                 isOffDefault: repo.isOffDefault,
@@ -107,6 +126,19 @@ enum RepoTable {
         return selection.filter { shownKeys.contains(RepoPaths.key($0)) }
     }
 
+    static func statusSymbol(for outcome: RepoOutcome?) -> StatusSymbol {
+        switch outcome {
+        case nil: return StatusSymbol(name: "circle.dashed", tone: .tertiary)
+        case .current, .pulled: return StatusSymbol(name: "checkmark.circle", tone: .secondary)
+        case .skipped: return StatusSymbol(name: "exclamationmark.triangle.fill", tone: .orange)
+        case .failed: return StatusSymbol(name: "xmark.circle.fill", tone: .red)
+        }
+    }
+
+    static func showsAsDefaultBranch(_ row: RepoTableRow) -> Bool {
+        row.branch == row.defaultBranch
+    }
+
     private static func describe(_ outcome: RepoOutcome?) -> (String, Int, Color?) {
         switch outcome {
         case nil: return ("Not synced yet", 0, nil)
@@ -147,6 +179,17 @@ struct ColumnWidths {
     var spans: [Span] { [repo, folder, branch, status, lastPulled, worktrees].compactMap { $0 } }
     var totalMin: CGFloat { spans.reduce(0) { $0 + $1.min } }
     var totalIdeal: CGFloat { spans.reduce(0) { $0 + $1.ideal } }
+}
+
+extension View {
+    // macOS 13 has no switch for this, so its tables keep their stripes.
+    @ViewBuilder func withoutStripedRows() -> some View {
+        if #available(macOS 14, *) {
+            alternatingRowBackgrounds(.disabled)
+        } else {
+            self
+        }
+    }
 }
 
 enum RepoScope: String, CaseIterable, Identifiable {
@@ -242,6 +285,7 @@ struct ReposView: View {
                     }
                 }
             }
+            .withoutStripedRows()
             .overlay {
                 if let message = RepoTable.emptyMessage(scope: scope, query: query, shown: shown.count, loaded: model.liveLoaded, hasSynced: !model.statuses.isEmpty) {
                     Text(message).foregroundStyle(.secondary)
@@ -315,14 +359,27 @@ struct ReposView: View {
 
     private func branchColumn(_ widths: ColumnWidths) -> some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
         TableColumn("Branch", value: \.branch, comparator: .localizedStandard) { row in
-            Text(row.branch).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
+            Text(row.branch).font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(RepoTable.showsAsDefaultBranch(row) ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
         }
         .width(min: widths.branch.min, ideal: widths.branch.ideal, max: widths.branch.max)
     }
 
     private func statusColumn(_ widths: ColumnWidths) -> some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
         TableColumn("Status", value: \.statusRank) { row in
-            Text(row.status).foregroundStyle(row.statusRank > 0 ? .primary : .secondary).help(row.status)
+            HStack(spacing: 6) {
+                Group {
+                    if let symbol = row.symbol {
+                        Image(systemName: symbol.name)
+                            .symbolRenderingMode(.hierarchical)
+                            .foregroundStyle(symbol.color)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .font(.system(size: 12))
+                .frame(width: 14)
+                Text(row.status).foregroundStyle(row.statusRank > 0 ? .primary : .secondary).help(row.status)
+            }
         }
         .width(min: widths.status.min, ideal: widths.status.ideal, max: widths.status.max)
     }

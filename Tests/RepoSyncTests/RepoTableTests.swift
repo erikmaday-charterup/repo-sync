@@ -27,6 +27,26 @@ final class RepoTableTests: XCTestCase {
         XCTAssertEqual(rows.map(\.folder), [eng, revops, eng])
     }
 
+    func testEachOutcomeGetsItsOwnSymbol() {
+        XCTAssertEqual(RepoTable.statusSymbol(for: .current), StatusSymbol(name: "checkmark.circle", tone: .secondary))
+        XCTAssertEqual(RepoTable.statusSymbol(for: .pulled(commits: 3)), StatusSymbol(name: "checkmark.circle", tone: .secondary))
+        XCTAssertEqual(RepoTable.statusSymbol(for: .skipped(reason: "Dirty", behind: 1)), StatusSymbol(name: "exclamationmark.triangle.fill", tone: .orange))
+        XCTAssertEqual(RepoTable.statusSymbol(for: .failed(reason: "Timed out")), StatusSymbol(name: "xmark.circle.fill", tone: .red))
+        XCTAssertEqual(RepoTable.statusSymbol(for: nil), StatusSymbol(name: "circle.dashed", tone: .tertiary))
+    }
+
+    func testAnExcludedRowHasNoSymbolAndOthersDo() {
+        let rows = RepoTable.rows(live: sameNamed, statuses: [], exclusions: ["\(revops)/docs"])
+
+        XCTAssertEqual(rows.map { $0.symbol?.name }, ["circle.dashed", nil, "circle.dashed"])
+    }
+
+    func testOnlyTheDefaultBranchReadsAsQuiet() {
+        let rows = RepoTable.rows(live: sameNamed, statuses: [], exclusions: [])
+
+        XCTAssertEqual(rows.map(RepoTable.showsAsDefaultBranch), [true, false, true])
+    }
+
     func testOnlyTheExcludedPathReadsExcluded() {
         let rows = RepoTable.rows(live: sameNamed, statuses: [], exclusions: ["\(revops.uppercased())/DOCS"])
 
