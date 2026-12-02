@@ -69,11 +69,34 @@ private struct ChecklistRow: View {
     }
 
     @ViewBuilder private var icon: some View {
+        iconMark.animatingStatus(on: state)
+    }
+
+    @ViewBuilder private var iconMark: some View {
+        if let state {
+            Image(systemName: Self.symbol(for: state))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(Self.color(for: state))
+                .symbolReplace()
+                .statusCrossfade()
+        } else {
+            ProgressView().controlSize(.mini).statusCrossfade()
+        }
+    }
+
+    private static func symbol(for state: SetupItemState) -> String {
         switch state {
-        case nil: ProgressView().controlSize(.mini)
-        case .passed: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-        case .failed: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
-        case .waiting: Image(systemName: "circle").foregroundStyle(.tertiary)
+        case .passed: return "checkmark.circle.fill"
+        case .failed: return "exclamationmark.circle.fill"
+        case .waiting: return "circle"
+        }
+    }
+
+    private static func color(for state: SetupItemState) -> Color {
+        switch state {
+        case .passed: return .green
+        case .failed: return .orange
+        case .waiting: return Color(nsColor: .tertiaryLabelColor)
         }
     }
 

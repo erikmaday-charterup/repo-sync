@@ -117,12 +117,17 @@ private struct CloneRow: View {
     var body: some View {
         HStack(spacing: 10) {
             Group {
-                switch item.state {
-                case .cloning: ProgressView().controlSize(.mini)
-                case .cloned: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+                if item.state == .cloning {
+                    ProgressView().controlSize(.mini).statusCrossfade()
+                } else {
+                    Image(systemName: item.state == .cloned ? "checkmark.circle.fill" : "xmark.circle.fill")
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(item.state == .cloned ? Color.green : Color.red)
+                        .symbolReplace()
+                        .statusCrossfade()
                 }
             }
+            .animatingStatus(on: item.state)
             .font(.system(size: 13))
             .frame(width: 16)
             Text(item.name).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)

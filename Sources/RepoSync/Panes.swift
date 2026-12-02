@@ -694,7 +694,7 @@ private struct OrganizationsCallout: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.system(size: 11))
+            Image(systemName: "exclamationmark.triangle.fill").symbolRenderingMode(.hierarchical).foregroundStyle(.orange).font(.system(size: 11))
             Text(message).font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             Button(OrganizationRows.tryAgain, action: retry).controlSize(.small).disabled(retrying)
@@ -712,11 +712,12 @@ private struct GitHubStatusMark: View {
     var body: some View {
         Group {
             if let mark {
-                Image(systemName: mark.symbol).foregroundStyle(color(mark.tone))
+                Image(systemName: mark.symbol).symbolRenderingMode(.hierarchical).foregroundStyle(color(mark.tone)).symbolReplace().statusCrossfade()
             } else {
-                ProgressView().controlSize(.mini)
+                ProgressView().controlSize(.mini).statusCrossfade()
             }
         }
+        .animatingStatus(on: mark?.symbol)
         .font(.system(size: 12))
         .frame(width: 14)
         .accessibilityHidden(true)

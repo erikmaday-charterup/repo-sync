@@ -17,13 +17,14 @@ struct MenuBarIconState: Equatable {
     }
 }
 
-// The stack, a sync disc at its lower right while syncing or cloning, and a colored dot at its upper right when something needs a look.
+// The stack, a sync disc at its lower right while syncing or cloning, and at its upper right a small orange dot for attention or a larger red dot with a knocked-out exclamation mark for a failure.
 enum MenuBarIcon {
     static let stackSymbol = "square.stack.3d.down.right"
     static let syncSymbol = "arrow.triangle.2.circlepath.circle.fill"
     // Every variant shares one size, so items beside it in the menu bar never shift when a sync starts or a dot appears.
     static let size = NSSize(width: 20, height: 21)
     private static let dotSize: CGFloat = 6
+    private static let failureSize: CGFloat = 9
 
     static func color(of badge: MenuBadge) -> NSColor {
         switch badge {
@@ -57,6 +58,9 @@ enum MenuBarIcon {
             // The gap around the disc erases the stack only, inside a layer of its own, and never what's behind the icon.
             context.beginTransparencyLayer(auxiliaryInfo: nil)
             stack.draw(in: NSRect(x: 0, y: (rect.height - stack.size.height) / 2, width: stack.size.width, height: stack.size.height))
+            if state.badge == .failure {
+                clear(NSBezierPath(ovalIn: failureRect(in: rect).insetBy(dx: -1, dy: -1)))
+            }
             if let disc {
                 let discRect = NSRect(x: rect.maxX - disc.size.width, y: 2, width: disc.size.width, height: disc.size.height)
                 clear(NSBezierPath(ovalIn: discRect.insetBy(dx: -1, dy: -1)))
@@ -70,7 +74,11 @@ enum MenuBarIcon {
             context.endTransparencyLayer()
             if let badgeColor {
                 badgeColor.setFill()
-                NSBezierPath(ovalIn: dotRect(in: rect)).fill()
+                if state.badge == .failure {
+                    drawFailureDot(in: failureRect(in: rect))
+                } else {
+                    NSBezierPath(ovalIn: dotRect(in: rect)).fill()
+                }
             }
             return true
         }
@@ -81,6 +89,32 @@ enum MenuBarIcon {
 
     static func dotRect(in rect: NSRect) -> NSRect {
         NSRect(x: rect.maxX - dotSize, y: rect.maxY - dotSize, width: dotSize, height: dotSize)
+    }
+
+    static func failureRect(in rect: NSRect) -> NSRect {
+        NSRect(x: rect.maxX - failureSize, y: rect.maxY - failureSize, width: failureSize, height: failureSize)
+    }
+
+    // The bar and point sit in the dot's lower and upper middle; the menu bar shows through them.
+    static func exclamationRects(in dot: NSRect) -> [NSRect] {
+        let width: CGFloat = 1.6
+        let x = dot.midX - width / 2
+        return [
+            NSRect(x: x, y: dot.minY + 3.6, width: width, height: 3.6),
+            NSRect(x: x, y: dot.minY + 1.5, width: width, height: width)
+        ]
+    }
+
+    private static func drawFailureDot(in dot: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        let color = NSColor.systemRed
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        color.setFill()
+        NSBezierPath(ovalIn: dot).fill()
+        let rects = exclamationRects(in: dot)
+        clear(NSBezierPath(roundedRect: rects[0], xRadius: 0.8, yRadius: 0.8))
+        clear(NSBezierPath(ovalIn: rects[1]))
+        context.endTransparencyLayer()
     }
 
     private static func clear(_ path: NSBezierPath) {

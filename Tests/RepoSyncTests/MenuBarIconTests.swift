@@ -43,8 +43,31 @@ final class MenuBarIconTests: XCTestCase {
         XCTAssertFalse(image.isTemplate)
         XCTAssertEqual(image.accessibilityDescription, "Repo Sync, syncing, needs attention")
         let pixels = Pixels(image)
-        XCTAssertTrue(pixels.isDot(.systemRed))
+        XCTAssertTrue(pixels.isFailureDot)
         XCTAssertGreaterThan(alpha(pixels.disc), 0.9)
+    }
+
+    func testFailureIsALargerDotWithAKnockedOutExclamationMark() {
+        let bounds = NSRect(origin: .zero, size: MenuBarIcon.size)
+        let attention = MenuBarIcon.dotRect(in: bounds)
+        let failure = MenuBarIcon.failureRect(in: bounds)
+        XCTAssertGreaterThan(failure.width, attention.width)
+        XCTAssertEqual(failure.maxX, bounds.maxX)
+        XCTAssertEqual(failure.maxY, bounds.maxY)
+        XCTAssertTrue(bounds.contains(failure))
+
+        let pixels = Pixels(MenuBarIcon.image(for: MenuBarIconState(badge: .failure, isSyncing: false)))
+        XCTAssertTrue(pixels.isFailureDot)
+        for mark in MenuBarIcon.exclamationRects(in: failure) {
+            XCTAssertEqual(alpha(pixels.color(at: NSPoint(x: mark.midX, y: mark.midY))), 0, accuracy: 0.05)
+        }
+    }
+
+    func testAttentionDotHasNoMarkInIt() {
+        let bounds = NSRect(origin: .zero, size: MenuBarIcon.size)
+        let pixels = Pixels(MenuBarIcon.image(for: MenuBarIconState(badge: .attention, isSyncing: false)))
+        let dot = MenuBarIcon.dotRect(in: bounds)
+        XCTAssertGreaterThan(alpha(pixels.color(at: NSPoint(x: dot.midX, y: dot.midY))), 0.95)
     }
 
     func testThePulseStaysBetweenFaintAndFull() {
@@ -161,6 +184,19 @@ final class MenuBarIconTests: XCTestCase {
 
         // A point on the disc's solid rim, right of anything the stack draws.
         var disc: NSColor { color(at: NSPoint(x: MenuBarIcon.size.width - 2, y: 7)) }
+
+        // Red beside the knocked-out mark, in the dot's left and right.
+        var isFailureDot: Bool {
+            let dot = MenuBarIcon.failureRect(in: NSRect(origin: .zero, size: MenuBarIcon.size))
+            return [dot.midX - 2.5, dot.midX + 2.5].allSatisfy { matches(.systemRed, at: NSPoint(x: $0, y: dot.midY)) }
+        }
+
+        private func matches(_ expected: NSColor, at point: NSPoint) -> Bool {
+            guard let found = color(at: point).usingColorSpace(.deviceRGB),
+                  let wanted = expected.usingColorSpace(.deviceRGB) else { return false }
+            return abs(found.redComponent - wanted.redComponent) < 0.05 && abs(found.greenComponent - wanted.greenComponent) < 0.05
+                && abs(found.blueComponent - wanted.blueComponent) < 0.05 && found.alphaComponent > 0.95
+        }
 
         func isDot(_ expected: NSColor) -> Bool {
             let dot = MenuBarIcon.dotRect(in: NSRect(origin: .zero, size: MenuBarIcon.size))

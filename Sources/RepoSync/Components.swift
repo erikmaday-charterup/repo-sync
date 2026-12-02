@@ -21,12 +21,49 @@ struct RowDivider: View {
     }
 }
 
+extension View {
+    // Replace-style symbol change on macOS 14; macOS 13 and Reduce Motion swap without animating.
+    @ViewBuilder func symbolReplace() -> some View {
+        if #available(macOS 14, *) {
+            contentTransition(.symbolEffect(.replace))
+        } else {
+            self
+        }
+    }
+
+    // A short cross-fade when a row's mark changes between a spinner and a symbol, and a plain swap with Reduce Motion on.
+    func statusCrossfade() -> some View {
+        transition(.opacity)
+    }
+
+    func animatingStatus<Value: Equatable>(on value: Value) -> some View {
+        modifier(StatusAnimation(value: value))
+    }
+
+    @ViewBuilder func pulsing(_ active: Bool) -> some View {
+        if #available(macOS 14, *) {
+            symbolEffect(.pulse, isActive: active)
+        } else {
+            self
+        }
+    }
+}
+
+private struct StatusAnimation<Value: Equatable>: ViewModifier {
+    let value: Value
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: value)
+    }
+}
+
 struct FailureMark: View {
     var color: Color = .orange
     var size: CGFloat = 11
 
     var body: some View {
-        Image(systemName: "exclamationmark.triangle.fill").font(.system(size: size)).foregroundStyle(color).accessibilityLabel("Warning")
+        Image(systemName: "exclamationmark.triangle.fill").symbolRenderingMode(.hierarchical).font(.system(size: size)).foregroundStyle(color).accessibilityLabel("Warning")
     }
 }
 

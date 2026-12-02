@@ -205,7 +205,7 @@ private struct RestingLineView: View {
     var body: some View {
         if let text = RestingLine.text(model.restingLineState) {
             HStack(spacing: 6) {
-                Image(systemName: "checkmark.circle.fill").font(.system(size: 11)).foregroundStyle(.green).accessibilityHidden(true)
+                Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.hierarchical).font(.system(size: 11)).foregroundStyle(.green).accessibilityHidden(true)
                 Text(text).font(.system(size: 12)).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 16)
@@ -218,20 +218,31 @@ private struct RestingLineView: View {
 private struct SyncButton: View {
     @EnvironmentObject private var model: AppModel
     @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var pulses: Bool {
+        if #available(macOS 14, *) { return !reduceMotion }
+        return false
+    }
 
     var body: some View {
         Button {
             model.syncNow()
         } label: {
             ZStack {
-                if model.isSyncing {
-                    ProgressView().controlSize(.mini)
+                if model.isSyncing && !pulses {
+                    ProgressView().controlSize(.mini).statusCrossfade()
                 } else {
-                    Image(systemName: "arrow.clockwise")
+                    Image(systemName: model.isSyncing ? "arrow.triangle.2.circlepath" : "arrow.clockwise")
+                        .symbolRenderingMode(.hierarchical)
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(hovering ? .primary : .secondary)
+                        .foregroundStyle(hovering && !model.isSyncing ? .primary : .secondary)
+                        .symbolReplace()
+                        .pulsing(model.isSyncing && pulses)
+                        .statusCrossfade()
                 }
             }
+            .animatingStatus(on: model.isSyncing)
             .frame(width: 26, height: 26)
             .background(Circle().fill(Color.primary.opacity(hovering && !model.isSyncing ? 0.1 : 0.05)))
             .contentShape(Circle())
@@ -850,7 +861,7 @@ private struct ResultLine: View {
                 if model.actionResultFailed {
                     FailureMark()
                 } else {
-                    Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(.green)
+                    Image(systemName: "checkmark").symbolRenderingMode(.hierarchical).font(.system(size: 11, weight: .semibold)).foregroundStyle(.green)
                 }
                 Text(LineBreaks.keepingNamesWhole(result))
                     .font(.system(size: 12))
