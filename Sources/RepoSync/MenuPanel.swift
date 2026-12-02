@@ -124,8 +124,10 @@ private struct MainPane: View {
         }
     }
 
+    // The notices scroll with the lists, so however many show, the footer stays on screen.
     @ViewBuilder private var lists: some View {
         let content = VStack(alignment: .leading, spacing: 0) {
+            MenuNotices()
             RepoLists()
         }
         .animation(.easeOut(duration: 0.2), value: model.offDefault.map(\.id))
@@ -248,6 +250,7 @@ private struct Stat: View {
     }
 }
 
+// What keeps Repo Sync from syncing, above the sync line, since it's the one thing to fix first.
 private struct AccessBanner: View {
     @EnvironmentObject private var model: AppModel
 
@@ -270,14 +273,22 @@ private struct AccessBanner: View {
                         }
                     }
                 }
-                if let action = guidance.action { problemButton(action) }
+                if let action = guidance.action { ProblemButton(action: action) }
             }
         }
+    }
+}
+
+// The parts of what's configured that aren't syncing or cloning, at the top of the lists.
+private struct MenuNotices: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
         if !model.menuNoticeItems.isEmpty {
             BannerBox(stopped: true) {
                 ForEach(model.menuNoticeItems, id: \.self) { notice in
                     WarningText(text: notice.message, color: .red)
-                    problemButton(notice.action)
+                    ProblemButton(action: notice.action)
                 }
             }
         }
@@ -299,9 +310,12 @@ private struct AccessBanner: View {
     }
 }
 
-extension AccessBanner {
-    // Left-aligned with the text above, since a text button carries its own padding.
-    fileprivate func problemButton(_ action: ProblemAction) -> some View {
+// Left-aligned with the text above, since a text button carries its own padding.
+private struct ProblemButton: View {
+    @EnvironmentObject private var model: AppModel
+    let action: ProblemAction
+
+    var body: some View {
         TextButton(title: action.title) {
             action.perform(showSettings: { model.pane = .settings }, open: { NSWorkspace.shared.open($0) })
         }

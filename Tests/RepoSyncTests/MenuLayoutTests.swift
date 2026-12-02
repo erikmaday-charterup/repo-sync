@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import RepoSync
 
@@ -22,6 +23,38 @@ final class MenuLayoutTests: XCTestCase {
         XCTAssertEqual(SectionCap.showAll(count: 12, expanded: false), "Show all 12")
         XCTAssertNil(SectionCap.showAll(count: 12, expanded: true))
         XCTAssertEqual(SectionCap.capped, [.stashed, .offMain])
+    }
+
+    // With every box showing on a short screen, the panel still fits, so Settings and Quit stay on screen.
+    @MainActor
+    func testTheFooterStaysOnAShortScreenWithEveryBannerShowing() {
+        let model = AppModel(mode: .preview)
+        Headless.showEveryBanner(model)
+        let limit = Headless.shortScreenLimit
+        XCTAssertNotNil(model.accessGuidance)
+        XCTAssertEqual(model.menuNoticeItems.count, 3)
+        XCTAssertNotNil(AccessGuidance.goneNotice(model.goneOrganizations))
+        XCTAssertTrue(model.showsCloneHoldNote)
+        XCTAssertNotNil(model.actionResult)
+
+        let unlimited = panelHeight(model, limit: nil)
+        let limited = panelHeight(model, limit: limit)
+
+        XCTAssertGreaterThan(unlimited, limit, "the boxes alone should be taller than the screen allows, or this checks nothing")
+        XCTAssertLessThanOrEqual(limited, limit + 1)
+    }
+
+    @MainActor
+    private func panelHeight(_ model: AppModel, limit: CGFloat?) -> CGFloat {
+        let host = NSHostingView(rootView: MenuPanel().environmentObject(model).environment(\.panelHeightLimit, limit))
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        // Header and footer heights arrive as preferences, which take a turn of the run loop to resize the lists.
+        for _ in 0..<3 {
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        }
+        return host.fittingSize.height
     }
 
     func testTheListsGetWhatTheHeaderAndFooterLeave() {

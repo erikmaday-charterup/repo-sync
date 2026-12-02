@@ -51,6 +51,7 @@ enum Headless {
             renderRecovery(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderCloneStop(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderCloneHold(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            renderEveryBanner(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
         }
         exit(0)
     }
@@ -938,6 +939,38 @@ enum Headless {
 
         model.showPreviewCloneHold(false)
         model.showPreviewOrganizations(sources, memberships: memberships, problems: [:], repoCount: 86)
+    }
+
+    // Every box the menu shows above its lists at once, with and without a short screen limiting the panel.
+    @MainActor
+    private static func renderEveryBanner(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        let sources = model.sources
+        let memberships = model.memberships
+        showEveryBanner(model)
+        snapshot(MenuPanel().environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("main-every-banner-\(suffix).png"))
+        snapshot(MenuPanel().environmentObject(model).environment(\.panelHeightLimit, shortScreenLimit), appearance: appearance,
+                 to: outDir.appendingPathComponent("main-every-banner-short-screen-\(suffix).png"))
+        model.showPreviewCloneHold(false)
+        model.showPreviewSetup(readySetup, login: "jdoe")
+        model.showPreviewOrganizations(sources, memberships: memberships, problems: [:], repoCount: 86)
+        showMenuSample(model)
+    }
+
+    // Shorter than what a 13-inch screen leaves the panel with the Dock showing.
+    static let shortScreenLimit: CGFloat = 600
+
+    // gh signed out, an org asking for single sign-on, a missing folder, one that can't be read, a gone org, the clone hold and a result.
+    @MainActor
+    static func showEveryBanner(_ model: AppModel) {
+        let sample = OrganizationSample()
+        showMenuSample(model, result: "Moved 3 repos back to main. Stashed changes in mobile-app first. Skipped web-app, which has a merge in progress.")
+        model.showPreviewOrganizations(
+            sample.withALeftFolder, memberships: sample.memberships, problems: ["acme-infrastructure": .ssoRequired(nil)], repoCount: 117,
+            missingFolders: [sample.folder("Desktop/Code")], unreadableFolders: [sample.folder("Code/infra")], goneOrganizations: ["acme-sales"]
+        )
+        model.showPreviewCloneHold(true, owners: ["acme-engineering"])
+        model.showPreviewSetup(SetupReport(gitVersion: "2.54", gitInstalled: true, ghInstalled: true), login: nil)
+        model.pane = .main
     }
 
     // Being offline, and each failure with the one next step it offers.
