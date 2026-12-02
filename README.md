@@ -10,8 +10,6 @@ On a schedule (hourly by default) it fetches each repo and fast-forwards its def
 2. Drag **Repo Sync** into your Applications folder and open it.
 3. macOS will say it can't verify the app. Click **Done**, then open **System Settings**, go to **Privacy & Security**, scroll down, click **Open Anyway** next to Repo Sync, and confirm.
 
-<!-- Screenshot: System Settings > Privacy & Security > Open Anyway (Erik to add) -->
-
 You only need to do this once. After that, Repo Sync updates itself from the menu bar.
 
 ## What setup does
@@ -25,6 +23,12 @@ The first time you open it, Repo Sync walks you through setup:
 
 From then on it keeps the default branch current on a schedule. It never deletes a repo folder, never clones over a folder that already exists, and a sync never touches a branch other than the default branch.
 
+## What it never does
+
+- It never changes your git or gh settings. It only tells you what to run.
+- It never clones a repo you didn't choose. Cloning starts only after you've looked through an organization's repos in Choose repos and pressed the button.
+- It never deletes a repo folder, and it never stashes unless you ask.
+
 ## Organizations and folders
 
 Settings has one row per organization, with a checkbox and a folder.
@@ -33,12 +37,18 @@ Settings has one row per organization, with a checkbox and a folder.
 - Ticking an organization only syncs the repos already on your Mac. Cloning starts once you've looked through its repos in Choose repos and pressed the button. After that, new repos are cloned into its folder.
 - **Other GitHub repos** keeps repos outside those organizations pulled in one folder, like personal repos and forks. They are never cloned.
 - Changing an organization's folder offers to move its repos there. Nothing moves until you confirm, and it only moves repos on the same drive. Repos that can't move, or that you leave, stay where they are and keep syncing, and the organization's row offers to move them later.
+- A first clone can be stopped from the menu. The repo being cloned is removed, and repos already cloned stay.
+- If Repo Sync loses its record of which repos you deleted, it holds cloning for the affected organizations and says so in the menu. Looking through Choose repos again releases the hold.
 - If you're no longer in an organization that clones, its row says so and offers Stop cloning. Repo Sync never stops it on its own.
 - If GitHub hides an organization's repos behind single sign-on, or refuses git's login for it, its row says so and what to do. The menu and Sync history show it too.
 
 ### Updating from an older version
 
 The update keeps everything as it was until you choose: the same repos sync from the same folder and nothing moves. If you're in two or more organizations, Repo Sync shows the new choice once. Nothing changes until you press Continue, and Not now leaves it for Settings.
+
+## Offline
+
+With no network, Repo Sync goes quiet instead of reporting errors. It retries on its own and catches up when the connection returns.
 
 ## Back to main
 
