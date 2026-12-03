@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import SwiftUI
 
 @MainActor
 extension AppModel {
@@ -49,7 +50,8 @@ extension AppModel {
 
     func restore(hash: String, newBranch: String? = nil) {
         guard let stash = stashes.first(where: { $0.hash == hash }), let mode = restoreModes[hash] else { return }
-        runAction {
+        let settling = StashSettling.settlesOnRow(mode) ? SettlingStash(stash: stash, index: stashes.firstIndex(of: stash) ?? 0) : nil
+        runAction(settling: settling) {
             switch await RestorePlanner.restore(stash, mode: mode, newBranch: newBranch) {
             case .restored(let files, let branch, let repo):
                 return (ActionSummary.restored(files: files, branch: branch, repo: repo), false)
@@ -119,6 +121,19 @@ extension AppModel {
             repoName: current.repoName, repo: URL(fileURLWithPath: current.repoPath), worktree: current.worktree
         )
         worktreeDetails = worktreeDetails.map { $0.key == key ? fresh : $0 }
+    }
+
+    // The row shows a check, so a plain restore needs no banner; the row then leaves with a short ease.
+    func settleOnRow(_ settling: SettlingStash) {
+        settlingStash = settling
+        stashSettler.begin(settling) { [weak self] in
+            guard let self else { return }
+            if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                settlingStash = nil
+            } else {
+                withAnimation(.easeOut(duration: StashSettling.ease)) { self.settlingStash = nil }
+            }
+        }
     }
 
     func dismissActionResult() {
@@ -204,7 +219,7 @@ extension AppModel {
 
     @discardableResult
     func runAction(
-        total: Int = 0, moving: Set<String> = [], _ work: @escaping () async -> (summary: String, failed: Bool)
+        total: Int = 0, moving: Set<String> = [], settling: SettlingStash? = nil, _ work: @escaping () async -> (summary: String, failed: Bool)
     ) -> Task<Void, Never>? {
         guard !isActing else { return nil }
         guard actionGate.requestAction(isSyncing: isSyncing) else {
@@ -223,7 +238,7 @@ extension AppModel {
             let run = ActionRun(started: started, summary: summary, failed: failed)
             actionHistory = actionHistoryStore.appending(run, to: actionHistory, limit: Self.historyLimit)
             actionHistoryStore.save(actionHistory)
-            showResult(summary, failed: failed)
+            if let settling, !failed { settleOnRow(settling) } else { showResult(summary, failed: failed) }
             if pane == .backToMainAll { pane = .main }
             if actionGate.takeDeferredDiscovery() { await refreshRepos() } else { await loadLive() }
             movingPaths = []

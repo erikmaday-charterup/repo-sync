@@ -39,6 +39,10 @@ extension AppModel {
         actionResultFailed = resultFailed
     }
 
+    func showPreviewSettling(_ settling: SettlingStash?) {
+        settlingStash = settling
+    }
+
     func showPreviewStatuses(_ statuses: [RepoStatus], pendingDeletionPaths: [String] = [], repos: [RepoRef] = []) {
         self.statuses = statuses
         self.pendingDeletionPaths = pendingDeletionPaths

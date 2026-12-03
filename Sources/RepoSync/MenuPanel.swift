@@ -180,6 +180,10 @@ private struct SyncHeader: View {
     }
 }
 
+extension AppModel {
+    var shownStashes: [RepoSyncStash] { StashSettling.rows(stashes, settling: settlingStash) }
+}
+
 private extension AppModel {
     var restingLineState: RestingLine.State {
         RestingLine.State(
@@ -189,7 +193,7 @@ private extension AppModel {
             syncStopped: accessGuidance.map { $0.syncStopped && !$0.isQuiet } ?? false,
             hasResult: actionResult != nil,
             hasOffMain: live.contains { $0.branch != $0.defaultBranch },
-            hasStashes: !stashes.isEmpty,
+            hasStashes: !shownStashes.isEmpty,
             hasWorktrees: live.contains { !$0.worktrees.isEmpty },
             hasAttention: !notPulledRows.isEmpty,
             hasDeleted: !pendingDeletionPaths.isEmpty,
@@ -700,7 +704,7 @@ private struct RepoLists: View {
         let attention = model.notPulledRows
         let offDefault = model.offDefault
         let deleted = model.pendingDeletionPaths
-        let stashes = model.stashes
+        let stashes = model.shownStashes
         let plan = model.backToMainPlan
         let items = Dictionary((plan.map { $0.ready + $0.needsChoice + $0.blocked } ?? []).map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         let hints = model.folderHints
@@ -726,7 +730,8 @@ private struct RepoLists: View {
                 if !stashes.isEmpty {
                     SectionLabel("Stashed")
                     ForEach(stashes.prefix(SectionCap.shown(count: stashes.count, expanded: expanded.contains(.stashed)))) {
-                        StashRow(stash: $0, folderHint: hints.hint(for: $0.repoPath))
+                        StashRow(stash: $0, folderHint: hints.hint(for: $0.repoPath), restored: $0.hash == model.settlingStash?.stash.hash)
+                            .transition(.opacity)
                     }
                     showAll(.stashed, count: stashes.count)
                 }
@@ -824,6 +829,7 @@ private struct StashRow: View {
     @EnvironmentObject private var model: AppModel
     let stash: RepoSyncStash
     let folderHint: String?
+    let restored: Bool
 
     var body: some View {
         HoverRow(verticalPadding: 4) { _ in
@@ -831,9 +837,20 @@ private struct StashRow: View {
                 HStack(spacing: 8) {
                     RepoLabel.text(stash.repoName, hint: folderHint).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 8)
+                    // The button stays in layout, hidden, so the check leaves the row exactly as tall and wide.
                     TextButton(title: "Restore", quiet: true) { model.pane = .restore(hash: stash.hash) }
                         .disabled(model.isSyncing || model.isActing)
                         .help(MenuListCopy.disabledHelp(syncing: model.isSyncing, acting: model.isActing))
+                        .opacity(restored ? 0 : 1)
+                        .allowsHitTesting(!restored)
+                        .accessibilityHidden(restored)
+                        .overlay(alignment: .trailing) {
+                            if restored {
+                                Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.hierarchical)
+                                    .font(.system(size: 13)).foregroundStyle(.green).padding(.trailing, 6)
+                                    .accessibilityLabel("Restored")
+                            }
+                        }
                 }
                 detail
                     .font(.system(size: 12))

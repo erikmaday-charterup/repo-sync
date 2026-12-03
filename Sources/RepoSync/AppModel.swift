@@ -133,6 +133,8 @@ final class AppModel: ObservableObject {
     @Published var updateFailed = false
     @Published var stashes: [RepoSyncStash] = []
     @Published var restoreModes: [String: RestoreMode] = [:]
+    @Published var settlingStash: SettlingStash?
+    let stashSettler = StashSettler()
     @Published var worktreeDetails: [WorktreeDetails] = []
     @Published var liveLoaded = false
     @Published var backToMainPlan: BackToMainPlan?

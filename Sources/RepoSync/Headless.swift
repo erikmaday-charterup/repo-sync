@@ -341,6 +341,12 @@ enum Headless {
 
         showMenuSample(model, result: ActionSummary.couldNotMoveBack(repo: "infra", reason: "Rebase in progress"), failed: true)
         render("main-failed", .main)
+
+        showMenuSample(model)
+        model.dismissActionResult()
+        model.showPreviewSettling(SettlingStash(stash: sample.menuStashes[1].stash, index: 1))
+        render("main-stash-restored", .main)
+        model.showPreviewSettling(nil)
         showMenuSample(model)
         model.pane = .main
     }
