@@ -270,7 +270,7 @@ enum SyncEngine {
         let ownPath = repo.url.resolvingSymlinksInPath().path
         let main = all.first { URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().path == ownPath }
         let extras = all.filter { $0.path != main?.path }
-        let defaultBranch = await defaultBranch(of: repo.url)
+        let defaultBranch = await Self.defaultBranch(of: repo.url)
         return RepoLive(
             name: repo.name,
             path: repo.url.path,

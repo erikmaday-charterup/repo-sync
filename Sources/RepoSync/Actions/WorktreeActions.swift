@@ -64,7 +64,7 @@ enum WorktreeActions {
         let connected = isDriveConnected(path: worktree.path, mountedVolumes: mountedVolumeNames())
         let isDetached = worktree.branch == detached
 
-        let headIsKept = isDetached ? await headIsKept(worktree.head, in: repo) : true
+        let headIsKept = isDetached ? await Self.headIsKept(worktree.head, in: repo) : true
 
         var lastCommit: Date?
         if !worktree.head.isEmpty {

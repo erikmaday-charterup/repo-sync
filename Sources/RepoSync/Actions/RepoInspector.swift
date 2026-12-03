@@ -36,7 +36,7 @@ enum RepoInspector {
 
         let defaultBranch = await SyncEngine.defaultBranch(of: repo)
         let gitDir = read(await Git.run(["rev-parse", "--absolute-git-dir"], in: repo, timeout: 10))
-        let operation = gitDir.flatMap { operation(gitDir: URL(fileURLWithPath: $0.trimmingCharacters(in: .whitespacesAndNewlines))) }
+        let inProgress = gitDir.flatMap { operation(gitDir: URL(fileURLWithPath: $0.trimmingCharacters(in: .whitespacesAndNewlines))) }
 
         let branchResult = await Git.run(["symbolic-ref", "--short", "-q", "HEAD"], in: repo, timeout: 10)
         let isDetached = branchResult.status == 1 && !branchResult.timedOut
@@ -57,7 +57,7 @@ enum RepoInspector {
             branch: branch,
             head: head ?? "",
             defaultBranch: defaultBranch,
-            operation: operation,
+            operation: inProgress,
             defaultBranchWorktree: others.first { $0.branch == defaultBranch }?.path,
             headIsKept: !(kept ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
             untrackedCollisions: collisions.paths,
