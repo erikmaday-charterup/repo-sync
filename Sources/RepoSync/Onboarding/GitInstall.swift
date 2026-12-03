@@ -9,10 +9,6 @@ enum GitInstall {
     private static let checkTimeout: TimeInterval = 15
     private static let versionPrefix = "git version "
 
-    static func isInstalled() async -> Bool {
-        await installation() != nil
-    }
-
     // Without the command line tools, /usr/bin/git is a stub that pops the install dialog, so check xcode-select first.
     static func installation() async -> GitInstallation? {
         guard await run(xcodeSelect, ["-p"]).ok else { return nil }

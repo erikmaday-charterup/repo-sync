@@ -1,0 +1,192 @@
+import Foundation
+import XCTest
+@testable import RepoSync
+
+// A throwaway sandbox for driving a real AppModel: orgs on the stand-in GitHub, folders of clones and a settings suite of its own.
+@MainActor
+final class SandboxWorld {
+    let root: URL
+    let settings: TestDefaults
+    private let previousEnvironment: [String: String]
+    private var models: [AppModel] = []
+
+    var defaults: UserDefaults { settings.defaults }
+    var support: URL { root.appendingPathComponent("support", isDirectory: true) }
+
+    // In the package's .build folder, unless a test asks for the temp folder, whose real path is under /private.
+    private static let buildBase = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(".build/end-to-end", isDirectory: true)
+    private let base: URL
+
+    init(inTemporaryFolder: Bool = false) throws {
+        base = inTemporaryFolder
+            ? FileManager.default.temporaryDirectory.appendingPathComponent("RepoSyncEndToEnd", isDirectory: true) : Self.buildBase
+        let made = base.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)
+        // FolderScope compares real paths, so the root is one even when the checkout's path goes through a symlink.
+        guard let real = realpath(made.path, nil) else { throw CocoaError(.fileNoSuchFile) }
+        defer { free(real) }
+        root = URL(fileURLWithPath: String(cString: real), isDirectory: true)
+        settings = TestDefaults("AppModelEndToEnd")
+        previousEnvironment = Git.environment
+        Git.environment = SandboxGitHub.gitEnvironment(previousEnvironment, root: root)
+    }
+
+    func folder(_ relative: String) throws -> URL {
+        let url = root.appendingPathComponent(relative, isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    func path(_ relative: String) -> String {
+        root.appendingPathComponent(relative, isDirectory: true).path
+    }
+
+    func makeOrigin(_ org: String, _ name: String, archived: Bool = false) throws {
+        let seed = try folder("seeds/\(org)/\(name)")
+        try git(["init", "-q", "-b", "main"], in: seed)
+        try git(["commit", "-q", "--allow-empty", "-m", "Start \(name)"], in: seed)
+        let bare = SandboxGitHub.origins(in: root).appendingPathComponent(org).appendingPathComponent("\(name).git")
+        try git(["clone", "-q", "--bare", seed.path, bare.path], in: root)
+        if archived { FileManager.default.createFile(atPath: bare.appendingPathComponent(SandboxGitHub.archivedMarker).path, contents: nil) }
+    }
+
+    func leaveOrg(_ org: String) {
+        let marker = SandboxGitHub.origins(in: root).appendingPathComponent(org).appendingPathComponent(SandboxGitHub.notMemberMarker)
+        FileManager.default.createFile(atPath: marker.path, contents: nil)
+    }
+
+    // Clones whose folder name contains `marker` wait in git's post-checkout hook, written in full, until they're stopped.
+    func holdClones(containing marker: String) throws {
+        let template = try SlowClones.makeTemplate(in: root, marker: marker)
+        Git.environment = SlowClones.environment(Git.environment, template: template)
+    }
+
+    func releaseClones() {
+        Git.environment = SandboxGitHub.gitEnvironment(previousEnvironment, root: root)
+    }
+
+    // The network is down.
+    func setOffline(_ on: Bool) {
+        setMarker(SandboxGitHub.offlineMarker, on)
+    }
+
+    // The network is up, but GitHub doesn't answer.
+    func setGitHubDown(_ on: Bool) {
+        setMarker(SandboxGitHub.githubDownMarker, on)
+    }
+
+    // GitHub's API answers with an HTTP status ("500", "401") or asks for single sign-on ("sso"); nil answers normally.
+    func setGitHubError(_ answer: String?) {
+        setMarker(SandboxGitHub.githubErrorMarker, answer != nil, contents: answer ?? "")
+    }
+
+    private func setMarker(_ name: String, _ on: Bool, contents: String = "") {
+        let marker = root.appendingPathComponent(name)
+        if on {
+            FileManager.default.createFile(atPath: marker.path, contents: Data(contents.utf8))
+        } else {
+            try? FileManager.default.removeItem(at: marker)
+        }
+    }
+
+    func advanceOrigin(_ org: String, _ name: String) throws {
+        let seed = root.appendingPathComponent("seeds/\(org)/\(name)")
+        let bare = SandboxGitHub.origins(in: root).appendingPathComponent(org).appendingPathComponent("\(name).git")
+        try git(["commit", "-q", "--allow-empty", "-m", "Change \(name)"], in: seed)
+        try git(["push", "-q", bare.path, "main"], in: seed)
+    }
+
+    // The clone's origin is a github.com URL, which the sandbox's git environment sends to the stand-in GitHub.
+    @discardableResult
+    func clone(_ org: String, _ name: String, into relativeFolder: String) throws -> URL {
+        let destination = try folder(relativeFolder).appendingPathComponent(name, isDirectory: true)
+        try git(["clone", "-q", "https://github.com/\(org)/\(name).git", destination.path], in: root)
+        return destination
+    }
+
+    // A repo whose origin isn't in any org on the stand-in GitHub, like a personal one.
+    func makePersonalRepo(_ owner: String, _ name: String, in relativeFolder: String) throws {
+        let repo = try folder("\(relativeFolder)/\(name)")
+        try git(["init", "-q", "-b", "main"], in: repo)
+        try git(["commit", "-q", "--allow-empty", "-m", "Start \(name)"], in: repo)
+        try git(["remote", "add", "origin", "https://github.com/\(owner)/\(name).git"], in: repo)
+    }
+
+    func entries(in relativeFolder: String) -> Set<String> {
+        Set((try? FileManager.default.contentsOfDirectory(atPath: path(relativeFolder))) ?? [])
+    }
+
+    func exists(_ relative: String) -> Bool {
+        FileManager.default.fileExists(atPath: path(relative))
+    }
+
+    // The app writes state.json as soon as it has sources, so an install with saved sources has one, with nothing listed yet.
+    func save(_ sources: RepoSources) {
+        SourcesStorage.save(sources, defaults: defaults)
+        let state = support.appendingPathComponent("state.json")
+        guard !FileManager.default.fileExists(atPath: state.path) else { return }
+        let legacy = LegacyMirror.of(sources: sources, lastFolder: nil, exclusions: [], knownPaths: nil, pendingDeletionPaths: [], syncedPaths: [])
+        let saved = PersistedState.saving(
+            lastSync: nil, statuses: [], access: .unknown, accessChecked: nil, knownPaths: nil, pendingDeletionPaths: [], legacy: legacy, resolvedOwners: [:]
+        )
+        try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(saved).write(to: state)
+    }
+
+    // The support folder is made first, as make-sandbox.sh does, so the launch keeps the settings seeded here.
+    // No real tick, sleep or wake reaches the model; a test that needs one calls timerTicked or macDidWake.
+    func launch(
+        cloneRepo: @escaping (GitHubRepo, URL) async -> CloneOutcome = { await Cloner.clone($0, into: $1) },
+        moveRepo: @escaping (MoveItem, URL) async -> MoveOutcome = { await RepoMover.move($0, to: $1) }
+    ) async throws -> AppModel {
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        // Checks after wake or a network return run at once, so none is left waiting on the real clock after a test.
+        let model = AppModel(
+            mode: .sandbox(root: root), sandboxSettingsSuite: settings.name, wait: { _ in }, cloneRepo: cloneRepo, moveRepo: moveRepo,
+            watchesSystem: false
+        )
+        return await started(model)
+    }
+
+    // Built the way the app builds its model, with every default.
+    func launchAsTheAppDoes() async throws -> AppModel {
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        return await started(AppModel(mode: .sandbox(root: root), sandboxSettingsSuite: settings.name))
+    }
+
+    private func started(_ model: AppModel) async -> AppModel {
+        models.append(model)
+        await model.startup?.value
+        await settle(model)
+        return model
+    }
+
+    // Waits for the sync in flight and any follow-up it starts.
+    func settle(_ model: AppModel) async {
+        while let sync = model.syncTask {
+            await sync.value
+            if model.syncTask == sync { return }
+        }
+    }
+
+    @discardableResult
+    func git(_ arguments: [String], in directory: URL) throws -> String {
+        try TestRepos.runGit(arguments, in: directory, environment: Git.environment)
+    }
+
+    // The root goes before the real git environment comes back, so nothing still running can reach a repo with it.
+    func cleanup() async {
+        for model in models {
+            model.stopWatchingSystem()
+            model.discoveryTask?.cancel()
+            await model.discoveryTask?.value
+            await settle(model)
+        }
+        models.removeAll()
+        try? FileManager.default.removeItem(at: root)
+        rmdir(base.path)
+        Git.environment = previousEnvironment
+        settings.remove()
+    }
+}

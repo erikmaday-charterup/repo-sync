@@ -11,6 +11,9 @@ enum SyncEngine {
         "operation timed out", "network is unreachable", "connection refused", "connection reset"
     ]
 
+    static let unreachableReason = "Couldn't reach GitHub"
+    static let repoNotFoundReason = "GitHub says this repo doesn't exist or you can't see it. Right-click to exclude it if you no longer need it."
+
     enum FailureKind {
         case auth, network, other
     }
@@ -32,29 +35,78 @@ enum SyncEngine {
 
     // MARK: Discovery
 
-    static func discover(folder: URL, filter: RepoFilter, organizations: [String], excluded: Set<String> = []) async -> [RepoRef] {
-        let fm = FileManager.default
-        guard let entries = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey]) else {
-            return []
+    static func discover(sources: RepoSources, resolvedOwners: [String: ResolvedOwner], excluded: Set<String>) async -> [RepoRef] {
+        let excludedKeys = Set(excluded.map(RepoPaths.key))
+        return await scan(folders: sources.folders, resolvedOwners: resolvedOwners).compactMap { repo -> RepoRef? in
+            guard sources.syncs(owner: repo.owner, inFolder: repo.folder) else { return nil }
+            var found = repo
+            found.excluded = excludedKeys.contains(RepoPaths.key(repo.url.path))
+            return found
         }
-        let candidates = entries.filter { url in
-            !Cloner.isInProgressClone(url.lastPathComponent)
-                && (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-                && fm.fileExists(atPath: url.appendingPathComponent(".git").path)
-        }
-        let allowedOwners = Set(organizations.map { $0.lowercased() })
+    }
 
-        let found = await concurrentMap(candidates, limit: 16) { url -> RepoRef? in
-            let result = await Git.run(["config", "--get", "remote.origin.url"], in: url, timeout: 10)
-            guard result.ok, let owner = githubOwner(of: result.trimmed) else { return nil }
-            if filter == .organizations && !allowedOwners.contains(owner.lowercased()) { return nil }
+    // Every repo in the folders with its real owner: the resolved one when a transfer was followed, else the one its origin names.
+    static func scan(folders: [String], resolvedOwners: [String: ResolvedOwner]) async -> [RepoRef] {
+        applying(resolvedOwners, to: await scan(folders: folders))
+    }
+
+    static func applying(_ resolvedOwners: [String: ResolvedOwner], to repos: [RepoRef]) -> [RepoRef] {
+        guard !resolvedOwners.isEmpty else { return repos }
+        let ownerByKey = RepoPaths.keyed(resolvedOwners)
+        return repos.map { repo in
+            let resolved = ownerByKey[RepoPaths.key(repo.url.path)].flatMap { $0.applies(to: repo.owner) ? $0.owner : nil }
             return RepoRef(
-                name: url.lastPathComponent, url: url, owner: owner,
-                excluded: excluded.containsRepo(url.lastPathComponent),
-                usesHTTPS: result.trimmed.lowercased().hasPrefix("https://")
+                name: repo.name, url: repo.url, owner: resolved ?? repo.owner, folder: repo.folder,
+                excluded: repo.excluded, usesHTTPS: repo.usesHTTPS
             )
         }
-        return found.compactMap { $0 }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    // Every repo in the folders with the owner its origin names, before any sync rules apply.
+    static func scan(folders: [String]) async -> [RepoRef] {
+        var seen = Set<String>()
+        let unique = folders.filter { seen.insert(RepoPaths.key($0)).inserted }
+
+        var found: [RepoRef] = []
+        for folder in unique {
+            let normalized = RepoPaths.normalized(folder)
+            let candidates = repoCandidates(in: URL(fileURLWithPath: normalized, isDirectory: true))
+            let repos = await concurrentMap(candidates, limit: 16) { url -> RepoRef? in
+                let result = await Git.run(["config", "--get", "remote.origin.url"], in: url, timeout: 10)
+                guard result.ok, let owner = githubOwner(of: result.trimmed) else { return nil }
+                return RepoRef(
+                    name: url.lastPathComponent, url: url, owner: owner, folder: normalized,
+                    usesHTTPS: result.trimmed.lowercased().hasPrefix("https://")
+                )
+            }
+            found += repos.compactMap { $0 }
+        }
+        return found.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    private static let gitDirectoryPrefix = "gitdir:"
+    private static let worktreesFolder = "worktrees"
+
+    // A linked worktree's .git is a file pointing into its repo's worktrees folder; any other .git file, like a separate git dir's, is a repo.
+    private static func repoCandidates(in folder: URL) -> [URL] {
+        guard let entries = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey]) else {
+            return []
+        }
+        return entries.filter { url in
+            guard !Cloner.isInProgressClone(url.lastPathComponent), (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
+                return false
+            }
+            let git = url.appendingPathComponent(".git", isDirectory: false)
+            guard let isDirectory = try? git.resourceValues(forKeys: [.isDirectoryKey]).isDirectory else { return false }
+            return isDirectory || !isLinkedWorktree(gitFile: (try? String(contentsOf: git, encoding: .utf8)) ?? "")
+        }
+    }
+
+    static func isLinkedWorktree(gitFile: String) -> Bool {
+        guard let line = gitFile.split(whereSeparator: \.isNewline).first, line.hasPrefix(gitDirectoryPrefix) else { return false }
+        let target = line.dropFirst(gitDirectoryPrefix.count).trimmingCharacters(in: .whitespaces)
+        let parts = target.split(separator: "/")
+        return parts.count >= 2 && parts[parts.count - 2] == worktreesFolder
     }
 
     static func githubOwner(of remote: String) -> String? {
@@ -76,8 +128,19 @@ enum SyncEngine {
         if result.ok { return .working }
         switch classify(result) {
         case .network: return .unreachable(detail: firstLine(result.stderr))
-        case .auth, .other: return .refused(detail: firstLine(result.stderr))
+        case .auth, .other: return .refused(detail: refusalDetail(result.stderr))
         }
+    }
+
+    private static let warningPrefix = "warning:"
+
+    // The line that says what kind of refusal it is, wherever git put it; otherwise its first line that isn't a warning.
+    static func refusalDetail(_ stderr: String) -> String {
+        let lines = stderr.split(whereSeparator: \.isNewline)
+            .map { firstLine(String($0)) }
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty && $0 != firstLine("") }
+        if let telling = lines.first(where: { RefusalKind.of($0) != .other }) { return telling }
+        return lines.first { !$0.lowercased().hasPrefix(warningPrefix) } ?? firstLine(stderr)
     }
 
     // MARK: Sync
@@ -115,10 +178,10 @@ enum SyncEngine {
         let fetch = await Git.run(["fetch", "--prune", "--quiet", "origin"], in: repo.url, timeout: 180)
         if !fetch.ok {
             switch classify(fetch) {
-            case .network: return .failed(reason: "Couldn't reach GitHub")
+            case .network: return .failed(reason: unreachableReason)
             case .auth:
                 if fetch.stderr.lowercased().contains("repository not found") {
-                    return .failed(reason: "GitHub says this repo doesn't exist or you can't see it")
+                    return .failed(reason: repoNotFoundReason)
                 }
                 return .failed(reason: "GitHub refused access")
             case .other: return .failed(reason: firstLine(fetch.stderr))
@@ -177,16 +240,27 @@ enum SyncEngine {
     static func worktrees(in repo: URL) async -> [Worktree] {
         let result = await Git.run(["worktree", "list", "--porcelain"], in: repo, timeout: 10)
         guard result.ok else { return [] }
+        return parseWorktrees(result.stdout)
+    }
+
+    static func parseWorktrees(_ porcelain: String) -> [Worktree] {
         var trees: [Worktree] = []
-        for block in result.stdout.components(separatedBy: "\n\n") {
+        for block in porcelain.components(separatedBy: "\n\n") {
             var path: String?
             var branch = "detached"
+            var head = ""
+            var locked: String?
+            var prunable = false
             for line in block.split(whereSeparator: \.isNewline) {
                 if line.hasPrefix("worktree ") { path = String(line.dropFirst("worktree ".count)) }
+                if line.hasPrefix("HEAD ") { head = String(line.dropFirst("HEAD ".count)) }
                 if line.hasPrefix("branch refs/heads/") { branch = String(line.dropFirst("branch refs/heads/".count)) }
+                if line == "locked" { locked = "" }
+                if line.hasPrefix("locked ") { locked = line.dropFirst("locked ".count).trimmingCharacters(in: .whitespaces) }
+                if line == "prunable" || line.hasPrefix("prunable ") { prunable = true }
                 if line == "bare" { path = nil }
             }
-            if let path { trees.append(Worktree(path: path, branch: branch)) }
+            if let path { trees.append(Worktree(path: path, branch: branch, head: head, locked: locked, prunable: prunable)) }
         }
         return trees
     }
@@ -196,7 +270,7 @@ enum SyncEngine {
         let ownPath = repo.url.resolvingSymlinksInPath().path
         let main = all.first { URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().path == ownPath }
         let extras = all.filter { $0.path != main?.path }
-        let defaultBranch = await defaultBranch(of: repo.url)
+        let defaultBranch = await Self.defaultBranch(of: repo.url)
         return RepoLive(
             name: repo.name,
             path: repo.url.path,

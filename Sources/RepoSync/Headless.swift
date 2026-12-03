@@ -9,13 +9,16 @@ enum Headless {
         let args = CommandLine.arguments
         guard let flag = args.firstIndex(of: "--render-preview"), args.indices.contains(flag + 1) else { return }
         let outDir = URL(fileURLWithPath: args[flag + 1])
-        let model = AppModel(preview: true)
-        model.showPreviewSetup(readySetup, login: "erikmaday")
+        let model = AppModel(mode: .preview)
+        DisplayHome.path = sampleHome.path
+        model.showPreviewSetup(readySetup, login: "jdoe")
         if args.indices.contains(flag + 2) {
             model.loadPreviewState(from: URL(fileURLWithPath: args[flag + 2]))
             model.loadPreviewHistory(sampleHistory())
         }
         RunLoop.main.run(until: Date().addingTimeInterval(4))
+        showMenuSample(model)
+        model.showPreviewOrganizations(OrganizationSample().plain, memberships: nil, problems: [:], repoCount: 86)
 
         var panes: [(String, Pane)] = [("main", .main), ("history", .history), ("settings", .settings)]
         if let notable = model.history.first(where: { !$0.pulled.isEmpty }) { panes.append(("run", .run(notable.id))) }
@@ -37,7 +40,20 @@ enum Headless {
             snapshot(ReposView().environmentObject(model).frame(width: 820, height: 560), appearance: appearance,
                      to: outDir.appendingPathComponent("repos-\(suffix).png"))
             renderProblems(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            renderOrganizations(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            renderActions(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            renderRepeatedNames(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderOnboarding(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+        }
+        // Last, so the renders above draw from the same state as before these were added.
+        for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            renderHiddenStates(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            renderRecovery(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            renderCloneStop(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            renderCloneHold(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            renderEveryBanner(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            renderAllGood(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            snapshot(MenuBarIconSheet(), appearance: appearance, to: outDir.appendingPathComponent("menu-bar-icon-\(suffix).png"))
         }
         exit(0)
     }
@@ -54,22 +70,45 @@ enum Headless {
         model.showPreviewAccess(.refused(detail: "Authentication failed"))
         render("main-refused")
         render("settings-refused", .settings)
+        model.showPreviewAccess(.refused(detail: "Authentication failed"), checked: Date().addingTimeInterval(-240))
+        render("settings-refused-checked", .settings)
+        model.showPreviewUnreachable(lastSync: Date().addingTimeInterval(-3600), attempt: Date().addingTimeInterval(-240), networkUp: true, tries: 3)
+        model.showPreviewAccess(model.access, checked: Date().addingTimeInterval(-240))
+        render("settings-unreachable-checked", .settings)
+        model.showPreviewOnline(lastSync: Date().addingTimeInterval(-240))
+        model.showPreviewAccess(.refused(detail: "Authentication failed"))
         model.showPreviewSetup(SetupReport(gitVersion: "2.54", gitInstalled: true, ghInstalled: true, ghSignedIn: true), login: nil)
         render("main-git-login-refused")
+        render("settings-git-login-missing", .settings)
         model.showPreviewAccess(access)
         model.showPreviewSetup(SetupReport(gitVersion: "2.54", gitInstalled: true, ghInstalled: true), login: nil)
         render("main-gh-signed-out")
         render("settings-gh-signed-out", .settings)
         model.showPreviewAccess(.unreachable(detail: "Could not resolve host: github.com"))
+        model.showPreviewNetworkPath(up: false)
         render("main-offline-gh-signed-out")
+        model.showPreviewNetworkPath(up: true)
         model.showPreviewAccess(access)
         model.showPreviewSetup(SetupReport(gitVersion: "2.54", gitInstalled: true), login: nil)
         render("main-gh-missing")
-        model.showPreviewSetup(readySetup, login: "erikmaday")
+        render("settings-gh-missing", .settings)
+        model.showPreviewSetup(readySetup, login: "jo")
+        render("settings-short-login", .settings)
+        // GitHub logins run to 39 characters.
+        model.showPreviewSetup(readySetup, login: "jdoe-acme-engineering-platform-tooling1")
+        model.showPreviewAccess(access, checked: Date().addingTimeInterval(-240))
+        render("settings-long-login", .settings)
+        model.showPreviewSetup(readySetup, login: "jdoe")
         model.showPreviewAccess(access, folderMissing: true)
         render("main-folder-missing")
+        let plain = OrganizationSample().plain
+        model.showPreviewOrganizations(plain, memberships: nil, problems: [:], repoCount: 86, unreadableFolders: plain.folders)
+        render("main-only-folder-unreadable")
+        model.showPreviewOrganizations(plain, memberships: nil, problems: [:], repoCount: 86)
         model.showPreviewAccess(access)
         let release = Release(tag: "v1.1.0", htmlURL: URL(string: "https://github.com/\(Updater.owner)/\(Updater.repo)/releases/tag/v1.1.0")!, zipAssetID: 1)
+        model.showPreviewUpdate(AppModel.AvailableUpdate(version: Version("1.1.0")!, release: release), failed: false)
+        render("main-update-available")
         model.showPreviewUpdate(AppModel.AvailableUpdate(version: Version("1.1.0")!, release: release), failed: true)
         render("main-update-failed")
         model.showPreviewUpdate(nil, failed: false)
@@ -77,75 +116,1164 @@ enum Headless {
     }
 
     @MainActor
-    private static func renderOnboarding(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
-        let onboarding = OnboardingModel(
-            settings: model, start: .welcome, checkSetup: { readySetup }, requestGitInstall: {}, makeClient: { nil }, sleep: { _ in }
+    private static func renderOrganizations(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        func render<V: View>(_ name: String, _ view: V) {
+            snapshot(view.modifier(MenuPanelFrame()).environmentObject(model), appearance: appearance,
+                     to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        let sample = OrganizationSample()
+        model.showPreviewIdle()
+        model.showPreviewOrganizations(sample.sources, memberships: sample.memberships, problems: sample.problems, repoCount: 117)
+        model.pane = .settings
+        render("settings-organizations", SettingsPane(maxHeight: 1400))
+        model.showPreviewOrganizations(
+            sample.withALeftFolder, memberships: sample.memberships,
+            problems: ["acme-infrastructure": .ssoRequired(nil), "acme-sales": .accessRefused("Authentication failed")],
+            repoCount: 117, missingFolders: [sample.folder("Work")],
+            exclusions: [sample.folder("Code/docs"), sample.folder("Code/infra/docs"), sample.folder("Code/legacy-api")],
+            unreadableFolders: [sample.folder("Desktop/Code")], goneOrganizations: ["acme-sales"]
         )
-        onboarding.folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Code")
-        onboarding.showRepos(org: "example-org", choices: sampleRepoChoices())
-        let steps = OnboardingStep.allCases
+        render("settings-organizations-problems", SettingsPane(maxHeight: 1400))
+        model.pane = .main
+        render("main-folder-unreadable", MenuPanel())
+        model.showPreviewOrganizations(
+            sample.withALeftFolder, memberships: sample.memberships, problems: ["acme-infrastructure": .ssoRequired(nil)], repoCount: 117,
+            missingFolders: [sample.folder("Work")]
+        )
+        render("main-org-notice", MenuPanel())
+        model.pane = .settings
+        model.showPreviewOrganizations(
+            sample.withReposLeft, memberships: sample.memberships, problems: [:], repoCount: 117, repos: sample.reposLeftInWork,
+            planning: MovePlanning(owner: "acme-infrastructure", folder: sample.folder("Work/infra"))
+        )
+        render("settings-organizations-planning-left", SettingsPane(maxHeight: 1400))
+        model.showPreviewOrganizations(sample.sources, memberships: nil, problems: [:], repoCount: 117, repos: [], loadingMemberships: true)
+        render("settings-organizations-loading", SettingsPane(maxHeight: 1400))
+        model.showPreviewOrganizations(sample.withReposLeft, memberships: nil, problems: [:], repoCount: 117, repos: sample.reposLeftInWork)
+        render("settings-organizations-incomplete", SettingsPane(maxHeight: 1400))
+        let statuses = model.statuses
+        model.showPreviewStatuses(sample.blockedStatuses, repos: sample.blockedRepos)
+        model.pane = .main
+        render("main-organizations-problems", MenuPanel())
+        model.showPreviewStatuses(statuses)
+        model.showPreviewOrganizations(sample.sources, memberships: sample.memberships, problems: [:], repoCount: 117)
+        model.pane = .settings
 
-        func render(_ name: String, _ step: OnboardingStep, setup: SetupReport? = readySetup, installingGit: Bool = false,
-                    folder: FolderStatus = .new) {
-            onboarding.loadPreview(step: step, setup: setup, installingGit: installingGit, folderStatus: folder,
-                                   history: Array(steps.prefix(step.rawValue)))
+        model.showPreviewMove(sample.move)
+        render("move-repos", MoveReposPane(org: sample.move.plan.org))
+        render("move-repos-all", MoveReposPane(org: sample.move.plan.org, showsAll: true))
+        model.showPreviewMove(sample.smallMove)
+        render("move-repos-few", MoveReposPane(org: sample.smallMove.plan.org))
+        model.showPreviewMove(sample.nothingMoves)
+        render("move-repos-none", MoveReposPane(org: sample.nothingMoves.plan.org))
+        model.showPreviewMove(sample.leftBehind)
+        render("move-repos-left-behind", MoveReposPane(org: sample.leftBehind.plan.org))
+        model.showPreviewMove(sample.smallMove)
+        model.showPreviewProgress(done: 39, total: 78)
+        render("move-repos-syncing", MoveReposPane(org: sample.smallMove.plan.org))
+        model.showPreviewIdle()
+
+        let results = sample.move.plan.moving.map { MoveResult(item: $0, outcome: .moved(newPath: sample.folder("Code/infra/\($0.repo.name)"))) }
+        showMenuSample(model, result: MoveSummary.text(plan: sample.move.plan, results: results).text)
+        model.pane = .main
+        render("main-moved", MenuPanel())
+        showMenuSample(model)
+        render("main-finish-setup", FinishSetupPrompt())
+        model.showPreviewOrganizations(sample.plain, memberships: nil, problems: [:], repoCount: 86)
+        model.pane = .main
+    }
+
+    // Generic names only: the app is public, so previews never show real orgs or repos.
+    private struct OrganizationSample {
+        func folder(_ relative: String) -> String {
+            sampleHome.appendingPathComponent(relative).path
+        }
+
+        var sources: RepoSources {
+            RepoSources(
+                orgs: [
+                    OrgFolder(owner: "acme-engineering", folderPath: folder("Code"), enabled: true),
+                    OrgFolder(owner: "acme-infrastructure", folderPath: folder("Code/infra"), enabled: true),
+                    OrgFolder(owner: "acme-sales", folderPath: folder("Code"), enabled: true, clones: false),
+                    OrgFolder(owner: "acme-data", folderPath: folder("Code"), enabled: false),
+                    OrgFolder(owner: "jdoe", folderPath: folder("Code"), enabled: true, clones: false)
+                ],
+                other: OtherRepos(enabled: true, folderPath: folder("Desktop/Code"))
+            )
+        }
+
+        var plain: RepoSources {
+            RepoSources(orgs: [], other: OtherRepos(enabled: true, folderPath: folder("Code")))
+        }
+
+        var withALeftFolder: RepoSources {
+            let orgs = sources.orgs.map { org -> OrgFolder in
+                var changed = org
+                if org.owner == "acme-engineering" { changed.leftIn = [folder("Work")] }
+                return changed
+            }
+            return RepoSources(orgs: orgs, other: sources.other)
+        }
+
+        let memberships = Memberships(
+            logins: ["acme-engineering", "acme-infrastructure", "acme-sales", "acme-data", "acme-design", "acme-developer-experience-platform"],
+            ssoHidden: ["acme-research"]
+        )
+
+        // acme-engineering left repos in ~/Work; acme-legacy, an organization you've left, still clones and offers to stop.
+        var withReposLeft: RepoSources {
+            let left = withALeftFolder
+            let orgs = left.orgs + [OrgFolder(owner: "acme-legacy", folderPath: folder("Code"), enabled: true)]
+            return RepoSources(orgs: orgs, other: left.other)
+        }
+
+        var reposLeftInWork: [RepoRef] {
+            (1...13).map { String(format: "service-%02d", $0) }.map { name in
+                RepoRef(name: name, url: URL(fileURLWithPath: folder("Work/\(name)"), isDirectory: true), owner: "acme-engineering", folder: folder("Work"))
+            }
+        }
+
+        let problems: [String: OrgProblem] = ["acme-infrastructure": .ssoRequired(nil)]
+
+        private var blockedNames: [String] {
+            ["crm-sync", "lead-scoring", "email-sync"] + (1...11).map { String(format: "sales-%02d", $0) }
+        }
+
+        var blockedStatuses: [RepoStatus] {
+            blockedNames.map { name in
+                RepoStatus(
+                    name: name, path: folder("Code/\(name)"), outcome: .failed(reason: OrgAccess.refusedReason),
+                    lastPulled: Date().addingTimeInterval(-26 * 3600)
+                )
+            } + [RepoStatus(name: "search-service", path: folder("Code/search-service"),
+                            outcome: .skipped(reason: "Uncommitted changes on main", behind: 3), lastPulled: nil)]
+        }
+
+        var blockedRepos: [RepoRef] {
+            blockedNames.map { name in
+                RepoRef(name: name, url: URL(fileURLWithPath: folder("Code/\(name)"), isDirectory: true), owner: "acme-sales", folder: folder("Code"))
+            }
+        }
+
+        private func item(_ name: String, worktrees: Int = 0) -> MoveItem {
+            let path = folder("Code/\(name)")
+            return MoveItem(
+                repo: RepoRef(name: name, url: URL(fileURLWithPath: path, isDirectory: true), owner: "acme-infrastructure", folder: folder("Code")),
+                worktreesInside: worktrees
+            )
+        }
+
+        var move: PendingMove {
+            let names = ["terraform-modules", "vpc-config", "dns-records", "k8s-manifests", "monitoring", "alerting", "ci-runners",
+                         "secrets-sync", "backup-jobs", "cost-reports", "edge-proxy", "log-shipping", "status-page"]
+            let moving = names.enumerated().map { index, name in item(name, worktrees: index == 0 ? 1 : 0) }
+            let plan = MovePlan(
+                org: "acme-infrastructure", from: [folder("Code")], to: folder("Code/infra"), moving: moving,
+                staying: [(name: "shared-ci", reason: MovePlanner.nameTaken(in: folder("Code/infra")))]
+            )
+            return PendingMove(plan: plan)
+        }
+
+        var nothingMoves: PendingMove {
+            let plan = MovePlan(
+                org: "acme-infrastructure", from: [folder("Code")], to: folder("Code/infra"), moving: [],
+                staying: [(name: "shared-ci", reason: MovePlanner.nameTaken(in: folder("Code/infra"))), (name: "archive", reason: MovePlanner.anotherDrive)]
+            )
+            return PendingMove(plan: plan)
+        }
+
+        // "Move them" on a row whose repos were left in an older folder; the org's folder stays as it is.
+        var leftBehind: PendingMove {
+            let plan = MovePlan(
+                org: "acme-infrastructure", from: [folder("Work")], to: folder("Code/infra"),
+                moving: [item("terraform-modules", worktrees: 2), item("vpc-config")], staying: []
+            )
+            return PendingMove(plan: plan, changesFolder: false)
+        }
+
+        var smallMove: PendingMove {
+            let moving = [item("terraform-modules", worktrees: 2), item("vpc-config")]
+            let plan = MovePlan(
+                org: "acme-infrastructure", from: [folder("Code"), folder("Work")], to: folder("Code/infra"), moving: moving,
+                staying: [(name: "shared-ci", reason: MovePlanner.nameTaken(in: folder("Code/infra"))), (name: "archive", reason: MovePlanner.anotherDrive)]
+            )
+            return PendingMove(plan: plan)
+        }
+    }
+
+    @MainActor
+    private static func renderActions(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        func render<V: View>(_ name: String, _ view: V) {
+            snapshot(view.modifier(MenuPanelFrame()).environmentObject(model), appearance: appearance,
+                     to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        func render(_ name: String, _ pane: Pane) {
+            model.pane = pane
+            snapshot(MenuPanel().environmentObject(model), appearance: appearance,
+                     to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        let sample = ActionSample()
+        model.showPreviewIdle()
+        model.showPreviewActions(
+            live: sample.live, repoCount: 86, lastSync: sample.lastSync, stashes: sample.paneStashes.map(\.stash),
+            restoreModes: Dictionary(uniqueKeysWithValues: sample.paneStashes.map { ($0.stash.hash, $0.mode) }),
+            worktrees: sample.worktrees.map(\.details), plan: sample.plan, result: nil
+        )
+
+        render("back-to-main-all", .backToMainAll)
+        render("back-to-main-all-choices", AllBackToMainPane(stashing: [sample.path("mobile-app")], expanded: [sample.path("web-app")]))
+        model.showPreviewActing(done: 2, total: 3)
+        render("back-to-main-all-running", AllBackToMainPane(stashing: [sample.path("mobile-app")]))
+        model.showPreviewIdle()
+        render("back-to-main-one", .backToMainOne(path: sample.path("web-app")))
+        for entry in sample.paneStashes {
+            render("restore-\(entry.name)", .restore(hash: entry.stash.hash))
+        }
+        render("delete-stash", .deleteStash(hash: sample.paneStashes[0].stash.hash))
+        for entry in sample.worktrees {
+            render("remove-worktree-\(entry.name)", .removeWorktree(entry.details.key))
+        }
+
+        renderWorktreesTab(model: model, appearance: appearance, suffix: suffix, outDir: outDir, sample: sample)
+
+        model.showPreviewMoving([sample.path("api")])
+        render("main-moving", .main)
+        model.showPreviewMoving([])
+        model.showPreviewActions(
+            live: sample.liveMixedDefaults, repoCount: 86, lastSync: sample.lastSync, stashes: [], restoreModes: [:],
+            worktrees: sample.worktrees.map(\.details), plan: sample.planMixedDefaults, result: nil
+        )
+        render("main-mixed-defaults", .main)
+
+        showMenuSample(model, result: ActionSummary.couldNotMoveBack(repo: "infra", reason: "Rebase in progress"), failed: true)
+        render("main-failed", .main)
+
+        showMenuSample(model)
+        model.dismissActionResult()
+        model.showPreviewSettling(SettlingStash(stash: sample.menuStashes[1].stash, index: 1))
+        render("main-stash-restored", .main)
+        model.showPreviewSettling(nil)
+        showMenuSample(model)
+        model.pane = .main
+    }
+
+    @MainActor
+    private static func renderRepeatedNames(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        func render<V: View>(_ name: String, _ view: V) {
+            snapshot(view.environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        let sample = RepeatedNamesSample()
+        let run = sample.run
+        let previousHistory = model.history
+        let previousStatuses = model.statuses
+        let previousDeleted = model.pendingDeletionPaths
+        model.showPreviewIdle()
+        model.showPreviewActions(
+            live: sample.live, repoCount: sample.live.count, lastSync: Date().addingTimeInterval(-240), stashes: sample.stashes,
+            restoreModes: Dictionary(uniqueKeysWithValues: sample.stashes.map { ($0.hash, RestoreMode.usual(branch: $0.branch ?? "main")) }),
+            worktrees: sample.worktrees, plan: sample.plan, result: nil
+        )
+        model.showPreviewStatuses(sample.statuses, pendingDeletionPaths: [sample.path("Code/infra/api")])
+        model.loadPreviewHistory([run])
+
+        model.pane = .main
+        render("main-repeated-names", MenuPanel())
+        model.pane = .run(run.id)
+        render("run-repeated-names", MenuPanel())
+        model.pane = .backToMainAll
+        render("back-to-main-all-repeated-names", MenuPanel())
+        render("repos-folders", ReposView().frame(width: 820, height: 400))
+        render("worktrees-tab-repeated-names", ReposView(scope: .worktrees).frame(width: 820, height: 360))
+        model.showPreviewStatuses(sample.live.map { RepoStatus(name: $0.name, path: $0.path, outcome: .current) }, pendingDeletionPaths: [])
+        render("repos-not-pulled-empty", ReposView(scope: .notPulled).frame(width: 820, height: 360))
+        render("repos-filter-no-match", ReposView(query: "acme-zzz").frame(width: 820, height: 360))
+
+        model.showPreviewStatuses(previousStatuses, pendingDeletionPaths: previousDeleted)
+        model.loadPreviewHistory(previousHistory)
+        showMenuSample(model)
+        model.pane = .main
+    }
+
+    // Generic names only. Two folders each hold a docs repo, and api appears in both too once one is deleted.
+    private struct RepeatedNamesSample {
+        private let now = Date()
+
+        func path(_ relative: String) -> String {
+            sampleHome.appendingPathComponent(relative).path
+        }
+
+        private var preview: Worktree {
+            Worktree(path: path("Code/infra/docs-preview"), branch: "feature/preview", head: "3b8e1f0")
+        }
+
+        var live: [RepoLive] {
+            [
+                RepoLive(name: "api", path: path("Code/api"), branch: "main", defaultBranch: "main", worktrees: []),
+                RepoLive(name: "docs", path: path("Code/docs"), branch: "chore/typos", defaultBranch: "main", worktrees: []),
+                RepoLive(name: "web-app", path: path("Code/web-app"), branch: "main", defaultBranch: "main", worktrees: []),
+                RepoLive(name: "docs", path: path("Code/infra/docs"), branch: "fix/links", defaultBranch: "main", worktrees: [preview]),
+                RepoLive(name: "terraform-modules", path: path("Code/infra/terraform-modules"), branch: "main", defaultBranch: "main", worktrees: [])
+            ]
+        }
+
+        var statuses: [RepoStatus] {
+            [
+                RepoStatus(name: "api", path: path("Code/api"), outcome: .current, lastPulled: now.addingTimeInterval(-240)),
+                RepoStatus(name: "docs", path: path("Code/docs"), outcome: .skipped(reason: "Uncommitted changes on chore/typos", behind: 2),
+                           lastPulled: now.addingTimeInterval(-7200)),
+                RepoStatus(name: "web-app", path: path("Code/web-app"), outcome: .pulled(commits: 3), lastPulled: now.addingTimeInterval(-240)),
+                RepoStatus(name: "docs", path: path("Code/infra/docs"), outcome: .failed(reason: "Timed out"), lastPulled: now.addingTimeInterval(-86400)),
+                RepoStatus(name: "terraform-modules", path: path("Code/infra/terraform-modules"), outcome: .current,
+                           lastPulled: now.addingTimeInterval(-240))
+            ]
+        }
+
+        var stashes: [RepoSyncStash] {
+            [
+                RepoSyncStash(repoName: "docs", repoPath: path("Code/docs"), hash: "c1", base: "0c1", branch: "chore/typos",
+                              created: now.addingTimeInterval(-3600), files: [ChangedFile(status: "M", path: "guides/setup.md")]),
+                RepoSyncStash(repoName: "docs", repoPath: path("Code/infra/docs"), hash: "c2", base: "0c2", branch: "fix/links",
+                              created: now.addingTimeInterval(-26 * 3600), files: [ChangedFile(status: "M", path: "runbooks/dns.md")])
+            ]
+        }
+
+        var worktrees: [WorktreeDetails] {
+            [
+                WorktreeDetails(
+                    repoName: "docs", repoPath: path("Code/infra/docs"), worktree: preview, changes: [], ignoredCount: 0, firstIgnored: nil,
+                    hasSubmodules: false, headIsKept: true, lastCommit: now.addingTimeInterval(-7200), driveConnected: true, readError: nil
+                ),
+                WorktreeDetails(
+                    repoName: "docs", repoPath: path("Code/docs"),
+                    worktree: Worktree(path: path("Code/docs-search"), branch: "feature/search", head: "9d04c2a"),
+                    changes: [ChangedFile(status: "M", path: "search/index.ts")], ignoredCount: 0, firstIgnored: nil,
+                    hasSubmodules: false, headIsKept: true, lastCommit: now.addingTimeInterval(-3 * 3600), driveConnected: true, readError: nil
+                )
+            ]
+        }
+
+        var plan: BackToMainPlan {
+            BackToMainPlan(
+                ready: [BackToMainItem(name: "docs", path: path("Code/docs"), branch: "chore/typos", defaultBranch: "main", status: .ready)],
+                needsChoice: [BackToMainItem(name: "docs", path: path("Code/infra/docs"), branch: "fix/links", defaultBranch: "main",
+                                             status: .needsChoice(files: [ChangedFile(status: "M", path: "runbooks/dns.md")]))],
+                blocked: []
+            )
+        }
+
+        var run: SyncRun {
+            SyncRun(
+                started: now.addingTimeInterval(-600), duration: 6, trigger: .manual, repoCount: 5,
+                pulled: [
+                    PulledRepo(name: "docs", count: 1, commits: [Commit(sha: "4e1a9c2", subject: "Fix broken links")], path: path("Code/docs")),
+                    PulledRepo(name: "web-app", count: 3, commits: [], path: path("Code/web-app"))
+                ],
+                skipped: [SkippedRepo(name: "docs", reason: "Uncommitted changes on fix/links", behind: 1, path: path("Code/infra/docs"))],
+                cloned: ["api"], clonedPaths: [path("Code/infra/api")]
+            )
+        }
+    }
+
+    @MainActor
+    private static func renderWorktreesTab(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL, sample: ActionSample) {
+        func render<V: View>(_ name: String, _ view: V) {
+            snapshot(view.environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        render("worktrees-tab", ReposView(scope: .worktrees).frame(width: 820, height: 560))
+        for name in ["clean", "changes"] {
+            guard let entry = sample.worktrees.first(where: { $0.name == name }) else { continue }
+            render("worktrees-remove-\(name)", RemoveWorktreeSheet(key: entry.details.key).background(Color(nsColor: .windowBackgroundColor)))
+        }
+
+        let previousHistory = model.history
+        let now = Date()
+        let actions = [
+            ActionRun(started: now.addingTimeInterval(-600), summary: ActionSummary.removedWorktree(branch: "feature/refunds", repo: "billing-service")),
+            ActionRun(started: now.addingTimeInterval(-2 * 3600), summary: "admin-portal has uncommitted changes, so nothing was restored.", failed: true),
+            ActionRun(started: now.addingTimeInterval(-3 * 3600), summary: ActionSummary.backToMain(
+                moved: ["api", "docs-site", "mobile-app"], defaultBranches: ["main", "main", "main"], stashed: ["mobile-app"], skipped: ["web-app"],
+                notPulled: [], failed: [])),
+            ActionRun(started: now.addingTimeInterval(-26 * 3600), summary: ActionSummary.clearedStale(count: 2))
+        ]
+        model.loadPreviewHistory(sampleHistory(), actions: actions)
+        model.pane = .history
+        snapshot(MenuPanel().environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("history-actions-\(suffix).png"))
+        model.loadPreviewHistory(sampleHistory())
+        let withIssues = Set(model.history.filter { !$0.skipped.isEmpty || !$0.failed.isEmpty }.map(\.id))
+        snapshot(HistoryPane(expanded: withIssues).environmentObject(model).frame(width: 360),
+                 appearance: appearance, to: outDir.appendingPathComponent("history-expanded-\(suffix).png"))
+        model.loadPreviewHistory([])
+        snapshot(MenuPanel().environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("history-empty-\(suffix).png"))
+        model.loadPreviewHistory(previousHistory)
+        model.pane = .main
+    }
+
+    @MainActor
+    private static func showMenuSample(_ model: AppModel, result: String? = nil, failed: Bool = false) {
+        let sample = ActionSample()
+        let stashes = sample.menuStashes
+        model.showPreviewAccess(.working)
+        model.showPreviewActions(
+            live: sample.liveAfterRun, repoCount: 86, lastSync: sample.lastSync, stashes: stashes.map(\.stash),
+            restoreModes: Dictionary(uniqueKeysWithValues: stashes.map { ($0.stash.hash, $0.mode) }),
+            worktrees: sample.worktrees.map(\.details), plan: sample.planAfterRun,
+            result: result ?? ActionSummary.backToMain(
+                moved: ["api", "docs-site", "mobile-app"], defaultBranches: ["main", "main", "main"], stashed: ["mobile-app"], skipped: ["web-app"],
+                notPulled: [], failed: []
+            ),
+            resultFailed: failed
+        )
+    }
+
+    // Generic names only: the app is public, so previews never show real repos.
+    private struct ActionSample {
+        struct StashEntry {
+            let name: String
+            let stash: RepoSyncStash
+            let mode: RestoreMode
+        }
+
+        struct WorktreeEntry {
+            let name: String
+            let details: WorktreeDetails
+        }
+
+        private let code = sampleHome.appendingPathComponent("Code")
+        private let now = Date()
+        private let longBranch = "feature/ABC-1234-add-saved-payment-methods-to-checkout"
+
+        var lastSync: Date { now.addingTimeInterval(-240) }
+
+        func path(_ name: String) -> String {
+            code.appendingPathComponent(name).path
+        }
+
+        var refunds: Worktree {
+            Worktree(path: path("billing-service/.claude/worktrees/refunds"), branch: "feature/refunds", head: "4e1a9c2")
+        }
+
+        var totals: Worktree {
+            Worktree(path: path("billing-totals"), branch: "fix/totals", head: "b77d013")
+        }
+
+        var live: [RepoLive] {
+            [
+                RepoLive(name: "api", path: path("api"), branch: "feature/login-form", defaultBranch: "main", worktrees: []),
+                RepoLive(name: "billing-service", path: path("billing-service"), branch: "main", defaultBranch: "main", worktrees: [refunds, totals]),
+                RepoLive(name: "docs-site", path: path("docs-site"), branch: "chore/typos", defaultBranch: "main", worktrees: []),
+                RepoLive(name: "infra", path: path("infra"), branch: "fix/vpc-routes", defaultBranch: "main", worktrees: []),
+                RepoLive(name: "mobile-app", path: path("mobile-app"), branch: "wip/offline-mode", defaultBranch: "main", worktrees: []),
+                RepoLive(name: "web-app", path: path("web-app"), branch: longBranch, defaultBranch: "main", worktrees: [])
+            ]
+        }
+
+        // The menu as it looks after the run its result line describes: web-app was skipped, so it stays off main.
+        var liveAfterRun: [RepoLive] {
+            let movedBack: Set<String> = ["api", "docs-site", "mobile-app"]
+            let onMain = ["admin-portal", "storefront"].map {
+                RepoLive(name: $0, path: path($0), branch: "main", defaultBranch: "main", worktrees: [])
+            }
+            let updated = live.map { repo in
+                movedBack.contains(repo.name)
+                    ? RepoLive(name: repo.name, path: repo.path, branch: "main", defaultBranch: "main", worktrees: repo.worktrees)
+                    : repo
+            }
+            return (updated + onMain).sorted { $0.name < $1.name }
+        }
+
+        var liveMixedDefaults: [RepoLive] {
+            live.map { repo in
+                repo.name == "docs-site"
+                    ? RepoLive(name: repo.name, path: repo.path, branch: repo.branch, defaultBranch: "master", worktrees: repo.worktrees)
+                    : repo
+            }
+        }
+
+        var planMixedDefaults: BackToMainPlan {
+            let ready = plan.ready.map { item in
+                item.name == "docs-site"
+                    ? BackToMainItem(name: item.name, path: item.path, branch: item.branch, defaultBranch: "master", status: item.status)
+                    : item
+            }
+            return BackToMainPlan(ready: ready, needsChoice: plan.needsChoice, blocked: plan.blocked)
+        }
+
+        // Many stashes, repos off main and repos not pulled, far more than fit on a screen.
+        var busyMenu: (live: [RepoLive], stashes: [RepoSyncStash], statuses: [RepoStatus], plan: BackToMainPlan) {
+            let names = (1...25).map { String(format: "service-%02d", $0) }
+            let live = names.map { RepoLive(name: $0, path: path($0), branch: "feature/\($0)-cleanup", defaultBranch: "main", worktrees: []) }
+            let stashes = (1...10).map { index in
+                stash(names[index], "feature/\(names[index])-cleanup", hash: "b\(index)", hoursAgo: Double(index * 20), files: ["src/main.swift"])
+            }
+            let statuses = ["billing-service", "pricing", "reporting"].map { name in
+                RepoStatus(name: name, path: path(name), outcome: .skipped(reason: "Uncommitted changes on main", behind: 2), lastPulled: nil)
+            }
+            let ready = names.map { BackToMainItem(name: $0, path: path($0), branch: "feature/\($0)-cleanup", defaultBranch: "main", status: .ready) }
+            return (live, stashes, statuses, BackToMainPlan(ready: ready, needsChoice: [], blocked: []))
+        }
+
+        var planAfterRun: BackToMainPlan {
+            let before = plan
+            return BackToMainPlan(ready: [], needsChoice: before.needsChoice.filter { $0.name == "web-app" }, blocked: before.blocked)
+        }
+
+        var plan: BackToMainPlan {
+            func item(_ name: String, _ branch: String, _ status: BackToMainStatus) -> BackToMainItem {
+                BackToMainItem(name: name, path: path(name), branch: branch, defaultBranch: "main", status: status)
+            }
+            let webFiles = [
+                "src/dates/parse.ts", "src/dates/parse.test.ts", "src/dates/format.ts", "src/components/DatePicker.tsx",
+                "src/components/DateRange.tsx", "src/hooks/useTimezone.ts", "src/i18n/en.json", "src/i18n/de.json",
+                "src/i18n/fr.json", "docs/dates.md", "package.json"
+            ].enumerated().map { ChangedFile(status: $0.offset == 1 ? "A" : "M", path: $0.element) }
+            return BackToMainPlan(
+                ready: [item("api", "feature/login-form", .ready), item("docs-site", "chore/typos", .ready)],
+                needsChoice: [
+                    item("mobile-app", "wip/offline-mode", .needsChoice(files: [ChangedFile(status: "M", path: "app/sync/OfflineQueue.kt")])),
+                    item("web-app", longBranch, .needsChoice(files: webFiles))
+                ],
+                blocked: [item("infra", "fix/vpc-routes", .blocked(reason: "Rebase in progress"))]
+            )
+        }
+
+        private func stash(_ repo: String, _ branch: String?, hash: String, hoursAgo: Double, files: [String]) -> RepoSyncStash {
+            RepoSyncStash(
+                repoName: repo, repoPath: path(repo), hash: hash, base: "0\(hash)", branch: branch,
+                created: now.addingTimeInterval(-hoursAgo * 3600),
+                files: files.enumerated().map { ChangedFile(status: $0.offset == files.count - 1 && files.count > 1 ? "A" : "M", path: $0.element) }
+            )
+        }
+
+        var paneStashes: [StashEntry] {
+            let promo = ["src/cart/PromoField.tsx", "src/cart/useCart.ts", "src/cart/promo.test.ts"]
+            return [
+                StashEntry(name: "usual", stash: stash("storefront", "feature/promo-codes", hash: "a1", hoursAgo: 50, files: promo),
+                           mode: .usual(branch: "feature/promo-codes")),
+                StashEntry(name: "moved", stash: stash("checkout-service", longBranch, hash: "a2", hoursAgo: 3, files: ["src/payments/SavedMethods.tsx", "src/payments/api.ts"]),
+                           mode: .newBranch(suggested: "\(longBranch)-restored", reason: .moved(commits: 2))),
+                StashEntry(name: "moved-zero", stash: stash("mobile-app", "feature/push-settings", hash: "a3", hoursAgo: 26, files: ["app/settings/Push.kt"]),
+                           mode: .newBranch(suggested: "feature/push-settings-restored", reason: .moved(commits: 0))),
+                StashEntry(name: "deleted", stash: stash("api", "fix/rate-limits", hash: "a4", hoursAgo: 72, files: ["internal/limits/limits.go", "internal/limits/limits_test.go"]),
+                           mode: .newBranch(suggested: "fix/rate-limits-restored", reason: .deleted)),
+                StashEntry(name: "detached", stash: stash("infra", nil, hash: "a5", hoursAgo: 5, files: ["modules/vpc/main.tf"]),
+                           mode: .newBranch(suggested: "restored", reason: .detached)),
+                StashEntry(name: "worktree", stash: stash("billing-service", "feature/refunds", hash: "a6", hoursAgo: 1, files: ["src/refunds/RefundForm.tsx", "src/refunds/api.ts"]),
+                           mode: .inWorktree(branch: "feature/refunds", path: refunds.path)),
+                StashEntry(name: "worktree-gone", stash: stash("docs-site", "feature/search", hash: "a7", hoursAgo: 30, files: ["content/search.md"]),
+                           mode: .inWorktree(branch: "feature/search", path: path("docs-site-search"))),
+                StashEntry(name: "waiting", stash: stash("admin-portal", "feature/audit-log", hash: "a8", hoursAgo: 0.1, files: ["src/audit/AuditLog.tsx"]),
+                           mode: .waiting(folder: "admin-portal")),
+                StashEntry(name: "worktree-drive", stash: stash("api", "old/experiment", hash: "a10", hoursAgo: 80, files: ["internal/cache/cache.go"]),
+                           mode: .inWorktree(branch: "old/experiment", path: "/Volumes/Backup/api-archive")),
+                StashEntry(name: "worktree-cant-tell", stash: stash("web-app", "demo/q3-review", hash: "a11", hoursAgo: 52, files: ["src/demo/Review.tsx"]),
+                           mode: .inWorktree(branch: "demo/q3-review", path: path("team-share/web-app-demo")))
+            ]
+        }
+
+        var menuStashes: [StashEntry] {
+            let justStashed = StashEntry(
+                name: "just-stashed", stash: stash("mobile-app", "wip/offline-mode", hash: "a9", hoursAgo: 0, files: ["app/sync/OfflineQueue.kt"]),
+                mode: .usual(branch: "wip/offline-mode")
+            )
+            let all = paneStashes
+            return [justStashed, all[0], all[7]]
+        }
+
+        private func details(_ repo: String, _ tree: Worktree, changes: [ChangedFile] = [], ignored: Int = 0, firstIgnored: String? = nil,
+                             readError: String? = nil, driveConnected: Bool = true, headIsKept: Bool = true,
+                             folderCheck: FolderCheck = .gone) -> WorktreeDetails {
+            WorktreeDetails(
+                repoName: repo, repoPath: path(repo), worktree: tree, changes: changes, ignoredCount: ignored, firstIgnored: firstIgnored,
+                hasSubmodules: false, headIsKept: headIsKept, lastCommit: now.addingTimeInterval(-7200), driveConnected: driveConnected,
+                readError: readError, folderCheck: tree.prunable ? folderCheck : nil
+            )
+        }
+
+        var worktrees: [WorktreeEntry] {
+            let changes = [ChangedFile(status: "M", path: "src/refunds/RefundForm.tsx"), ChangedFile(status: "?", path: "notes.md")]
+            return [
+                WorktreeEntry(name: "clean", details: details("billing-service", totals)),
+                WorktreeEntry(name: "clean-ignored", details: details("api", Worktree(path: path("api-hotfix"), branch: "hotfix/token-refresh", head: "09fc5e1"),
+                                                                     ignored: 1, firstIgnored: ".env")),
+                WorktreeEntry(name: "changes", details: details("billing-service", refunds, changes: changes, ignored: 3, firstIgnored: ".env")),
+                WorktreeEntry(name: "unreadable", details: details("web-app", Worktree(path: path("web-app-spike"), branch: "spike/charts", head: "e90b1d7"),
+                                                                  readError: "Timed out")),
+                WorktreeEntry(name: "locked", details: details("mobile-app", Worktree(path: path("mobile-app-release"), branch: "release/2.4", head: "5a2c8f1",
+                                                                                      locked: "kept for the release build"))),
+                WorktreeEntry(name: "gone", details: details("docs-site", Worktree(path: path("docs-site-search"), branch: "feature/search", head: "c3d9e04",
+                                                                                  prunable: true))),
+                WorktreeEntry(name: "drive", details: details("api", Worktree(path: "/Volumes/Backup/api-archive", branch: "old/experiment", head: "71ce0aa",
+                                                                             prunable: true), driveConnected: false)),
+                WorktreeEntry(name: "cant-tell", details: details("web-app", Worktree(path: path("team-share/web-app-demo"), branch: "demo/q3-review",
+                                                                                 head: "2f7a1c4", prunable: true), folderCheck: .unsure)),
+                WorktreeEntry(name: "gone-detached", details: details("infra", Worktree(path: path("infra-bisect"), branch: "detached", head: "8b21f4e",
+                                                                                      prunable: true), headIsKept: false))
+            ]
+        }
+    }
+
+    @MainActor
+    private static func renderOnboarding(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        let sample = OnboardingSample()
+        func onboardingModel(_ start: OnboardingStep) -> OnboardingModel {
+            OnboardingModel(settings: model, start: start, checkSetup: { readySetup }, requestGitInstall: {}, makeClient: { nil }, sleep: { _ in },
+                            homeDirectory: model.onboardingHome)
+        }
+        func render(_ name: String, _ onboarding: OnboardingModel, _ step: OnboardingStep, flow: OnboardingFlow = .newInstall,
+                    setup: SetupReport? = readySetup, installingGit: Bool = false, history: [OnboardingStep]? = nil) {
+            onboarding.loadPreview(step: step, flow: flow, setup: setup, installingGit: installingGit,
+                                   history: history ?? Array(flow.steps.prefix { $0 != step }))
             snapshot(OnboardingView().environmentObject(onboarding).environmentObject(model), appearance: appearance,
                      to: outDir.appendingPathComponent("onboarding-\(name)-\(suffix).png"))
         }
 
-        render("1-welcome", .welcome)
-        render("2-checklist", .checklist)
-        render("2-checklist-checking", .checklist, setup: nil)
-        render("2-checklist-git-missing", .checklist, setup: SetupReport())
-        render("2-checklist-git-installing", .checklist, setup: SetupReport(), installingGit: true)
-        render("2-checklist-gh-missing", .checklist, setup: SetupReport(gitVersion: "2.54", gitInstalled: true))
-        render("2-checklist-gh-signed-out", .checklist, setup: SetupReport(gitVersion: "2.54", gitInstalled: true, ghInstalled: true))
-        render("2-checklist-git-login", .checklist,
+        let onboarding = onboardingModel(.welcome)
+        render("1-welcome", onboarding, .welcome)
+        render("2-checklist", onboarding, .checklist)
+        render("2-checklist-checking", onboarding, .checklist, setup: nil)
+        render("2-checklist-git-missing", onboarding, .checklist, setup: SetupReport())
+        render("2-checklist-git-installing", onboarding, .checklist, setup: SetupReport(), installingGit: true)
+        render("2-checklist-gh-missing", onboarding, .checklist, setup: SetupReport(gitVersion: "2.54", gitInstalled: true))
+        render("2-checklist-gh-signed-out", onboarding, .checklist, setup: SetupReport(gitVersion: "2.54", gitInstalled: true, ghInstalled: true))
+        render("2-checklist-git-login", onboarding, .checklist,
                setup: SetupReport(gitVersion: "2.54", gitInstalled: true, ghInstalled: true, ghSignedIn: true))
-        render("3-folder", .folder)
-        render("3-folder-existing", .folder, folder: .repos(37))
-        render("4-repos", .repos)
-        onboarding.showRepos(org: "example-labs", choices: sampleRepoChoices())
-        onboarding.showRepos(org: "example-org", choices: sampleRepoChoices())
-        render("4-repos-orgs", .repos)
+
+        onboarding.showPreview(memberships: sample.memberships, draft: NewInstall.draft(memberships: sample.memberships, folder: sample.folder("Code")))
+        render("3-folder", onboarding, .folder)
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft)
+        render("3-folder-picked", onboarding, .folder)
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, orgRepos: sample.arrival)
+        render("4-repos", onboarding, .repos)
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, orgRepos: sample.choosing)
+        render("4-repos-choosing", onboarding, .repos)
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, orgRepos: sample.choosing.map { org in
+            var collapsed = org
+            collapsed.expanded = false
+            return collapsed
+        })
+        render("4-repos-choosing-collapsed", onboarding, .repos)
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, orgRepos: sample.oneOrg)
+        render("4-repos-one-org", onboarding, .repos)
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, orgRepos: sample.loading)
+        render("4-repos-loading", onboarding, .repos)
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, orgRepos: sample.singleSignOn)
+        render("4-repos-sso", onboarding, .repos)
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, orgRepos: sample.allHere)
+        render("4-repos-all-here-from-settings", onboarding, .repos, flow: .existing, history: [])
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, leftOut: ["pat"])
+        render("4-repos-not-organization", onboarding, .repos, flow: .existing, history: [])
 
         var activity = CloneActivity()
         activity.begin(total: 74)
-        for name in sampleRepoNames.prefix(25) { activity.started(name) }
-        for name in sampleRepoNames.prefix(21) { activity.finished(name, outcome: .cloned) }
+        for name in sampleRepoNames.prefix(25) { activity.started(sample.folder("Code/\(name)")) }
+        for name in sampleRepoNames.prefix(21) { activity.finished(sample.folder("Code/\(name)"), outcome: .cloned) }
         model.showPreviewCloneActivity(activity)
         model.showPreviewProgress(done: 21, total: 74, cloning: true)
-        render("5-cloning", .cloning)
+        render("5-cloning", onboarding, .cloning)
+        var stopping = activity
+        stopping.stop()
+        model.showPreviewCloneActivity(stopping)
+        render("5-cloning-stopping", onboarding, .cloning)
+        for name in sampleRepoNames.prefix(25).dropFirst(21) { stopping.finished(sample.folder("Code/\(name)"), outcome: .stopped) }
+        model.showPreviewCloneActivity(stopping, stopped: true)
+        model.showPreviewIdle()
+        render("5-cloning-stopped-by-you", onboarding, .cloning)
+        let mac = VolumeSpace(volume: "/", availableBytes: 6_000_000_000)
+        let lowSpace = Dictionary(uniqueKeysWithValues: ["Code", "Code/infra"].map { (RepoPaths.key(sample.folder($0)), mac) })
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, orgRepos: sample.arrival, volumeSpaces: lowSpace)
+        render("4-repos-low-space", onboarding, .repos)
+        let work = VolumeSpace(volume: "/Volumes/Work", availableBytes: 3_200_000_000, name: "Work")
+        let external = Dictionary(uniqueKeysWithValues: ["Code", "Code/infra"].map { (RepoPaths.key(sample.folder($0)), work) })
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, orgRepos: sample.arrival, volumeSpaces: external)
+        render("4-repos-low-space-external", onboarding, .repos)
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft)
         model.showPreviewCloneProblem(AppModel.StopReason.accessFailed)
-        render("5-cloning-stopped", .cloning)
+        render("5-cloning-stopped", onboarding, .cloning)
         model.showPreviewCloneProblem(nil)
-        render("6-done", .done)
+        render("6-done", onboarding, .done)
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, notCloning: ["acme-research"])
+        render("6-done-not-cloning", onboarding, .done)
+
+        let sources = model.sources
+        let memberships = model.memberships
+        model.showPreviewOrganizations(sample.migrated, memberships: sample.memberships, problems: [:], repoCount: 86)
+        let whatsNew = onboardingModel(.whatsNew)
+        whatsNew.showPreview(memberships: sample.memberships, draft: sample.whatsNewDraft, localRepos: sample.localRepos,
+                             repoCounts: ["acme-infrastructure": 14, "acme-sales": 31])
+        render("whats-new", whatsNew, .whatsNew, flow: .whatsNew)
+        model.showPreviewOrganizations(sample.migratedWithoutCloning, memberships: sample.hiddenMemberships, problems: [:], repoCount: 86)
+        whatsNew.showPreview(
+            memberships: sample.hiddenMemberships,
+            draft: WhatsNew.draft(sources: sample.migratedWithoutCloning, memberships: sample.hiddenMemberships, defaultFolder: sample.folder("Code")),
+            localRepos: sample.localRepos, repoCounts: ["acme-sales": 31]
+        )
+        render("whats-new-not-cloning", whatsNew, .whatsNew, flow: .whatsNew)
+        model.showPreviewOrganizations(sample.migrated, memberships: sample.memberships, problems: [:], repoCount: 86)
+        whatsNew.showPreview(memberships: sample.memberships, draft: sample.whatsNewDraft, localRepos: sample.localRepos,
+                             repoCounts: ["acme-infrastructure": 14, "acme-sales": 31], planningFolder: sample.folder("Code/infra"))
+        render("whats-new-planning", whatsNew, .whatsNew, flow: .whatsNew)
+        whatsNew.showPreview(memberships: sample.memberships, moves: [sample.smallMove], choosing: ["acme-infrastructure"])
+        render("whats-new-move", whatsNew, .move, flow: .whatsNew)
+        whatsNew.showPreview(memberships: sample.memberships, moves: [sample.longMove], choosing: ["acme-infrastructure"])
+        render("whats-new-move-long", whatsNew, .move, flow: .whatsNew)
+        model.showPreviewProgress(done: 39, total: 78)
+        render("whats-new-move-syncing", whatsNew, .move, flow: .whatsNew)
+        model.showPreviewIdle()
+        model.showPreviewOrganizations(sources, memberships: memberships, problems: [:], repoCount: 86)
+    }
+
+    // States that only a click, a move in progress or an unusual setting shows.
+    @MainActor
+    private static func renderHiddenStates(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        func render<V: View>(_ name: String, _ view: V, width: CGFloat? = nil, stepsOpen: Bool = false) {
+            let framed = width.map { AnyView(view.padding(.top, 14).padding(.bottom, 8).frame(width: $0)) } ?? AnyView(view.modifier(MenuPanelFrame()))
+            snapshot(framed.environmentObject(model).environment(\.singleSignOnStepsOpen, stepsOpen), appearance: appearance,
+                     to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        func render(_ name: String, _ onboarding: OnboardingModel, _ step: OnboardingStep, flow: OnboardingFlow, stepsOpen: Bool = false) {
+            onboarding.loadPreview(step: step, flow: flow, setup: readySetup, history: Array(flow.steps.prefix { $0 != step }))
+            snapshot(OnboardingView().environmentObject(onboarding).environmentObject(model).environment(\.singleSignOnStepsOpen, stepsOpen),
+                     appearance: appearance, to: outDir.appendingPathComponent("onboarding-\(name)-\(suffix).png"))
+        }
+        func onboardingModel(_ start: OnboardingStep) -> OnboardingModel {
+            OnboardingModel(settings: model, start: start, checkSetup: { readySetup }, requestGitInstall: {}, makeClient: { nil }, sleep: { _ in },
+                            homeDirectory: model.onboardingHome)
+        }
+
+        let organizations = OrganizationSample()
+        let sources = organizations.sources
+        model.showPreviewIdle()
+        model.pane = .settings
+        model.showPreviewOrganizations(sources, memberships: organizations.memberships, problems: organizations.problems, repoCount: 117)
+        render("settings-organizations-sso-steps", SettingsPane(maxHeight: 1400), stepsOpen: true)
+        // Narrower than the panel, so the Other repos name is longer than its room, as a longer name would be.
+        render("settings-organizations-narrow", SettingsPane(maxHeight: 1400), width: 250)
+        let otherOff = RepoSources(orgs: sources.orgs, other: OtherRepos(enabled: false, folderPath: organizations.folder("Desktop/Code")))
+        model.showPreviewOrganizations(otherOff, memberships: organizations.memberships, problems: [:], repoCount: 117)
+        render("settings-organizations-other-off", SettingsPane(maxHeight: 1400))
+        model.showPreviewOrganizations(
+            sources, memberships: organizations.memberships, problems: [:], repoCount: 117, missingFolders: [organizations.folder("Desktop/Code")]
+        )
+        render("settings-organizations-other-missing", SettingsPane(maxHeight: 1400))
+
+        let sample = OnboardingSample()
+        let onboarding = onboardingModel(.welcome)
+        onboarding.showPreview(
+            memberships: sample.hiddenMemberships, draft: NewInstall.draft(memberships: sample.hiddenMemberships, folder: sample.folder("Code"))
+        )
+        render("3-folder-sso-steps", onboarding, .folder, flow: .newInstall, stepsOpen: true)
+        onboarding.showPreview(memberships: sample.memberships, draft: sample.pickedDraft, orgRepos: sample.singleSignOn)
+        render("4-repos-sso-steps", onboarding, .repos, flow: .newInstall, stepsOpen: true)
+
+        model.showPreviewOrganizations(sample.migratedWithoutCloning, memberships: sample.hiddenMemberships, problems: [:], repoCount: 86)
+        let whatsNew = onboardingModel(.whatsNew)
+        whatsNew.showPreview(
+            memberships: sample.hiddenMemberships,
+            draft: WhatsNew.draft(sources: sample.migratedWithoutCloning, memberships: sample.hiddenMemberships, defaultFolder: sample.folder("Code")),
+            localRepos: sample.localRepos, repoCounts: ["acme-sales": 31]
+        )
+        render("whats-new-sso-steps", whatsNew, .whatsNew, flow: .whatsNew, stepsOpen: true)
+        model.showPreviewOrganizations(sample.migrated, memberships: sample.memberships, problems: [:], repoCount: 86)
+        whatsNew.showPreview(memberships: sample.memberships, moves: [sample.longMove], choosing: ["acme-infrastructure"], moving: true)
+        model.showPreviewActing(done: 3, total: sample.longMove.moving.count)
+        render("whats-new-move-moving", whatsNew, .move, flow: .whatsNew)
+        model.showPreviewIdle()
+    }
+
+    // The menu while Stop ends the clones in flight, and the run it leaves.
+    @MainActor
+    private static func renderCloneStop(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        func render(_ name: String, _ pane: Pane = .main) {
+            model.pane = pane
+            snapshot(MenuPanel().environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        let history = model.history
+        let actions = model.actionHistory
+        let sample = OnboardingSample()
+        var activity = CloneActivity()
+        activity.begin(total: 74)
+        for name in sampleRepoNames.prefix(25) { activity.started(sample.folder("Code/\(name)")) }
+        for name in sampleRepoNames.prefix(21) { activity.finished(sample.folder("Code/\(name)"), outcome: .cloned) }
+        activity.stop()
+        model.showPreviewCloneActivity(activity)
+        model.showPreviewProgress(done: 21, total: 74, cloning: true)
+        render("cloning-stopping")
+
+        model.showPreviewIdle()
+        let cloned = Array(sampleRepoNames.prefix(21))
+        var run = SyncRun(
+            started: Date().addingTimeInterval(-90), duration: 64, trigger: .manual, repoCount: 21, cloned: cloned,
+            clonedPaths: cloned.map { sample.folder("Code/\($0)") }
+        )
+        run.clonesStopped = ClonesStopped(done: 21, total: 74)
+        model.loadPreviewHistory([run] + history, actions: actions)
+        model.showPreviewResult(run.summary)
+        render("main-clone-stopped")
+        render("history-clone-stopped", .history)
+        render("run-clone-stopped", .run(run.id))
+
+        model.loadPreviewHistory(history, actions: actions)
+        model.showPreviewResult(nil)
+        model.showPreviewCloneActivity(CloneActivity())
+        model.pane = .main
+    }
+
+    // The menu after state.json couldn't be read, Choose repos opened from its note, and a hold left on one org.
+    @MainActor
+    private static func renderCloneHold(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        func render(_ name: String) {
+            snapshot(MenuPanel().environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        func renderOnboarding(_ name: String, _ onboarding: OnboardingModel) {
+            snapshot(OnboardingView().environmentObject(onboarding).environmentObject(model), appearance: appearance,
+                     to: outDir.appendingPathComponent("onboarding-\(name)-\(suffix).png"))
+        }
+        let sources = model.sources
+        let memberships = model.memberships
+        let sample = OnboardingSample()
+        model.showPreviewOrganizations(sample.migrated, memberships: sample.memberships, problems: [:], repoCount: 86)
+        model.showPreviewCloneHold(true)
+        model.pane = .main
+        render("main-clone-held")
+
+        let onboarding = OnboardingModel(
+            settings: model, start: .repos, choosing: ["acme-engineering"], checkSetup: { readySetup }, requestGitInstall: {}, makeClient: { nil },
+            sleep: { _ in }, homeDirectory: model.onboardingHome
+        )
+        onboarding.showPreview(memberships: sample.memberships, orgRepos: sample.held, choosing: ["acme-engineering"])
+        onboarding.loadPreview(step: .repos, flow: .existing, setup: readySetup)
+        renderOnboarding("4-repos-clone-held", onboarding)
+
+        // acme-engineering was chosen; acme-research's repos couldn't load, so it stays held.
+        model.showPreviewOrganizations(sample.partlyHeld, memberships: sample.hiddenMemberships, problems: ["acme-research": .ssoRequired(nil)],
+                                       repoCount: 86)
+        model.showPreviewCloneHold(true, owners: ["acme-research"])
+        render("main-clone-held-partly")
+        model.pane = .settings
+        snapshot(SettingsPane(maxHeight: 1400).modifier(MenuPanelFrame()).environmentObject(model), appearance: appearance,
+                 to: outDir.appendingPathComponent("settings-clone-held-partly-\(suffix).png"))
+        model.pane = .main
+        onboarding.showPreview(memberships: sample.memberships, stillHeld: ["acme-research"])
+        onboarding.loadPreview(step: .done, flow: .existing, setup: readySetup)
+        renderOnboarding("6-done-clone-held-partly", onboarding)
+
+        model.showPreviewCloneHold(false)
+        model.showPreviewOrganizations(sources, memberships: memberships, problems: [:], repoCount: 86)
+    }
+
+    // Every box the menu shows above its lists at once, with and without a short screen limiting the panel.
+    @MainActor
+    private static func renderEveryBanner(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        let sources = model.sources
+        let memberships = model.memberships
+        showEveryBanner(model)
+        snapshot(MenuPanel().environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("main-every-banner-\(suffix).png"))
+        snapshot(MenuPanel().environmentObject(model).environment(\.panelHeightLimit, shortScreenLimit), appearance: appearance,
+                 to: outDir.appendingPathComponent("main-every-banner-short-screen-\(suffix).png"))
+        showOneProblem(model)
+        snapshot(MenuPanel().environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("main-one-problem-\(suffix).png"))
+        snapshot(MenuPanel().environmentObject(model).environment(\.panelHeightLimit, shortScreenLimit), appearance: appearance,
+                 to: outDir.appendingPathComponent("main-one-problem-short-screen-\(suffix).png"))
+        model.showPreviewCloneHold(false)
+        model.showPreviewSetup(readySetup, login: "jdoe")
+        model.showPreviewOrganizations(sources, memberships: memberships, problems: [:], repoCount: 86)
+        showMenuSample(model)
+    }
+
+    // Nothing needs the person, so the panel shows its one quiet line.
+    @MainActor
+    private static func renderAllGood(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        let sample = ActionSample()
+        let live = ["api", "docs-site", "web-app"].map { RepoLive(name: $0, path: sample.path($0), branch: "main", defaultBranch: "main", worktrees: []) }
+        model.showPreviewIdle()
+        model.showPreviewAccess(.working)
+        model.showPreviewActions(live: live, repoCount: 86, lastSync: sample.lastSync, stashes: [], restoreModes: [:], worktrees: [], plan: nil, result: nil)
+        model.showPreviewStatuses(
+            live.map { RepoStatus(name: $0.name, path: $0.path, outcome: .current, lastPulled: Date()) },
+            repos: live.map {
+                RepoRef(
+                    name: $0.name, url: URL(fileURLWithPath: $0.path, isDirectory: true), owner: "acme-engineering",
+                    folder: URL(fileURLWithPath: $0.path).deletingLastPathComponent().path
+                )
+            }
+        )
+        let previousHistory = model.history
+        model.loadPreviewHistory([])
+        model.pane = .main
+        snapshot(MenuPanel().environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("main-all-good-\(suffix).png"))
+        snapshot(MenuPanel().environmentObject(model).environment(\.panelHeightLimit, shortScreenLimit), appearance: appearance,
+                 to: outDir.appendingPathComponent("main-all-good-short-screen-\(suffix).png"))
+        model.loadPreviewHistory(previousHistory)
+        showMenuSample(model)
+    }
+
+    // Shorter than what a 13-inch screen leaves the panel with the Dock showing.
+    static let shortScreenLimit: CGFloat = 600
+
+    // gh signed out, an org asking for single sign-on, a missing folder, one that can't be read, a gone org, the clone hold and a result.
+    @MainActor
+    static func showEveryBanner(_ model: AppModel) {
+        let sample = OrganizationSample()
+        showMenuSample(model, result: "Moved 3 repos back to main. Stashed changes in mobile-app first. Skipped web-app, which has a merge in progress.")
+        model.showPreviewOrganizations(
+            sample.withALeftFolder, memberships: sample.memberships, problems: ["acme-infrastructure": .ssoRequired(nil)], repoCount: 117,
+            missingFolders: [sample.folder("Desktop/Code")], unreadableFolders: [sample.folder("Code/infra")], goneOrganizations: ["acme-sales"]
+        )
+        model.showPreviewCloneHold(true, owners: ["acme-engineering"])
+        model.showPreviewSetup(SetupReport(gitVersion: "2.54", gitInstalled: true, ghInstalled: true), login: nil)
+        model.pane = .main
+    }
+
+    // One organization waiting for single sign-on and nothing else; one notice shows no summary above the stats.
+    @MainActor
+    static func showOneProblem(_ model: AppModel) {
+        showEveryBanner(model)
+        model.showPreviewOrganizations(
+            model.sources, memberships: model.memberships, problems: ["acme-infrastructure": .ssoRequired(nil)], repoCount: 117
+        )
+        model.showPreviewCloneHold(false)
+        model.showPreviewSetup(readySetup, login: "jdoe")
+        model.showPreviewResult(nil)
+    }
+
+    // Being offline, and each failure with the one next step it offers.
+    @MainActor
+    private static func renderRecovery(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        func render(_ name: String) {
+            model.pane = .main
+            snapshot(MenuPanel().environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        func renderSettings(_ name: String) {
+            model.pane = .settings
+            snapshot(SettingsPane(maxHeight: 1400).modifier(MenuPanelFrame()).environmentObject(model), appearance: appearance,
+                     to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        let lastSync = ActionSample().lastSync
+        let hoursAgo = Date().addingTimeInterval(-2 * 60 * 60)
+        model.showPreviewIdle()
+        model.showPreviewUnreachable(lastSync: hoursAgo, attempt: Date().addingTimeInterval(-10), networkUp: false)
+        render("main-offline-after-wake")
+        renderSettings("settings-offline")
+        model.showPreviewMissingFolders(model.sources.folders)
+        render("main-offline-folder-missing")
+        model.showPreviewMissingFolders([])
+        model.showPreviewUnreachable(lastSync: hoursAgo, attempt: Date().addingTimeInterval(-10), networkUp: true)
+        render("main-unreachable-retrying")
+        model.showPreviewUnreachable(lastSync: hoursAgo, attempt: Date().addingTimeInterval(-10), networkUp: true, tries: SyncSchedule.failingAfter)
+        render("main-unreachable-failing")
+        renderSettings("settings-unreachable-failing")
+        model.showPreviewOnline(lastSync: lastSync)
+        model.showPreviewAccess(.refused(detail: "git@github.com: Permission denied (publickey)."), overHTTPS: false)
+        render("main-refused-ssh")
+        renderSettings("settings-refused-ssh")
+        model.showPreviewAccess(.refused(detail: "Host key verification failed."), overHTTPS: false)
+        render("main-refused-request")
+        model.showPreviewAccess(.refused(detail: "Authentication failed"))
+        renderSettings("settings-refused-https")
+
+        let onboarding = OnboardingModel(
+            settings: model, start: .cloning, checkSetup: { readySetup }, requestGitInstall: {}, makeClient: { nil }, sleep: { _ in },
+            homeDirectory: model.onboardingHome
+        )
+        func renderCloning(_ name: String) {
+            onboarding.loadPreview(step: .cloning, flow: .newInstall, setup: readySetup, history: Array(OnboardingFlow.newInstall.steps.prefix { $0 != .cloning }))
+            snapshot(OnboardingView().environmentObject(onboarding).environmentObject(model), appearance: appearance,
+                     to: outDir.appendingPathComponent("onboarding-\(name)-\(suffix).png"))
+        }
+        model.showPreviewCloneProblem(AppModel.StopReason.accessFailed)
+        renderCloning("5-cloning-stopped-refused")
+        model.showPreviewUnreachable(lastSync: hoursAgo, attempt: Date(), networkUp: false)
+        model.showPreviewCloneProblem(AppModel.StopReason.unreachable)
+        renderCloning("5-cloning-stopped-offline")
+        model.showPreviewUnreachable(lastSync: hoursAgo, attempt: Date(), networkUp: true)
+        model.showPreviewCloneProblem(AppModel.StopReason.unreachable)
+        renderCloning("5-cloning-stopped-unreachable")
+        model.showPreviewOnline(lastSync: lastSync)
+        model.showPreviewAccess(.unknown)
+        let listing = ListingStopCopy.make(owners: ["acme-engineering"], problems: [.accessRefused("GitHub answered 502")])
+        model.showPreviewCloneProblem(listing.problem, nextStep: listing.nextStep)
+        renderCloning("5-cloning-stopped-listing")
+        let singleSignOn = ListingStopCopy.make(owners: ["acme-research"], problems: [.ssoRequired(nil)])
+        model.showPreviewCloneProblem(singleSignOn.problem, nextStep: singleSignOn.nextStep)
+        renderCloning("5-cloning-stopped-sso")
+        model.showPreviewCloneProblem(nil)
+        model.showPreviewOnline(lastSync: lastSync)
+
+        // A machine left running for months, on a screen with room for 640 points: the lists scroll, the header and footer stay.
+        let busy = ActionSample().busyMenu
+        let statuses = model.statuses
+        model.showPreviewActions(
+            live: busy.live, repoCount: 120, lastSync: lastSync, stashes: busy.stashes, restoreModes: [:], worktrees: [], plan: busy.plan, result: nil
+        )
+        model.showPreviewStatuses(busy.statuses)
+        model.pane = .main
+        snapshot(MenuPanel().environmentObject(model).environment(\.panelHeightLimit, 640), appearance: appearance,
+                 to: outDir.appendingPathComponent("main-long-\(suffix).png"))
+        model.showPreviewStatuses(statuses)
+        showMenuSample(model)
+    }
+
+    // Generic names only, like the other samples.
+    private struct OnboardingSample {
+        func folder(_ relative: String) -> String {
+            sampleHome.appendingPathComponent(relative).path
+        }
+
+        let memberships = Memberships(logins: ["acme-engineering", "acme-infrastructure", "acme-sales"], ssoHidden: [])
+        let hiddenMemberships = Memberships(logins: ["acme-engineering", "acme-sales"], ssoHidden: ["acme-research"])
+
+        var pickedDraft: RepoSources {
+            let draft = NewInstall.draft(memberships: memberships, folder: folder("Code"))
+            let ticked = ["acme-engineering", "acme-infrastructure", "acme-sales"].reduce(draft) { OrgDraft.ticking($1, true, in: $0) }
+            return OrgDraft.choosingFolder(folder("Code/infra"), for: "acme-infrastructure", in: ticked)
+        }
+
+        var migrated: RepoSources {
+            RepoSources(orgs: [OrgFolder(owner: "acme-engineering", folderPath: folder("Code"), enabled: true)], other: nil)
+        }
+
+        var migratedWithoutCloning: RepoSources {
+            RepoSources(orgs: [OrgFolder(owner: "acme-engineering", folderPath: folder("Code"), enabled: true, clones: false)], other: nil)
+        }
+
+        var whatsNewDraft: RepoSources {
+            let draft = WhatsNew.draft(sources: migrated, memberships: memberships, defaultFolder: folder("Code"))
+            return OrgDraft.choosingFolder(folder("Code/infra"), for: "acme-infrastructure", in: OrgDraft.ticking("acme-infrastructure", true, in: draft))
+        }
+
+        var localRepos: [RepoRef] {
+            let engineering = (1...86).map { String(format: "service-%02d", $0) }.map { repo($0, owner: "acme-engineering") }
+            return engineering + [repo("terraform-modules", owner: "acme-infrastructure"), repo("shared-ci", owner: "acme-infrastructure")]
+        }
+
+        private func repo(_ name: String, owner: String) -> RepoRef {
+            RepoRef(name: name, url: URL(fileURLWithPath: folder("Code/\(name)"), isDirectory: true), owner: owner, folder: folder("Code"))
+        }
+
+        private func move(_ names: [String], staying: [(name: String, reason: String)]) -> MovePlan {
+            let moving = names.enumerated().map { index, name in
+                MoveItem(repo: repo(name, owner: "acme-infrastructure"), worktreesInside: index == 0 ? 1 : 0)
+            }
+            return MovePlan(org: "acme-infrastructure", from: [folder("Code")], to: folder("Code/infra"), moving: moving, staying: staying)
+        }
+
+        var smallMove: MovePlan {
+            move(["terraform-modules"], staying: [(name: "shared-ci", reason: MovePlanner.nameTaken(in: folder("Code/infra")))])
+        }
+
+        var longMove: MovePlan {
+            move(["terraform-modules", "vpc-config", "dns-records", "k8s-manifests", "monitoring", "alerting", "ci-runners"],
+                 staying: [(name: "shared-ci", reason: MovePlanner.nameTaken(in: folder("Code/infra")))])
+        }
+
+        private func org(_ name: String, _ names: [String], folder relative: String = "Code", here: Set<String> = [], archived: Set<String> = [],
+                         unticked: Set<String> = [], taken: [String: String] = [:], inTheWay: Set<String> = [],
+                         state: ReposLoadState = .loaded, expanded: Bool = false, removed: Set<String> = [], held: Bool = false) -> OrgRepos {
+            let repos = names.enumerated().map { index, repo in
+                GitHubRepo(
+                    name: repo, cloneURL: URL(string: "https://github.com/\(name)/\(repo).git")!,
+                    sizeKB: [131, 47_100, 207_000, 131, 4_200, 131][index % 6], archived: archived.contains(repo), owner: name
+                )
+            }
+            let path = folder(relative)
+            let disk = ChoiceDisk(
+                here: Dictionary(uniqueKeysWithValues: here.map { (RepoName.key($0), RepoPaths.path(of: $0, in: path)) }), takenBy: taken,
+                inTheWay: RepoName.keys(inTheWay)
+            )
+            let choices = OnboardingModel.choices(
+                for: repos, folder: path, disk: disk, excluded: Set(unticked.map { RepoPaths.path(of: $0, in: path) }),
+                known: removed.isEmpty ? nil : Set(removed.map { RepoPaths.path(of: $0, in: path) }), held: held
+            )
+            return OrgRepos(org: name, folder: folder(relative), state: state, choices: state == .loaded ? choices : [], expanded: expanded)
+        }
+
+        private var engineeringNames: [String] {
+            ["admin-portal", "api", "billing-service", "checkout-service", "docs-site", "legacy-app", "mobile-app", "notifications",
+             "search-service"] + (1...77).map { String(format: "service-%02d", $0) }
+        }
+
+        private let infrastructureNames = ["shared-ci", "terraform-modules", "vpc-config", "dns-records", "k8s-manifests", "legacy-ansible",
+                                           "monitoring", "alerting", "ci-runners", "secrets-sync", "backup-jobs", "edge-proxy", "status-page"]
+
+        private var salesNames: [String] {
+            ["crm-sync", "lead-scoring", "email-sync"] + (1...28).map { String(format: "sales-%02d", $0) }
+        }
+
+        var arrival: [OrgRepos] {
+            [
+                org("acme-engineering", engineeringNames, here: ["api", "docs-site"]),
+                org("acme-infrastructure", infrastructureNames, folder: "Code/infra", here: ["shared-ci"], archived: ["legacy-ansible"]),
+                org("acme-sales", salesNames)
+            ]
+        }
+
+        var choosing: [OrgRepos] {
+            [
+                org("acme-engineering", engineeringNames, here: ["api", "docs-site"], unticked: ["legacy-app", "mobile-app"]),
+                org("acme-infrastructure", infrastructureNames, folder: "Code/infra", here: ["shared-ci"], archived: ["legacy-ansible"],
+                    unticked: ["vpc-config", "dns-records", "alerting", "ci-runners"], expanded: true),
+                org("acme-sales", [], state: .failed(OnboardingModel.reposUnreachable))
+            ]
+        }
+
+        var oneOrg: [OrgRepos] {
+            [org("acme-infrastructure", Array(infrastructureNames.prefix(7)), folder: "Code/infra", here: ["shared-ci"],
+                 archived: ["legacy-ansible"], unticked: ["vpc-config", "dns-records"], taken: ["k8s-manifests": "acme-engineering"],
+                 inTheWay: ["monitoring"], expanded: true)]
+        }
+
+        var loading: [OrgRepos] {
+            [
+                org("acme-engineering", engineeringNames, here: ["api", "docs-site"]),
+                org("acme-infrastructure", [], state: .loading),
+                org("acme-sales", [], state: .loading)
+            ]
+        }
+
+        var allHere: [OrgRepos] {
+            [
+                org("acme-engineering", engineeringNames, here: Set(engineeringNames)),
+                org("acme-sales", salesNames, here: Set(salesNames))
+            ]
+        }
+
+        // Known from history and gone, or with nothing to say whether they were here, so all start unticked.
+        var held: [OrgRepos] {
+            let here = Set(engineeringNames.dropFirst(9))
+            return [org("acme-engineering", engineeringNames, here: here, expanded: true, removed: ["legacy-app", "docs-site", "mobile-app"], held: true)]
+        }
+
+        var partlyHeld: RepoSources {
+            RepoSources(orgs: [
+                OrgFolder(owner: "acme-engineering", folderPath: folder("Code"), enabled: true),
+                OrgFolder(owner: "acme-research", folderPath: folder("Code/research"), enabled: true)
+            ], other: nil)
+        }
+
+        var singleSignOn: [OrgRepos] {
+            [
+                org("acme-engineering", engineeringNames, here: ["api", "docs-site"]),
+                org("acme-research", [], state: .ssoRequired(nil)),
+                org("acme-sales", salesNames)
+            ]
+        }
+    }
+
+    // Samples live under the preview's own folder, never in the person's home.
+    private static var sampleHome: URL {
+        let temporary = FileManager.default.temporaryDirectory
+        return RunMode.preview.folders(applicationSupport: temporary, home: temporary, temporary: temporary).home
     }
 
     private static let readySetup = SetupReport(gitVersion: "2.54", gitInstalled: true, ghInstalled: true, ghSignedIn: true, gitUsesLogin: true)
 
     private static let sampleRepoNames = [
-        "admin-portal", "api-gateway", "billing-service", "booking-widget", "customer-web", "orders-ci",
-        "orders-quotes", "orders-reservations", "orders-user", "data-warehouse", "driver-app",
-        "driver-app-config", "email-templates", "fleet-tracker", "gpstracking", "infra-terraform", "invoice-exports",
-        "marketplace", "notifications", "operator-portal", "payments", "pricing", "quote-engine", "reporting",
-        "route-planner", "shuttle-mcp", "shuttle-mcp-tools", "shuttle-realtime", "support-tools", "trip-scheduler"
+        "admin-portal", "api-gateway", "billing-service", "booking-widget", "web-app", "build-cache",
+        "search-index", "notifications-api", "user-service", "data-warehouse", "mobile-app",
+        "mobile-config", "email-templates", "feature-flags", "auth-service", "infra-terraform", "invoice-exports",
+        "storefront", "notifications", "docs-site", "payments", "pricing", "search-service", "reporting",
+        "job-scheduler", "sdk-core", "sdk-tools", "realtime-gateway", "support-tools", "task-runner"
     ]
-
-    private static func sampleRepoChoices() -> [RepoChoice] {
-        let archived: Set<String> = ["api-legacy", "old-website", "php-admin", "quote-engine-v1"]
-        let alreadyHere: Set<String> = ["orders-ci", "orders-quotes"]
-        let generated = (1...44).map { String(format: "service-%02d", $0) }
-        let names = sampleRepoNames + Array(archived) + generated
-        let repos = names.enumerated().map { index, name in
-            GitHubRepo(
-                name: name, cloneURL: URL(string: "https://github.com/example-org/\(name).git")!,
-                sizeKB: [98_000, 12_400, 41_000, 3_200, 26_000, 7_800][index % 6], archived: archived.contains(name),
-                owner: "example-org"
-            )
-        }
-        return OnboardingModel.choices(for: repos, present: alreadyHere, excluded: [], known: nil)
-    }
 
     private static func sampleHistory() -> [SyncRun] {
         let now = Date()
@@ -154,25 +1282,29 @@ enum Headless {
         return [
             SyncRun(started: ago(0.2), duration: 8, trigger: .manual, repoCount: 78,
                     pulled: [
-                        PulledRepo(name: "shuttle-mcp", count: 14, commits: [
-                            Commit(sha: "4e1a9c2", subject: "Add trip lookup tool"),
-                            Commit(sha: "b77d013", subject: "Handle missing driver phone numbers"),
-                            Commit(sha: "09fc5e1", subject: "Bump MCP SDK")
+                        PulledRepo(name: "sdk-core", count: 14, commits: [
+                            Commit(sha: "4e1a9c2", subject: "Add search endpoint"),
+                            Commit(sha: "b77d013", subject: "Fix date parsing"),
+                            Commit(sha: "09fc5e1", subject: "Bump HTTP client")
                         ]),
-                        PulledRepo(name: "orders-reservations", count: 1, commits: [
-                            Commit(sha: "e90b1d7", subject: "Save changes before calling the billing service")
+                        PulledRepo(name: "user-service", count: 1, commits: [
+                            Commit(sha: "e90b1d7", subject: "Fix login redirect")
                         ])
                     ],
                     skipped: skipped,
-                    cloned: ["shuttle-mcp-tools", "invoice-exports", "driver-app-config"]),
+                    cloned: ["sdk-tools", "invoice-exports", "mobile-config"]),
             SyncRun(started: ago(1), duration: 7, trigger: .schedule, repoCount: 78, skipped: skipped),
             SyncRun(started: ago(2), duration: 7, trigger: .schedule, repoCount: 78, skipped: skipped),
             SyncRun(started: ago(3), duration: 30, trigger: .schedule, repoCount: 78, stopped: "Couldn't reach GitHub"),
             SyncRun(started: ago(4), duration: 9, trigger: .schedule, repoCount: 78,
-                    pulled: [PulledRepo(name: "gpstracking", count: 5, commits: [])]),
+                    pulled: [PulledRepo(name: "realtime-gateway", count: 5, commits: [])]),
             SyncRun(started: ago(26), duration: 8, trigger: .schedule, repoCount: 78,
                     pulled: [PulledRepo(name: "pricing", count: 2, commits: [])]),
-            SyncRun(started: ago(27), duration: 8, trigger: .schedule, repoCount: 78)
+            SyncRun(started: ago(27), duration: 8, trigger: .schedule, repoCount: 78),
+            SyncRun(started: ago(24 * 6), duration: 9, trigger: .schedule, repoCount: 78,
+                    skipped: skipped, failed: [FailedRepo(name: "billing-service", reason: "Timed out after 60 seconds")]),
+            SyncRun(started: ago(24 * 400), duration: 8, trigger: .schedule, repoCount: 70,
+                    pulled: [PulledRepo(name: "api", count: 2, commits: [])])
         ]
     }
 
@@ -182,14 +1314,23 @@ enum Headless {
         host.appearance = NSAppearance(named: appearance)
         host.frame = NSRect(origin: .zero, size: host.fittingSize)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: appearance)
         window.backgroundColor = .windowBackgroundColor
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
-        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+        // Always 2x, whatever screen this runs on, so renders compare across rounds.
+        let renderScale: CGFloat = 2
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(host.bounds.width * renderScale), pixelsHigh: Int(host.bounds.height * renderScale),
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ) else { return }
+        rep.size = host.bounds.size
         host.cacheDisplay(in: host.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: url)
+        window.contentView = nil
+        window.close()
     }
 
     static func runIfRequested() {
@@ -209,7 +1350,10 @@ enum Headless {
     }
 
     private static func syncOnce(folder: URL) async {
-        let repos = await SyncEngine.discover(folder: folder, filter: .allGitHub, organizations: [])
+        let repos = await SyncEngine.discover(
+            sources: RepoSources(orgs: [], other: OtherRepos(enabled: true, folderPath: folder.path)),
+            resolvedOwners: [:], excluded: []
+        )
         print("Found \(repos.count) GitHub repos in \(folder.path)")
         guard let first = repos.first else { return }
 
@@ -225,5 +1369,44 @@ enum Headless {
             let pulledCommits = result.commits.map { "\($0.sha) \($0.subject)" }.joined(separator: "; ")
             print("\(repo.name): \(outcome)\(pulledCommits.isEmpty ? "" : " [\(pulledCommits)]") | on \(live.branch) (default \(live.defaultBranch))\(trees.isEmpty ? "" : " | worktrees: \(trees)")")
         }
+    }
+}
+
+// Each menu bar icon state at menu bar size and enlarged, on a strip shaded like the menu bar.
+private struct MenuBarIconSheet: View {
+    private static let variants: [(String, MenuBarIconState, CGFloat)] = [
+        ("Idle", .idle, 1),
+        ("Syncing", MenuBarIconState(badge: nil, isSyncing: true), 1),
+        ("Syncing, faintest", MenuBarIconState(badge: nil, isSyncing: true), MenuBarIconPulse.faintest),
+        ("Attention", MenuBarIconState(badge: .attention, isSyncing: false), 1),
+        ("Failure", MenuBarIconState(badge: .failure, isSyncing: false), 1),
+        ("Attention, syncing", MenuBarIconState(badge: .attention, isSyncing: true), 1),
+        ("Failure, syncing", MenuBarIconState(badge: .failure, isSyncing: true), 1)
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            row(scale: 1)
+            row(scale: 4)
+            HStack(spacing: 0) {
+                ForEach(Self.variants.indices, id: \.self) { index in
+                    Text(Self.variants[index].0).font(.caption).foregroundStyle(.secondary).frame(width: 96)
+                }
+            }
+        }
+        .padding(16)
+    }
+
+    private func row(scale: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            ForEach(Self.variants.indices, id: \.self) { index in
+                let variant = Self.variants[index]
+                Image(nsImage: MenuBarIcon.image(for: variant.1, discOpacity: variant.2))
+                    .resizable()
+                    .frame(width: MenuBarIcon.size.width * scale, height: MenuBarIcon.size.height * scale)
+                    .frame(width: 96, height: 24 * scale)
+            }
+        }
+        .background(Color(nsColor: .windowBackgroundColor).brightness(-0.03))
     }
 }

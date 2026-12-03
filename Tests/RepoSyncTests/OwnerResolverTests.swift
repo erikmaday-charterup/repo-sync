@@ -1,0 +1,184 @@
+import XCTest
+@testable import RepoSync
+
+final class OwnerResolverTests: XCTestCase {
+    private let moved = "acme-infrastructure"
+    private let old = "acme-engineering"
+
+    private func local(_ name: String, owner: String, in folder: String = "/Code") -> RepoRef {
+        RepoRef(name: name, url: URL(fileURLWithPath: "\(folder)/\(name)"), owner: owner, folder: folder)
+    }
+
+    private func owners(_ owners: [String: String]) -> [String: ResolvedOwner] {
+        owners.mapValues { ResolvedOwner(owner: $0) }
+    }
+
+    private func listed(_ name: String, owner: String) -> GitHubRepo {
+        GitHubRepo(name: name, cloneURL: URL(string: "https://github.com/\(owner)/\(name).git")!, sizeKB: 1, archived: false, owner: owner)
+    }
+
+    func testARepoListedUnderAnotherOwnerIsACandidate() {
+        let repo = local("deploy-tools", owner: old)
+        let found = OwnerResolver.candidates(
+            local: [repo], listings: [moved: [listed("deploy-tools", owner: moved)]], cached: [:]
+        )
+        XCTAssertEqual(found, [repo])
+    }
+
+    func testARepoWhoseOwnerMatchesItsListingIsNotACandidate() {
+        let found = OwnerResolver.candidates(
+            local: [local("api", owner: "Eng")], listings: ["eng": [listed("api", owner: "eng")]], cached: [:]
+        )
+        XCTAssertEqual(found, [])
+    }
+
+    func testARepoInNoListingIsNotACandidate() {
+        let found = OwnerResolver.candidates(
+            local: [local("mine", owner: "someone")], listings: [moved: [listed("other", owner: moved)]], cached: [:]
+        )
+        XCTAssertEqual(found, [])
+    }
+
+    func testACachedPathIsSettled() {
+        let repo = local("deploy-tools", owner: old)
+        let found = OwnerResolver.candidates(
+            local: [repo],
+            listings: [moved: [listed("deploy-tools", owner: moved)]],
+            cached: ["/CODE/deploy-tools": ResolvedOwner(owner: moved)]
+        )
+        XCTAssertEqual(found, [])
+    }
+
+    func testNamesMatchWithoutCase() {
+        let repo = local("Deploy-Tools", owner: old)
+        let found = OwnerResolver.candidates(
+            local: [repo], listings: [moved: [listed("deploy-tools", owner: moved)]], cached: [:]
+        )
+        XCTAssertEqual(found, [repo])
+    }
+
+    func testResolveMapsThePathToTheOwnerPartOfFullName() async {
+        let repo = local("deploy-tools", owner: old)
+        var asked: [[String]] = []
+        let resolved = await OwnerResolver.resolve([repo], listings: [moved: [listed("deploy-tools", owner: moved)]]) { owner, name in
+            asked.append([owner, name])
+            return "acme-infrastructure/deploy-tools"
+        }
+        XCTAssertEqual(resolved, [RepoPaths.key(repo.url.path): ResolvedOwner(owner: moved, origin: old, checked: [moved])])
+        XCTAssertEqual(asked, [[old, "deploy-tools"]])
+    }
+
+    func testAThrowingLookupLeavesTheRepoOut() async {
+        let good = local("good", owner: old)
+        let bad = local("bad", owner: old)
+        let resolved = await OwnerResolver.resolve([bad, good], listings: [:]) { _, name in
+            if name == "bad" { throw GitHubError.notFound }
+            return "\(self.moved)/\(name)"
+        }
+        XCTAssertEqual(resolved.mapValues(\.owner), [RepoPaths.key(good.url.path): moved])
+    }
+
+    func testAMalformedFullNameLeavesTheRepoOut() async {
+        let resolved = await OwnerResolver.resolve([local("api", owner: old)], listings: [:]) { _, _ in "api" }
+        XCTAssertEqual(resolved, [:])
+    }
+
+    func testMergeKeepsCachedEntriesAndTakesNewOnes() {
+        let merged = OwnerResolver.merge(cached: owners(["/a": "one", "/b": "two"]), resolved: owners(["/b": "three", "/c": "four"]))
+        XCTAssertEqual(merged, owners(["/a": "one", "/b": "three", "/c": "four"]))
+    }
+
+    func testMergeCollapsesPathsThatDifferInCaseOrTrailingSlash() {
+        let merged = OwnerResolver.merge(cached: owners(["/CODE/x": "old"]), resolved: owners(["/Code/x/": "new"]))
+        XCTAssertEqual(merged, owners(["/code/x": "new"]))
+    }
+
+    func testACachedPathStaysSettledWhileTheListingMatchesIt() {
+        let repo = local("x", owner: old)
+        let found = OwnerResolver.candidates(local: [repo], listings: [moved: [listed("x", owner: moved)]], cached: owners([repo.url.path: moved]))
+        XCTAssertEqual(found, [])
+    }
+
+    func testACachedRepoNowListedUnderAnotherOwnerIsACandidateAgain() {
+        let repo = local("x", owner: old)
+        let found = OwnerResolver.candidates(local: [repo], listings: ["third": [listed("x", owner: "third")]], cached: owners([repo.url.path: moved]))
+        XCTAssertEqual(found, [repo])
+    }
+
+    func testACachedRepoTransferredBackToItsOriginOwnerIsACandidateAgain() {
+        let repo = local("x", owner: old)
+        let found = OwnerResolver.candidates(local: [repo], listings: [old: [listed("x", owner: old)]], cached: owners([repo.url.path: moved]))
+        XCTAssertEqual(found, [repo])
+    }
+
+    func testOneFoldersCacheEntryNeverSettlesTheSameNamedRepoInAnotherFolder() {
+        let code = local("x", owner: old, in: "/Code")
+        let work = local("x", owner: old, in: "/Work")
+        let found = OwnerResolver.candidates(
+            local: [code, work], listings: [moved: [listed("x", owner: moved)]], cached: owners([code.url.path: moved])
+        )
+        XCTAssertEqual(found, [work])
+    }
+
+    func testReposWithCachedOwnersAppliedGiveTheSameCandidatesAsRawReposWithTheCache() {
+        let raw = [local("deploy-tools", owner: old), local("api", owner: old), local("ops", owner: old, in: "/Ops")]
+        let cached = owners(["/Code/deploy-tools": moved, "/Ops/ops": "acme-sales"])
+        let listings = [
+            moved: [listed("deploy-tools", owner: moved), listed("api", owner: moved)],
+            "acme-sales": [listed("ops", owner: "acme-sales")]
+        ]
+
+        let fromCache = OwnerResolver.candidates(local: raw, listings: listings, cached: cached)
+        let applied = OwnerResolver.candidates(local: SyncEngine.applying(cached, to: raw), listings: listings, cached: [:])
+
+        XCTAssertEqual(fromCache.map(\.url.path), ["/Code/api"])
+        XCTAssertEqual(applied.map(\.url.path), fromCache.map(\.url.path))
+    }
+
+    // MARK: Confirmed answers
+
+    private func confirmedFork() async -> (fork: RepoRef, cache: [String: ResolvedOwner]) {
+        let fork = local("api", owner: "jdoe")
+        let listings = ["acme": [listed("api", owner: "acme")]]
+        let resolved = await OwnerResolver.resolve(
+            OwnerResolver.candidates(local: [fork], listings: listings, cached: [:]), listings: listings
+        ) { owner, name in "\(owner)/\(name)" }
+        return (fork, resolved)
+    }
+
+    func testAForkConfirmedAgainstTheListingOwnersIsNotLookedUpAgain() async {
+        let (fork, cache) = await confirmedFork()
+
+        XCTAssertEqual(cache.values.map(\.owner), ["jdoe"])
+        XCTAssertEqual(OwnerResolver.candidates(local: [fork], listings: ["acme": [listed("api", owner: "acme")]], cached: cache), [])
+    }
+
+    func testAConfirmedForkIsLookedUpAgainWhenAnotherOwnerListsItsName() async {
+        let (fork, cache) = await confirmedFork()
+        let listings = ["acme": [listed("api", owner: "acme")], "acme-data": [listed("api", owner: "acme-data")]]
+
+        XCTAssertEqual(OwnerResolver.candidates(local: [fork], listings: listings, cached: cache), [fork])
+    }
+
+    func testAnOwnerFoundForOneRepoIsIgnoredForADifferentRepoAtThatPath() {
+        let cache = ["/Code/deploy-tools": ResolvedOwner(owner: moved, origin: old, checked: [moved])]
+        let fork = local("deploy-tools", owner: "jdoe")
+
+        XCTAssertEqual(SyncEngine.applying(cache, to: [fork]).map(\.owner), ["jdoe"])
+        XCTAssertEqual(SyncEngine.applying(cache, to: [local("deploy-tools", owner: "ACME-ENGINEERING")]).map(\.owner), [moved])
+        XCTAssertEqual(OwnerResolver.candidates(local: [fork], listings: [moved: [listed("deploy-tools", owner: moved)]], cached: cache), [fork])
+    }
+
+    func testAnOwnerSavedBeforeOriginsWereKeptStillApplies() throws {
+        let saved = try JSONDecoder().decode([String: ResolvedOwner].self, from: Data(#"{"/Code/deploy-tools":"acme-infrastructure"}"#.utf8))
+
+        XCTAssertEqual(saved, ["/Code/deploy-tools": ResolvedOwner(owner: moved)])
+        XCTAssertEqual(SyncEngine.applying(saved, to: [local("deploy-tools", owner: old)]).map(\.owner), [moved])
+    }
+
+    func testAnOwnerWithItsOriginSurvivesARoundTrip() throws {
+        let entry = ["/Code/api": ResolvedOwner(owner: "jdoe", origin: "jdoe", checked: ["acme"])]
+
+        XCTAssertEqual(try JSONDecoder().decode([String: ResolvedOwner].self, from: JSONEncoder().encode(entry)), entry)
+    }
+}

@@ -133,6 +133,19 @@ final class UpdaterTests: XCTestCase {
         guard case .upToDate = result else { return XCTFail("expected upToDate, got \(result)") }
     }
 
+    func testOneZeroOneSeesOneOneZeroAsNewer() async throws {
+        stub.releaseJSON = try releaseJSON(tag: "v1.1.0")
+        let result = try await updater(current: "1.0.1").check()
+        guard case .available(let version, _) = result else { return XCTFail("expected available, got \(result)") }
+        XCTAssertEqual(version, Version("1.1.0"))
+    }
+
+    func testOneOneZeroDoesNotOfferItself() async throws {
+        stub.releaseJSON = try releaseJSON(tag: "v1.1.0")
+        let result = try await updater(current: "1.1.0").check()
+        guard case .upToDate = result else { return XCTFail("expected upToDate, got \(result)") }
+    }
+
     func testCheckReportsUpToDateForOlderRelease() async throws {
         stub.releaseJSON = try releaseJSON(tag: "v0.9.0")
         let result = try await updater().check()

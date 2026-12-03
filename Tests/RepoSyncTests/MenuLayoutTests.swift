@@ -1,0 +1,79 @@
+import SwiftUI
+import XCTest
+@testable import RepoSync
+
+final class MenuLayoutTests: XCTestCase {
+    // What needs the person comes first; what's parked comes after.
+    func testProblemsComeBeforeStashes() {
+        XCTAssertEqual(MenuSection.order, [.notPulled, .deleted, .stashed, .offMain])
+    }
+
+    // The room runs from the bottom of the menu bar button to the bottom of the usable screen, so a hidden menu bar or a Dock don't count.
+    func testThePanelFitsBetweenTheButtonAndTheBottomOfTheScreen() {
+        XCTAssertEqual(PanelHeight.limit(buttonBottom: 875, screenBottom: 70), 875 - 70 - PanelHeight.screenMargin)
+    }
+
+    // Stashed and Off main show five rows, then a link; problems are never capped.
+    func testParkedSectionsShowFiveRowsThenALink() {
+        XCTAssertEqual(SectionCap.shown(count: 3, expanded: false), 3)
+        XCTAssertEqual(SectionCap.shown(count: 5, expanded: false), 5)
+        XCTAssertEqual(SectionCap.shown(count: 12, expanded: false), 5)
+        XCTAssertEqual(SectionCap.shown(count: 12, expanded: true), 12)
+        XCTAssertNil(SectionCap.showAll(count: 5, expanded: false))
+        XCTAssertEqual(SectionCap.showAll(count: 12, expanded: false), "Show all 12")
+        XCTAssertNil(SectionCap.showAll(count: 12, expanded: true))
+        XCTAssertEqual(SectionCap.capped, [.stashed, .offMain])
+    }
+
+    // With every box showing on a short screen, the panel still fits, so Settings and Quit stay on screen.
+    @MainActor
+    func testTheFooterStaysOnAShortScreenWithEveryBannerShowing() {
+        let model = AppModel(mode: .preview)
+        Headless.showEveryBanner(model)
+        let limit = Headless.shortScreenLimit
+        XCTAssertNotNil(model.accessGuidance)
+        XCTAssertEqual(model.menuNoticeItems.count, 3)
+        XCTAssertNotNil(model.problemSummary)
+        XCTAssertNotNil(AccessGuidance.goneNotice(model.goneOrganizations))
+        XCTAssertTrue(model.showsCloneHoldNote)
+        XCTAssertNotNil(model.actionResult)
+
+        let unlimited = panelHeight(model, limit: nil)
+        let limited = panelHeight(model, limit: limit)
+
+        XCTAssertGreaterThan(unlimited, limit, "the boxes alone should be taller than the screen allows, or this checks nothing")
+        XCTAssertLessThanOrEqual(limited, limit + 1)
+    }
+
+    @MainActor
+    private func panelHeight(_ model: AppModel, limit: CGFloat?) -> CGFloat {
+        let host = NSHostingView(rootView: MenuPanel().environmentObject(model).environment(\.panelHeightLimit, limit))
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        // Header and footer heights arrive as preferences, which take a turn of the run loop to resize the lists.
+        for _ in 0..<3 {
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        }
+        return host.fittingSize.height
+    }
+
+    func testTheListsGetWhatTheHeaderAndFooterLeave() {
+        XCTAssertNil(PanelHeight.listCap(limit: nil, fixed: 300))
+        XCTAssertEqual(PanelHeight.listCap(limit: 835, fixed: 300), 535)
+        XCTAssertEqual(PanelHeight.listCap(limit: 400, fixed: 380), PanelHeight.minimumList)
+    }
+
+    // Hover shows these as icons; the same actions are in the row's right-click menu and VoiceOver's actions.
+    func testRowsOfferTheirHoverActionsByName() {
+        func item(_ status: BackToMainStatus) -> BackToMainItem {
+            BackToMainItem(name: "api", path: "/Users/jdoe/Code/api", branch: "feature/login", defaultBranch: "main", status: status)
+        }
+        XCTAssertEqual(MenuRowAction.notPulled.map(\.title), ["Open in Terminal", "Show in Finder"])
+        XCTAssertEqual(MenuRowAction.offMain(item(.ready)).map(\.title), ["Back to main", "Open in Terminal", "Show in Finder"])
+        XCTAssertEqual(MenuRowAction.offMain(item(.needsChoice(files: []))).map(\.title), ["Back to main", "Open in Terminal", "Show in Finder"])
+        XCTAssertEqual(MenuRowAction.offMain(item(.blocked(reason: "Merging"))).map(\.title), ["Open in Terminal", "Show in Finder"])
+        XCTAssertEqual(MenuRowAction.offMain(nil).map(\.title), ["Open in Terminal", "Show in Finder"])
+        XCTAssertEqual(MenuRowAction.worktree(repoPath: "/code/acme-api").map(\.title), ["Open in Terminal", "Show in Finder", "Remove worktree…"])
+    }
+}

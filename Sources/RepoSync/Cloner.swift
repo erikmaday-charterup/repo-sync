@@ -4,19 +4,23 @@ enum CloneOutcome: Equatable {
     case cloned
     case alreadyExists
     case failed(String)
+    case stopped
 }
 
 enum Cloner {
     static let inProgressSuffix = ".reposync-cloning"
     private static let cloneTimeout: TimeInterval = 1800
     private static let receivingPrefix = "Receiving objects:"
-    static let missingFolderMessage = "The repos folder is missing"
+    static let missingFolderMessage = "Its folder is missing"
+    static let timedOutReason = "Clone timed out. It tries again on the next sync."
 
     static func isInProgressClone(_ folderName: String) -> Bool {
         folderName.hasPrefix(".") && folderName.hasSuffix(inProgressSuffix)
     }
 
+    // Cancelling the calling task stops the clone: git is terminated and waited for, and its folder removed as on a failure.
     static func clone(_ repo: GitHubRepo, into folder: URL, progress: ((Int) -> Void)? = nil) async -> CloneOutcome {
+        guard !Task.isCancelled else { return .stopped }
         let fm = FileManager.default
         let destination = folder.appendingPathComponent(repo.name)
         // attributesOfItem does not follow symlinks, so a dangling link still counts as existing.
@@ -32,10 +36,15 @@ enum Cloner {
             return .failed(error.localizedDescription)
         }
 
-        let result = await Git.run(["clone", "--progress", repo.cloneURL.absoluteString, partial.path], in: folder, timeout: cloneTimeout)
-        guard result.ok else {
+        let result = await Git.run(
+            ["clone", "--progress", repo.cloneURL.absoluteString, partial.path], in: folder, timeout: cloneTimeout, stopsWhenCancelled: true
+        )
+        // A clone that finished as the stop came is dropped too, so a stopped repo is never half there or counted as cloned.
+        let stopped = result.stopped || Task.isCancelled
+        guard result.ok, !stopped else {
             try? fm.removeItem(at: partial)
-            return .failed(result.timedOut ? "Clone timed out" : SyncEngine.firstLine(failureMessage(result.stderr)))
+            if stopped { return .stopped }
+            return .failed(result.timedOut ? timedOutReason : SyncEngine.firstLine(failureMessage(result.stderr)))
         }
 
         if let percent = lastReceivingPercent(in: result.stderr) { progress?(percent) }

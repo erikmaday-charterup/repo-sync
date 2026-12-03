@@ -13,7 +13,11 @@ final class SyncEngineTests: XCTestCase {
     }
 
     private func repoRef(_ name: String) -> RepoRef {
-        RepoRef(name: name, url: sandbox.folder.appendingPathComponent(name), owner: "test-org")
+        RepoRef(name: name, url: sandbox.folder.appendingPathComponent(name), owner: "test-org", folder: sandbox.folder.path)
+    }
+
+    private func allGitHub(in folder: URL) -> RepoSources {
+        RepoSources(orgs: [], other: OtherRepos(enabled: true, folderPath: folder.path))
     }
 
     private func behindCount(_ name: String) throws -> Int {
@@ -138,7 +142,7 @@ final class SyncEngineTests: XCTestCase {
         try sandbox.git(["init", "-q", other.path], in: sandbox.root)
         try sandbox.git(["remote", "add", "origin", "git@bitbucket.org:x/y.git"], in: other)
 
-        let found = await SyncEngine.discover(folder: sandbox.folder, filter: .allGitHub, organizations: [])
+        let found = await SyncEngine.discover(sources: allGitHub(in: sandbox.folder), resolvedOwners: [:], excluded: [])
 
         XCTAssertEqual(found.map(\.name), ["github-repo"])
         XCTAssertEqual(found.first?.owner, "test-org")
@@ -151,7 +155,8 @@ final class SyncEngineTests: XCTestCase {
         }
 
         let found = await SyncEngine.discover(
-            folder: sandbox.folder, filter: .allGitHub, organizations: [], excluded: ["left-alone"]
+            sources: allGitHub(in: sandbox.folder), resolvedOwners: [:],
+            excluded: [RepoPaths.path(of: "left-alone", in: sandbox.folder.path)]
         )
 
         XCTAssertEqual(found.map(\.name), ["included", "left-alone"])

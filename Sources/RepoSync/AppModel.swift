@@ -1,10 +1,15 @@
 import AppKit
 import Foundation
+import Network
 import ServiceManagement
+
+enum MenuBadge: Equatable {
+    case failure, attention
+}
 
 @MainActor
 final class AppModel: ObservableObject {
-    private enum Key {
+    enum Key {
         static let folderPath = "folderPath"
         static let filter = "repoFilter"
         static let organizations = "organizations"
@@ -14,12 +19,21 @@ final class AppModel: ObservableObject {
         static let cloneOrgs = "cloneOrgs"
         static let exclusions = "exclusions"
         static let lastUpdateCheck = "lastUpdateCheck"
+        static let onboardingDismissed = "onboardingDismissed"
+        static let repoSources = "repoSources"
+        static let whatsNewShown = "multiOrgIntroShown"
+        static let pathExclusions = "pathExclusions"
     }
 
     enum StopReason {
-        static let folderMissing = "Your repos folder is missing"
+        // A folder that's there but can't be read says how to allow it.
+        static func folderMissing(count: Int, unreadable: [String] = []) -> String {
+            guard unreadable.isEmpty else { return AccessGuidance.unreadable(unreadable) }
+            return count > 1 ? "Your repos folders are missing" : "Your repos folder is missing"
+        }
         static let accessFailed = "GitHub access failed"
         static let unreachable = "Couldn't reach GitHub"
+        static let unreachableRepeatedly = "Couldn't reach GitHub after 3 tries"
         static let listingFailed = "Couldn't list repos on GitHub"
         static let loginRejected = "GitHub rejected gh's login"
         static let gitMissing = "git isn't installed"
@@ -32,113 +46,271 @@ final class AppModel: ObservableObject {
 
     static let intervalChoices = [15, 30, 60, 120]
 
-    @Published var folderPath: String? {
-        didSet {
-            defaults.set(folderPath, forKey: Key.folderPath)
-            if folderPath != oldValue { forgetKnownRepos() }
-            settingsChanged()
-        }
-    }
-    @Published var filter: RepoFilter {
-        didSet { defaults.set(filter.rawValue, forKey: Key.filter); settingsChanged() }
-    }
-    @Published var organizations: String {
-        didSet { defaults.set(organizations, forKey: Key.organizations); settingsChanged() }
-    }
     @Published var intervalMinutes: Int {
         didSet { defaults.set(intervalMinutes, forKey: Key.intervalMinutes) }
     }
-    @Published var cloneOrgs: [String] {
-        didSet { defaults.set(cloneOrgs, forKey: Key.cloneOrgs) }
+    // The orgs and folders that sync. Older versions read one folder and its cloning orgs, so those are also written to the old keys.
+    @Published var sources: RepoSources {
+        didSet {
+            if !mode.allowsSources(sources) {
+                log("Sandbox: refused repo sources with a folder outside the sandbox folder")
+                sources = oldValue
+                return
+            }
+            let previousFirst = Self.firstFolder(of: oldValue, lastFolder: lastFolder)
+            if let first = sources.folders.first { lastFolder = first }
+            guard !isPreview else { return }
+            let holdChanged = pruneCloneHold()
+            let firstChanged = firstFolder != previousFirst
+            SourcesStorage.save(sources, legacy: legacyMirror, exclusions: firstChanged ? exclusions : nil, defaults: defaults)
+            if firstChanged || holdChanged { saveState() }
+            settingsChanged()
+        }
     }
+    // Paths of excluded repos.
     @Published var exclusions: Set<String> {
-        didSet { defaults.set(exclusions.sorted(), forKey: Key.exclusions); settingsChanged() }
+        didSet {
+            if !isPreview { SourcesStorage.saveExclusions(exclusions, defaults: defaults) }
+            settingsChanged()
+        }
     }
     @Published var openAtLogin: Bool = false
 
-    @Published private(set) var lastSync: Date?
-    @Published private(set) var isSyncing = false
-    @Published private(set) var progress = (done: 0, total: 0)
-    @Published private(set) var statuses: [RepoStatus] = []
-    @Published private(set) var live: [RepoLive] = []
-    @Published private(set) var repoCount = 0
-    @Published private(set) var access: AccessState = .unknown
-    @Published private(set) var accessChecked: Date?
-    @Published private(set) var isCheckingAccess = false
-    @Published private(set) var history: [SyncRun] = []
-    @Published private(set) var isCloning = false
-    @Published private(set) var cloneActivity = CloneActivity()
+    // The last run that pulled or checked something; a run that stopped doesn't move it.
+    @Published var lastSync: Date?
+    @Published var schedule = SyncSchedule()
+    // Whether the Mac has a network path at all, from NWPathMonitor; the sandbox reads its offline marker instead.
+    @Published var networkPathUp = true
+    @Published var isSyncing = false
+    @Published var progress = (done: 0, total: 0)
+    @Published var statuses: [RepoStatus] = []
+    @Published var live: [RepoLive] = []
+    @Published var repoCount = 0
+    @Published var access: AccessState = .unknown
+    @Published var accessChecked: Date?
+    @Published var isCheckingAccess = false
+    // Keyed by lowercased owner.
+    @Published var orgProblems: [String: OrgProblem] = [:]
+    @Published var history: [SyncRun] = []
+    @Published var isCloning = false
+    @Published var cloneActivity = CloneActivity()
+    // The last clone step was stopped with repos left to clone.
+    @Published var cloneStopped = false
     // nil until git and gh have been checked once.
-    @Published private(set) var setup: SetupReport?
-    @Published private(set) var githubLogin: String?
-    @Published private(set) var isCheckingSetup = false
-    @Published private(set) var accessCheckedOverHTTPS = true
-    @Published private(set) var knownRepos: Set<String>?
-    @Published private(set) var pendingDeletions: [String] = []
-    @Published private(set) var folderMissing = false
+    @Published var setup: SetupReport?
+    @Published var githubLogin: String?
+    @Published var isCheckingSetup = false
+    @Published var accessCheckedOverHTTPS = true
+    // Paths of repos seen in the clone folders, so one that disappears is reported instead of cloned again.
+    @Published var knownPaths: Set<String>?
+    @Published var pendingDeletionPaths: [String] = []
+    // Set when state.json was there but its clone records couldn't be read; syncs list and pull but clone nothing until Choose repos finishes.
+    @Published var cloneHold: CloneHold?
+    // True when every configured folder is missing; one missing folder only stops what lives in it.
+    @Published var folderMissing = false
+    // Keys of configured folders that are missing or can't be read.
+    @Published var missingFolders: Set<String> = []
+    // Keys of the ones among them that are there but can't be read, like a folder macOS hasn't allowed.
+    @Published var unreadableFolders: Set<String> = []
+    // nil until gh lists your orgs.
+    @Published var memberships: Memberships?
+    // Lowercased owners in the rows that GitHub has no organization for, like a user account.
+    @Published var notOrganizations: Set<String> = []
+    // Lowercased owners whose repo listing has worked, so a later 404 means a renamed or deleted organization.
+    @Published var listedOwners: Set<String> = []
+    @Published var isLoadingMemberships = false
+    @Published var pendingMove: PendingMove?
+    // The org whose move is being worked out, and the folder it would move to.
+    @Published var planningMove: MovePlanning?
+    // Keyed by org id: its repos still in folders it left.
+    @Published var leftRepos: [String: LeftRepos] = [:]
     // Why the latest sync couldn't look for new repos, for the onboarding cloning step.
-    @Published private(set) var cloneProblem: String?
-    @Published private(set) var availableUpdate: AvailableUpdate?
-    @Published private(set) var isInstallingUpdate = false
-    @Published private(set) var updateFailed = false
-    @Published var pane: Pane = .main
+    @Published var cloneProblem: String?
+    // What to do about it, when the access guidance doesn't already say.
+    @Published var cloneNextStep: String?
+    @Published var availableUpdate: AvailableUpdate?
+    @Published var isInstallingUpdate = false
+    @Published var updateFailed = false
+    @Published var stashes: [RepoSyncStash] = []
+    @Published var restoreModes: [String: RestoreMode] = [:]
+    @Published var settlingStash: SettlingStash?
+    private(set) var stashSettler = StashSettler()
+    @Published var worktreeDetails: [WorktreeDetails] = []
+    @Published var liveLoaded = false
+    @Published var backToMainPlan: BackToMainPlan?
+    // Brings the menu panel up for an action started from another window; tests replace it.
+    private(set) var revealPanel: () -> Void = { PanelControl.show() }
 
-    private let defaults = UserDefaults.standard
+    func onRevealPanel(_ reveal: @escaping () -> Void) {
+        revealPanel = reveal
+    }
+
+    // Tests hold the restored row's check on a clock they move by hand.
+    func useStashSettler(_ settler: StashSettler) {
+        stashSettler.cancel()
+        stashSettler = settler
+    }
+    @Published var isActing = false
+    @Published var movingPaths: Set<String> = []
+    @Published var actionProgress = (done: 0, total: 0)
+    @Published var actionResult: String?
+    @Published var actionResultFailed = false
+    @Published var actionHistory: [ActionRun] = []
+    @Published var pane: Pane = .main {
+        didSet {
+            if let pendingMove, pane != .moveRepos(org: pendingMove.plan.org) { self.pendingMove = nil }
+        }
+    }
+    // Published, so an open Settings pane learns when What's new was decided.
+    @Published var whatsNewShown: Bool {
+        didSet { if !isPreview { defaults.set(whatsNewShown, forKey: Key.whatsNewShown) } }
+    }
+
+    let defaults: UserDefaults
+    // The launch's first scan, the latest sync, and the scan after a settings change, so a test can wait for them.
+    private(set) var startup: Task<Void, Never>?
+    // Removes the partial clones an earlier run left; every sync waits for it.
+    private(set) var launchSweep: Task<Void, Never>?
+    var syncTask: Task<Void, Never>?
+    // The clone step of the sync in flight, which Stop cancels.
+    var cloneTask: Task<CloneRun?, Never>?
+    // The repos being moved, which Quit waits for.
+    var moveTask: Task<[MoveResult], Never>?
+    var discoveryTask: Task<Void, Never>?
     private var timer: Timer?
-    private var discoveryTask: Task<Void, Never>?
-    private var repos: [RepoRef] = []
-    private var followUpSync = FollowUpSync()
-    private var isCheckingForUpdate = false
-    private let ghStatus: GhStatus
+    private var networkMonitor: NWPathMonitor?
+    private var systemObservers: [NSObjectProtocol] = []
+    private var lastTick: Date?
+    private static let tickInterval: TimeInterval = 30
+    var repos: [RepoRef] = []
+    // The folders `repos` were last scanned from.
+    var scannedFolders: [String] = []
+    var followUpSync = FollowUpSync()
+    var actionGate = ActionGate()
+    var menuOpensSinceResult = 0
+    var isCheckingForUpdate = false
+    var resolvedOwners: [String: ResolvedOwner] = [:]
+    // Paths of repos that synced from configured folders that are missing now, so none of them is cloned again meanwhile.
+    var lastSeen: Set<String> = []
+    var planningTask: Task<Void, Never>?
+    var membershipLoads = 0
+    // The first folder last configured, kept while nothing is ticked so names and the old keys still have a folder.
+    private var lastFolder: String?
+    let ghStatus: GhStatus
 
-    private static let supportFolderName = "RepoSync"
-    private static let previewFolderName = "RepoSyncPreview"
-    private static let historyLimit = 500
+    static let historyLimit = 500
+    static let actionConcurrency = 4
+    static let inspectionConcurrency = 8
+    static let resultMenuOpens = 2
     private static let previewGhStatus = GhStatus(
         runGh: { _ in CommandResult(status: -1, stdout: "", stderr: "", timedOut: false) },
         gitInstallation: { nil },
         gitHasLogin: { false }
     )
 
-    private let stateURL: URL
-    private let historyURL: URL
+    let stateURL: URL
+    let historyURL: URL
+    let actionHistoryStore: ActionHistoryStore
     let logURL: URL
+    let mode: RunMode
+    let onboardingHome: URL
+    let githubTransport: HTTPTransport
+    // How a check after wake or a network return waits; tests pass one that doesn't, so nothing outlives them on the real clock.
+    let wait: (TimeInterval) async -> Void
+    // Tests pass one that records the URL, so nothing opens a real browser.
+    let openURL: (URL) -> Void
+    // Tests wrap these to act at a chosen moment of a real clone or move.
+    let cloneRepo: (GitHubRepo, URL) async -> CloneOutcome
+    let moveRepo: (MoveItem, URL) async -> MoveOutcome
+    // Off in tests, which call timerTicked and macDidWake themselves, so no real tick or wake lands in the middle of one.
+    private let watchesSystem: Bool
+    var isPreview: Bool { mode == .preview }
 
-    // A preview keeps its state, history and log in a scratch folder and never syncs, checks for updates or registers at login.
-    init(preview: Bool = false) {
+    // Preview and sandbox keep their state, history, log and repos apart from the real ones and never reach GitHub, check for updates or register at login.
+    init(
+        mode: RunMode = .live, sandboxSettingsSuite: String = RunMode.sandboxSettingsSuite,
+        wait: @escaping (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) },
+        openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
+        cloneRepo: @escaping (GitHubRepo, URL) async -> CloneOutcome = { await Cloner.clone($0, into: $1) },
+        moveRepo: @escaping (MoveItem, URL) async -> MoveOutcome = { await RepoMover.move($0, to: $1) },
+        watchesSystem: Bool = true
+    ) {
         let fileManager = FileManager.default
-        let support: URL
-        ghStatus = preview ? Self.previewGhStatus : .live
-        if preview {
-            support = fileManager.temporaryDirectory.appendingPathComponent(Self.previewFolderName, isDirectory: true)
-            try? fileManager.removeItem(at: support)
-            logURL = support.appendingPathComponent("RepoSync.log")
-        } else {
-            support = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent(Self.supportFolderName, isDirectory: true)
-            logURL = fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/RepoSync.log")
+        self.mode = mode
+        self.wait = wait
+        self.openURL = openURL
+        self.cloneRepo = cloneRepo
+        self.moveRepo = moveRepo
+        self.watchesSystem = watchesSystem
+        let folders = mode.folders(
+            applicationSupport: fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0],
+            home: fileManager.homeDirectoryForCurrentUser,
+            temporary: fileManager.temporaryDirectory
+        )
+        let support = folders.support
+        logURL = folders.log
+        onboardingHome = folders.home
+        switch mode {
+        case .live:
+            defaults = .standard
+            ghStatus = .live
+            githubTransport = HTTPTransports.urlSession
+        case .preview:
+            UserDefaults.standard.removePersistentDomain(forName: RunMode.previewSettingsSuite)
+            defaults = UserDefaults(suiteName: RunMode.previewSettingsSuite)!
+            ghStatus = Self.previewGhStatus
+            githubTransport = { _ in throw GitHubError.notFound }
+        case .sandbox(let root):
+            // A rebuilt sandbox has no support folder yet, so its first launch starts from empty settings and onboarding.
+            if !fileManager.fileExists(atPath: support.path) {
+                UserDefaults.standard.removePersistentDomain(forName: sandboxSettingsSuite)
+            }
+            defaults = UserDefaults(suiteName: sandboxSettingsSuite)!
+            ghStatus = SandboxGitHub.ghStatus
+            githubTransport = SandboxGitHub.transport(root: root)
+            Git.environment = SandboxGitHub.gitEnvironment(Git.environment, root: root)
         }
+        if mode == .preview { try? fileManager.removeItem(at: support) }
         try? fileManager.createDirectory(at: support, withIntermediateDirectories: true)
-        if !preview, let bundleIdentifier = Bundle.main.bundleIdentifier {
+        if mode.isLive, let bundleIdentifier = Bundle.main.bundleIdentifier {
             SettingsMigration.run(defaults: defaults, domain: bundleIdentifier)
         }
         stateURL = support.appendingPathComponent("state.json")
         historyURL = support.appendingPathComponent("history.json")
+        actionHistoryStore = ActionHistoryStore(url: support.appendingPathComponent("actions.json"))
 
-        folderPath = defaults.string(forKey: Key.folderPath)
-        filter = RepoFilter(rawValue: defaults.string(forKey: Key.filter) ?? "") ?? .allGitHub
-        organizations = defaults.string(forKey: Key.organizations) ?? ""
+        if let repos = folders.repos {
+            try? fileManager.createDirectory(at: repos, withIntermediateDirectories: true)
+        }
+        // Preview never reads the person's own settings, so its renders only show sample names.
+        let legacy = folders.repos.map { LegacySettings(folderPath: $0.path, filter: .allGitHub, organizations: "", cloneOrgs: []) }
+            ?? SourcesStorage.legacy(in: defaults)
+        whatsNewShown = defaults.bool(forKey: Key.whatsNewShown)
         let storedInterval = defaults.integer(forKey: Key.intervalMinutes)
         intervalMinutes = Self.intervalChoices.contains(storedInterval) ? storedInterval : 60
-        cloneOrgs = defaults.stringArray(forKey: Key.cloneOrgs) ?? []
-        exclusions = Set(defaults.stringArray(forKey: Key.exclusions) ?? [])
+        // Read before loading, which migrates 1.0.1's settings and saves them.
+        let sourcesWereSaved = mode != .preview && defaults.data(forKey: Key.repoSources) != nil
+        let stored = mode == .preview ? nil : SourcesStorage.load(defaults: defaults)
+        let initialSources = stored ?? SourcesStorage.derived(from: legacy) ?? Self.noSources
+        let sourcesRefused = !mode.allowsSources(initialSources)
+        let startingSources = sourcesRefused ? Self.noSources : initialSources
+        let startingFolder = legacy.folderPath.flatMap { mode.allowsFolder($0) ? RepoPaths.normalized($0) : nil }
+        sources = startingSources
+        lastFolder = startingSources.folders.first ?? startingFolder
+        exclusions = SourcesStorage.loadExclusions(defaults: defaults, firstFolder: Self.firstFolder(of: startingSources, lastFolder: startingFolder))
 
-        loadState()
+        // History first, since a state file that can't be read is partly rebuilt from it.
         loadHistory()
+        loadState(sourcesWereSaved: sourcesWereSaved)
+        // A saved state that couldn't reach GitHub gets a sync at launch, rather than a promise of one in a few minutes.
+        if case .unreachable = access { schedule = schedule.attempted(at: .distantPast, outcome: .unreachable) }
+        actionHistory = actionHistoryStore.load()
+        if sourcesRefused { log("Sandbox: refused the saved repo sources, which have a folder outside the sandbox folder") }
 
         openAtLogin = SMAppService.mainApp.status == .enabled
-        if preview {
-            Task { await refreshRepos() }
+        guard mode.syncs else { return }
+        guard mode.isLive else {
+            start()
             return
         }
 
@@ -153,44 +325,140 @@ final class AppModel: ObservableObject {
     }
 
     private func start() {
-        timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.syncIfDue()
-                self?.checkForUpdateIfDue()
-            }
-        }
-        NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.syncIfDue() }
-        }
-
-        Task {
+        if watchesSystem { watchSystem() }
+        launchSweep = Task { await sweepPartialClones() }
+        startup = Task {
+            await launchSweep?.value
             await refreshRepos()
             syncIfDue()
         }
         Task { await checkForUpdate() }
     }
 
-    // MARK: Derived
-
-    var folderURL: URL? { folderPath.map { URL(fileURLWithPath: $0) } }
-
-    var organizationList: [String] {
-        OrganizationList.parse(organizations)
+    // The repeating tick, sleep and wake, and the network path.
+    private func watchSystem() {
+        timer = Timer.scheduledTimer(withTimeInterval: Self.tickInterval, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.timerTicked()
+                self?.checkForUpdateIfDue()
+            }
+        }
+        let center = NSWorkspace.shared.notificationCenter
+        systemObservers = [
+            center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.macWillSleep() }
+            },
+            center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.macDidWake() }
+            }
+        ]
+        // The sandbox's GitHub is a folder, so only the live app watches the network.
+        if mode.isLive {
+            let monitor = NWPathMonitor()
+            monitor.pathUpdateHandler = { [weak self] path in
+                let up = path.status == .satisfied
+                Task { @MainActor [weak self] in self?.noteNetworkPath(up: up) }
+            }
+            monitor.start(queue: .main)
+            networkMonitor = monitor
+        }
     }
 
-    var nextSync: Date? {
-        guard folderPath != nil else { return nil }
-        guard let lastSync else { return Date() }
-        return lastSync.addingTimeInterval(TimeInterval(intervalMinutes * 60))
+    var isWatchingSystem: Bool { timer != nil }
+
+    func stopWatchingSystem() {
+        timer?.invalidate()
+        timer = nil
+        for observer in systemObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+        systemObservers = []
+        networkMonitor?.cancel()
+        networkMonitor = nil
+    }
+
+    // A long gap since the last tick means the Mac slept, even if the wake notification hasn't come yet.
+    func timerTicked(at now: Date = Date()) {
+        let previous = lastTick
+        lastTick = now
+        if let previous, now.timeIntervalSince(previous) > Self.tickInterval * 3 {
+            macDidWake(at: now)
+            return
+        }
+        syncIfDue(now: now)
+    }
+
+    func macWillSleep() {
+        schedule = schedule.asleep()
+    }
+
+    func macDidWake(at now: Date = Date()) {
+        schedule = schedule.woke(at: now)
+        checkSyncDue(after: SyncSchedule.wakeDelay)
+    }
+
+    func noteNetworkPath(up: Bool) {
+        if networkPathUp != up { networkPathUp = up }
+        if up { networkBecameAvailable() }
+    }
+
+    func networkBecameAvailable(at now: Date = Date()) {
+        guard schedule.isRetrying else { return }
+        schedule = schedule.networkCameBack(at: now)
+        checkSyncDue(after: SyncSchedule.networkSettleDelay)
+    }
+
+    private func checkSyncDue(after seconds: TimeInterval) {
+        Task { [weak self, wait] in
+            await wait(seconds)
+            self?.syncIfDue()
+        }
+    }
+
+    // MARK: Derived
+
+    var firstFolder: String? { Self.firstFolder(of: sources, lastFolder: lastFolder) }
+
+    // Falls back to the last configured folder while no row is ticked, so a name still has a folder to belong to.
+    private static func firstFolder(of sources: RepoSources, lastFolder: String?) -> String? {
+        sources.folders.first ?? lastFolder.map(RepoPaths.normalized)
+    }
+
+    private static let noSources = RepoSources(orgs: [], other: nil)
+
+    var legacyMirror: LegacyMirror {
+        LegacyMirror.of(
+            sources: sources, lastFolder: lastFolder, exclusions: exclusions, knownPaths: knownPaths, pendingDeletionPaths: pendingDeletionPaths,
+            syncedPaths: statuses.map(\.path) + repos.map(\.url.path) + lastSeen.sorted(), heldNames: cloneHold?.listedNames
+        )
+    }
+
+    // The folders a name from an older version's state file may belong to.
+    var recordFolders: [String] {
+        sources.folders.isEmpty ? [firstFolder].compactMap { $0 } : sources.folders
+    }
+
+    var nextSync: Date? { nextSync(at: Date()) }
+
+    func nextSync(at now: Date) -> Date? {
+        guard !sources.folders.isEmpty else { return nil }
+        return schedule.next(lastSync: lastSync, interval: TimeInterval(intervalMinutes * 60), now: now)
     }
 
     var needsAttention: [RepoStatus] {
         statuses.filter { $0.outcome.needsAttention }
     }
 
-    var hasPendingDeletions: Bool { !pendingDeletions.isEmpty }
+    var hasPendingDeletions: Bool { !pendingDeletionPaths.isEmpty }
+
+    var cloneHeld: Bool { cloneHold != nil }
+
+    // Orgs that clone and still wait for Choose repos, as named in the settings. An owner GitHub has no organization for clones nothing.
+    var heldCloneOwners: [String] {
+        guard let cloneHold else { return [] }
+        let login = githubLogin?.lowercased()
+        return sources.cloneTargets().filter { cloneHold.holds($0.id) && !notOrganizations.contains($0.id) && $0.id != login }.map(\.owner)
+    }
+
+    var showsCloneHoldNote: Bool { !heldCloneOwners.isEmpty }
 
     var setupProblem: SetupItem? { setup?.firstProblem }
 
@@ -198,34 +466,88 @@ final class AppModel: ObservableObject {
         live.filter(\.isOffDefault)
     }
 
+    // The dot on the menu bar icon: red when something needs fixing, orange when repos need a look.
+    var menuBadge: MenuBadge? {
+        if hasFailure { return .failure }
+        if !needsAttention.isEmpty || hasPendingDeletions || setupProblem != nil { return .attention }
+        return nil
+    }
+
     var hasFailure: Bool {
         if folderMissing || setupProblem == .git { return true }
-        if case .refused = access { return true }
-        if case .unreachable = access { return true }
+        if accessRefused || reachability == .failing { return true }
+        if !troubledOrgs.isEmpty || !missingFolderPaths.isEmpty { return true }
         return statuses.contains { if case .failed = $0.outcome { return true } else { return false } }
     }
 
-    func status(for name: String) -> RepoStatus? {
-        statuses.first { $0.name == name }
+    // Lists dim while git's login is refused; offline they stay as the last sync left them.
+    var accessRefused: Bool {
+        if case .refused = access { return true }
+        return false
     }
 
-    // MARK: Actions
-
-    func chooseFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Choose"
-        panel.message = "Choose the folder that holds your repos"
-        if let folderURL { panel.directoryURL = folderURL }
-        NSApp.activate(ignoringOtherApps: true)
-        if panel.runModal() == .OK, let url = panel.url {
-            folderPath = url.path
-        }
+    var isNetworkPathUp: Bool {
+        if case .sandbox(let root) = mode { return !SandboxGitHub.isOffline(root: root) }
+        return networkPathUp
     }
+
+    // Offline only when the network is down; online, GitHub not answering retries quietly, then counts as a failure.
+    var reachability: Reachability {
+        guard case .unreachable = access else { return .reachable }
+        if !isNetworkPathUp { return .offline }
+        // Quiet only while a quick retry is really on its way; otherwise not reaching GitHub is a failure.
+        return !schedule.reachFailing && schedule.quickRetryPending ? .retrying : .failing
+    }
+
+    // What the menu says above the lists when something keeps Repo Sync from syncing or cloning.
+    var accessGuidance: AccessGuidance? {
+        AccessGuidance.make(
+            folderMissing: folderMissing, folderCount: sources.distinctFolderCount, folder: sources.folders.first, unreadable: allUnreadableFolders,
+            access: access, problem: setupProblem, overHTTPS: accessCheckedOverHTTPS, reachability: reachability
+        )
+    }
+
+    // Part of what's configured isn't syncing; hidden only when a failure stopped everything and the line above says so.
+    var menuNoticeItems: [MenuNotice] {
+        if let guidance = accessGuidance, guidance.syncStopped, !guidance.isQuiet { return [] }
+        let problems = Dictionary(
+            sources.orgs.compactMap { org in orgProblems[org.id].map { (org.owner, $0) } }, uniquingKeysWith: { first, _ in first }
+        )
+        return AccessGuidance.noticeItems(
+            troubledOrgs: troubledOrgs, missingFolders: missingFolderPaths, unreadable: unreadableFolderPaths, problems: problems
+        )
+    }
+
+    var menuNotices: [String] { menuNoticeItems.map(\.message) }
+
+    var problemSummary: String? { ProblemSummary.text(notices: menuNoticeItems, guidance: accessGuidance) }
+
+    var troubledOrgs: [String] { OrgAccess.troubledOrgs(orgProblems, in: sources) }
+
+    // Missing folders a row can choose again; the icon, the menu notice and the history line all read this one list.
+    var missingFolderPaths: [String] { sources.missingRowFolders(missingFolders) }
+
+    var unreadableFolderPaths: [String] { sources.missingRowFolders(unreadableFolders) }
+
+    // Every configured folder that's there but can't be read, left folders included, for when none can be read.
+    var allUnreadableFolders: [String] { sources.folders.filter { unreadableFolders.contains(RepoPaths.key($0)) } }
+
+    var goneOrganizations: [String] { OrganizationRows.gone(sources, notOrganizations: notOrganizations, listedOwners: listedOwners) }
+
+    var notPulledRows: [NotPulledRow] {
+        let owners = Dictionary(repos.map { (RepoPaths.key($0.url.path), $0.owner) }, uniquingKeysWith: { first, _ in first })
+        return NotPulled.rows(statuses, owners: owners, orgs: syncedOrgs)
+    }
+
+    // Every repo the menu lists, deleted ones included, so a repeated name reads the same in every section.
+    var folderHints: FolderHints {
+        FolderHints(paths: live.map(\.path) + pendingDeletionPaths)
+    }
+
+    // MARK: Mac
 
     func setOpenAtLogin(_ enabled: Bool) {
+        guard mode.isLive else { return }
         do {
             if enabled {
                 try SMAppService.mainApp.register()
@@ -254,540 +576,5 @@ final class AppModel: ObservableObject {
 
     func showInFinder(_ path: String) {
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-    }
-
-    func refreshLive() {
-        Task { await loadLive() }
-    }
-
-    func checkAccessNow() {
-        guard !isCheckingAccess else { return }
-        isCheckingAccess = true
-        Task {
-            switch await makeCloneStep().preflight() {
-            case .checked(let state):
-                access = state
-                accessChecked = Date()
-            case .folderMissing:
-                folderMissing = true
-            case .nothingToCheck:
-                break
-            }
-            isCheckingAccess = false
-            saveState()
-        }
-    }
-
-    func excludeDeleted(_ name: String) {
-        exclude(name)
-    }
-
-    func recloneDeleted(_ name: String) {
-        pendingDeletions.removeRepo(name)
-        knownRepos?.removeRepo(name)
-        saveState()
-        requestSync()
-    }
-
-    func exclude(_ name: String) {
-        pendingDeletions.removeRepo(name)
-        if !exclusions.containsRepo(name) { exclusions.insert(name) }
-        saveState()
-    }
-
-    func unexclude(_ name: String) {
-        pendingDeletions.removeRepo(name)
-        exclusions.removeRepo(name)
-        knownRepos?.removeRepo(name)
-        saveState()
-    }
-
-    // MARK: git and gh
-
-    @discardableResult
-    func checkSetup(probingGitLogin: Bool = false) async -> SetupReport {
-        isCheckingSetup = true
-        defer { isCheckingSetup = false }
-        let report = await ghStatus.check(probingGitLogin: probingGitLogin)
-        setup = report
-        if report.isReady {
-            if githubLogin == nil { await loadGitHubLogin() }
-        } else {
-            githubLogin = nil
-        }
-        // Reading the account can find GitHub rejecting gh's token, which the report alone doesn't show.
-        return setup ?? report
-    }
-
-    func checkSetupAgain() {
-        guard !isCheckingSetup else { return }
-        githubLogin = nil
-        Task { await checkSetup(probingGitLogin: true) }
-    }
-
-    func githubClient() async -> GitHubClient? {
-        await ghStatus.token().map { GitHubClient(token: $0) }
-    }
-
-    func githubRejectedLogin() {
-        setup = (setup ?? .ready).rejectingGitHubLogin()
-        githubLogin = nil
-    }
-
-    private func loadGitHubLogin() async {
-        guard let client = await githubClient() else { return }
-        do {
-            githubLogin = try await client.user().login
-        } catch GitHubError.unauthorized {
-            log("GitHub rejected gh's login when reading the account")
-            githubRejectedLogin()
-        } catch {
-            log("Couldn't read the GitHub account gh is signed in to: \(error)")
-        }
-    }
-
-    func checkForUpdateIfDue() {
-        guard Updater.isCheckDue(lastCheck: defaults.object(forKey: Key.lastUpdateCheck) as? Date, now: Date()) else { return }
-        Task { await checkForUpdate() }
-    }
-
-    private func checkForUpdate() async {
-        guard !isCheckingForUpdate, !isInstallingUpdate, setup?.isReady == true else { return }
-        isCheckingForUpdate = true
-        defer { isCheckingForUpdate = false }
-        guard let updater = await makeUpdater() else { return }
-        defaults.set(Date(), forKey: Key.lastUpdateCheck)
-        do {
-            let result = try await updater.check()
-            switch result {
-            case .upToDate:
-                availableUpdate = nil
-            case .available(let version, let release):
-                if availableUpdate?.version != version { updateFailed = false }
-                availableUpdate = AvailableUpdate(version: version, release: release)
-            }
-        } catch GitHubError.unauthorized {
-            log("Update check failed: GitHub rejected gh's login")
-            githubRejectedLogin()
-        } catch {
-            log("Update check failed: \(error)")
-        }
-    }
-
-    func installUpdate() {
-        guard let update = availableUpdate, !isInstallingUpdate else { return }
-        isInstallingUpdate = true
-        updateFailed = false
-        Task {
-            guard let updater = await makeUpdater() else {
-                isInstallingUpdate = false
-                return
-            }
-            do {
-                try await updater.install(update.release, appURL: Bundle.main.bundleURL)
-            } catch UpdateError.notWritable(let releasePage) {
-                NSWorkspace.shared.open(releasePage)
-                isInstallingUpdate = false
-            } catch GitHubError.unauthorized {
-                log("Update to \(update.version) failed: GitHub rejected gh's login")
-                githubRejectedLogin()
-                isInstallingUpdate = false
-            } catch {
-                log("Update to \(update.version) failed: \(error)")
-                updateFailed = true
-                isInstallingUpdate = false
-                NSWorkspace.shared.open(update.release.htmlURL)
-            }
-        }
-    }
-
-    private func makeUpdater() async -> Updater? {
-        guard let current = Updater.currentVersion(), let client = await githubClient() else { return nil }
-        return Updater(current: current, client: client)
-    }
-
-    private func forgetKnownRepos() {
-        knownRepos = nil
-        pendingDeletions = []
-        saveState()
-    }
-
-    // MARK: Sync
-
-    func syncIfDue() {
-        guard !isSyncing, let nextSync, nextSync <= Date() else { return }
-        syncNow(trigger: .schedule)
-    }
-
-    // Starts a sync now, or right after the one in flight so it sees settings changed meanwhile.
-    func requestSync() {
-        if followUpSync.request(whileSyncing: isSyncing) { syncNow() }
-    }
-
-    func syncNow(trigger: SyncTrigger = .manual) {
-        guard !isSyncing, folderURL != nil else { return }
-        isSyncing = true
-        progress = (0, 0)
-        Task {
-            await runSync(trigger: trigger)
-            isSyncing = false
-            if followUpSync.finishSync() { syncNow() }
-        }
-    }
-
-    private func runSync(trigger: SyncTrigger) async {
-        await refreshRepos()
-        let started = Date()
-        cloneProblem = nil
-        cloneActivity = CloneActivity()
-        let report = await checkSetup()
-        guard report.gitInstalled else {
-            log("Sync stopped: git isn't installed")
-            stopRun(started: started, trigger: trigger, reason: StopReason.gitMissing)
-            return
-        }
-        let step = makeCloneStep()
-
-        switch await step.preflight() {
-        case .folderMissing:
-            folderMissing = true
-            log("Sync stopped: the repos folder \(folderPath ?? "") is missing")
-            stopRun(started: started, trigger: trigger, reason: StopReason.folderMissing)
-            return
-        case .checked(let state):
-            access = state
-            accessChecked = Date()
-            guard state.isWorking else {
-                log("Sync stopped before pulling: \(accessDescription)")
-                let reason: String
-                if case .unreachable = state { reason = StopReason.unreachable } else { reason = StopReason.accessFailed }
-                stopRun(started: started, trigger: trigger, reason: reason)
-                return
-            }
-        case .nothingToCheck:
-            break
-        }
-
-        let hadNothingToSync = repos.allSatisfy(\.excluded)
-        let cloneRun = await step.cloneNewRepos(onStart: {
-            isCloning = true
-            progress = (0, 0)
-        }, progress: { [weak self] done, total in
-            self?.progress = (done, total)
-            if done == 0 { self?.cloneActivity.begin(total: total) }
-        })
-        isCloning = false
-        if let cloneRun {
-            apply(cloneRun)
-        } else if !cloneOrgs.isEmpty, let problem = setupProblem {
-            cloneProblem = problem.failedTitle
-        }
-        let cloned = cloneRun?.result.cloned ?? []
-        let cloneFailures = cloneRun?.result.failed ?? []
-        if !cloned.isEmpty {
-            await refreshRepos()
-            if hadNothingToSync {
-                access = .working
-                accessChecked = Date()
-            }
-        }
-
-        let targets = repos.filter { !$0.excluded }
-        guard !targets.isEmpty else {
-            lastSync = started
-            statuses = []
-            if !cloned.isEmpty || !cloneFailures.isEmpty {
-                record(SyncRun(
-                    started: started, duration: Date().timeIntervalSince(started), trigger: trigger,
-                    repoCount: 0, failed: cloneFailures, cloned: cloned
-                ))
-            }
-            saveState()
-            return
-        }
-
-        progress = (0, targets.count)
-        let previous = Dictionary(uniqueKeysWithValues: statuses.map { ($0.name, $0) })
-        var results: [RepoStatus] = []
-        var run = SyncRun(started: started, duration: 0, trigger: trigger, repoCount: targets.count)
-
-        await withTaskGroup(of: (RepoRef, SyncResult).self) { group in
-            var pending = targets.makeIterator()
-            for _ in 0..<min(8, targets.count) {
-                if let repo = pending.next() {
-                    group.addTask { (repo, await SyncEngine.sync(repo)) }
-                }
-            }
-            while let (repo, result) = await group.next() {
-                let outcome = result.outcome
-                let pulledNow: Bool
-                switch outcome {
-                case .current:
-                    pulledNow = true
-                case .pulled(let count):
-                    pulledNow = true
-                    run.pulled.append(PulledRepo(name: repo.name, count: count, commits: result.commits))
-                case .skipped(let reason, let behind):
-                    pulledNow = false
-                    run.skipped.append(SkippedRepo(name: repo.name, reason: reason, behind: behind))
-                case .failed(let reason):
-                    pulledNow = false
-                    run.failed.append(FailedRepo(name: repo.name, reason: reason))
-                }
-                results.append(RepoStatus(
-                    name: repo.name,
-                    path: repo.url.path,
-                    outcome: outcome,
-                    lastPulled: pulledNow ? Date() : previous[repo.name]?.lastPulled
-                ))
-                progress.done += 1
-                if let next = pending.next() {
-                    group.addTask { (next, await SyncEngine.sync(next)) }
-                }
-            }
-        }
-
-        statuses = results.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        lastSync = started
-        record(SyncRun(
-            started: started,
-            duration: Date().timeIntervalSince(started),
-            trigger: trigger,
-            repoCount: targets.count,
-            pulled: run.pulled.sorted { $0.name < $1.name },
-            skipped: run.skipped.sorted { $0.name < $1.name },
-            failed: (run.failed + cloneFailures).sorted { $0.name < $1.name },
-            cloned: cloned
-        ))
-        saveState()
-        logSummary(duration: Date().timeIntervalSince(started))
-        await loadLive()
-    }
-
-    private func stopRun(started: Date, trigger: SyncTrigger, reason: String) {
-        lastSync = started
-        cloneProblem = reason
-        var run = SyncRun(
-            started: started, duration: Date().timeIntervalSince(started), trigger: trigger,
-            repoCount: repos.filter { !$0.excluded }.count
-        )
-        run.stopped = reason
-        record(run)
-        saveState()
-    }
-
-    private func apply(_ cloneRun: CloneRun) {
-        if cloneRun.result.tokenRevoked {
-            cloneProblem = StopReason.loginRejected
-        } else if cloneRun.result.listingFailed {
-            cloneProblem = StopReason.listingFailed
-        }
-        guard let bookkeeping = cloneRun.bookkeeping else { return }
-        knownRepos = bookkeeping.knownRepos
-        pendingDeletions = bookkeeping.pendingDeletions
-    }
-
-    private func makeCloneStep() -> CloneStep {
-        CloneStep(
-            settings: { [unowned self] in
-                CloneStepSettings(
-                    folder: folderURL, cloneOrgs: cloneOrgs, known: knownRepos, exclusions: exclusions, pending: pendingDeletions
-                )
-            },
-            folderExists: CloneStep.directoryExists,
-            folderEntries: Self.folderEntries,
-            checkAccess: { [unowned self] in
-                guard let repo = repos.first(where: { !$0.excluded }) else { return nil }
-                accessCheckedOverHTTPS = repo.usesHTTPS
-                return await SyncEngine.checkAccess(using: repo)
-            },
-            readToken: { [unowned self] in await ghStatus.token() },
-            loginRejected: { [unowned self] in githubRejectedLogin() },
-            makeCoordinator: { [unowned self] token, folder in
-                let client = GitHubClient(token: token)
-                return CloneCoordinator(
-                    listRepos: { try await client.repos(org: $0) },
-                    clone: { [weak self] repo in
-                        self?.cloneStarted(repo.name)
-                        let outcome = await Cloner.clone(repo, into: folder)
-                        self?.cloneFinished(repo.name, outcome: outcome)
-                        return outcome
-                    }
-                )
-            },
-            log: { [unowned self] in log($0) }
-        )
-    }
-
-    private func cloneStarted(_ name: String) {
-        cloneActivity.started(name)
-    }
-
-    private func cloneFinished(_ name: String, outcome: CloneOutcome) {
-        cloneActivity.finished(name, outcome: outcome)
-    }
-
-    nonisolated static func folderEntries(in folder: URL) -> Set<String> {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        return Set(names.filter { !Cloner.isInProgressClone($0) })
-    }
-
-    // MARK: Discovery
-
-    private func settingsChanged() {
-        discoveryTask?.cancel()
-        discoveryTask = Task {
-            try? await Task.sleep(nanoseconds: 400_000_000)
-            guard !Task.isCancelled else { return }
-            await refreshRepos()
-        }
-    }
-
-    private func refreshRepos() async {
-        guard let folderURL else {
-            repos = []
-            repoCount = 0
-            live = []
-            folderMissing = false
-            return
-        }
-        folderMissing = !CloneStep.directoryExists(folderURL)
-        repos = await SyncEngine.discover(folder: folderURL, filter: filter, organizations: organizationList, excluded: exclusions)
-        repoCount = repos.count
-        let names = Set(repos.filter { !$0.excluded }.map(\.name))
-        statuses.removeAll { !names.contains($0.name) }
-        await loadLive()
-    }
-
-    private func loadLive() async {
-        let snapshot = repos
-        let results = await concurrentMap(snapshot, limit: 12) { await SyncEngine.live($0) }
-        live = results
-    }
-
-    // MARK: Persistence and logging
-
-    var accessDescription: String {
-        switch access {
-        case .unknown: return "Not checked yet"
-        case .working: return "Working"
-        case .refused(let detail): return "GitHub refused access (\(detail))"
-        case .unreachable(let detail): return "Couldn't reach GitHub (\(detail))"
-        }
-    }
-
-    func run(id: UUID) -> SyncRun? {
-        history.first { $0.id == id }
-    }
-
-    private func record(_ run: SyncRun) {
-        history.insert(run, at: 0)
-        if history.count > Self.historyLimit { history.removeLast(history.count - Self.historyLimit) }
-        if let data = try? JSONEncoder().encode(history) {
-            try? data.write(to: historyURL, options: .atomic)
-        }
-    }
-
-    private func loadHistory() {
-        guard let data = try? Data(contentsOf: historyURL),
-              let runs = try? JSONDecoder().decode([SyncRun].self, from: data) else { return }
-        history = runs
-    }
-
-    func showPreviewProgress(done: Int, total: Int, cloning: Bool = false) {
-        isSyncing = true
-        isCloning = cloning
-        progress = (done, total)
-    }
-
-    func showPreviewIdle() {
-        isSyncing = false
-        isCloning = false
-    }
-
-    func showPreviewAccess(_ state: AccessState, folderMissing: Bool = false) {
-        access = state
-        self.folderMissing = folderMissing
-    }
-
-    func showPreviewUpdate(_ update: AvailableUpdate?, failed: Bool) {
-        availableUpdate = update
-        updateFailed = failed
-    }
-
-    func showPreviewSetup(_ report: SetupReport?, login: String?) {
-        setup = report
-        githubLogin = login
-    }
-
-    func showPreviewCloneProblem(_ problem: String?) {
-        showPreviewIdle()
-        cloneActivity = CloneActivity()
-        cloneProblem = problem
-    }
-
-    func showPreviewCloneActivity(_ activity: CloneActivity) {
-        cloneActivity = activity
-    }
-
-    func loadPreviewHistory(_ runs: [SyncRun]) {
-        history = runs
-    }
-
-    func loadPreviewState(from url: URL) {
-        guard let data = try? Data(contentsOf: url),
-              let state = try? JSONDecoder().decode(PersistedState.self, from: data) else { return }
-        statuses = state.statuses
-        access = state.access
-        pendingDeletions = state.pendingDeletions
-    }
-
-    private func loadState() {
-        guard let data = try? Data(contentsOf: stateURL),
-              let state = try? JSONDecoder().decode(PersistedState.self, from: data) else { return }
-        lastSync = state.lastSync
-        statuses = state.statuses
-        access = state.access
-        accessChecked = state.accessChecked
-        knownRepos = state.knownRepos
-        pendingDeletions = state.pendingDeletions
-    }
-
-    private func saveState() {
-        let state = PersistedState(
-            lastSync: lastSync, statuses: statuses, access: access, accessChecked: accessChecked,
-            knownRepos: knownRepos, pendingDeletions: pendingDeletions
-        )
-        if let data = try? JSONEncoder().encode(state) {
-            try? data.write(to: stateURL, options: .atomic)
-        }
-    }
-
-    private func logSummary(duration: TimeInterval) {
-        let pulled = statuses.filter { if case .pulled = $0.outcome { return true } else { return false } }
-        var lines = ["Synced \(statuses.count) repos in \(Int(duration))s: \(pulled.count) pulled, \(needsAttention.count) need attention"]
-        for status in pulled {
-            if case .pulled(let commits) = status.outcome { lines.append("  pulled \(status.name) (\(commits) commits)") }
-        }
-        for status in needsAttention {
-            switch status.outcome {
-            case .skipped(let reason, let behind): lines.append("  skipped \(status.name): \(reason), \(behind) behind")
-            case .failed(let reason): lines.append("  failed \(status.name): \(reason)")
-            default: break
-            }
-        }
-        lines.forEach(log)
-    }
-
-    func log(_ message: String) {
-        let stamp = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withInternetDateTime])
-        let line = "\(stamp) \(message)\n"
-        if let handle = try? FileHandle(forWritingTo: logURL) {
-            handle.seekToEndOfFile()
-            handle.write(Data(line.utf8))
-            try? handle.close()
-        } else {
-            try? Data(line.utf8).write(to: logURL)
-        }
     }
 }

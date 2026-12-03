@@ -2,72 +2,122 @@ import Foundation
 
 struct CloneStepResult {
     let cloned: [String]
+    var clonedPaths: [String] = []
     let failed: [FailedRepo]
+    // Paths of known repos that are gone from their org's folder.
     let deleted: Set<String>
     let tokenRevoked: Bool
     let listed: Bool
     var listingFailed = false
+    var listings: [String: [GitHubRepo]] = [:]
+    // Why an org's listing failed, keyed by lowercased owner.
+    var listingProblems: [String: OrgProblem] = [:]
+    // Owners of transferred repos found while planning, keyed by path.
+    var resolvedOwners: [String: ResolvedOwner] = [:]
+    // Lowercased owners GitHub has no organization for, like a user account.
+    var notOrganizations: Set<String> = []
+    // Cloning was stopped, so the repos it didn't get to clone on the next sync.
+    var stopped = false
+    // Clones that finished, cloned or not, of the ones planned.
+    var cloneDone = 0
+    var cloneTotal = 0
+    // Names of new repos the plan would have cloned while cloning was held.
+    var held: [String] = []
 }
 
 struct CloneCoordinator {
     static let maxConcurrentClones = 4
 
     let listRepos: (String) async throws -> [GitHubRepo]
-    let clone: (GitHubRepo) async -> CloneOutcome
+    let clone: (GitHubRepo, URL) async -> CloneOutcome
+    // Looks up a repo's current `owner/name` through GitHub's redirect; without it, transfers aren't checked.
+    var fullName: ((_ owner: String, _ name: String) async throws -> String)?
 
+    // `known` and `excluded` are paths; each org clones into its own folder.
     @MainActor
     func run(
-        orgs: [String],
-        present: Set<String>,
+        targets: [OrgFolder],
+        disk: CloneDisk,
         known: Set<String>?,
         excluded: Set<String>,
+        holding: Set<String> = [],
+        allowed: Set<String> = [],
         progress: @escaping (Int, Int) -> Void
     ) async -> CloneStepResult {
-        var orgRepos: [GitHubRepo] = []
+        var listed: [(target: OrgFolder, repos: [GitHubRepo])] = []
+        var listings: [String: [GitHubRepo]] = [:]
         var failed: [FailedRepo] = []
-        var listedAny = false
-        for org in orgs {
+        var listingProblems: [String: OrgProblem] = [:]
+        var notOrganizations = Set<String>()
+        for target in targets {
             do {
-                orgRepos += try await listRepos(org)
-                listedAny = true
+                let listing = try await listRepos(target.owner)
+                listings[target.owner] = listing
+                listed.append((target, listing))
             } catch GitHubError.unauthorized {
                 return CloneStepResult(cloned: [], failed: [], deleted: [], tokenRevoked: true, listed: false)
+            } catch GitHubError.notFound {
+                notOrganizations.insert(target.owner.lowercased())
             } catch {
-                failed.append(FailedRepo(name: org, reason: "Couldn't list repos: \(describe(error))"))
+                failed.append(FailedRepo(name: target.owner, reason: "Couldn't list repos: \(describe(error))"))
+                listingProblems[target.owner.lowercased()] = OrgAccess.problem(listing: error, description: describe(error))
             }
         }
 
         let listingFailures = failed.count
-        let plan = ClonePlanner.plan(orgRepos: orgRepos, present: present, known: known, excluded: excluded)
-        let total = plan.toClone.count
-        var cloned: [String] = []
+        let candidates = listed.isEmpty || fullName == nil
+            ? [] : OwnerResolver.candidates(local: disk.repos, listings: listings, cached: disk.resolvedOwners)
+        var resolved: [String: ResolvedOwner] = [:]
+        if let fullName, !candidates.isEmpty { resolved = await OwnerResolver.resolve(candidates, listings: listings, lookup: fullName) }
+        let unconfirmed = candidates.filter { resolved[RepoPaths.key($0.url.path)] == nil }.map(\.name)
+        let plan = ClonePlanner.plan(
+            listings: listed, disk: disk.resolving(resolved), known: known, excluded: excluded, unconfirmed: Set(unconfirmed)
+        )
+        failed += plan.clashes
+        let isHeld = { (job: CloneJob) in holding.contains(job.targetID) && !RepoPaths.contains(allowed, job.path) }
+        let jobs = plan.jobs.filter { !isHeld($0) }
+        let total = jobs.count
+        var cloned: [CloneJob] = []
         var done = 0
         if total > 0 { progress(done, total) }
 
-        await withTaskGroup(of: (GitHubRepo, CloneOutcome).self) { group in
-            var pending = plan.toClone.makeIterator()
+        // Cancelling the run is a stop: the clones in flight end without a trace and the rest wait for the next sync.
+        await withTaskGroup(of: (CloneJob, CloneOutcome).self) { group in
+            var pending = jobs.makeIterator()
             for _ in 0..<min(Self.maxConcurrentClones, total) {
-                if let repo = pending.next() { group.addTask { (repo, await clone(repo)) } }
+                if let job = pending.next() { group.addTask { (job, await clone(job.repo, job.folderURL)) } }
             }
-            while let (repo, outcome) = await group.next() {
+            while let (job, outcome) = await group.next() {
                 switch outcome {
-                case .cloned: cloned.append(repo.name)
+                case .cloned: cloned.append(job)
                 case .alreadyExists: break
-                case .failed(let reason): failed.append(FailedRepo(name: repo.name, reason: reason))
+                case .failed(let reason): failed.append(FailedRepo(name: job.repo.name, reason: reason, path: job.path))
+                case .stopped: continue
                 }
                 done += 1
                 progress(done, total)
-                if let next = pending.next() { group.addTask { (next, await clone(next)) } }
+                if !Task.isCancelled, let next = pending.next() { group.addTask { (next, await clone(next.repo, next.folderURL)) } }
             }
         }
+        // A stop that came after the last clone finished left nothing for the next sync.
+        let stopped = done < total
 
         return CloneStepResult(
-            cloned: cloned.sorted(),
+            cloned: cloned.map(\.repo.name).sorted(),
+            clonedPaths: cloned.map(\.path).sorted(),
             failed: failed.sorted { $0.name < $1.name },
             deleted: plan.deleted,
             tokenRevoked: false,
-            listed: listedAny,
-            listingFailed: listingFailures > 0
+            listed: !listed.isEmpty,
+            listingFailed: listingFailures > 0,
+            listings: listings,
+            listingProblems: listingProblems,
+            resolvedOwners: resolved,
+            notOrganizations: notOrganizations,
+            stopped: stopped,
+            cloneDone: done,
+            cloneTotal: total,
+            held: plan.jobs.filter(isHeld).map(\.repo.name).sorted()
         )
     }
 
@@ -76,6 +126,7 @@ struct CloneCoordinator {
         switch github {
         case .unauthorized: return "GitHub refused the sign-in"
         case .notFound: return "GitHub doesn't know this organization"
+        case .ssoRequired: return "gh's login isn't approved for this organization's \(SSOText.phrase)"
         case .http(let status): return "GitHub answered \(status)"
         case .malformed: return "GitHub sent something unexpected"
         }

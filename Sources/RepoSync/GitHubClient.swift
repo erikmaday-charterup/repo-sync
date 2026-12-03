@@ -55,14 +55,39 @@ struct Release: Equatable {
 enum GitHubError: Error, Equatable {
     case unauthorized
     case notFound
+    // A 403 for an org whose single sign-on hasn't approved gh's token; the URL approves it.
+    case ssoRequired(approvalURL: URL?)
     case http(Int)
     case malformed
+}
+
+// Reads GitHub's `X-GitHub-SSO` header, whose shapes are documented but were never captured from a real org.
+enum SingleSignOn {
+    static let header = "X-GitHub-SSO"
+    private static let urlMarker = "url="
+    private static let organizationsMarker = "organizations="
+    private static let approvalScheme = "https"
+
+    static func approvalURL(in value: String) -> URL? {
+        guard let marker = value.range(of: urlMarker, options: .caseInsensitive) else { return nil }
+        let text = value[marker.upperBound...].prefix { !$0.isWhitespace && $0 != ";" && $0 != "," }
+        guard let url = URL(string: String(text)), url.scheme?.lowercased() == approvalScheme, url.host != nil else { return nil }
+        return url
+    }
+
+    static func hiddenOrganizationIDs(in value: String?) -> [Int] {
+        guard let value, let marker = value.range(of: organizationsMarker, options: .caseInsensitive) else { return [] }
+        return value[marker.upperBound...].prefix { $0 != ";" }
+            .split(separator: ",")
+            .compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+    }
 }
 
 struct GitHubClient {
     private static let apiBase = "https://api.github.com"
     private static let apiVersion = "2022-11-28"
     private static let reposPageSize = 100
+    private static let membershipsPageSize = 100
     private static let zipSuffix = ".zip"
 
     private let token: String?
@@ -75,14 +100,50 @@ struct GitHubClient {
 
     func user() async throws -> GitHubUser {
         let (data, _) = try await send(apiRequest(path: "/user"))
-        let wire: UserWire = try Self.decode(data)
+        let wire: LoginWire = try Self.decode(data)
         return GitHubUser(login: wire.login)
     }
 
-    func organizations() async throws -> [String] {
-        let (data, _) = try await send(apiRequest(path: "/user/memberships/orgs?state=active"))
-        let memberships: [MembershipWire] = try Self.decode(data)
-        return memberships.map(\.organization.login)
+    // Orgs that enforce single sign-on against this token are left out of the listing and only named by id.
+    // `complete` is false when a next-page link repeats a page or leaves GitHub's API, so the listing stopped early.
+    func organizations() async throws -> (logins: [String], ssoHiddenIDs: [Int], complete: Bool) {
+        var logins: [String] = []
+        var hidden: [Int] = []
+        var request = try apiRequest(path: "/user/memberships/orgs?state=active&per_page=\(Self.membershipsPageSize)")
+        var seen: Set<URL> = []
+        while true {
+            if let url = request.url { seen.insert(url) }
+            let (data, response) = try await send(request)
+            let memberships: [MembershipWire] = try Self.decode(data)
+            logins += memberships.map(\.organization.login)
+            let ids = SingleSignOn.hiddenOrganizationIDs(in: response.value(forHTTPHeaderField: SingleSignOn.header))
+            hidden += ids.filter { !hidden.contains($0) }
+            guard let next = Self.nextPageURL(in: response) else { return (logins, hidden, true) }
+            guard !seen.contains(next), next.host == URL(string: Self.apiBase)?.host else { return (logins, hidden, false) }
+            request = apiRequest(url: next)
+        }
+    }
+
+    func organization(id: Int) async throws -> String {
+        let (data, _) = try await send(apiRequest(path: "/organizations/\(id)"))
+        let wire: LoginWire = try Self.decode(data)
+        return wire.login
+    }
+
+    // A hidden org that can't be named is left out and counted, since the listing is then missing an org you're in.
+    func organizationsNamingHidden() async throws -> Memberships {
+        let memberships = try await organizations()
+        var hidden: [String] = []
+        var unnamed = memberships.complete ? 0 : 1
+        for id in memberships.ssoHiddenIDs {
+            guard let login = try? await organization(id: id) else {
+                unnamed += 1
+                continue
+            }
+            let known = (memberships.logins + hidden).contains { $0.caseInsensitiveCompare(login) == .orderedSame }
+            if !known { hidden.append(login) }
+        }
+        return Memberships(logins: memberships.logins, ssoHidden: hidden, unnamedHidden: unnamed)
     }
 
     func repos(org: String) async throws -> [GitHubRepo] {
@@ -95,6 +156,22 @@ struct GitHubClient {
             next = Self.nextPageURL(in: response)
         }
         return repos
+    }
+
+    // GitHub answers 404 for an owner that isn't an organization, like a user account.
+    func isOrganization(_ owner: String) async throws -> Bool {
+        do {
+            _ = try await send(apiRequest(path: "/orgs/\(owner)/repos?per_page=1"))
+            return true
+        } catch GitHubError.notFound {
+            return false
+        }
+    }
+
+    func fullName(owner: String, name: String) async throws -> String {
+        let (data, _) = try await send(apiRequest(path: "/repos/\(owner)/\(name)"))
+        let wire: RepoNameWire = try Self.decode(data)
+        return wire.fullName
     }
 
     func latestRelease(owner: String, repo: String) async throws -> Release {
@@ -129,6 +206,9 @@ struct GitHubClient {
         switch response.statusCode {
         case 200..<300: return (data, response)
         case 401: throw GitHubError.unauthorized
+        case 403:
+            guard let sso = response.value(forHTTPHeaderField: SingleSignOn.header) else { throw GitHubError.http(403) }
+            throw GitHubError.ssoRequired(approvalURL: SingleSignOn.approvalURL(in: sso))
         case 404: throw GitHubError.notFound
         default: throw GitHubError.http(response.statusCode)
         }
@@ -154,7 +234,7 @@ struct GitHubClient {
     }
 }
 
-private struct UserWire: Decodable {
+private struct LoginWire: Decodable {
     let login: String
 }
 
@@ -187,6 +267,14 @@ private struct RepoWire: Decodable {
 
     var repo: GitHubRepo {
         GitHubRepo(name: name, cloneURL: cloneURL, sizeKB: size, archived: archived, owner: owner.login)
+    }
+}
+
+private struct RepoNameWire: Decodable {
+    let fullName: String
+
+    enum CodingKeys: String, CodingKey {
+        case fullName = "full_name"
     }
 }
 

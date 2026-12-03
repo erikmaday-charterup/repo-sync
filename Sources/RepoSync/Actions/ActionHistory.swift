@@ -1,0 +1,200 @@
+import Foundation
+
+struct ActionRun: Codable, Identifiable, Equatable {
+    var id = UUID()
+    let started: Date
+    let summary: String
+    var failed = false
+}
+
+extension ActionRun {
+    private enum CodingKeys: String, CodingKey {
+        case id, started, summary, failed
+    }
+
+    // actions.json files written before the failure flag existed still load.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        started = try container.decode(Date.self, forKey: .started)
+        summary = try container.decode(String.self, forKey: .summary)
+        failed = try container.decodeIfPresent(Bool.self, forKey: .failed) ?? false
+    }
+}
+
+enum HistoryEntry: Identifiable {
+    case sync(SyncRun)
+    case action(ActionRun)
+
+    var id: UUID {
+        switch self {
+        case .sync(let run): return run.id
+        case .action(let run): return run.id
+        }
+    }
+
+    var started: Date {
+        switch self {
+        case .sync(let run): return run.started
+        case .action(let run): return run.started
+        }
+    }
+}
+
+enum ActionSummary {
+    // `defaultBranches` are the moved repos' own default branches, so a mixed set reads "the default branch".
+    static func backToMain(
+        moved: [String], defaultBranches: [String], stashed: [String], skipped: [String],
+        notPulled: [String], failed: [FailedRepo]
+    ) -> String {
+        var sentences: [String] = []
+        let failedSentence = failureSentence(failed)
+        let defaultBranch = BackToMainLabel.sharedName(defaultBranches)
+
+        if moved.count == 1 {
+            let suffix = notPulled.isEmpty ? "" : ", not pulled"
+            sentences.append("Moved \(moved[0]) back to \(defaultBranch)\(suffix).")
+        } else if moved.count > 1 {
+            var sentence = "Moved \(moved.count) repos back to \(defaultBranch)."
+            if !notPulled.isEmpty { sentence += " \(notPulled.joined(separator: ", ")) not pulled." }
+            sentences.append(sentence)
+        } else if let failedSentence {
+            sentences.append(failedSentence)
+        }
+
+        var held: [String] = []
+        if !stashed.isEmpty { held.append("stashed \(stashed.joined(separator: ", "))") }
+        if !skipped.isEmpty { held.append("skipped \(skipped.joined(separator: ", "))") }
+        if !held.isEmpty {
+            let text = held.joined(separator: ", ")
+            sentences.append(text.prefix(1).uppercased() + text.dropFirst() + ".")
+        }
+
+        if !moved.isEmpty, let failedSentence { sentences.append(failedSentence) }
+        return sentences.isEmpty ? "Nothing to move." : sentences.joined(separator: " ")
+    }
+
+    private static func failureSentence(_ failed: [FailedRepo]) -> String? {
+        guard let first = failed.first else { return nil }
+        let reason = first.reason.trimmingCharacters(in: CharacterSet(charactersIn: ".:").union(.whitespaces))
+        if failed.count == 1 { return "\(first.name) failed: \(reason)." }
+        return "\(failed.map(\.name).joined(separator: ", ")) failed. \(first.name): \(reason)."
+    }
+
+    static func restored(files: Int, branch: String, repo: String) -> String {
+        "Put \(files) \(filesWord(files)) back on \(branch) in \(repo)."
+    }
+
+    static func restoredAfterSwitch(files: Int, branch: String, repo: String) -> String {
+        "Switched \(repo) to \(branch) and put \(files) \(filesWord(files)) back."
+    }
+
+    private static func filesWord(_ count: Int) -> String {
+        count == 1 ? "file" : "files"
+    }
+
+    static func removedWorktree(branch: String, repo: String) -> String {
+        "Removed the \(branch) worktree from \(repo)."
+    }
+
+    static func worktreeChanged(folder: String) -> String {
+        "\(folder) changed while this was open, so nothing was removed."
+    }
+
+    static func clearedEntry(branch: String, repo: String) -> String {
+        branch == WorktreeActions.detached
+            ? "Cleared a detached worktree entry from \(repo). Its commits stay in \(repo)."
+            : "Cleared the \(branch) worktree entry from \(repo). The branch stays."
+    }
+
+    static func entryChanged(folder: String) -> String {
+        "\(folder) changed while this was open, so nothing was cleared."
+    }
+
+    static func keptEntry(repo: String) -> String {
+        "Nothing was cleared: this worktree in \(repo) has commits that are on no branch."
+    }
+
+    static func cleanedUp(_ result: WorktreeCleanUp) -> (summary: String, failed: Bool) {
+        let kept = result.kept > 0 ? " Kept \(result.kept) whose commits are on no branch." : ""
+        let failed = result.failures.count
+        guard result.cleared > 0 else {
+            guard failed > 0 else { return ("Nothing was cleared: the worktrees changed while this was open." + kept, true) }
+            let entries = failed == 1 ? "1 worktree entry" : "\(failed) worktree entries"
+            return ("Couldn't clear \(entries). Repo Sync's log says why." + kept, true)
+        }
+        guard failed > 0 else { return (clearedStale(count: result.cleared) + kept, false) }
+        return (clearedStale(count: result.cleared) + " Couldn't clear \(failed); Repo Sync's log says why." + kept, true)
+    }
+
+    static func clearedStale(count: Int) -> String {
+        count == 1 ? "Cleared 1 worktree entry whose folder was gone." : "Cleared \(count) worktree entries whose folders were gone."
+    }
+
+    static func deletedStash(branch: String, repo: String) -> String {
+        "Deleted the stash from \(branch) in \(repo)."
+    }
+
+    static func couldNotMoveBack(repo: String, reason: String) -> String {
+        "Couldn't move \(repo) back: \(reason)."
+    }
+
+    static func nothingToMoveBack(repo: String) -> String {
+        "Nothing to move back in \(repo)."
+    }
+
+    static let waitingForSync = "A sync is running, so nothing changed. Try again when it finishes."
+}
+
+struct ActionHistoryStore {
+    let url: URL
+
+    func load() -> [ActionRun] {
+        guard let data = try? Data(contentsOf: url),
+              let runs = try? JSONDecoder().decode([ActionRun].self, from: data) else { return [] }
+        return runs
+    }
+
+    func appending(_ run: ActionRun, to runs: [ActionRun], limit: Int) -> [ActionRun] {
+        Array(([run] + runs).prefix(limit))
+    }
+
+    func save(_ runs: [ActionRun]) {
+        if let data = try? JSONEncoder().encode(runs) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    static func merged(sync: [SyncRun], actions: [ActionRun]) -> [HistoryEntry] {
+        let entries = sync.map(HistoryEntry.sync) + actions.map(HistoryEntry.action)
+        return entries.sorted { $0.started > $1.started }
+    }
+}
+
+struct HistoryDay: Equatable {
+    let title: String
+    var notable: [HistoryEntry]
+    var quiet: Int
+
+    static func == (lhs: HistoryDay, rhs: HistoryDay) -> Bool {
+        lhs.title == rhs.title && lhs.quiet == rhs.quiet && lhs.notable.map(\.id) == rhs.notable.map(\.id)
+    }
+
+    // Only sync runs can be quiet; an action always has something to say.
+    static func group(sync: [SyncRun], actions: [ActionRun], title: (Date) -> String) -> [HistoryDay] {
+        let quietIDs = Set(sync.enumerated().compactMap { index, run in
+            run.isNotable(after: sync.indices.contains(index + 1) ? sync[index + 1] : nil) ? nil : run.id
+        })
+        var days: [HistoryDay] = []
+        for entry in ActionHistoryStore.merged(sync: sync, actions: actions) {
+            let dayTitle = title(entry.started)
+            if days.last?.title != dayTitle { days.append(HistoryDay(title: dayTitle, notable: [], quiet: 0)) }
+            if quietIDs.contains(entry.id) {
+                days[days.count - 1].quiet += 1
+            } else {
+                days[days.count - 1].notable.append(entry)
+            }
+        }
+        return days
+    }
+}

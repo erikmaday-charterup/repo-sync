@@ -1,0 +1,175 @@
+import Foundation
+
+// The sandbox's stand-in for GitHub: orgs and repos are the bare repos in <root>/origins/<org>/<name>.git, and git fetches from there.
+enum SandboxGitHub {
+    static let login = "sandbox-user"
+    static let token = "sandbox-token"
+    static let originsFolderName = "origins"
+    static let archivedMarker = "repo-sync-archived"
+    // In an org's folder, it leaves the org out of your memberships while its repos still list, like an org you've left.
+    static let notMemberMarker = "repo-sync-not-member"
+    // In the sandbox folder: the network is down, so the stand-in GitHub can't be reached.
+    static let offlineMarker = "repo-sync-offline"
+    // In the sandbox folder: the network is up, but the stand-in GitHub doesn't answer, like a blocked port or an outage.
+    static let githubDownMarker = "repo-sync-github-down"
+    // In the sandbox folder: the stand-in GitHub's API answers with a server error.
+    static let githubErrorMarker = "repo-sync-github-error"
+    static let offlineDetail = "Could not resolve host: github.com"
+    static let downDetail = "ssh: connect to host github.com port 22: Connection timed out"
+    private static let serverErrorStatus = 500
+    private static let forbiddenStatus = 403
+    private static let singleSignOnAnswer = "sso"
+    private static let singleSignOnHeader = "required; url=https://github.com/orgs/acme-web/sso"
+
+    private static let githubPrefix = "https://github.com/"
+    private static let githubURLPrefixes = [githubPrefix, "git@github.com:", "ssh://git@github.com/"]
+    private static let apiHost = "api.github.com"
+    private static let bareSuffix = ".git"
+    private static let repoSizeKB = 128
+    private static let sandboxIdentity = (name: "Sandbox", email: "sandbox@example.com")
+
+    static func origins(in root: URL) -> URL {
+        root.appendingPathComponent(originsFolderName, isDirectory: true)
+    }
+
+    // Every github.com URL resolves inside the sandbox, so nothing it runs can reach the real GitHub.
+    // The person's own git config is ignored, since its insteadOf rules would win a tie and send URLs out over SSH.
+    static func gitEnvironment(_ base: [String: String], root: URL) -> [String: String] {
+        var environment = base
+        environment["GIT_CONFIG_GLOBAL"] = "/dev/null"
+        environment["GIT_CONFIG_NOSYSTEM"] = "1"
+        for key in ["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"] { environment[key] = sandboxIdentity.name }
+        for key in ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"] { environment[key] = sandboxIdentity.email }
+        let key = "url.\(origins(in: root).path)/.insteadOf"
+        environment["GIT_CONFIG_COUNT"] = String(githubURLPrefixes.count)
+        for (index, prefix) in githubURLPrefixes.enumerated() {
+            environment["GIT_CONFIG_KEY_\(index)"] = key
+            environment["GIT_CONFIG_VALUE_\(index)"] = prefix
+        }
+        return environment
+    }
+
+    static let ghStatus = GhStatus(
+        runGh: { arguments in
+            switch arguments.first {
+            case "--version": return CommandResult(status: 0, stdout: "gh version sandbox\n", stderr: "", timedOut: false)
+            case "auth": return CommandResult(status: 0, stdout: token + "\n", stderr: "", timedOut: false)
+            default: return CommandResult(status: 1, stdout: "", stderr: "Not available in the sandbox", timedOut: false)
+            }
+        },
+        gitInstallation: GitInstall.installation,
+        gitHasLogin: { true }
+    )
+
+    static func isOffline(root: URL) -> Bool {
+        has(offlineMarker, root: root)
+    }
+
+    private static func has(_ marker: String, root: URL) -> Bool {
+        FileManager.default.fileExists(atPath: root.appendingPathComponent(marker).path)
+    }
+
+    // The marker holds the status to answer with, or "sso" for single sign-on; empty answers 500.
+    private static func errorAnswer(root: URL) -> (status: Int, headers: [String: String])? {
+        guard let data = FileManager.default.contents(atPath: root.appendingPathComponent(githubErrorMarker).path) else { return nil }
+        let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if text == singleSignOnAnswer { return (forbiddenStatus, [SingleSignOn.header: singleSignOnHeader]) }
+        return (Int(text) ?? serverErrorStatus, [:])
+    }
+
+    static func checkAccess(using repo: RepoRef, root: URL) async -> AccessState {
+        if isOffline(root: root) { return .unreachable(detail: offlineDetail) }
+        if has(githubDownMarker, root: root) { return .unreachable(detail: downDetail) }
+        return await SyncEngine.checkAccess(using: repo)
+    }
+
+    static func transport(root: URL) -> HTTPTransport {
+        { request in
+            guard let url = request.url else { throw GitHubError.malformed }
+            if isOffline(root: root) { throw URLError(.notConnectedToInternet) }
+            if has(githubDownMarker, root: root) { throw URLError(.timedOut) }
+            if let answer = errorAnswer(root: root), let http = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: nil, headerFields: answer.headers) {
+                return (Data("{}".utf8), http)
+            }
+            let (status, body) = response(for: url, root: root)
+            guard let http = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil) else {
+                throw GitHubError.malformed
+            }
+            return (body, http)
+        }
+    }
+
+    static func response(for url: URL, root: URL) -> (status: Int, body: Data) {
+        guard url.host == apiHost else { return notFound }
+        let parts = url.path.split(separator: "/").map(String.init)
+        switch parts.count {
+        case 1 where parts[0] == "user":
+            return json(["login": login])
+        case 3 where parts == ["user", "memberships", "orgs"]:
+            let all = orgs(in: root)
+            let member = all.indices.filter { !isNotMember(all[$0], root: root) }
+            return json(member.map { ["organization": ["login": all[$0], "id": organizationID(at: $0)]] })
+        case 2 where parts[0] == "organizations":
+            let all = orgs(in: root)
+            guard let id = Int(parts[1]), let index = all.indices.first(where: { organizationID(at: $0) == id }) else { return notFound }
+            return json(["login": all[index], "id": id])
+        case 3 where parts[0] == "orgs" && parts[2] == "repos":
+            guard orgs(in: root).contains(parts[1]) else { return notFound }
+            return json(repos(org: parts[1], root: root))
+        case 3 where parts[0] == "repos":
+            guard let fullName = fullName(owner: parts[1], name: parts[2], root: root) else { return notFound }
+            return json(["full_name": fullName])
+        default:
+            return notFound
+        }
+    }
+
+    private static var notFound: (status: Int, body: Data) { (404, Data("{}".utf8)) }
+
+    private static func organizationID(at index: Int) -> Int {
+        index + 1
+    }
+
+    private static func json(_ object: Any) -> (status: Int, body: Data) {
+        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return (500, Data()) }
+        return (200, data)
+    }
+
+    private static func isNotMember(_ org: String, root: URL) -> Bool {
+        FileManager.default.fileExists(atPath: origins(in: root).appendingPathComponent(org).appendingPathComponent(notMemberMarker).path)
+    }
+
+    private static func orgs(in root: URL) -> [String] {
+        entries(in: origins(in: root)).filter { !$0.hasPrefix(".") && !$0.hasSuffix(bareSuffix) }
+    }
+
+    private static func repos(org: String, root: URL) -> [[String: Any]] {
+        let folder = origins(in: root).appendingPathComponent(org, isDirectory: true)
+        return entries(in: folder).filter { $0.hasSuffix(bareSuffix) }.map { entry in
+            let name = String(entry.dropLast(bareSuffix.count))
+            let archived = FileManager.default.fileExists(atPath: folder.appendingPathComponent(entry).appendingPathComponent(archivedMarker).path)
+            return [
+                "name": name,
+                "clone_url": "\(githubPrefix)\(org)/\(name)\(bareSuffix)",
+                "size": repoSizeKB,
+                "archived": archived,
+                "owner": ["login": org]
+            ]
+        }
+    }
+
+    // GitHub follows a transfer's redirect, so a repo missing under its asked owner is found under whichever org holds it now.
+    private static func fullName(owner: String, name: String, root: URL) -> String? {
+        let all = orgs(in: root)
+        let ordered = all.filter { $0 == owner } + all.filter { $0 != owner }
+        for org in ordered {
+            let bare = origins(in: root).appendingPathComponent(org).appendingPathComponent(name + bareSuffix)
+            if FileManager.default.fileExists(atPath: bare.path) { return "\(org)/\(name)" }
+        }
+        return nil
+    }
+
+    private static func entries(in folder: URL) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
+    }
+}

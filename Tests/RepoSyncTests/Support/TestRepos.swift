@@ -1,4 +1,5 @@
 import Foundation
+import XCTest
 @testable import RepoSync
 
 struct TestRepos {
@@ -9,6 +10,23 @@ struct TestRepos {
     }
 
     static let remoteURLPrefix = "https://github.com/test-org/"
+
+    static func requireGit(_ major: Int, _ minor: Int, for feature: String) throws {
+        let installed = installedGitVersion()
+        guard let installed, installed.lexicographicallyPrecedes([major, minor]) else { return }
+        throw XCTSkip("\(feature) needs git \(major).\(minor) or later; this Mac has git \(installed.map(String.init).joined(separator: "."))")
+    }
+
+    static func gitVersion(from output: String) -> [Int]? {
+        guard let number = output.split(separator: " ").first(where: { $0.first?.isNumber == true }) else { return nil }
+        let parts = number.split(separator: ".").prefix(2).compactMap { Int($0) }
+        return parts.count == 2 ? parts : nil
+    }
+
+    private static func installedGitVersion() -> [Int]? {
+        let output = try? runGit(["--version"], in: URL(fileURLWithPath: "/"), environment: Git.environment, timeout: 30)
+        return output.flatMap(gitVersion(from:))
+    }
 
     let root: URL
     let folder: URL
@@ -74,17 +92,41 @@ struct TestRepos {
 
     @discardableResult
     func git(_ arguments: [String], in directory: URL) throws -> String {
+        try Self.runGit(arguments, in: directory, environment: Git.environment)
+    }
+
+    struct GitTimedOut: Error, CustomStringConvertible {
+        let arguments: [String]
+        let seconds: TimeInterval
+        var description: String { "git \(arguments.joined(separator: " ")) didn't finish in \(Int(seconds)) s, so it was killed" }
+    }
+
+    // A git that hangs fails the test that ran it, naming the command, instead of holding up the whole suite.
+    // The exit is awaited with a semaphore, since waitUntilExit spins the main run loop, and the output is read on its own thread
+    // so a child that keeps the pipe open can't hold the wait.
+    static func runGit(_ arguments: [String], in directory: URL, environment: [String: String], timeout: TimeInterval = 120) throws -> String {
         let process = Process()
         process.executableURL = Git.executable
         process.arguments = ["-C", directory.path] + arguments
-        process.environment = Git.environment
+        process.environment = environment
         process.standardInput = FileHandle.nullDevice
         let output = Pipe()
         process.standardOutput = output
         process.standardError = output
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
+        let read = GitOutput()
         try process.run()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
+        DispatchQueue.global(qos: .utility).async { read.finish(output.fileHandleForReading.readDataToEndOfFile()) }
+        guard exited.wait(timeout: .now() + timeout) == .success else {
+            kill(-process.processIdentifier, SIGKILL)
+            process.terminate()
+            throw GitTimedOut(arguments: arguments, seconds: timeout)
+        }
+        guard let data = read.wait(seconds: timeout) else {
+            kill(-process.processIdentifier, SIGKILL)
+            throw GitTimedOut(arguments: arguments, seconds: timeout)
+        }
         let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         guard process.terminationStatus == 0 else { throw GitFailure(arguments: arguments, output: text) }
         return text
@@ -93,5 +135,19 @@ struct TestRepos {
     func cleanup() {
         Git.environment = previousEnvironment
         try? FileManager.default.removeItem(at: root)
+    }
+}
+
+private final class GitOutput: @unchecked Sendable {
+    private let done = DispatchSemaphore(value: 0)
+    private var data = Data()
+
+    func finish(_ read: Data) {
+        data = read
+        done.signal()
+    }
+
+    func wait(seconds: TimeInterval) -> Data? {
+        done.wait(timeout: .now() + seconds) == .success ? data : nil
     }
 }
