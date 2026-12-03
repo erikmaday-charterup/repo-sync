@@ -982,11 +982,22 @@ enum Headless {
         model.showPreviewIdle()
         model.showPreviewAccess(.working)
         model.showPreviewActions(live: live, repoCount: 86, lastSync: sample.lastSync, stashes: [], restoreModes: [:], worktrees: [], plan: nil, result: nil)
-        model.showPreviewStatuses(live.map { RepoStatus(name: $0.name, path: $0.path, outcome: .current, lastPulled: Date()) })
+        model.showPreviewStatuses(
+            live.map { RepoStatus(name: $0.name, path: $0.path, outcome: .current, lastPulled: Date()) },
+            repos: live.map {
+                RepoRef(
+                    name: $0.name, url: URL(fileURLWithPath: $0.path, isDirectory: true), owner: "acme-engineering",
+                    folder: URL(fileURLWithPath: $0.path).deletingLastPathComponent().path
+                )
+            }
+        )
+        let previousHistory = model.history
+        model.loadPreviewHistory([])
         model.pane = .main
         snapshot(MenuPanel().environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("main-all-good-\(suffix).png"))
         snapshot(MenuPanel().environmentObject(model).environment(\.panelHeightLimit, shortScreenLimit), appearance: appearance,
                  to: outDir.appendingPathComponent("main-all-good-short-screen-\(suffix).png"))
+        model.loadPreviewHistory(previousHistory)
         showMenuSample(model)
     }
 
@@ -1297,6 +1308,7 @@ enum Headless {
         host.appearance = NSAppearance(named: appearance)
         host.frame = NSRect(origin: .zero, size: host.fittingSize)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: appearance)
         window.backgroundColor = .windowBackgroundColor
         window.contentView = host
@@ -1311,6 +1323,8 @@ enum Headless {
         rep.size = host.bounds.size
         host.cacheDisplay(in: host.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: url)
+        window.contentView = nil
+        window.close()
     }
 
     static func runIfRequested() {

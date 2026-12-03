@@ -142,11 +142,13 @@ final class RestingLineTests: XCTestCase {
     func testEachConditionHidesIt() {
         let changes: [(String, (inout RestingLine.State) -> Void)] = [
             ("problem", { $0.hasProblemNotices = true }), ("calm", { $0.hasCalmNotices = true }),
-            ("stopped", { $0.syncStopped = true }), ("result", { $0.hasResult = true }),
+            ("access banner", { $0.hasAccessBanner = true }), ("result", { $0.hasResult = true }),
             ("offMain", { $0.hasOffMain = true }), ("stash", { $0.hasStashes = true }),
             ("worktree", { $0.hasWorktrees = true }), ("attention", { $0.hasAttention = true }),
             ("deleted", { $0.hasDeleted = true }), ("busy", { $0.isBusy = true }),
             ("unreachable", { $0.isReachable = false }),
+            ("unsynced", { $0.unsyncedCount = 2 }), ("live not loaded", { $0.liveLoaded = false }),
+            ("last run had problems", { $0.lastRunClean = false }),
             ("skipped", { $0.outcomes.append(.skipped(reason: "Uncommitted changes", behind: 1)) }),
             ("failed", { $0.outcomes.append(.failed(reason: "Timed out")) })
         ]
@@ -172,5 +174,11 @@ final class TextButtonTintTests: XCTestCase {
 
     func testRowsReserveTheHoverActionHeight() {
         XCTAssertEqual(MenuRowMetrics.actionHeight, 18)
+    }
+}
+
+final class StatusAnimationTests: XCTestCase {
+    func testReduceMotionNeverAnimates() {
+        XCTAssertFalse(StatusAnimation<Int>.animates(reduceMotion: true))
     }
 }

@@ -149,6 +149,10 @@ private struct CloneRow: View {
 
 enum DoneResult {
     static let showInFinder = "Show in Finder"
+    static func foldersToOpen(_ folders: [String]) -> [URL] {
+        folders.map { URL(fileURLWithPath: $0, isDirectory: true) }
+    }
+
     static let lookForIcon = "Look for this icon in your menu bar"
 
     // `folders` are the folders repos sync into; one is named, several are counted.
@@ -173,8 +177,10 @@ struct DoneStep: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 8)
-                if let folder = model.sources.folders.first {
-                    Button(DoneResult.showInFinder) { model.showInFinder(folder) }
+                if !model.sources.folders.isEmpty {
+                    Button(DoneResult.showInFinder) {
+                        for url in DoneResult.foldersToOpen(model.sources.folders) { NSWorkspace.shared.open(url) }
+                    }
                 }
             }
             ForEach([ChooseRepos.notCloningNote(onboarding.notCloning), ChooseRepos.stillHeldNote(onboarding.stillHeld)].compactMap { $0 }, id: \.self) { note in

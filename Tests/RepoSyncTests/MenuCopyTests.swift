@@ -25,18 +25,20 @@ final class MenuCopyTests: XCTestCase {
 
     func testEmptyHistorySaysWhatStartsTheFirstSync() {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
-        XCTAssertEqual(
-            HistoryCopy.empty(syncsSomething: false, next: nil, now: now, reachability: .reachable),
-            "The first sync runs once an organization is ticked."
-        )
-        XCTAssertEqual(
-            HistoryCopy.empty(syncsSomething: true, next: now.addingTimeInterval(12 * 60), now: now, reachability: .reachable),
-            "Next sync: in 12 min."
-        )
-        XCTAssertEqual(
-            HistoryCopy.empty(syncsSomething: true, next: now.addingTimeInterval(12 * 60), now: now, reachability: .offline),
-            "Next sync: When online."
-        )
+        func empty(
+            _ syncs: Bool = true, syncing: Bool = false, in seconds: TimeInterval? = 12 * 60, network reachability: Reachability = .reachable
+        ) -> String {
+            HistoryCopy.empty(
+                syncsSomething: syncs, isSyncing: syncing, next: seconds.map { now.addingTimeInterval($0) }, now: now, reachability: reachability
+            )
+        }
+        XCTAssertEqual(empty(false, in: nil), "The first sync runs once an organization is ticked.")
+        XCTAssertEqual(empty(syncing: true), "The first sync is running now.")
+        XCTAssertEqual(empty(network: .offline), "The next sync runs when you're back online.")
+        XCTAssertEqual(empty(in: nil), "No sync is scheduled yet.")
+        XCTAssertEqual(empty(in: 30), "The next sync runs in a moment.")
+        XCTAssertEqual(empty(in: 56 * 60), "The next sync runs in 56 min.")
+        XCTAssertEqual(empty(in: 2 * 3600), "The next sync runs in 2 hr.")
     }
 
     func testRepoCountsAreSingularOrPlural() {

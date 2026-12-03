@@ -186,11 +186,16 @@ extension AppModel {
 
 private extension AppModel {
     var restingLineState: RestingLine.State {
-        RestingLine.State(
-            repoCount: repoCount, outcomes: statuses.map(\.outcome),
+        let syncedRepos: [RepoRef] = repos.filter { !$0.excluded }
+        let statusKeys = Set(statuses.map { RepoPaths.key($0.path) })
+        return RestingLine.State(
+            repoCount: syncedRepos.count, outcomes: statuses.map(\.outcome),
+            unsyncedCount: syncedRepos.filter { !statusKeys.contains(RepoPaths.key($0.url.path)) }.count,
+            liveLoaded: liveLoaded,
+            lastRunClean: history.first.map { $0.stopped == nil && !$0.stoppedCloning && $0.failed.isEmpty && $0.skipped.isEmpty } ?? true,
             hasProblemNotices: !menuNoticeItems.isEmpty,
             hasCalmNotices: AccessGuidance.goneNotice(goneOrganizations) != nil || showsCloneHoldNote,
-            syncStopped: accessGuidance.map { $0.syncStopped && !$0.isQuiet } ?? false,
+            hasAccessBanner: accessGuidance != nil,
             hasResult: actionResult != nil,
             hasOffMain: live.contains { $0.branch != $0.defaultBranch },
             hasStashes: !shownStashes.isEmpty,
@@ -563,9 +568,12 @@ enum RestingLine {
     struct State {
         var repoCount = 0
         var outcomes: [RepoOutcome] = []
+        var unsyncedCount = 0
+        var liveLoaded = true
+        var lastRunClean = true
         var hasProblemNotices = false
         var hasCalmNotices = false
-        var syncStopped = false
+        var hasAccessBanner = false
         var hasResult = false
         var hasOffMain = false
         var hasStashes = false
@@ -577,8 +585,8 @@ enum RestingLine {
     }
 
     static func text(_ state: State) -> String? {
-        guard state.repoCount > 0, !state.outcomes.isEmpty else { return nil }
-        let quiet = !(state.hasProblemNotices || state.hasCalmNotices || state.syncStopped || state.hasResult || state.hasOffMain
+        guard state.repoCount > 0, !state.outcomes.isEmpty, state.unsyncedCount == 0, state.liveLoaded, state.lastRunClean else { return nil }
+        let quiet = !(state.hasProblemNotices || state.hasCalmNotices || state.hasAccessBanner || state.hasResult || state.hasOffMain
             || state.hasStashes || state.hasWorktrees || state.hasAttention || state.hasDeleted || state.isBusy) && state.isReachable
         guard quiet, state.outcomes.allSatisfy({ !$0.needsAttention }) else { return nil }
         return state.repoCount == 1 ? "Your repo is up to date." : "All \(state.repoCount) repos are up to date."
@@ -1172,7 +1180,7 @@ struct TextButton: View {
     let action: () -> Void
     @State private var hovering = false
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.isFocused) private var isFocused
+    @FocusState private var isFocused: Bool
 
     init(title: String, quiet: Bool = false, action: @escaping () -> Void) {
         self.title = title
@@ -1195,6 +1203,7 @@ struct TextButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .focused($isFocused)
         .onHover { hovering = $0 }
     }
 }

@@ -126,6 +126,13 @@ extension AppModel {
     // The row shows a check, so a plain restore needs no banner; the row then leaves with a short ease.
     func settleOnRow(_ settling: SettlingStash) {
         settlingStash = settling
+        let announcement: String = ActionSummary.restored(
+            files: settling.stash.files.count, branch: settling.stash.branch ?? "detached", repo: settling.stash.repoName
+        )
+        NSAccessibility.post(
+            element: NSApp as Any, notification: .announcementRequested,
+            userInfo: [.announcement: announcement, .priority: NSAccessibilityPriorityLevel.high.rawValue]
+        )
         stashSettler.begin(settling) { [weak self] in
             guard let self else { return }
             if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {

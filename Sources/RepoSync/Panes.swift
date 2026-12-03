@@ -95,9 +95,13 @@ enum DayLabel {
 // MARK: History
 
 enum HistoryCopy {
-    static func empty(syncsSomething: Bool, next: Date?, now: Date, reachability: Reachability) -> String {
+    static func empty(syncsSomething: Bool, isSyncing: Bool, next: Date?, now: Date, reachability: Reachability) -> String {
         guard syncsSomething else { return "The first sync runs once an organization is ticked." }
-        return "Next sync: \(NextSyncText.text(next: next, now: now, reachability: reachability))."
+        if isSyncing { return "The first sync is running now." }
+        if reachability == .offline { return "The next sync runs when you're back online." }
+        guard let next else { return "No sync is scheduled yet." }
+        if next.timeIntervalSince(now) < 60 { return "The next sync runs in a moment." }
+        return "The next sync runs \(RelativeTime.until(next, now: now))."
     }
 
     static let emptyTitle = "Nothing synced yet"
@@ -188,7 +192,7 @@ struct HistoryPane: View {
                 .padding(.bottom, 4)
             Text(HistoryCopy.emptyTitle).font(.system(size: 13, weight: .medium))
             TimelineView(.periodic(from: .now, by: 15)) { context in
-                Text(HistoryCopy.empty(syncsSomething: syncsSomething, next: model.nextSync, now: context.date, reachability: model.reachability))
+                Text(HistoryCopy.empty(syncsSomething: syncsSomething, isSyncing: model.isSyncing, next: model.nextSync, now: context.date, reachability: model.reachability))
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)

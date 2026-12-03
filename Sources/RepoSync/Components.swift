@@ -49,12 +49,17 @@ extension View {
     }
 }
 
-private struct StatusAnimation<Value: Equatable>: ViewModifier {
+struct StatusAnimation<Value: Equatable>: ViewModifier {
     let value: Value
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    static func animates(reduceMotion: Bool) -> Bool {
+        guard #available(macOS 14, *) else { return false }
+        return !reduceMotion
+    }
+
     func body(content: Content) -> some View {
-        content.animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: value)
+        content.animation(Self.animates(reduceMotion: reduceMotion) ? .easeInOut(duration: 0.15) : nil, value: value)
     }
 }
 

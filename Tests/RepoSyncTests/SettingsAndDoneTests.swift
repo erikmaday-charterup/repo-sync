@@ -55,6 +55,14 @@ final class SettingsAndDoneTests: XCTestCase {
         XCTAssertEqual(LoginItemCopy.reason, "Starts Repo Sync when you log in, so syncing keeps going.")
     }
 
+    func testShowInFinderOpensEveryFolder() {
+        XCTAssertEqual(
+            DoneResult.foldersToOpen(["/Users/jdoe/Code", "/Users/jdoe/Work"]).map(\.path),
+            ["/Users/jdoe/Code", "/Users/jdoe/Work"]
+        )
+        XCTAssertTrue(DoneResult.foldersToOpen([]).isEmpty)
+    }
+
     func testDoneResultLine() {
         let home = NSHomeDirectory()
         XCTAssertEqual(DoneResult.line(repoCount: 86, folders: [home + "/Code"]), "86 repos in ~/Code")
