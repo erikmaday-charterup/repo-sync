@@ -121,11 +121,31 @@ final class RestorePlannerTests: XCTestCase {
 
         let outcome = await RestorePlanner.restore(stash, mode: mode, newBranch: nil)
 
-        XCTAssertEqual(outcome, .restored(files: 1, branch: "feature/x", repo: "app"))
+        XCTAssertEqual(outcome, .restored(files: 1, branch: "feature/x", repo: "app", switchedBranch: true))
         XCTAssertEqual(try sandbox.git(["rev-parse", "--abbrev-ref", "HEAD"], in: url), "feature/x")
         XCTAssertEqual(try sandbox.git(["status", "--porcelain"], in: url), "M a.txt")
         XCTAssertEqual(try read(url), "changed\n")
         XCTAssertEqual(try sandbox.git(["stash", "list"], in: url), "")
+    }
+
+    func testUsualRestoreOnTheBranchAlreadyOutSaysItStayed() async throws {
+        let (url, stash) = try await stashedRepo()
+        try sandbox.git(["switch", "-q", "feature/x"], in: url)
+
+        let outcome = await RestorePlanner.restore(stash, mode: .usual(branch: "feature/x"), newBranch: nil)
+
+        XCTAssertEqual(outcome, .restored(files: 1, branch: "feature/x", repo: "app", switchedBranch: false))
+        XCTAssertEqual(try read(url), "changed\n")
+    }
+
+    func testUsualRestoreFromADetachedHeadCountsAsASwitch() async throws {
+        let (url, stash) = try await stashedRepo()
+        try sandbox.git(["switch", "-q", "--detach", "main"], in: url)
+
+        let outcome = await RestorePlanner.restore(stash, mode: .usual(branch: "feature/x"), newBranch: nil)
+
+        XCTAssertEqual(outcome, .restored(files: 1, branch: "feature/x", repo: "app", switchedBranch: true))
+        XCTAssertEqual(try sandbox.git(["rev-parse", "--abbrev-ref", "HEAD"], in: url), "feature/x")
     }
 
     func testNewBranchRestoreWhenMoved() async throws {
@@ -141,7 +161,7 @@ final class RestorePlannerTests: XCTestCase {
 
         let outcome = await RestorePlanner.restore(stash, mode: mode, newBranch: "feature/x-restored")
 
-        XCTAssertEqual(outcome, .restored(files: 1, branch: "feature/x-restored", repo: "app"))
+        XCTAssertEqual(outcome, .restored(files: 1, branch: "feature/x-restored", repo: "app", switchedBranch: true))
         XCTAssertEqual(try sandbox.git(["rev-parse", "--abbrev-ref", "HEAD"], in: url), "feature/x-restored")
         XCTAssertEqual(try sandbox.git(["rev-parse", "feature/x-restored"], in: url), stash.base)
         XCTAssertEqual(try read(url), "changed\n")
@@ -157,7 +177,7 @@ final class RestorePlannerTests: XCTestCase {
 
         let outcome = await RestorePlanner.restore(stash, mode: .usual(branch: "feature/x"), newBranch: nil)
 
-        XCTAssertEqual(outcome, .restored(files: 1, branch: "feature/x", repo: "app"))
+        XCTAssertEqual(outcome, .restored(files: 1, branch: "feature/x", repo: "app", switchedBranch: true))
         XCTAssertEqual(try read(url), "changed\n")
         XCTAssertEqual(try sandbox.git(["stash", "list", "--format=%gs"], in: url), "On main: mine")
     }
@@ -175,7 +195,7 @@ final class RestorePlannerTests: XCTestCase {
 
         let outcome = await RestorePlanner.restore(stash, mode: mode, newBranch: nil)
 
-        XCTAssertEqual(outcome, .restored(files: 1, branch: "feature/x", repo: "app"))
+        XCTAssertEqual(outcome, .restored(files: 1, branch: "feature/x", repo: "app", switchedBranch: false))
         XCTAssertEqual(try read(tree), "changed\n")
         XCTAssertEqual(try sandbox.git(["rev-parse", "--abbrev-ref", "HEAD"], in: url), "main")
         XCTAssertEqual(try sandbox.git(["status", "--porcelain"], in: url), "")
@@ -223,7 +243,7 @@ final class RestorePlannerTests: XCTestCase {
         let mode = RestoreMode.newBranch(suggested: "feature/x-restored", reason: .moved(commits: 1))
         let outcome = await RestorePlanner.restore(stash, mode: mode, newBranch: nil)
 
-        XCTAssertEqual(outcome, .restored(files: 1, branch: "feature/x-restored", repo: "app"))
+        XCTAssertEqual(outcome, .restored(files: 1, branch: "feature/x-restored", repo: "app", switchedBranch: true))
         XCTAssertEqual(try read(url), "changed\n")
         XCTAssertEqual(try sandbox.git(["stash", "list", "--format=%gs"], in: url), "On main: mine")
     }

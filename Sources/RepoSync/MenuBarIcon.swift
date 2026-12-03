@@ -33,12 +33,16 @@ enum MenuBarIcon {
         }
     }
 
+    // VoiceOver hears the difference sighted people see in the dot's shape.
     static func description(of state: MenuBarIconState) -> String {
-        switch (state.isSyncing, state.badge != nil) {
-        case (false, false): return MenuBarTooltip.name
-        case (true, false): return "\(MenuBarTooltip.name), syncing"
-        case (false, true): return "\(MenuBarTooltip.name), needs attention"
-        case (true, true): return "\(MenuBarTooltip.name), syncing, needs attention"
+        let parts = [MenuBarTooltip.name, state.isSyncing ? "syncing" : nil, state.badge.map(badgeDescription)]
+        return parts.compactMap { $0 }.joined(separator: ", ")
+    }
+
+    static func badgeDescription(_ badge: MenuBadge) -> String {
+        switch badge {
+        case .failure: return "has a problem"
+        case .attention: return "needs attention"
         }
     }
 

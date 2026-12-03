@@ -134,7 +134,7 @@ final class AppModel: ObservableObject {
     @Published var stashes: [RepoSyncStash] = []
     @Published var restoreModes: [String: RestoreMode] = [:]
     @Published var settlingStash: SettlingStash?
-    let stashSettler = StashSettler()
+    private(set) var stashSettler = StashSettler()
     @Published var worktreeDetails: [WorktreeDetails] = []
     @Published var liveLoaded = false
     @Published var backToMainPlan: BackToMainPlan?
@@ -143,6 +143,12 @@ final class AppModel: ObservableObject {
 
     func onRevealPanel(_ reveal: @escaping () -> Void) {
         revealPanel = reveal
+    }
+
+    // Tests hold the restored row's check on a clock they move by hand.
+    func useStashSettler(_ settler: StashSettler) {
+        stashSettler.cancel()
+        stashSettler = settler
     }
     @Published var isActing = false
     @Published var movingPaths: Set<String> = []

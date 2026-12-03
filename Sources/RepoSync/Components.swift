@@ -40,6 +40,11 @@ extension View {
         modifier(StatusAnimation(value: value))
     }
 
+    // Hierarchical draws a filled symbol at its secondary layer's opacity, which pales red, so problem marks keep the default rendering.
+    func statusSymbolRendering(problem: Bool) -> some View {
+        symbolRenderingMode(problem ? .monochrome : .hierarchical)
+    }
+
     @ViewBuilder func pulsing(_ active: Bool) -> some View {
         if #available(macOS 14, *) {
             symbolEffect(.pulse, isActive: active)
@@ -67,8 +72,14 @@ struct FailureMark: View {
     var color: Color = .orange
     var size: CGFloat = 11
 
+    static func isProblem(_ color: Color) -> Bool { color == .red }
+
     var body: some View {
-        Image(systemName: "exclamationmark.triangle.fill").symbolRenderingMode(.hierarchical).font(.system(size: size)).foregroundStyle(color).accessibilityLabel("Warning")
+        Image(systemName: "exclamationmark.triangle.fill")
+            .statusSymbolRendering(problem: Self.isProblem(color))
+            .font(.system(size: size))
+            .foregroundStyle(color)
+            .accessibilityLabel("Warning")
     }
 }
 

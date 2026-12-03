@@ -121,7 +121,7 @@ private struct CloneRow: View {
                     ProgressView().controlSize(.mini).statusCrossfade()
                 } else {
                     Image(systemName: item.state == .cloned ? "checkmark.circle.fill" : "xmark.circle.fill")
-                        .symbolRenderingMode(.hierarchical)
+                        .statusSymbolRendering(problem: item.state != .cloned)
                         .foregroundStyle(item.state == .cloned ? Color.green : Color.red)
                         .symbolReplace()
                         .statusCrossfade()

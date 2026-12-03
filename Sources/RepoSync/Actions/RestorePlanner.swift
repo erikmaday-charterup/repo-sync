@@ -22,7 +22,8 @@ enum RestoreMode: Equatable {
 }
 
 enum RestoreOutcome: Equatable {
-    case restored(files: Int, branch: String, repo: String)
+    // switchedBranch: the main checkout ended on another branch than it was on before.
+    case restored(files: Int, branch: String, repo: String, switchedBranch: Bool)
     case refused(reason: String)
     case failed(reason: String)
 }
@@ -123,17 +124,19 @@ enum RestorePlanner {
 
         switch mode {
         case .usual(let branch):
+            let before = await Git.run(["symbolic-ref", "--short", "-q", "HEAD"], in: repo, timeout: 10)
             let switched = await Git.run(["switch", branch], in: repo, timeout: 60)
             guard switched.ok else { return .failed(reason: SyncEngine.firstLine(switched.stderr)) }
-            return await applyAndDrop(stash, in: repo, branch: branch)
+            let stayed = before.ok && before.trimmed == branch
+            return await applyAndDrop(stash, in: repo, branch: branch, switchedBranch: !stayed)
         case .inWorktree(let branch, let path):
-            return await applyAndDrop(stash, in: URL(fileURLWithPath: path), branch: branch)
+            return await applyAndDrop(stash, in: URL(fileURLWithPath: path), branch: branch, switchedBranch: false)
         case .newBranch(let suggested, _):
             let name = newBranch ?? suggested
             // Given a hash rather than stash@{n}, git creates the branch and applies but leaves the drop to us.
             let created = await Git.run(["stash", "branch", name, stash.hash], in: repo, timeout: 60)
             guard created.ok else { return .failed(reason: SyncEngine.firstLine(created.stderr)) }
-            return await dropAfterApply(stash, branch: name)
+            return await dropAfterApply(stash, branch: name, switchedBranch: true)
         case .waiting:
             return .refused(reason: changedReason(repo: stash.repoName))
         }
@@ -155,13 +158,13 @@ enum RestorePlanner {
         return changedReason(repo: stash.repoName)
     }
 
-    private static func applyAndDrop(_ stash: RepoSyncStash, in folder: URL, branch: String) async -> RestoreOutcome {
+    private static func applyAndDrop(_ stash: RepoSyncStash, in folder: URL, branch: String, switchedBranch: Bool) async -> RestoreOutcome {
         let applied = await Git.run(["stash", "apply", "--index", stash.hash], in: folder, timeout: 60)
         guard applied.ok else { return .failed(reason: SyncEngine.firstLine(applied.stderr)) }
-        return await dropAfterApply(stash, branch: branch)
+        return await dropAfterApply(stash, branch: branch, switchedBranch: switchedBranch)
     }
 
-    private static func dropAfterApply(_ stash: RepoSyncStash, branch: String) async -> RestoreOutcome {
+    private static func dropAfterApply(_ stash: RepoSyncStash, branch: String, switchedBranch: Bool) async -> RestoreOutcome {
         let repo = URL(fileURLWithPath: stash.repoPath)
         if let position = await Stashes.position(of: stash.hash, in: repo) {
             let dropped = await Git.run(["stash", "drop", position], in: repo, timeout: 30)
@@ -169,7 +172,7 @@ enum RestorePlanner {
                 return .failed(reason: "Put the changes back, but couldn't delete the stash: \(SyncEngine.firstLine(dropped.stderr))")
             }
         }
-        return .restored(files: stash.files.count, branch: branch, repo: stash.repoName)
+        return .restored(files: stash.files.count, branch: branch, repo: stash.repoName, switchedBranch: switchedBranch)
     }
 
     private static func statusFailureReason(folder: String, message: String) -> String {

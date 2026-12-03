@@ -82,7 +82,15 @@ enum ActionSummary {
     }
 
     static func restored(files: Int, branch: String, repo: String) -> String {
-        "Put \(files) \(files == 1 ? "file" : "files") back on \(branch) in \(repo)."
+        "Put \(files) \(filesWord(files)) back on \(branch) in \(repo)."
+    }
+
+    static func restoredAfterSwitch(files: Int, branch: String, repo: String) -> String {
+        "Switched \(repo) to \(branch) and put \(files) \(filesWord(files)) back."
+    }
+
+    private static func filesWord(_ count: Int) -> String {
+        count == 1 ? "file" : "files"
     }
 
     static func removedWorktree(branch: String, repo: String) -> String {

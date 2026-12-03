@@ -2,6 +2,30 @@ import XCTest
 @testable import RepoSync
 
 final class MenuRowPolishTests: XCTestCase {
+    func testRedProblemMarksKeepFullStrength() {
+        XCTAssertTrue(FailureMark.isProblem(.red))
+        XCTAssertFalse(FailureMark.isProblem(.orange))
+        XCTAssertTrue(RepoTable.statusSymbol(for: .failed(reason: "timed out")).isProblem)
+        XCTAssertFalse(RepoTable.statusSymbol(for: .skipped(reason: "local changes", behind: 0)).isProblem)
+        XCTAssertFalse(RepoTable.statusSymbol(for: .current).isProblem)
+        XCTAssertFalse(RepoTable.statusSymbol(for: nil).isProblem)
+        let run = SyncRun(started: Date(timeIntervalSince1970: 0), duration: 5, trigger: .schedule, repoCount: 3)
+        var failed = run
+        failed.failed = [FailedRepo(name: "api", reason: "timed out")]
+        XCTAssertTrue(HistoryRunMark.symbol(for: failed).isProblem)
+        XCTAssertFalse(HistoryRunMark.symbol(for: run).isProblem)
+        XCTAssertTrue(GitHubSettingsRows.Mark.broken.isProblem)
+        XCTAssertFalse(GitHubSettingsRows.Mark.works.isProblem)
+        XCTAssertFalse(GitHubSettingsRows.Mark.unknown.isProblem)
+    }
+
+    func testOnlyABrokenGitHubMarkPutsItsStatusInThePrimaryColor() {
+        XCTAssertTrue(GitHubSettingsRows.emphasizesText(.broken))
+        XCTAssertFalse(GitHubSettingsRows.emphasizesText(.works))
+        XCTAssertFalse(GitHubSettingsRows.emphasizesText(.unknown))
+        XCTAssertFalse(GitHubSettingsRows.emphasizesText(nil))
+    }
+
     func testTheRestoreRowAndPaneSayWhatIsWaiting() {
         XCTAssertEqual(ActionPaneCopy.waitingRow(folder: "admin-portal"), "Can't restore yet: admin-portal has uncommitted changes")
         XCTAssertEqual(ActionPaneCopy.inThisStash, "In this stash")

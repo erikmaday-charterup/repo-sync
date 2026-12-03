@@ -50,15 +50,21 @@ extension AppModel {
 
     func restore(hash: String, newBranch: String? = nil) {
         guard let stash = stashes.first(where: { $0.hash == hash }), let mode = restoreModes[hash] else { return }
-        let settling = StashSettling.settlesOnRow(mode) ? SettlingStash(stash: stash, index: stashes.firstIndex(of: stash) ?? 0) : nil
-        runAction(settling: settling) {
-            switch await RestorePlanner.restore(stash, mode: mode, newBranch: newBranch) {
-            case .restored(let files, let branch, let repo):
-                return (ActionSummary.restored(files: files, branch: branch, repo: repo), false)
+        // A settle still showing goes as this one's check appears, so the index counts only the reloaded list.
+        let index = stashes.firstIndex(of: stash) ?? 0
+        runSettlingAction {
+            let outcome = await RestorePlanner.restore(stash, mode: mode, newBranch: newBranch)
+            let settling = StashSettling.settlesOnRow(outcome, mode: mode) ? SettlingStash(stash: stash, index: index) : nil
+            switch outcome {
+            case .restored(let files, let branch, let repo, let switchedBranch):
+                let summary = switchedBranch && mode == .usual(branch: branch)
+                    ? ActionSummary.restoredAfterSwitch(files: files, branch: branch, repo: repo)
+                    : ActionSummary.restored(files: files, branch: branch, repo: repo)
+                return (summary, false, settling)
             case .refused(let reason):
-                return ("\(reason).", true)
+                return ("\(reason).", true, nil)
             case .failed(let reason):
-                return ("Couldn't restore the stash in \(stash.repoName): \(reason)", true)
+                return ("Couldn't restore the stash in \(stash.repoName): \(reason)", true, nil)
             }
         }
     }
@@ -123,8 +129,8 @@ extension AppModel {
         worktreeDetails = worktreeDetails.map { $0.key == key ? fresh : $0 }
     }
 
-    // The row shows a check, so a plain restore needs no banner; the row then leaves with a short ease.
-    func settleOnRow(_ settling: SettlingStash) {
+    // The row's check stands in for the banner; the row leaves with a short ease once the list has reloaded and the check has had its second.
+    func showSettled(_ settling: SettlingStash) {
         settlingStash = settling
         let announcement: String = ActionSummary.restored(
             files: settling.stash.files.count, branch: settling.stash.branch ?? "detached", repo: settling.stash.repoName
@@ -134,13 +140,17 @@ extension AppModel {
             userInfo: [.announcement: announcement, .priority: NSAccessibilityPriorityLevel.high.rawValue]
         )
         stashSettler.begin(settling) { [weak self] in
-            guard let self else { return }
+            guard let self, settlingStash == settling else { return }
             if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
                 settlingStash = nil
             } else {
                 withAnimation(.easeOut(duration: StashSettling.ease)) { self.settlingStash = nil }
             }
         }
+    }
+
+    func panelClosed() {
+        stashSettler.panelClosed()
     }
 
     func dismissActionResult() {
@@ -226,7 +236,18 @@ extension AppModel {
 
     @discardableResult
     func runAction(
-        total: Int = 0, moving: Set<String> = [], settling: SettlingStash? = nil, _ work: @escaping () async -> (summary: String, failed: Bool)
+        total: Int = 0, moving: Set<String> = [], _ work: @escaping () async -> (summary: String, failed: Bool)
+    ) -> Task<Void, Never>? {
+        runSettlingAction(total: total, moving: moving) {
+            let (summary, failed) = await work()
+            return (summary, failed, nil)
+        }
+    }
+
+    // A settling result shows its check at once and holds it until the list below has reloaded.
+    @discardableResult
+    func runSettlingAction(
+        total: Int = 0, moving: Set<String> = [], _ work: @escaping () async -> (summary: String, failed: Bool, settling: SettlingStash?)
     ) -> Task<Void, Never>? {
         guard !isActing else { return nil }
         guard actionGate.requestAction(isSyncing: isSyncing) else {
@@ -241,13 +262,15 @@ extension AppModel {
         if pane != .backToMainAll { pane = .main }
         let started = Date()
         return Task {
-            let (summary, failed) = await work()
+            let (summary, failed, settling) = await work()
             let run = ActionRun(started: started, summary: summary, failed: failed)
             actionHistory = actionHistoryStore.appending(run, to: actionHistory, limit: Self.historyLimit)
             actionHistoryStore.save(actionHistory)
-            if let settling, !failed { settleOnRow(settling) } else { showResult(summary, failed: failed) }
+            let settled = failed ? nil : settling
+            if let settled { showSettled(settled) } else { showResult(summary, failed: failed) }
             if pane == .backToMainAll { pane = .main }
             if actionGate.takeDeferredDiscovery() { await refreshRepos() } else { await loadLive() }
+            if let settled { stashSettler.reloadFinished(settled) }
             movingPaths = []
             isActing = false
             let after = actionGate.afterAction()

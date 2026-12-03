@@ -51,7 +51,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         popover.animates = true
 
         NotificationCenter.default.addObserver(forName: NSPopover.didCloseNotification, object: popover, queue: .main) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.panelScreen.closings += 1 }
+            Task { @MainActor [weak self] in
+                self?.panelScreen.closings += 1
+                self?.model.panelClosed()
+            }
         }
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main

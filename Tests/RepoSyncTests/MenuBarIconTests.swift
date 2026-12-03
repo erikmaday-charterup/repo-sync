@@ -41,7 +41,7 @@ final class MenuBarIconTests: XCTestCase {
     func testSyncingWithAProblemKeepsTheDotAndAddsTheDisc() {
         let image = MenuBarIcon.image(for: MenuBarIconState(badge: .failure, isSyncing: true))
         XCTAssertFalse(image.isTemplate)
-        XCTAssertEqual(image.accessibilityDescription, "Repo Sync, syncing, needs attention")
+        XCTAssertEqual(image.accessibilityDescription, "Repo Sync, syncing, has a problem")
         let pixels = Pixels(image)
         XCTAssertTrue(pixels.isFailureDot)
         XCTAssertGreaterThan(alpha(pixels.disc), 0.9)
@@ -61,6 +61,18 @@ final class MenuBarIconTests: XCTestCase {
         for mark in MenuBarIcon.exclamationRects(in: failure) {
             XCTAssertEqual(alpha(pixels.color(at: NSPoint(x: mark.midX, y: mark.midY))), 0, accuracy: 0.05)
         }
+    }
+
+    func testVoiceOverTellsAFailureFromAttention() {
+        let descriptions: [String] = [MenuBadge.failure, .attention].flatMap { badge -> [String] in
+            [false, true].map { MenuBarIcon.description(of: MenuBarIconState(badge: badge, isSyncing: $0)) }
+        }
+        XCTAssertEqual(descriptions, [
+            "Repo Sync, has a problem", "Repo Sync, syncing, has a problem",
+            "Repo Sync, needs attention", "Repo Sync, syncing, needs attention",
+        ])
+        XCTAssertEqual(MenuBarIcon.description(of: .idle), "Repo Sync")
+        XCTAssertEqual(Set(descriptions).count, descriptions.count)
     }
 
     func testAttentionDotHasNoMarkInIt() {

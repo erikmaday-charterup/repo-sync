@@ -253,9 +253,16 @@ enum GitHubSettingsRows {
         let symbol: String
         let tone: Tone
 
+        var isProblem: Bool { tone == .problem }
+
         static let works = Mark(symbol: "checkmark.circle.fill", tone: .good)
         static let broken = Mark(symbol: "xmark.circle.fill", tone: .problem)
         static let unknown = Mark(symbol: "questionmark.circle", tone: .unknown)
+    }
+
+    // The status reads in the secondary color unless its mark says it is broken.
+    static func emphasizesText(_ mark: Mark?) -> Bool {
+        mark?.isProblem ?? false
     }
 
     // gh lists the repos, git pulls them; each problem shows on the row whose tool it is about.

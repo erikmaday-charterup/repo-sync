@@ -28,6 +28,8 @@ struct StatusSymbol: Equatable {
     let name: String
     let tone: Tone
 
+    var isProblem: Bool { tone == .red }
+
     var color: Color {
         switch tone {
         case .secondary: return .secondary
@@ -371,7 +373,7 @@ struct ReposView: View {
                 Group {
                     if let symbol = row.symbol {
                         Image(systemName: symbol.name)
-                            .symbolRenderingMode(.hierarchical)
+                            .statusSymbolRendering(problem: symbol.isProblem)
                             .foregroundStyle(symbol.color)
                             .accessibilityHidden(true)
                     }

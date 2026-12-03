@@ -279,7 +279,7 @@ private struct RunRow: View {
                     } label: {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Image(systemName: symbol.name)
-                                .symbolRenderingMode(.hierarchical)
+                                .statusSymbolRendering(problem: symbol.isProblem)
                                 .font(.system(size: 12))
                                 .foregroundStyle(symbol.color)
                                 .accessibilityHidden(true)
@@ -598,7 +598,33 @@ struct SettingsPane: View {
         }
     }
 
-    @ViewBuilder private var githubRows: some View {
+    private var githubRows: some View {
+        TimelineView(.periodic(from: .now, by: 15)) { context in
+            let lines = githubLines(now: context.date)
+            VStack(spacing: 0) {
+                GitHubStatusRow(line: lines.listing, pair: [lines.listing, lines.pulling])
+                if let problem = model.setupProblem, GitHubSettingsRows.row(of: problem) == .listing { setupProblemNote(problem) }
+                if let note = GitHubSettingsRows.listingNote(
+                    setupChecked: model.setup != nil, isChecking: model.isCheckingSetup, problem: model.setupProblem, login: model.githubLogin
+                ) {
+                    RowNotes { RowNote(text: note) }.padding(.horizontal, 10)
+                }
+                RowDivider()
+                GitHubStatusRow(line: lines.pulling, pair: [lines.listing, lines.pulling])
+                if let problem = model.setupProblem, GitHubSettingsRows.row(of: problem) == .pulling { setupProblemNote(problem) }
+                if let note = AccessGuidance.settingsNote(access: model.access, setupProblem: model.setupProblem, overHTTPS: model.accessCheckedOverHTTPS),
+                   !model.isCheckingAccess {
+                    RowNotes {
+                        RowNote(text: note.message, warning: true, color: .red)
+                        if let command = note.command { CopyableCommand(command: command).padding(.top, 2) }
+                    }
+                    .padding(.horizontal, 10)
+                }
+            }
+        }
+    }
+
+    private func githubLines(now: Date) -> (listing: GitHubStatusLine, pulling: GitHubStatusLine) {
         let listing = GitHubSettingsRows.listing(
             setupChecked: model.setup != nil, isChecking: model.isCheckingSetup, problem: model.setupProblem, login: model.githubLogin
         )
@@ -606,43 +632,16 @@ struct SettingsPane: View {
             access: model.access, reachability: model.reachability, overHTTPS: model.accessCheckedOverHTTPS, isChecking: model.isCheckingAccess,
             problem: model.setupProblem
         )
-        SettingsRow(GitHubSettingsRows.listingLabel) {
-            HStack(spacing: 4) {
-                GitHubStatusMark(mark: listingMark)
-                Text(listing.text).font(.system(size: 12)).foregroundStyle(listing.status == .problem ? .primary : .secondary).lineLimit(1)
-            }
-            checkAgainButton
-        }
-        if let problem = model.setupProblem, GitHubSettingsRows.row(of: problem) == .listing { setupProblemNote(problem) }
-        if let note = GitHubSettingsRows.listingNote(
-            setupChecked: model.setup != nil, isChecking: model.isCheckingSetup, problem: model.setupProblem, login: model.githubLogin
-        ) {
-            RowNotes { RowNote(text: note) }.padding(.horizontal, 10)
-        }
-        RowDivider()
-        TimelineView(.periodic(from: .now, by: 15)) { context in
-            HStack(spacing: 6) {
-                Text(GitHubSettingsRows.pullingLabel).font(.system(size: 12)).fixedSize()
-                Spacer(minLength: 8)
-                HStack(spacing: 4) {
-                    GitHubStatusMark(mark: pullingMark)
-                    Text(pulling.text).font(.system(size: 12)).lineLimit(1)
-                }
-                Text(checkedText(now: context.date)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-                Button(GitHubSettingsRows.checkAgain) { model.checkAccessNow() }.controlSize(.small)
-            }
-            .frame(minHeight: 32)
-            .padding(.horizontal, 10)
-        }
-        if let problem = model.setupProblem, GitHubSettingsRows.row(of: problem) == .pulling { setupProblemNote(problem) }
-        if let note = AccessGuidance.settingsNote(access: model.access, setupProblem: model.setupProblem, overHTTPS: model.accessCheckedOverHTTPS),
-           !model.isCheckingAccess {
-            RowNotes {
-                RowNote(text: note.message, warning: true, color: .red)
-                if let command = note.command { CopyableCommand(command: command).padding(.top, 2) }
-            }
-            .padding(.horizontal, 10)
-        }
+        return (
+            GitHubStatusLine(
+                label: GitHubSettingsRows.listingLabel, mark: listingMark, text: listing.text, checked: "",
+                checkDisabled: model.isCheckingSetup, checkAgain: { model.checkSetupAgain() }
+            ),
+            GitHubStatusLine(
+                label: GitHubSettingsRows.pullingLabel, mark: pullingMark, text: pulling.text, checked: checkedText(now: now),
+                checkDisabled: false, checkAgain: { model.checkAccessNow() }
+            )
+        )
     }
 
     private func setupProblemNote(_ problem: SetupItem) -> some View {
@@ -658,12 +657,6 @@ struct SettingsPane: View {
             .padding(.bottom, 8)
         }
         .padding(.horizontal, 10)
-    }
-
-    private var checkAgainButton: some View {
-        Button(GitHubSettingsRows.checkAgain) { model.checkSetupAgain() }
-            .controlSize(.small)
-            .disabled(model.isCheckingSetup)
     }
 
     private func openOnboarding(at step: OnboardingStep) {
@@ -710,13 +703,89 @@ private struct OrganizationsCallout: View {
     }
 }
 
+private struct GitHubStatusLine {
+    let label: String
+    let mark: GitHubSettingsRows.Mark?
+    let text: String
+    let checked: String
+    let checkDisabled: Bool
+    let checkAgain: () -> Void
+}
+
+// Each row measures itself against both rows' single line, so the pair wraps together and the marks share one column either way.
+private struct GitHubStatusRow: View {
+    let line: GitHubStatusLine
+    let pair: [GitHubStatusLine]
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            ZStack(alignment: .leading) {
+                ForEach(pair.indices, id: \.self) { singleLine(pair[$0]).hidden().accessibilityHidden(true) }
+                singleLine(line)
+            }
+            twoLines
+        }
+        .padding(.horizontal, 10)
+    }
+
+    private func singleLine(_ shown: GitHubStatusLine) -> some View {
+        HStack(spacing: 10) {
+            ZStack(alignment: .leading) {
+                ForEach(pair.indices, id: \.self) { Text(pair[$0].label).hidden().accessibilityHidden(true) }
+                Text(shown.label)
+            }
+            .font(.system(size: 12))
+            .fixedSize()
+            status(shown).lineLimit(1)
+            Spacer(minLength: 8)
+            if !shown.checked.isEmpty { checked(shown) }
+            checkAgain(shown)
+        }
+        .frame(minHeight: 32)
+    }
+
+    private var twoLines: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 10) {
+                Text(line.label).font(.system(size: 12)).fixedSize()
+                Spacer(minLength: 8)
+                checkAgain(line)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                status(line).fixedSize(horizontal: false, vertical: true)
+                if !line.checked.isEmpty { checked(line) }
+            }
+        }
+        .padding(.vertical, 7)
+    }
+
+    private func status(_ shown: GitHubStatusLine) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            GitHubStatusMark(mark: shown.mark)
+            Text(shown.text).font(.system(size: 12)).foregroundStyle(GitHubSettingsRows.emphasizesText(shown.mark) ? .primary : .secondary)
+        }
+    }
+
+    private func checked(_ shown: GitHubStatusLine) -> some View {
+        Text(shown.checked).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+    }
+
+    private func checkAgain(_ shown: GitHubStatusLine) -> some View {
+        Button(GitHubSettingsRows.checkAgain, action: shown.checkAgain).controlSize(.small).disabled(shown.checkDisabled)
+    }
+}
+
 private struct GitHubStatusMark: View {
     let mark: GitHubSettingsRows.Mark?
 
     var body: some View {
         Group {
             if let mark {
-                Image(systemName: mark.symbol).symbolRenderingMode(.hierarchical).foregroundStyle(color(mark.tone)).symbolReplace().statusCrossfade()
+                Image(systemName: mark.symbol)
+                    .statusSymbolRendering(problem: mark.isProblem)
+                    .foregroundStyle(color(mark.tone))
+                    .symbolReplace()
+                    .statusCrossfade()
             } else {
                 ProgressView().controlSize(.mini).statusCrossfade()
             }

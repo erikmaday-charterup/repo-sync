@@ -92,6 +92,12 @@ enum Headless {
         model.showPreviewSetup(SetupReport(gitVersion: "2.54", gitInstalled: true), login: nil)
         render("main-gh-missing")
         render("settings-gh-missing", .settings)
+        model.showPreviewSetup(readySetup, login: "jo")
+        render("settings-short-login", .settings)
+        // GitHub logins run to 39 characters.
+        model.showPreviewSetup(readySetup, login: "jdoe-acme-engineering-platform-tooling1")
+        model.showPreviewAccess(access, checked: Date().addingTimeInterval(-240))
+        render("settings-long-login", .settings)
         model.showPreviewSetup(readySetup, login: "jdoe")
         model.showPreviewAccess(access, folderMissing: true)
         render("main-folder-missing")

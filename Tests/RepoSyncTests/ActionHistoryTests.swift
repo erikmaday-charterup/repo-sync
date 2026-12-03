@@ -97,6 +97,14 @@ final class ActionHistoryTests: XCTestCase {
             ActionSummary.restored(files: 1, branch: "feature/promo", repo: "checkout"),
             "Put 1 file back on feature/promo in checkout."
         )
+        XCTAssertEqual(
+            ActionSummary.restoredAfterSwitch(files: 3, branch: "feature/promo", repo: "checkout"),
+            "Switched checkout to feature/promo and put 3 files back."
+        )
+        XCTAssertEqual(
+            ActionSummary.restoredAfterSwitch(files: 1, branch: "feature/promo", repo: "checkout"),
+            "Switched checkout to feature/promo and put 1 file back."
+        )
     }
 
     func testWorktreeAndStashSummaries() {

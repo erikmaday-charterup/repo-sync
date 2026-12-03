@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import RepoSync
 
@@ -813,6 +814,75 @@ final class AppModelEndToEndTests: XCTestCase {
 
         XCTAssertEqual(reveals, 0)
     }
+
+    // MARK: Restore from the menu
+
+    // api on feature/x with one changed file, moved back to main with the change stashed.
+    private func stashedOnFeature() async throws -> (model: AppModel, repo: URL, hash: String) {
+        try world.makeOrigin("acme-web", "api")
+        let repo = try world.clone("acme-web", "api", into: "Code")
+        world.save(RepoSources(orgs: [org("acme-web", "Code")], other: nil))
+        let model = try await world.launch()
+        try world.git(["checkout", "-q", "-b", "feature/x"], in: repo)
+        try "one".write(to: repo.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        try world.git(["add", "notes.txt"], in: repo)
+        try world.git(["-c", "user.name=jdoe", "-c", "user.email=jdoe@example.com", "commit", "-q", "-m", "Add notes"], in: repo)
+        try "two".write(to: repo.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        model.backToMain(path: repo.path, stash: true)
+        await waitUntil("the stash to be listed") { !model.isActing && model.stashes.count == 1 }
+        return (model, repo, try XCTUnwrap(model.stashes.first).hash)
+    }
+
+    func testRestoreOnTheBranchAlreadyOutHoldsTheCheckUntilTheListHasReloaded() async throws {
+        let (model, repo, hash) = try await stashedOnFeature()
+        try world.git(["switch", "-q", "feature/x"], in: repo)
+        // The second is over before the list reloads, as on a slow reload.
+        let clock = SettleClock(firesAtOnce: true)
+        model.useStashSettler(StashSettler(schedule: clock.schedule))
+        var seen: [(settling: String?, listed: Bool)] = []
+        let watch = model.$settlingStash.dropFirst().sink { seen.append(($0?.stash.hash, model.stashes.contains { $0.hash == hash })) }
+        defer { watch.cancel() }
+
+        model.restore(hash: hash)
+        await waitUntil("the restore to finish") { !model.isActing }
+
+        XCTAssertEqual(seen.map(\.settling), [hash, nil])
+        XCTAssertEqual(seen.map(\.listed), [true, false])
+        XCTAssertNil(model.actionResult)
+        XCTAssertEqual(try String(contentsOf: repo.appendingPathComponent("notes.txt"), encoding: .utf8), "two")
+    }
+
+    func testAQuickReloadKeepsTheRestoredRowUntilTheSecondIsUp() async throws {
+        let (model, repo, hash) = try await stashedOnFeature()
+        try world.git(["switch", "-q", "feature/x"], in: repo)
+        let clock = SettleClock(firesAtOnce: false)
+        model.useStashSettler(StashSettler(schedule: clock.schedule))
+
+        model.restore(hash: hash)
+        await waitUntil("the restore to finish") { !model.isActing }
+
+        XCTAssertEqual(model.settlingStash?.stash.hash, hash)
+        XCTAssertTrue(model.stashes.isEmpty)
+        XCTAssertEqual(model.shownStashes.map(\.hash), [hash])
+        clock.fireAll()
+        XCTAssertNil(model.settlingStash)
+        XCTAssertTrue(model.shownStashes.isEmpty)
+    }
+
+    func testRestoreThatSwitchesBranchKeepsTheBanner() async throws {
+        let (model, repo, hash) = try await stashedOnFeature()
+        let clock = SettleClock(firesAtOnce: false)
+        model.useStashSettler(StashSettler(schedule: clock.schedule))
+
+        model.restore(hash: hash)
+        await waitUntil("the restore to finish") { !model.isActing }
+
+        XCTAssertEqual(model.actionResult, "Switched api to feature/x and put 1 file back.")
+        XCTAssertFalse(model.actionResultFailed)
+        XCTAssertNil(model.settlingStash)
+        XCTAssertEqual(clock.scheduled, 0)
+        XCTAssertEqual(try world.git(["rev-parse", "--abbrev-ref", "HEAD"], in: repo), "feature/x")
+    }
 }
 
 // What a test does right after a named repo clones, while the clone step is still running.
@@ -843,5 +913,29 @@ private final class MoveGate {
     func release() {
         waiting?.resume()
         waiting = nil
+    }
+}
+
+// Stands in for the restored row's one second hold; firing at once plays a list reload that takes longer than the hold.
+@MainActor
+private final class SettleClock {
+    private let firesAtOnce: Bool
+    private var pending: [@MainActor () -> Void] = []
+    private(set) var scheduled = 0
+
+    init(firesAtOnce: Bool) {
+        self.firesAtOnce = firesAtOnce
+    }
+
+    func schedule(_ delay: TimeInterval, _ action: @escaping @MainActor () -> Void) -> () -> Void {
+        scheduled += 1
+        if firesAtOnce { action() } else { pending.append(action) }
+        return {}
+    }
+
+    func fireAll() {
+        let due = pending
+        pending = []
+        due.forEach { $0() }
     }
 }
