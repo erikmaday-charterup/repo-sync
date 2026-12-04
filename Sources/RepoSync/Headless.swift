@@ -344,6 +344,11 @@ enum Headless {
             worktrees: sample.worktrees.map(\.details), plan: sample.planMixedDefaults, result: nil
         )
         render("main-mixed-defaults", .main)
+        model.showPreviewActions(
+            live: sample.liveLongNames, repoCount: 86, lastSync: sample.lastSync, stashes: [], restoreModes: [:],
+            worktrees: [], plan: sample.planLongNames, result: nil
+        )
+        render("main-long-names", .main)
 
         showMenuSample(model, result: ActionSummary.couldNotMoveBack(repo: "infra", reason: "Rebase in progress"), failed: true)
         render("main-failed", .main)
@@ -596,6 +601,19 @@ enum Headless {
                     : item
             }
             return BackToMainPlan(ready: ready, needsChoice: plan.needsChoice, blocked: plan.blocked)
+        }
+
+        static let longName = "analytics-pipelines-and-reports"
+        static let longDefault = "feature/quarterly-report-export-cleanup"
+
+        var liveLongNames: [RepoLive] {
+            [RepoLive(name: Self.longName, path: path(Self.longName), branch: "main", defaultBranch: Self.longDefault, worktrees: [])]
+        }
+
+        var planLongNames: BackToMainPlan {
+            let status = plan.ready[0].status
+            let item = BackToMainItem(name: Self.longName, path: path(Self.longName), branch: "main", defaultBranch: Self.longDefault, status: status)
+            return BackToMainPlan(ready: [item], needsChoice: [], blocked: [])
         }
 
         // Many stashes, repos off main and repos not pulled, far more than fit on a screen.

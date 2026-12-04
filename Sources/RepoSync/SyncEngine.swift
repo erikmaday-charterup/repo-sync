@@ -148,13 +148,26 @@ enum SyncEngine {
     static func defaultBranch(of repo: URL) async -> String {
         let head = await Git.run(["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"], in: repo, timeout: 10)
         if head.ok, head.trimmed.hasPrefix("origin/") {
-            return String(head.trimmed.dropFirst("origin/".count))
+            let name = String(head.trimmed.dropFirst("origin/".count))
+            if await hasRemoteBranch(name, in: repo) { return name }
         }
         for candidate in ["main", "master"] {
-            let exists = await Git.run(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/\(candidate)"], in: repo, timeout: 10)
-            if exists.ok { return candidate }
+            if await hasRemoteBranch(candidate, in: repo) { return candidate }
         }
         return "main"
+    }
+
+    private static func hasRemoteBranch(_ name: String, in repo: URL) async -> Bool {
+        await Git.run(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/\(name)"], in: repo, timeout: 10).ok
+    }
+
+    // origin/HEAD is saved at clone time and never updated, so a branch deleted on GitHub leaves it pointing at nothing.
+    private static func repairStaleOriginHead(_ repo: URL) async {
+        let head = await Git.run(["symbolic-ref", "-q", "refs/remotes/origin/HEAD"], in: repo, timeout: 10)
+        guard head.ok, !head.trimmed.isEmpty else { return }
+        let target = await Git.run(["rev-parse", "--verify", "--quiet", head.trimmed], in: repo, timeout: 10)
+        guard !target.ok else { return }
+        _ = await Git.run(["remote", "set-head", "origin", "--auto"], in: repo, timeout: 60)
     }
 
     static func sync(_ repo: RepoRef) async -> SyncResult {
@@ -188,6 +201,7 @@ enum SyncEngine {
             }
         }
 
+        await repairStaleOriginHead(repo.url)
         let branch = await defaultBranch(of: repo.url)
         let local = "refs/heads/\(branch)"
         let remote = "refs/remotes/origin/\(branch)"
