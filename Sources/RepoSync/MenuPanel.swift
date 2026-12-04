@@ -748,7 +748,7 @@ private struct RepoLists: View {
                     VStack(alignment: .leading, spacing: 0) {
                         SectionLabel(BackToMainLabel.offTitle(defaultBranches: offDefault.map(\.defaultBranch))) {
                             if let link = BackToMainLabel.sectionLink(plan) {
-                                TextButton(title: link.title) {
+                                TextButton(title: link.title, truncates: true) {
                                     if let path = link.onlyPath { model.backToMain(path: path) } else { model.openBackToMainAll() }
                                 }
                                 .disabled(model.isSyncing || model.isActing)
@@ -1039,7 +1039,7 @@ private struct RepoRow: View {
         if let item {
             switch item.status {
             case .ready, .needsChoice:
-                TextButton(title: BackToMainLabel.row(defaultBranch: item.defaultBranch), quiet: true) { model.backToMain(path: path) }
+                TextButton(title: BackToMainLabel.row(defaultBranch: item.defaultBranch), quiet: true, truncates: true) { model.backToMain(path: path) }
                     .disabled(model.isSyncing || model.isActing)
                     .help(MenuListCopy.disabledHelp(syncing: model.isSyncing, acting: model.isActing))
             case .blocked(let reason):
@@ -1177,14 +1177,16 @@ enum TextButtonTint: Equatable {
 struct TextButton: View {
     let title: String
     var quiet = false
+    var truncates = false
     let action: () -> Void
     @State private var hovering = false
     @Environment(\.isEnabled) private var isEnabled
     @FocusState private var isFocused: Bool
 
-    init(title: String, quiet: Bool = false, action: @escaping () -> Void) {
+    init(title: String, quiet: Bool = false, truncates: Bool = false, action: @escaping () -> Void) {
         self.title = title
         self.quiet = quiet
+        self.truncates = truncates
         self.action = action
     }
 
@@ -1196,13 +1198,15 @@ struct TextButton: View {
                 // Disabled reads like the app's other unavailable text, which stays legible in dark mode.
                 .foregroundStyle(tint.style)
                 .lineLimit(1)
-                .fixedSize()
+                // A title built from repo and branch names truncates instead of widening the panel past its edges.
+                .fixedSize(horizontal: !truncates, vertical: false)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 1)
                 .background(RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity((hovering || isFocused) && isEnabled ? 0.10 : 0)))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .layoutPriority(truncates ? 1 : 0)
         .focused($isFocused)
         .onHover { hovering = $0 }
     }

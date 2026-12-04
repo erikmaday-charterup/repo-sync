@@ -113,6 +113,39 @@ final class SyncEngineTests: XCTestCase {
         XCTAssertTrue(result.commits.isEmpty)
     }
 
+    func testOriginHeadOnDeletedBranchFallsBackToMain() async throws {
+        try sandbox.makeRemote("stale-head", commits: 1)
+        let bare = sandbox.remotes.appendingPathComponent("stale-head.git")
+        try sandbox.git(["branch", "gone-feature", "main"], in: bare)
+        let repo = try sandbox.clone("stale-head")
+        try sandbox.git(["remote", "set-head", "origin", "gone-feature"], in: repo)
+        try sandbox.git(["branch", "-D", "gone-feature"], in: bare)
+        try sandbox.git(["fetch", "-q", "--prune", "origin"], in: repo)
+
+        let branch = await SyncEngine.defaultBranch(of: repo)
+
+        XCTAssertEqual(branch, "main")
+    }
+
+    func testSyncRepairsOriginHeadOnDeletedBranch() async throws {
+        try sandbox.makeRemote("stale-trunk", commits: 1)
+        let bare = sandbox.remotes.appendingPathComponent("stale-trunk.git")
+        try sandbox.git(["branch", "-m", "main", "trunk"], in: bare)
+        try sandbox.git(["symbolic-ref", "HEAD", "refs/heads/trunk"], in: bare)
+        try sandbox.git(["branch", "gone-feature", "trunk"], in: bare)
+        let repo = try sandbox.clone("stale-trunk")
+        try sandbox.git(["remote", "set-head", "origin", "gone-feature"], in: repo)
+        try sandbox.git(["branch", "-D", "gone-feature"], in: bare)
+        let tree = try sandbox.git(["rev-parse", "trunk^{tree}"], in: bare)
+        let commit = try sandbox.git(["commit-tree", tree, "-p", "trunk", "-m", "remote 1"], in: bare)
+        try sandbox.git(["update-ref", "refs/heads/trunk", commit], in: bare)
+
+        let result = await SyncEngine.sync(repoRef("stale-trunk"))
+
+        XCTAssertEqual(result.outcome, .pulled(commits: 1))
+        XCTAssertEqual(try sandbox.git(["symbolic-ref", "refs/remotes/origin/HEAD"], in: repo), "refs/remotes/origin/trunk")
+    }
+
     func testVanishedRemoteFails() async throws {
         try sandbox.makeRemote("vanished", commits: 1)
         try sandbox.clone("vanished")
