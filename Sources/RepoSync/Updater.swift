@@ -42,6 +42,10 @@ struct Updater {
     static let owner = "erikmaday-charterup"
     static let repo = "repo-sync"
     static let checkInterval: TimeInterval = 24 * 60 * 60
+    // Opening the menu checks sooner, since that's when a new version is wanted.
+    static let menuOpenInterval: TimeInterval = 4 * 60 * 60
+    // After a try, however it ended, before another one that nobody asked for.
+    static let retryInterval: TimeInterval = 60 * 60
 
     private static let bundleIdentifier = "com.erikmaday.RepoSync"
     private static let identifierKey = "CFBundleIdentifier"
@@ -60,10 +64,12 @@ struct Updater {
         (bundle.object(forInfoDictionaryKey: shortVersionKey) as? String).flatMap(Version.init)
     }
 
-    static func isCheckDue(lastCheck: Date?, now: Date) -> Bool {
+    // `lastCheck` is the last time GitHub answered; `lastAttempt` is the last try.
+    static func isCheckDue(lastCheck: Date?, lastAttempt: Date? = nil, now: Date, every interval: TimeInterval = checkInterval) -> Bool {
+        if let lastAttempt, (0..<retryInterval).contains(now.timeIntervalSince(lastAttempt)) { return false }
         guard let lastCheck else { return true }
         let elapsed = now.timeIntervalSince(lastCheck)
-        return elapsed < 0 || elapsed >= checkInterval
+        return elapsed < 0 || elapsed >= interval
     }
 
     func check() async throws -> UpdateCheck {

@@ -98,6 +98,10 @@ struct WorktreesTab: View {
                     let path = key.path
                     Button("Open in Terminal") { model.openInTerminal(path) }
                     Button("Show in Finder") { model.showInFinder(path) }
+                    if let editor = model.editor {
+                        Button(MenuRowAction.openInEditor(name: editor.name).title) { model.openInEditor(path) }
+                    }
+                    Button(MenuRowAction.openOnGitHub.title) { model.openOnGitHub(path) }
                     Button("Copy path") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(path, forType: .string)

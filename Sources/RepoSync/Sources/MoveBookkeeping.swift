@@ -41,7 +41,10 @@ enum MoveBookkeeping {
         return MovePathState(
             statuses: state.statuses.map { status in
                 RepoPaths.key(status.path) == oldKey
-                    ? RepoStatus(name: status.name, path: newPath, outcome: status.outcome, lastPulled: status.lastPulled)
+                    ? RepoStatus(
+                        name: status.name, path: newPath, outcome: status.outcome, lastPulled: status.lastPulled,
+                        failingSince: status.failingSince
+                    )
                     : status
             },
             knownPaths: state.knownPaths.map { Set($0.map(replace)) },

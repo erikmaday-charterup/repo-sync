@@ -34,7 +34,7 @@ extension AppModel {
         } catch GitHubError.unauthorized {
             githubRejectedLogin()
         } catch {
-            log("Couldn't list your GitHub organizations: \(error)")
+            log("Couldn't list your GitHub organizations: \(Self.describe(error))")
         }
     }
 

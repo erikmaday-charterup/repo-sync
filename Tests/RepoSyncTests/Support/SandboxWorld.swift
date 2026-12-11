@@ -138,12 +138,18 @@ final class SandboxWorld {
     // No real tick, sleep or wake reaches the model; a test that needs one calls timerTicked or macDidWake.
     func launch(
         cloneRepo: @escaping (GitHubRepo, URL) async -> CloneOutcome = { await Cloner.clone($0, into: $1) },
-        moveRepo: @escaping (MoveItem, URL) async -> MoveOutcome = { await RepoMover.move($0, to: $1) }
+        moveRepo: @escaping (MoveItem, URL) async -> MoveOutcome = { await RepoMover.move($0, to: $1) },
+        syncRepo: @escaping (RepoRef) async -> SyncResult = { await SyncEngine.sync($0) },
+        probeAccess: ((RepoRef) async -> AccessState)? = nil,
+        awakeTime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        isDisplayAwake: @escaping () -> Bool = { true },
+        notifier: FailureNotifier = .silent
     ) async throws -> AppModel {
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         // Checks after wake or a network return run at once, so none is left waiting on the real clock after a test.
         let model = AppModel(
             mode: .sandbox(root: root), sandboxSettingsSuite: settings.name, wait: { _ in }, cloneRepo: cloneRepo, moveRepo: moveRepo,
+            syncRepo: syncRepo, probeAccess: probeAccess, awakeTime: awakeTime, isDisplayAwake: isDisplayAwake, notifier: notifier, locateApp: { _ in nil },
             watchesSystem: false
         )
         return await started(model)

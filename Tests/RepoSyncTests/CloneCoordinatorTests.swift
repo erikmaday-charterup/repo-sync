@@ -46,6 +46,43 @@ final class CloneCoordinatorTests: XCTestCase {
         XCTAssertEqual(result.held, ["a"])
     }
 
+    // A single lost request is common; the next sync is an interval away.
+    func testAListingTheNetworkDroppedGetsOneMoreTry() async {
+        var tries = 0
+        var waited: [TimeInterval] = []
+        let coordinator = CloneCoordinator(
+            listRepos: { _ in
+                tries += 1
+                if tries == 1 { throw URLError(.timedOut) }
+                return [self.repo("a")]
+            },
+            clone: { _, _ in .cloned },
+            wait: { waited.append($0) }
+        )
+
+        let result = await coordinator.run(targets: [target("test-org")], disk: disk(), known: nil, excluded: []) { _, _ in }
+
+        XCTAssertEqual(tries, 2)
+        XCTAssertEqual(waited, [CloneCoordinator.listingRetryDelay])
+        XCTAssertEqual(result.cloned, ["a"])
+        XCTAssertFalse(result.listingFailed)
+    }
+
+    func testAListingThatFailsTwiceOrIsRefusedIsReported() async {
+        var tries = 0
+        let dropped = CloneCoordinator(listRepos: { _ in tries += 1; throw URLError(.timedOut) }, clone: { _, _ in .cloned }, wait: { _ in })
+        let droppedResult = await dropped.run(targets: [target("test-org")], disk: disk(), known: nil, excluded: []) { _, _ in }
+        XCTAssertEqual(tries, 2)
+        XCTAssertTrue(droppedResult.listingFailed)
+        XCTAssertEqual(droppedResult.listingProblems["test-org"], .unreachable)
+
+        tries = 0
+        let refused = CloneCoordinator(listRepos: { _ in tries += 1; throw GitHubError.http(500) }, clone: { _, _ in .cloned }, wait: { _ in })
+        let refusedResult = await refused.run(targets: [target("test-org")], disk: disk(), known: nil, excluded: []) { _, _ in }
+        XCTAssertEqual(tries, 1)
+        XCTAssertTrue(refusedResult.listingFailed)
+    }
+
     func testClonesPlannedReposAndReportsProgress() async {
         var progressCalls: [[Int]] = []
         let coordinator = CloneCoordinator(

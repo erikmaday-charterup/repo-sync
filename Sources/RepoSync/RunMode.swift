@@ -24,6 +24,11 @@ enum RunMode: Equatable {
     }
 
     var isLive: Bool { self == .live }
+    // The sandbox has no releases to check; preview only shows the button.
+    var checksForUpdates: Bool {
+        if case .sandbox = self { return false }
+        return true
+    }
     var syncs: Bool { self != .preview }
 
     // The sandbox only ever works inside its own folder, so choosing a real repos folder there is refused.

@@ -572,6 +572,41 @@ struct SettingsPane: View {
                 RowNotes { RowNote(text: LoginItemCopy.reason) }.padding(.horizontal, 10)
             }
 
+            SettingsGroup(title: "App", footer: nil) {
+                SettingsRow(AppSettingsCopy.notify) {
+                    Toggle(AppSettingsCopy.notify, isOn: Binding(get: { model.notifiesFailures }, set: { model.setNotifiesFailures($0) }))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                }
+                if model.notificationsRefused {
+                    RowNotes { RowNote(text: AppSettingsCopy.notifyRefused, warning: true) }.padding(.horizontal, 10)
+                }
+                if let editor = model.editor {
+                    RowDivider()
+                    SettingsRow(AppSettingsCopy.editor) {
+                        Picker(AppSettingsCopy.editor, selection: Binding(get: { editor.bundleIdentifier }, set: { model.chooseEditor($0) })) {
+                            ForEach(model.installedEditors) { Text($0.name).tag($0.bundleIdentifier) }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .controlSize(.small)
+                        .fixedSize()
+                    }
+                }
+                if model.mode.checksForUpdates {
+                    RowDivider()
+                    SettingsRow(AppSettingsCopy.updates) {
+                        Button(AppSettingsCopy.checkForUpdates) { model.checkForUpdateNow() }
+                            .controlSize(.small)
+                            .disabled(model.updateCheck == .checking || model.isInstallingUpdate)
+                    }
+                    if let check = model.updateCheck {
+                        RowNotes { RowNote(text: check.text) }.padding(.horizontal, 10)
+                    }
+                }
+            }
+
             let excluded = ExcludedRepos.rows(Array(model.exclusions))
             SettingsGroup(title: "Excluded repos", footer: "Excluded repos are never cloned or synced.") {
                 if excluded.isEmpty {
@@ -678,6 +713,14 @@ struct SettingsPane: View {
         guard let checked = model.accessChecked, !model.isCheckingAccess else { return "" }
         return RelativeTime.ago(checked, now: now)
     }
+}
+
+enum AppSettingsCopy {
+    static let notify = "Notify when a repo stops syncing"
+    static let notifyRefused = "macOS isn't letting Repo Sync notify you. Allow it in System Settings, under Notifications."
+    static let editor = "Open repos in"
+    static let updates = "Updates"
+    static let checkForUpdates = "Check for updates"
 }
 
 enum LoginItemCopy {

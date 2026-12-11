@@ -612,6 +612,16 @@ enum MenuRowAction: Equatable {
     case showInFinder
     case removeWorktree(repoPath: String)
     case exclude
+    case openInEditor(name: String)
+    case openOnGitHub
+
+    // The other ways to open a folder sit right after Finder, wherever the row offers it.
+    static func withOpeners(_ actions: [MenuRowAction], editor: String?) -> [MenuRowAction] {
+        guard let finder = actions.firstIndex(of: .showInFinder) else { return actions }
+        var all = actions
+        all.insert(contentsOf: (editor.map { [.openInEditor(name: $0)] } ?? []) + [.openOnGitHub], at: finder + 1)
+        return all
+    }
 
     // A repo that failed can be left out for good; one that is only waiting on the person can't.
     static func attention(_ outcome: RepoOutcome) -> [MenuRowAction] {
@@ -638,6 +648,8 @@ enum MenuRowAction: Equatable {
         case .showInFinder: return "Show in Finder"
         case .removeWorktree: return "Remove worktree…"
         case .exclude: return "Exclude"
+        case .openInEditor(let name): return "Open in \(name)"
+        case .openOnGitHub: return "Open on GitHub"
         }
     }
 
@@ -645,7 +657,7 @@ enum MenuRowAction: Equatable {
     var waitsForIdle: Bool {
         switch self {
         case .backToMain, .removeWorktree: return true
-        case .openInTerminal, .showInFinder, .exclude: return false
+        case .openInTerminal, .showInFinder, .exclude, .openInEditor, .openOnGitHub: return false
         }
     }
 
@@ -656,14 +668,18 @@ enum MenuRowAction: Equatable {
         case .showInFinder: model.showInFinder(path)
         case .removeWorktree(let repoPath): model.pane = .removeWorktree(WorktreeKey(repoPath: repoPath, path: path))
         case .exclude: model.exclude(path: path)
+        case .openInEditor: model.openInEditor(path)
+        case .openOnGitHub: model.openOnGitHub(path)
         }
     }
 }
 
 private struct MenuRowActions: ViewModifier {
     @EnvironmentObject private var model: AppModel
-    let actions: [MenuRowAction]
+    let listed: [MenuRowAction]
     let path: String
+
+    private var actions: [MenuRowAction] { MenuRowAction.withOpeners(listed, editor: model.editor?.name) }
 
     func body(content: Content) -> some View {
         content
@@ -691,7 +707,7 @@ private struct MenuRowActions: ViewModifier {
 
 private extension View {
     func menuRowActions(_ actions: [MenuRowAction], path: String) -> some View {
-        modifier(MenuRowActions(actions: actions, path: path))
+        modifier(MenuRowActions(listed: actions, path: path))
     }
 }
 
@@ -953,6 +969,9 @@ private struct AttentionRow: View {
                     .foregroundStyle(.secondary)
                     .padding(.leading, 14)
                     .lineLimit(3)
+                if let since = FailingSince.text(status, now: Date()) {
+                    Text(since).font(.system(size: 12)).foregroundStyle(.tertiary).padding(.leading, 14)
+                }
             }
         }
         .menuRowActions(MenuRowAction.attention(status.outcome), path: status.path)

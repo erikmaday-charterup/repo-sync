@@ -21,6 +21,22 @@ enum RepoOutcome: Codable, Equatable {
         case .skipped, .failed: return true
         }
     }
+
+    var isFailed: Bool {
+        if case .failed = self { return true }
+        return false
+    }
+
+    // The fetch got through, so GitHub was answering.
+    var reachedGitHub: Bool {
+        switch self {
+        case .current, .pulled: return true
+        case .skipped, .failed: return false
+        }
+    }
+
+    // The fetch never reached GitHub, which says nothing about the repo itself.
+    var isUnreachable: Bool { self == .failed(reason: SyncEngine.unreachableReason) }
 }
 
 struct RepoStatus: Codable, Equatable, Identifiable {
@@ -28,6 +44,8 @@ struct RepoStatus: Codable, Equatable, Identifiable {
     let path: String
     var outcome: RepoOutcome
     var lastPulled: Date?
+    // When the failure it shows began; nil for a repo that isn't failing, and for one saved before this was kept.
+    var failingSince: Date?
 
     var id: String { path }
 }

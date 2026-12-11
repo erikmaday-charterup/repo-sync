@@ -148,11 +148,33 @@ extension AppModel {
         let stamp = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withInternetDateTime])
         let line = "\(stamp) \(message)\n"
         if let handle = try? FileHandle(forWritingTo: logURL) {
-            handle.seekToEndOfFile()
+            let size = handle.seekToEndOfFile()
             handle.write(Data(line.utf8))
             try? handle.close()
+            if size > LogFile.maxBytes, let data = try? Data(contentsOf: logURL) {
+                try? LogFile.tail(of: data, keeping: LogFile.keptBytes).write(to: logURL, options: .atomic)
+            }
         } else {
             try? Data(line.utf8).write(to: logURL)
         }
+    }
+
+    // One readable line for the log. A system error's own description carries its whole userInfo.
+    nonisolated static func describe(_ error: Error) -> String {
+        error is GitHubError ? String(describing: error) : error.localizedDescription
+    }
+}
+
+// The log is trimmed from the front once it passes `maxBytes`, so it never grows without end.
+enum LogFile {
+    static let maxBytes: UInt64 = 1_000_000
+    static let keptBytes = 500_000
+
+    // The newest lines that fit in `limit`, starting at a whole line.
+    static func tail(of data: Data, keeping limit: Int) -> Data {
+        guard data.count > limit else { return data }
+        let tail = data.suffix(limit)
+        guard let newline = tail.firstIndex(of: UInt8(ascii: "\n")) else { return Data(tail) }
+        return Data(tail[tail.index(after: newline)...])
     }
 }

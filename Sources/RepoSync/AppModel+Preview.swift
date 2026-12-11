@@ -84,6 +84,13 @@ extension AppModel {
         missingFolders = Set(folders.map(RepoPaths.key))
     }
 
+    func showPreviewAppSettings(editors: [Editor], updateCheck: UpdateCheckStatus?, notifies: Bool = false, refused: Bool = false) {
+        installedEditors = editors
+        self.updateCheck = updateCheck
+        notifiesFailures = notifies
+        notificationsRefused = refused
+    }
+
     func showPreviewUpdate(_ update: AvailableUpdate?, failed: Bool) {
         availableUpdate = update
         updateFailed = failed

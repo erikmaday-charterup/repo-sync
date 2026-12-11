@@ -23,6 +23,8 @@ final class AppModel: ObservableObject {
         static let repoSources = "repoSources"
         static let whatsNewShown = "multiOrgIntroShown"
         static let pathExclusions = "pathExclusions"
+        static let notifiesFailures = "notifiesFailures"
+        static let editor = "editorBundleIdentifier"
     }
 
     enum StopReason {
@@ -75,6 +77,18 @@ final class AppModel: ObservableObject {
         }
     }
     @Published var openAtLogin: Bool = false
+    // Off until the person asks for it, and off again if macOS says no.
+    @Published var notifiesFailures: Bool {
+        didSet { if !isPreview { defaults.set(notifiesFailures, forKey: Key.notifiesFailures) } }
+    }
+    // Set when the person turned notifications on and macOS refused, so Settings can say where to allow them.
+    @Published var notificationsRefused = false
+    // The editor repos open in, by bundle identifier; nil picks the first one installed.
+    @Published var editorChoice: String? {
+        didSet { if !isPreview { defaults.set(editorChoice, forKey: Key.editor) } }
+    }
+    @Published var installedEditors: [Editor] = []
+    @Published var updateCheck: UpdateCheckStatus?
 
     // The last run that pulled or checked something; a run that stopped doesn't move it.
     @Published var lastSync: Date?
@@ -174,6 +188,10 @@ final class AppModel: ObservableObject {
     var syncTask: Task<Void, Never>?
     // The clone step of the sync in flight, which Stop cancels.
     var cloneTask: Task<CloneRun?, Never>?
+    // The pulls of the sync in flight, which going to sleep cancels.
+    var pullTask: Task<PullPass, Never>?
+    // The Mac went to sleep while the pulls in flight were running.
+    var sleptWhilePulling = false
     // The repos being moved, which Quit waits for.
     var moveTask: Task<[MoveResult], Never>?
     var discoveryTask: Task<Void, Never>?
@@ -181,7 +199,16 @@ final class AppModel: ObservableObject {
     private var networkMonitor: NWPathMonitor?
     private var systemObservers: [NSObjectProtocol] = []
     private var lastTick: Date?
-    private static let tickInterval: TimeInterval = 30
+    // When the schedule was last put to sleep, so a tick right after isn't taken for the wake.
+    private var sleepNoted: Date?
+    // When the display was first found off in this stretch of being awake.
+    private var darkSince: Date?
+    // Repos the last sync never got to judge, which go first in the next one.
+    var unjudgedPaths: Set<String> = []
+    static let tickInterval: TimeInterval = 30
+    static let sleepGap: TimeInterval = tickInterval * 3
+    // A dark wake is over in a minute or two; awake longer than this with the display off, the Mac is being kept awake.
+    static let darkWakeLimit: TimeInterval = 5 * 60
     var repos: [RepoRef] = []
     // The folders `repos` were last scanned from.
     var scannedFolders: [String] = []
@@ -189,6 +216,8 @@ final class AppModel: ObservableObject {
     var actionGate = ActionGate()
     var menuOpensSinceResult = 0
     var isCheckingForUpdate = false
+    // The last try, whether or not GitHub answered, so a check that fails isn't repeated on every tick.
+    var lastUpdateAttempt: Date?
     var resolvedOwners: [String: ResolvedOwner] = [:]
     // Paths of repos that synced from configured folders that are missing now, so none of them is cloned again meanwhile.
     var lastSeen: Set<String> = []
@@ -222,6 +251,16 @@ final class AppModel: ObservableObject {
     // Tests wrap these to act at a chosen moment of a real clone or move.
     let cloneRepo: (GitHubRepo, URL) async -> CloneOutcome
     let moveRepo: (MoveItem, URL) async -> MoveOutcome
+    let syncRepo: (RepoRef) async -> SyncResult
+    // Asks GitHub about one repo, to tell a lost connection from repos that are unreachable on their own.
+    let probeAccess: (RepoRef) async -> AccessState
+    let notifier: FailureNotifier
+    // Where an app is installed, by bundle identifier. Preview finds none, so its renders don't depend on this Mac's apps.
+    let locateApp: (String) -> URL?
+    // Seconds the Mac has been awake, which stand still while it sleeps.
+    let awakeTime: () -> TimeInterval
+    // False in a dark wake, when macOS runs timers for a few seconds with the display off and then sleeps again.
+    let isDisplayAwake: () -> Bool
     // Off in tests, which call timerTicked and macDidWake themselves, so no real tick or wake lands in the middle of one.
     private let watchesSystem: Bool
     var isPreview: Bool { mode == .preview }
@@ -233,6 +272,12 @@ final class AppModel: ObservableObject {
         openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
         cloneRepo: @escaping (GitHubRepo, URL) async -> CloneOutcome = { await Cloner.clone($0, into: $1) },
         moveRepo: @escaping (MoveItem, URL) async -> MoveOutcome = { await RepoMover.move($0, to: $1) },
+        syncRepo: @escaping (RepoRef) async -> SyncResult = { await SyncEngine.sync($0) },
+        probeAccess: ((RepoRef) async -> AccessState)? = nil,
+        awakeTime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        isDisplayAwake: (() -> Bool)? = nil,
+        notifier: FailureNotifier? = nil,
+        locateApp: ((String) -> URL?)? = nil,
         watchesSystem: Bool = true
     ) {
         let fileManager = FileManager.default
@@ -241,6 +286,17 @@ final class AppModel: ObservableObject {
         self.openURL = openURL
         self.cloneRepo = cloneRepo
         self.moveRepo = moveRepo
+        self.syncRepo = syncRepo
+        self.probeAccess = probeAccess ?? { repo in
+            guard case .sandbox(let root) = mode else { return await SyncEngine.checkAccess(using: repo) }
+            return await SandboxGitHub.checkAccess(using: repo, root: root)
+        }
+        self.awakeTime = awakeTime
+        // Only the live app reads the real display, so no test or sandbox depends on the screen it runs on.
+        self.isDisplayAwake = isDisplayAwake ?? (mode.isLive ? Self.mainDisplayIsAwake : { true })
+        self.locateApp = locateApp ?? (mode == .preview ? { _ in nil } : { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) })
+        // Notification Center needs the real app's bundle, which only the live app has.
+        self.notifier = notifier ?? (mode.isLive && Bundle.main.bundleIdentifier != nil ? .notificationCenter : .silent)
         self.watchesSystem = watchesSystem
         let folders = mode.folders(
             applicationSupport: fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0],
@@ -286,6 +342,8 @@ final class AppModel: ObservableObject {
         let legacy = folders.repos.map { LegacySettings(folderPath: $0.path, filter: .allGitHub, organizations: "", cloneOrgs: []) }
             ?? SourcesStorage.legacy(in: defaults)
         whatsNewShown = defaults.bool(forKey: Key.whatsNewShown)
+        notifiesFailures = defaults.bool(forKey: Key.notifiesFailures)
+        editorChoice = defaults.string(forKey: Key.editor)
         let storedInterval = defaults.integer(forKey: Key.intervalMinutes)
         intervalMinutes = Self.intervalChoices.contains(storedInterval) ? storedInterval : 60
         // Read before loading, which migrates 1.0.1's settings and saves them.
@@ -326,6 +384,7 @@ final class AppModel: ObservableObject {
 
     private func start() {
         if watchesSystem { watchSystem() }
+        refreshEditors()
         launchSweep = Task { await sweepPartialClones() }
         startup = Task {
             await launchSweep?.value
@@ -379,20 +438,40 @@ final class AppModel: ObservableObject {
     func timerTicked(at now: Date = Date()) {
         let previous = lastTick
         lastTick = now
-        if let previous, now.timeIntervalSince(previous) > Self.tickInterval * 3 {
-            macDidWake(at: now)
-            return
-        }
-        syncIfDue(now: now)
-    }
-
-    func macWillSleep() {
+        let gap = previous.map { now.timeIntervalSince($0) > Self.sleepGap } ?? false
+        if gap { darkSince = nil }
+        guard gap || schedule.isAsleep else { return syncIfDue(now: now) }
+        // A tick between the sleep notice and the sleep itself isn't a wake.
+        if !gap, let sleepNoted, now.timeIntervalSince(sleepNoted) <= Self.sleepGap { return }
+        let keptAwake = darkSince.map { now.timeIntervalSince($0) >= Self.darkWakeLimit } ?? false
+        if isDisplayAwake() || keptAwake { return macDidWake(at: now) }
+        // With the display off it's likely a dark wake, which sleeps again within seconds, so scheduled syncs wait.
+        darkSince = darkSince ?? now
         schedule = schedule.asleep()
     }
 
+    // Pulls in flight end here, since a fetch that sleeps partway comes back as a failure that says nothing about its repo.
+    func macWillSleep(at now: Date = Date()) {
+        if !schedule.isAsleep { sleepNoted = now }
+        schedule = schedule.asleep()
+        if let pullTask {
+            sleptWhilePulling = true
+            pullTask.cancel()
+        }
+    }
+
     func macDidWake(at now: Date = Date()) {
+        sleepNoted = nil
+        darkSince = nil
         schedule = schedule.woke(at: now)
         checkSyncDue(after: SyncSchedule.wakeDelay)
+    }
+
+    nonisolated static func mainDisplayIsAwake() -> Bool {
+        var count: UInt32 = 0
+        // With no display to judge by, like a Mac with none attached, every wake counts as a full one.
+        guard CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 else { return true }
+        return CGDisplayIsAsleep(CGMainDisplayID()) == 0
     }
 
     func noteNetworkPath(up: Bool) {

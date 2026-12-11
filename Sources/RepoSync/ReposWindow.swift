@@ -298,6 +298,10 @@ struct ReposView: View {
                 if let row = RepoTable.target(of: paths, in: shown) {
                     Button("Open in Terminal") { model.openInTerminal(row.path) }
                     Button("Show in Finder") { model.showInFinder(row.path) }
+                    if let editor = model.editor {
+                        Button(MenuRowAction.openInEditor(name: editor.name).title) { model.openInEditor(row.path) }
+                    }
+                    Button(MenuRowAction.openOnGitHub.title) { model.openOnGitHub(row.path) }
                     Button("Copy path") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(row.path, forType: .string)

@@ -118,7 +118,9 @@ extension AppModel {
             log("Didn't pull \(check.group ?? "the repos outside every organization"): \(Self.describe(check.state))")
         }
         let otherFailures = cloneFailures + blocked.failures + OrgAccess.missingFolderFailures(missingFolderPaths, unreadable: unreadableFolderPaths)
-        let targets = syncable.filter { !blockedPaths.contains(RepoPaths.key($0.url.path)) }
+        let unblocked = syncable.filter { !blockedPaths.contains(RepoPaths.key($0.url.path)) }
+        let isUnjudged = { (repo: RepoRef) in self.unjudgedPaths.contains(RepoPaths.key(repo.url.path)) }
+        let targets = unblocked.filter(isUnjudged) + unblocked.filter { !isUnjudged($0) }
         if syncable.isEmpty, cloned.isEmpty, let result = cloneRun?.result, result.tokenRevoked {
             stopRun(started: started, trigger: trigger, reason: StopReason.loginRejected)
             return
@@ -144,44 +146,76 @@ extension AppModel {
 
         progress = (0, targets.count)
         let previous = RepoStatuses.byPath(statuses)
+        let clock = AwakeClock(started: Date(), startedAwake: awakeTime())
+        let pass = await pull(targets, previous: previous)
+        let verdict = PullVerdict.make(pass, of: targets.count, slept: sleptWhilePulling || clock.slept(now: Date(), awake: awakeTime()))
         var results: [RepoStatus] = []
         var run = SyncRun(started: started, duration: 0, trigger: trigger, repoCount: targets.count)
-
-        await withTaskGroup(of: (RepoRef, SyncResult).self) { group in
-            var pending = targets.makeIterator()
-            for _ in 0..<min(8, targets.count) {
-                if let repo = pending.next() {
-                    group.addTask { (repo, await SyncEngine.sync(repo)) }
-                }
+        for (repo, result) in verdict.counted {
+            let outcome = result.outcome
+            let pulledNow: Bool
+            switch outcome {
+            case .current:
+                pulledNow = true
+            case .pulled(let count):
+                pulledNow = true
+                run.pulled.append(PulledRepo(name: repo.name, count: count, commits: result.commits, path: repo.url.path))
+            case .skipped(let reason, let behind):
+                pulledNow = false
+                run.skipped.append(SkippedRepo(name: repo.name, reason: reason, behind: behind, path: repo.url.path))
+            case .failed(let reason):
+                pulledNow = false
+                run.failed.append(FailedRepo(name: repo.name, reason: reason, path: repo.url.path))
             }
-            while let (repo, result) = await group.next() {
-                let outcome = result.outcome
-                let pulledNow: Bool
-                switch outcome {
-                case .current:
-                    pulledNow = true
-                case .pulled(let count):
-                    pulledNow = true
-                    run.pulled.append(PulledRepo(name: repo.name, count: count, commits: result.commits, path: repo.url.path))
-                case .skipped(let reason, let behind):
-                    pulledNow = false
-                    run.skipped.append(SkippedRepo(name: repo.name, reason: reason, behind: behind, path: repo.url.path))
-                case .failed(let reason):
-                    pulledNow = false
-                    run.failed.append(FailedRepo(name: repo.name, reason: reason, path: repo.url.path))
-                }
-                results.append(RepoStatus(
-                    name: repo.name,
-                    path: repo.url.path,
-                    outcome: outcome,
-                    lastPulled: pulledNow ? Date() : previous[RepoPaths.key(repo.url.path)]?.lastPulled
-                ))
-                progress.done += 1
-                if let next = pending.next() {
-                    group.addTask { (next, await SyncEngine.sync(next)) }
-                }
-            }
+            let before = previous[RepoPaths.key(repo.url.path)]
+            results.append(RepoStatus(
+                name: repo.name,
+                path: repo.url.path,
+                outcome: outcome,
+                lastPulled: pulledNow ? Date() : before?.lastPulled,
+                failingSince: FailingSince.date(for: outcome, before: before, now: started)
+            ))
         }
+
+        if verdict.isCutShort {
+            let counted = Set(results.map { RepoPaths.key($0.path) })
+            unjudgedPaths = Set(targets.map { RepoPaths.key($0.url.path) }).subtracting(counted)
+            let kept = targets.compactMap { previous[RepoPaths.key($0.url.path)] }.filter { !counted.contains(RepoPaths.key($0.path)) }
+            let news = FailureNews.make(before: statuses, after: results + kept + blocked.statuses)
+            statuses = RepoStatuses.sorted(results + kept + blocked.statuses)
+            log(CutShortCopy.log(slept: verdict.slept, checked: results.count, of: targets.count))
+            let reachedGitHub = !cloned.isEmpty || results.contains { $0.outcome.reachedGitHub }
+            if verdict.lostConnection, !reachedGitHub {
+                access = .unreachable(detail: SyncEngine.unreachableReason)
+                accessChecked = Date()
+                stopRun(started: started, trigger: trigger, reason: StopReason.unreachable, outcome: reachOutcome)
+                announce(news)
+                return
+            }
+            // Cut short after GitHub answered isn't a failure to reach it: the retry comes soon, as it does after being offline.
+            schedule = schedule.attempted(at: started, outcome: .offline)
+            // The run can end after the wake, and the wait for the network still holds.
+            if verdict.slept, !schedule.isAsleep { schedule = schedule.woke(at: Date()) }
+            guard reachedGitHub || !run.failed.isEmpty else {
+                saveState()
+                return
+            }
+            if reachedGitHub { lastSync = started }
+            // An org's listing that the same lost connection dropped isn't a failure of its own.
+            let droppedListings = Set((cloneRun?.result.listingProblems ?? [:]).filter { $0.value == .unreachable }.keys)
+            record(SyncRun(
+                started: started, duration: Date().timeIntervalSince(started), trigger: trigger, repoCount: results.count,
+                pulled: run.pulled.sorted { $0.name < $1.name },
+                skipped: run.skipped.sorted { $0.name < $1.name },
+                failed: (run.failed + otherFailures.filter { !droppedListings.contains($0.name.lowercased()) }).sorted { $0.name < $1.name },
+                cloned: cloned, clonedPaths: clonedPaths, clonesStopped: stoppedClones
+            ))
+            saveState()
+            announce(news)
+            await loadLive()
+            return
+        }
+        unjudgedPaths = []
 
         if cloned.isEmpty, RepoStatuses.allUnreachable(results.map(\.outcome)) {
             log("Sync stopped: no repo could reach GitHub")
@@ -190,6 +224,7 @@ extension AppModel {
             stopRun(started: started, trigger: trigger, reason: StopReason.unreachable, outcome: reachOutcome)
             return
         }
+        let news = FailureNews.make(before: statuses, after: results + blocked.statuses)
         statuses = RepoStatuses.sorted(results + blocked.statuses)
         lastSync = started
         schedule = schedule.attempted(at: started, outcome: .reached)
@@ -207,7 +242,45 @@ extension AppModel {
         ))
         saveState()
         logSummary(duration: Date().timeIntervalSince(started))
+        announce(news)
         await loadLive()
+    }
+
+    // In a task of its own, so going to sleep cancels the pulls and never the rest of the sync.
+    private func pull(_ targets: [RepoRef], previous: [String: RepoStatus]) async -> PullPass {
+        sleptWhilePulling = false
+        let pulling = Task { () -> PullPass in
+            // A repo that reached GitHub in the last sync stands in until one does in this one.
+            let knownGood = { (unreached: [RepoRef]) in
+                targets.first { previous[RepoPaths.key($0.url.path)]?.outcome.reachedGitHub == true && !unreached.contains($0) }
+            }
+            let lost = { (pass: PullPass, fallback: RepoRef?) async -> Bool in
+                let unreached = pass.results.filter { $0.result.outcome.isUnreachable }.map(\.repo)
+                // With no repo to ask about, every repo is tried, as a full run would.
+                guard let probe = pass.lastReached ?? fallback ?? knownGood(unreached) else { return false }
+                if case .unreachable = await self.probeAccess(probe) { return true }
+                return false
+            }
+            var pass = await Puller.run(
+                targets, sync: syncRepo, networkUp: { self.isNetworkPathUp }, connectionLost: { await lost($0, nil) }
+            ) { _, _ in self.progress.done += 1 }
+            let unreached = pass.results.filter { $0.result.outcome.isUnreachable }.map(\.repo)
+            guard !pass.isCutShort, !unreached.isEmpty, unreached.count < pass.results.count else { return pass }
+            // One more try, since a single dropped connection is common and says nothing about the repo.
+            let reached = pass.lastReached
+            let retry = await Puller.run(
+                unreached, sync: syncRepo, networkUp: { self.isNetworkPathUp }, connectionLost: { await lost($0, reached) }
+            )
+            let retried = Dictionary(retry.results.map { ($0.repo, $0.result) }, uniquingKeysWith: { first, _ in first })
+            pass.results = pass.results.map { ($0.repo, retried[$0.repo] ?? $0.result) }
+            pass.lostConnection = retry.lostConnection
+            pass.cancelled = retry.cancelled
+            return pass
+        }
+        pullTask = pulling
+        let pass = await pulling.value
+        pullTask = nil
+        return pass
     }
 
     // In a task of its own, so Stop cancels the cloning and never the rest of the sync.
@@ -335,7 +408,8 @@ extension AppModel {
                         self?.cloneActivity.finished(path, outcome: outcome)
                         return outcome
                     },
-                    fullName: { owner, name in try await client.fullName(owner: owner, name: name) }
+                    fullName: { owner, name in try await client.fullName(owner: owner, name: name) },
+                    wait: wait
                 )
             },
             log: { [unowned self] in log($0) }
