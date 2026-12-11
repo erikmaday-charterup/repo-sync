@@ -23,11 +23,15 @@ final class OrgAccessTests: XCTestCase {
         )
         let previous = [RepoStatus(name: "vpc", path: code + "/vpc", outcome: .current, lastPulled: pulled)]
 
-        let blocked = OrgAccess.blocked([api, vpc, dns], by: access, orgs: ["acme-engineering", "Acme-Infrastructure"], previous: previous)
+        let now = Date(timeIntervalSince1970: 1_797_000_000)
+
+        let blocked = OrgAccess.blocked(
+            [api, vpc, dns], by: access, orgs: ["acme-engineering", "Acme-Infrastructure"], previous: previous, now: now
+        )
 
         XCTAssertEqual(blocked.statuses, [
-            RepoStatus(name: "vpc", path: code + "/vpc", outcome: .failed(reason: "GitHub refused access"), lastPulled: pulled),
-            RepoStatus(name: "dns", path: code + "/dns", outcome: .failed(reason: "GitHub refused access"), lastPulled: nil)
+            RepoStatus(name: "vpc", path: code + "/vpc", outcome: .failed(reason: "GitHub refused access"), lastPulled: pulled, failingSince: now),
+            RepoStatus(name: "dns", path: code + "/dns", outcome: .failed(reason: "GitHub refused access"), lastPulled: nil, failingSince: now)
         ])
         XCTAssertEqual(blocked.failures, [
             FailedRepo(name: "Acme-Infrastructure", reason: "GitHub refused access, so its repos weren't pulled")

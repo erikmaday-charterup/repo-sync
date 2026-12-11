@@ -123,7 +123,9 @@ extension OrgAccess {
     }
 
     // Repos behind a failed check would fail the same way, so they aren't pulled; each says why and keeps when it was last pulled.
-    static func blocked(_ repos: [RepoRef], by report: AccessReport, orgs: [String], previous: [RepoStatus]) -> BlockedRepos {
+    static func blocked(
+        _ repos: [RepoRef], by report: AccessReport, orgs: [String], previous: [RepoStatus], now: Date = Date()
+    ) -> BlockedRepos {
         let last = RepoStatuses.byPath(previous)
         let stopped = repos.filter(report.blocks)
         return report.checks.reduce(BlockedRepos()) { result, check in
@@ -131,9 +133,11 @@ extension OrgAccess {
             guard let reason = reason(for: check.state), !held.isEmpty else { return result }
             let owner = check.group.map { key in orgs.first { $0.lowercased() == key } ?? key }
             let statuses = held.map { repo in
-                RepoStatus(
-                    name: repo.name, path: repo.url.path, outcome: .failed(reason: reason),
-                    lastPulled: last[RepoPaths.key(repo.url.path)]?.lastPulled
+                let before = last[RepoPaths.key(repo.url.path)]
+                let outcome = RepoOutcome.failed(reason: reason)
+                return RepoStatus(
+                    name: repo.name, path: repo.url.path, outcome: outcome, lastPulled: before?.lastPulled,
+                    failingSince: FailingSince.date(for: outcome, before: before, now: now)
                 )
             }
             let failure = FailedRepo(

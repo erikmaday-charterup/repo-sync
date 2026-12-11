@@ -114,7 +114,11 @@ struct CloneStep {
             log("Didn't clone \(count) until repos are chosen again: \(result.held.joined(separator: ", "))")
         }
         if !result.cloned.isEmpty { log("Cloned \(result.cloned.count) new repos: \(result.cloned.joined(separator: ", "))") }
-        for failure in result.failed { log("Clone failed for \(failure.name): \(failure.reason)") }
+        for failure in result.failed {
+            // An org's listing failure carries no path and says what failed itself; nothing was cloned or tried.
+            let listing = failure.path == nil && result.listingProblems[failure.name.lowercased()] != nil
+            log(listing ? "\(failure.name): \(failure.reason)" : "Clone failed for \(failure.name): \(failure.reason)")
+        }
 
         let current = settings()
         guard current.targets == initial.targets, folders.allSatisfy({ folderExists(Self.url($0)) }) else {

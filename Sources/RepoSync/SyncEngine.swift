@@ -6,9 +6,12 @@ enum SyncEngine {
         "permission denied (publickey)", "invalid username or password", "terminal prompts disabled",
         "returned error: 403", "returned error: 401", "host key verification failed", "repository not found"
     ]
+    // Each one is git's or curl's wording for a connection that never opened or broke partway, never for a refusal.
     private static let networkMarkers = [
-        "could not resolve host", "failed to connect", "couldn't connect", "connection timed out",
-        "operation timed out", "network is unreachable", "connection refused", "connection reset"
+        "could not resolve host", "failed to connect", "couldn't connect", "timed out", "connection timeout",
+        "network is unreachable", "network is down", "no route to host", "connection refused", "connection reset",
+        "recv failure", "send failure", "can't assign requested address", "http2 framing layer", "was not closed cleanly",
+        "empty reply from server", "ssl_error_syscall", "unexpected disconnect", "early eof"
     ]
 
     static let unreachableReason = "Couldn't reach GitHub"
@@ -18,8 +21,9 @@ enum SyncEngine {
         case auth, network, other
     }
 
+    // A fetch stopped partway, like at sleep, never reached GitHub either.
     static func classify(_ result: CommandResult) -> FailureKind {
-        if result.timedOut { return .network }
+        if result.timedOut || result.stopped { return .network }
         let text = result.stderr.lowercased()
         if networkMarkers.contains(where: text.contains) { return .network }
         if authMarkers.contains(where: text.contains) { return .auth }
@@ -188,7 +192,7 @@ enum SyncEngine {
     }
 
     private static func syncOutcome(_ repo: RepoRef) async -> RepoOutcome {
-        let fetch = await Git.run(["fetch", "--prune", "--quiet", "origin"], in: repo.url, timeout: 180)
+        let fetch = await Git.run(["fetch", "--prune", "--quiet", "origin"], in: repo.url, timeout: 180, stopsWhenCancelled: true)
         if !fetch.ok {
             switch classify(fetch) {
             case .network: return .failed(reason: unreachableReason)

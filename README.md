@@ -46,9 +46,23 @@ Settings has one row per organization, with a checkbox and a folder.
 
 The update keeps everything as it was until you choose: the same repos sync from the same folder and nothing moves. If you're in two or more organizations, Repo Sync shows the new choice once. Nothing changes until you press Continue, and Not now leaves it for Settings.
 
-## Offline
+## Offline and asleep
 
 With no network, Repo Sync goes quiet instead of reporting errors. It retries on its own and catches up when the connection returns.
+
+The same goes for a sync that loses GitHub partway or that your Mac sleeps through. The repos it couldn't reach keep what the last full sync said, and it tries again soon. A repo that alone couldn't reach GitHub gets a second try before it's listed. Scheduled syncs wait while your Mac is asleep, including the short wakes macOS makes on its own with the display off.
+
+## When a repo stops syncing
+
+A repo that fails is listed under **Not pulled** with the reason. After a day it also says since when. To hear about a new failure without opening the menu, turn on **Notify when a repo stops syncing** in Settings. It's off by default, and macOS asks for your permission the first time.
+
+## Opening a repo
+
+Right-click a repo or worktree to open it in Terminal, Finder, your editor, or on GitHub. Repo Sync finds the common editors installed on your Mac. If you have more than one, pick which in Settings under **Open repos in**.
+
+## Updates
+
+Repo Sync looks for a new version once a day, and when you open the menu if it hasn't looked in the last few hours. **Check for updates** in Settings looks right away.
 
 ## Back to main
 

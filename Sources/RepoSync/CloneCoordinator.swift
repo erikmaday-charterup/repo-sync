@@ -27,11 +27,13 @@ struct CloneStepResult {
 
 struct CloneCoordinator {
     static let maxConcurrentClones = 4
+    static let listingRetryDelay: TimeInterval = 2
 
     let listRepos: (String) async throws -> [GitHubRepo]
     let clone: (GitHubRepo, URL) async -> CloneOutcome
     // Looks up a repo's current `owner/name` through GitHub's redirect; without it, transfers aren't checked.
     var fullName: ((_ owner: String, _ name: String) async throws -> String)?
+    var wait: (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }
 
     // `known` and `excluded` are paths; each org clones into its own folder.
     @MainActor
@@ -51,7 +53,7 @@ struct CloneCoordinator {
         var notOrganizations = Set<String>()
         for target in targets {
             do {
-                let listing = try await listRepos(target.owner)
+                let listing = try await listing(of: target.owner)
                 listings[target.owner] = listing
                 listed.append((target, listing))
             } catch GitHubError.unauthorized {
@@ -119,6 +121,16 @@ struct CloneCoordinator {
             cloneTotal: total,
             held: plan.jobs.filter(isHeld).map(\.repo.name).sorted()
         )
+    }
+
+    // A listing the network dropped gets one more try, since a single lost request is common and the next sync is an interval away.
+    private func listing(of owner: String) async throws -> [GitHubRepo] {
+        do {
+            return try await listRepos(owner)
+        } catch is URLError where !Task.isCancelled {
+            await wait(Self.listingRetryDelay)
+            return try await listRepos(owner)
+        }
     }
 
     private func describe(_ error: Error) -> String {

@@ -112,6 +112,30 @@ enum Headless {
         model.showPreviewUpdate(AppModel.AvailableUpdate(version: Version("1.1.0")!, release: release), failed: true)
         render("main-update-failed")
         model.showPreviewUpdate(nil, failed: false)
+        model.showPreviewAppSettings(editors: Array(Editor.known.prefix(2)), updateCheck: .upToDate("1.1.2"), notifies: true)
+        func renderSettings(_ name: String) {
+            model.pane = .settings
+            snapshot(
+                SettingsPane(maxHeight: 1400).frame(width: 360).environmentObject(model), appearance: appearance,
+                to: outDir.appendingPathComponent("\(name)-\(suffix).png")
+            )
+        }
+        renderSettings("settings-app")
+        model.showPreviewAppSettings(editors: [], updateCheck: .failed(UpdateCheckStatus.couldNotCheck(URLError(.timedOut))), refused: true)
+        renderSettings("settings-app-refused")
+        model.showPreviewAppSettings(editors: [], updateCheck: nil)
+        let statuses = model.statuses
+        let code = RepoPaths.normalized("~/Code")
+        model.showPreviewStatuses([
+            RepoStatus(
+                name: "analytics-pipelines", path: code + "/analytics-pipelines",
+                outcome: .failed(reason: "Couldn't compare feature/quarterly-report with GitHub"),
+                lastPulled: Date().addingTimeInterval(-11 * 24 * 3600), failingSince: Date().addingTimeInterval(-10 * 24 * 3600)
+            ),
+            RepoStatus(name: "api", path: code + "/api", outcome: .failed(reason: "Couldn't read main"), failingSince: Date().addingTimeInterval(-3600))
+        ])
+        render("main-failing-since")
+        model.showPreviewStatuses(statuses)
         model.pane = .main
     }
 

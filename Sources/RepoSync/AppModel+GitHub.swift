@@ -40,7 +40,7 @@ extension AppModel {
             log("GitHub rejected gh's login when reading the account")
             githubRejectedLogin()
         } catch {
-            log("Couldn't read the GitHub account gh is signed in to: \(error)")
+            log("Couldn't read the GitHub account gh is signed in to: \(Self.describe(error))")
         }
     }
 }
