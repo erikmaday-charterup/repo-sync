@@ -220,6 +220,29 @@ final class OwnerResolverTests: XCTestCase {
         XCTAssertEqual(SyncEngine.applying(gone.resolved, to: [repo], configured: ["acme-web"]), [repo])
     }
 
+    func testARepoTransferredAndThenRenamedInItsNewOrgIsLookedUpThere() async {
+        let repo = local("api", owner: "old-org")
+        let cached = [RepoPaths.key(repo.url.path): ResolvedOwner(owner: "new-org", origin: "old-org", checked: ["new-org"])]
+        let listings = ["new-org": [listed("core-api", owner: "new-org")]]
+        XCTAssertEqual(OwnerResolver.renameCandidates(local: [repo], listings: listings, cached: cached), [repo])
+
+        let renamed = await OwnerResolver.resolve([repo], listings: listings, cached: cached) { _, _ in "new-org/core-api" }.resolved
+        XCTAssertEqual(renamed[RepoPaths.key(repo.url.path)]?.owner, "new-org")
+        XCTAssertEqual(renamed[RepoPaths.key(repo.url.path)]?.name, "core-api")
+
+        let unchanged = await OwnerResolver.resolve([repo], listings: listings, cached: cached) { _, _ in "new-org/api" }.resolved
+        XCTAssertEqual(unchanged[RepoPaths.key(repo.url.path)]?.owner, "new-org")
+        XCTAssertEqual(OwnerResolver.renameCandidates(local: [repo], listings: listings, cached: unchanged), [])
+    }
+
+    func testARepoConfirmedWhileItsOwnListingHeldItIsLookedUpWhenItLeavesThatListing() async {
+        let repo = local("api", owner: "acme-web")
+        let both = ["acme-web": [listed("api", owner: "acme-web")], "other-org": [listed("api", owner: "other-org")]]
+        let confirmed = await OwnerResolver.resolve([repo], listings: both) { owner, name in "\(owner)/\(name)" }.resolved
+        let renamed = ["acme-web": [listed("core-api", owner: "acme-web")]]
+        XCTAssertEqual(OwnerResolver.renameCandidates(local: [repo], listings: renamed, cached: confirmed), [repo])
+    }
+
     func testAnEntrySavedBeforeNamesWereKeptStillLoads() throws {
         let old = try JSONDecoder().decode(ResolvedOwner.self, from: Data(#"{"owner":"new-org","origin":"old-org","checked":["new-org"]}"#.utf8))
         XCTAssertNil(old.name)

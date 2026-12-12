@@ -9,6 +9,8 @@ struct ResolvedOwner: Codable, Equatable {
     var checked: [String] = []
     // The repo's current name on GitHub, when it differs from the one asked for.
     var name: String?
+    // GitHub was asked while the owner's listing didn't hold the repo and named nothing new.
+    var askedWhileUnlisted = false
 
     // A different repo at the path, like a fork cloned where a transferred repo was, names another owner in its origin.
     func applies(to originOwner: String) -> Bool {
@@ -18,7 +20,7 @@ struct ResolvedOwner: Codable, Equatable {
 
 extension ResolvedOwner {
     private enum CodingKeys: String, CodingKey {
-        case owner, origin, checked, name
+        case owner, origin, checked, name, askedWhileUnlisted
     }
 
     // Older builds saved the owner alone.
@@ -32,7 +34,8 @@ extension ResolvedOwner {
             owner: try container.decode(String.self, forKey: .owner),
             origin: try container.decodeIfPresent(String.self, forKey: .origin),
             checked: try container.decodeIfPresent([String].self, forKey: .checked) ?? [],
-            name: try container.decodeIfPresent(String.self, forKey: .name)
+            name: try container.decodeIfPresent(String.self, forKey: .name),
+            askedWhileUnlisted: try container.decodeIfPresent(Bool.self, forKey: .askedWhileUnlisted) ?? false
         )
     }
 }
@@ -52,38 +55,40 @@ enum OwnerResolver {
         }
     }
 
-    // Looked up when its own owner's listing worked and holds neither its GitHub name nor the name it was last resolved to,
-    // unless it is already known to belong to another owner or was already asked about with nothing new.
+    // Looked up when its current owner's listing worked and holds neither its GitHub name nor the name it was last resolved to,
+    // unless it was already asked about with nothing new while that listing didn't hold it.
     static func renameCandidates(local: [RepoRef], listings: [String: [GitHubRepo]], cached: [String: ResolvedOwner]) -> [RepoRef] {
         let cachedByKey = RepoPaths.keyed(cached)
-        let namesByOwner = Dictionary(listings.map { ($0.key.lowercased(), Set($0.value.map { $0.name.lowercased() })) }, uniquingKeysWith: { $0.union($1) })
+        let namesByOwner = listedNames(in: listings)
         return local.filter { repo in
-            let owner = repo.owner.lowercased()
-            guard let listed = namesByOwner[owner] else { return false }
-            let entry = cachedByKey[RepoPaths.key(repo.url.path)].flatMap { $0.applies(to: repo.owner) ? $0 : nil }
+            let entry = applying(cachedByKey, to: repo)
+            guard let listed = namesByOwner[(entry?.owner ?? repo.owner).lowercased()] else { return false }
             guard !listed.contains(repo.githubName.lowercased()), !(entry?.name.map { listed.contains($0.lowercased()) } ?? false) else { return false }
-            guard let entry else { return true }
-            guard entry.owner.lowercased() == owner else { return false }
-            return entry.name != nil || !entry.checked.contains(owner)
+            return entry.map { $0.name != nil || !$0.askedWhileUnlisted } ?? true
         }
     }
 
     // A lookup that finds nothing new (GitHub can't find the repo, or names it as before) is saved too, with no `name` and the
     // repo's own owner in `checked`, so it isn't asked again. `unconfirmed` holds the repos whose lookup failed any other way.
     static func resolve(
-        _ candidates: [RepoRef], listings: [String: [GitHubRepo]], lookup: (String, String) async throws -> String
+        _ candidates: [RepoRef], listings: [String: [GitHubRepo]], cached: [String: ResolvedOwner] = [:],
+        lookup: (String, String) async throws -> String
     ) async -> (resolved: [String: ResolvedOwner], unconfirmed: [RepoRef]) {
         let listedOwners = owners(in: listings)
+        let namesByOwner = listedNames(in: listings)
+        let cachedByKey = RepoPaths.keyed(cached)
         var resolved: [String: ResolvedOwner] = [:]
         var unconfirmed: [RepoRef] = []
         for repo in candidates {
             let checked = listedOwners[repo.githubName.lowercased()] ?? []
             let key = RepoPaths.key(repo.url.path)
+            let owner = applying(cachedByKey, to: repo)?.owner ?? repo.owner
+            let unlisted = namesByOwner[owner.lowercased()].map { !$0.contains(repo.githubName.lowercased()) } ?? false
             let fullName: String
             do {
                 fullName = try await lookup(repo.owner, repo.githubName)
             } catch GitHubError.notFound {
-                resolved[key] = unchanged(repo, checked: checked)
+                resolved[key] = unchanged(repo, owner: owner, checked: checked, unlisted: unlisted)
                 continue
             } catch {
                 unconfirmed.append(repo)
@@ -95,8 +100,8 @@ enum OwnerResolver {
                 continue
             }
             let renamed = parts[1].caseInsensitiveCompare(repo.githubName) != .orderedSame
-            if parts[0].caseInsensitiveCompare(repo.owner) == .orderedSame, !renamed {
-                resolved[key] = unchanged(repo, checked: checked)
+            if parts[0].caseInsensitiveCompare(owner) == .orderedSame, !renamed {
+                resolved[key] = unchanged(repo, owner: owner, checked: checked, unlisted: unlisted)
             } else {
                 resolved[key] = ResolvedOwner(owner: parts[0], origin: repo.owner, checked: checked, name: renamed ? parts[1] : nil)
             }
@@ -104,9 +109,20 @@ enum OwnerResolver {
         return (resolved, unconfirmed)
     }
 
-    private static func unchanged(_ repo: RepoRef, checked: [String]) -> ResolvedOwner {
-        let owner = repo.owner.lowercased()
-        return ResolvedOwner(owner: repo.owner, origin: repo.owner, checked: checked.contains(owner) ? checked : checked + [owner])
+    private static func unchanged(_ repo: RepoRef, owner: String, checked: [String], unlisted: Bool) -> ResolvedOwner {
+        let key = owner.lowercased()
+        return ResolvedOwner(
+            owner: owner, origin: repo.owner, checked: checked.contains(key) ? checked : checked + [key], askedWhileUnlisted: unlisted
+        )
+    }
+
+    private static func applying(_ cachedByKey: [String: ResolvedOwner], to repo: RepoRef) -> ResolvedOwner? {
+        cachedByKey[RepoPaths.key(repo.url.path)].flatMap { $0.applies(to: repo.owner) ? $0 : nil }
+    }
+
+    // Lowercased names each lowercased owner's listing holds.
+    private static func listedNames(in listings: [String: [GitHubRepo]]) -> [String: Set<String>] {
+        Dictionary(listings.map { ($0.key.lowercased(), Set($0.value.map { $0.name.lowercased() })) }, uniquingKeysWith: { $0.union($1) })
     }
 
     static func merge(cached: [String: ResolvedOwner], resolved: [String: ResolvedOwner]) -> [String: ResolvedOwner] {

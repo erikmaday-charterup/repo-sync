@@ -991,6 +991,28 @@ final class AppModelEndToEndTests: XCTestCase {
         XCTAssertEqual(names(model.statuses), ["api"])
         XCTAssertEqual(model.repos.map(\.movedTo), ["other-org"])
         XCTAssertEqual(model.history.first?.notes, ["api moved to other-org on GitHub."])
+        XCTAssertEqual(outcomes(model).values.filter(\.needsAttention).count, 0)
+        XCTAssertEqual(outcomes(model).values.map(\.reachedGitHub), [true])
+    }
+
+    // acme-web/api cloned in Code and synced once; other-org clones into Other
+    func testARepoTransferredAndThenRenamedIsNotClonedASecondTime() async throws {
+        try world.makeOrigin("acme-web", "api")
+        try world.clone("acme-web", "api", into: "Code")
+        _ = try world.folder("Other")
+        world.save(RepoSources(orgs: [org("acme-web", "Code"), org("other-org", "Other")], other: nil))
+        let model = try await world.launch()
+        try world.moveOrigin("acme-web", "api", to: "other-org")
+        await model.syncNow()?.value
+        await world.settle(model)
+        XCTAssertEqual(model.repos.map(\.owner), ["other-org"])
+
+        try world.renameOrigin("other-org", "api", to: "core-api")
+        await model.syncNow()?.value
+        await world.settle(model)
+        XCTAssertEqual(world.entries(in: "Code"), ["api"])
+        XCTAssertEqual(world.entries(in: "Other"), [])
+        XCTAssertEqual(model.repos.map(\.renamedTo), ["core-api"])
     }
 
     // acme-web/api cloned and synced once, then renamed to core-api, then acme-web/web-app is created on GitHub

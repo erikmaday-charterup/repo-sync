@@ -147,7 +147,7 @@ struct CloneCoordinator {
             .filter { !transferredPaths.contains(RepoPaths.key($0.url.path)) }
         let candidates = transferred + renamed
         guard !candidates.isEmpty else { return ([:], []) }
-        return await OwnerResolver.resolve(candidates, listings: listings, lookup: fullName)
+        return await OwnerResolver.resolve(candidates, listings: listings, cached: disk.resolvedOwners, lookup: fullName)
     }
 
     // Any failure here only leaves the marks as they were, so it gets no retry and never reaches the menu.
