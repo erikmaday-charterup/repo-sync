@@ -1,10 +1,11 @@
 import Foundation
 
 enum ArchivedRepos {
-    // Marks follow what the listings say; a repo whose owner wasn't listed this run, or that its listing doesn't hold, keeps what it had.
-    static func updated(_ archived: Set<String>, repos: [RepoRef], listings: [String: [GitHubRepo]]) -> Set<String> {
+    // Marks follow what the listings say; a repo whose owner wasn't listed this run, or that its listing doesn't hold, keeps what it had,
+    // and so does a known repo this run didn't find, like one in a folder that is briefly missing.
+    static func updated(_ archived: Set<String>, repos: [RepoRef], listings: [String: [GitHubRepo]], known: Set<String>?) -> Set<String> {
         let byOwner = Dictionary(listings.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { first, _ in first })
-        return Set(repos.compactMap { repo -> String? in
+        let found = Set(repos.compactMap { repo -> String? in
             let key = RepoPaths.key(repo.url.path)
             let name = repo.renamedTo ?? repo.githubName
             guard let listed = byOwner[repo.owner.lowercased()]?.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
@@ -12,26 +13,38 @@ enum ArchivedRepos {
             }
             return listed.archived ? key : nil
         })
+        let scannedKeys = Set(repos.map { RepoPaths.key($0.url.path) })
+        let knownKeys = Set((known ?? []).map(RepoPaths.key))
+        return found.union(archived.filter { !scannedKeys.contains($0) && knownKeys.contains($0) })
     }
 
+    // Excluded repos keep their marks but get no History line.
     static func newlyArchived(before: Set<String>, after: Set<String>, repos: [RepoRef]) -> [String] {
         repos.filter { repo in
             let key = RepoPaths.key(repo.url.path)
-            return after.contains(key) && !before.contains(key)
+            return !repo.excluded && after.contains(key) && !before.contains(key)
         }.map(\.name).sorted()
     }
 }
 
 enum GitHubMoves {
-    // A note for each repo whose rename or move on GitHub is new since `before`.
+    // A note for each repo, excluded ones aside, whose rename or move on GitHub is new since `before`. A repo whose folder moved since
+    // `before` is matched by its owner and GitHub name.
     static func notes(before: [RepoRef], after: [RepoRef]) -> [String] {
-        let previous = Dictionary(before.map { (RepoPaths.key($0.url.path), $0) }, uniquingKeysWith: { first, _ in first })
-        return after.flatMap { repo -> [String] in
-            let old = previous[RepoPaths.key(repo.url.path)]
+        let byPath = Dictionary(before.map { (RepoPaths.key($0.url.path), $0) }, uniquingKeysWith: { first, _ in first })
+        let byIdentity = Dictionary(before.map { (identity($0), $0) }, uniquingKeysWith: { first, _ in first })
+        return after.filter { !$0.excluded }.flatMap { repo -> [String] in
+            let old = byPath[RepoPaths.key(repo.url.path)] ?? byIdentity[identity(repo)]
             let renamed = repo.renamedTo.flatMap { $0 == old?.renamedTo ? nil : GitHubChangeCopy.renamedNote(repo.name, to: $0) }
             let moved = repo.movedTo.flatMap { $0 == old?.movedTo ? nil : GitHubChangeCopy.movedNote(repo.name, to: $0) }
             return [renamed, moved].compactMap { $0 }
         }
+    }
+
+    private static let identitySeparator = "/"
+
+    private static func identity(_ repo: RepoRef) -> String {
+        repo.owner.lowercased() + identitySeparator + repo.githubName.lowercased()
     }
 }
 

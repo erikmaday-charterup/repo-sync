@@ -956,6 +956,34 @@ final class AppModelEndToEndTests: XCTestCase {
         XCTAssertEqual(relaunched.archivedPaths.count, 2)
     }
 
+    // acme-web/api is cloned in Code; acme-infrastructure/infra, archived after the first sync, is cloned in Infra and only syncs
+    func testAFailedListingOfAnOrgThatOnlySyncsChangesNoMarkHistoryOrMenu() async throws {
+        try world.makeOrigin("acme-web", "api")
+        try world.makeOrigin("acme-infrastructure", "infra")
+        try world.clone("acme-web", "api", into: "Code")
+        try world.clone("acme-infrastructure", "infra", into: "Infra")
+        world.save(RepoSources(orgs: [org("acme-web", "Code"), org("acme-infrastructure", "Infra", clones: false)], other: nil))
+        let model = try await world.launch()
+        world.archive("acme-infrastructure", "infra")
+        await model.syncNow()?.value
+        await world.settle(model)
+        let marks = model.archivedPaths
+        let problems = model.orgProblems
+        XCTAssertEqual(marks.count, 1)
+
+        world.setListingDown("acme-infrastructure", true)
+        await model.syncNow()?.value
+        await world.settle(model)
+        let run = try XCTUnwrap(model.history.first)
+        XCTAssertNil(run.stopped)
+        XCTAssertEqual(run.failed.map(\.name), [])
+        XCTAssertEqual(run.notes, [])
+        XCTAssertEqual(model.archivedPaths, marks)
+        XCTAssertEqual(model.orgProblems, problems)
+        XCTAssertNil(model.menuBadge)
+        XCTAssertEqual(outcomes(model).values.filter(\.needsAttention).count, 0)
+    }
+
     // MARK: Repos renamed or moved on GitHub
 
     private func launchWithAPICloned() async throws -> AppModel {

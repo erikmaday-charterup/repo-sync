@@ -206,6 +206,15 @@ final class RepoTableTests: XCTestCase {
         XCTAssertEqual(rows.map { $0.change?.archived }, [true, true])
     }
 
+    func testTheArchivedScopeHoldsOnlyArchivedReposThatStillSync() {
+        let api = "\(eng)/api"
+        let webApp = "\(eng)/web-app"
+        let changes = [RepoPaths.key(api): GitHubChange(archived: true), RepoPaths.key(webApp): GitHubChange(archived: true)]
+        let rows = RepoTable.rows(live: [live("api", in: eng), live("web-app", in: eng), live("docs-site", in: eng)], statuses: [], exclusions: [webApp], changes: changes)
+        XCTAssertEqual(RepoTable.archived(rows).map(\.name), ["api"])
+        XCTAssertEqual(rows.first { $0.name == "web-app" }?.status, "Excluded")
+    }
+
     func testTheMostUsefulChangeIsTheOneShown() {
         XCTAssertEqual(GitHubChange(archived: true, renamedTo: "core-api").status, "Renamed to core-api on GitHub")
         XCTAssertEqual(GitHubChange(archived: true, renamedTo: "core-api", movedTo: "other-org").status, "Moved to other-org on GitHub")

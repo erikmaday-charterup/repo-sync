@@ -76,6 +76,11 @@ enum RepoTable {
         }
     }
 
+    // Excluded repos are left out: the segment is for finding archived repos that still sync.
+    static func archived(_ rows: [RepoTableRow]) -> [RepoTableRow] {
+        rows.filter { $0.change?.archived == true && !$0.isExcluded }
+    }
+
     // Repeated names always span folders, so the Folder column tells them apart and the repo column needs no hint.
     static func showsFolderColumn(_ rows: [RepoTableRow]) -> Bool {
         Set(rows.map { RepoPaths.key(RepoPaths.folder(of: $0.path)) }).count > 1
@@ -439,7 +444,7 @@ struct ReposView: View {
     }
 
     private var archivedCount: Int {
-        rows.filter { $0.change?.archived == true }.count
+        RepoTable.archived(rows).count
     }
 
     private func filtered(_ rows: [RepoTableRow]) -> [RepoTableRow] {
@@ -448,7 +453,7 @@ struct ReposView: View {
         case .all, .worktrees, .branches: scoped = rows
         case .notPulled: scoped = rows.filter { $0.statusRank > 0 }
         case .offMain: scoped = rows.filter(\.isOffDefault)
-        case .archived: scoped = rows.filter { $0.change?.archived == true }
+        case .archived: scoped = RepoTable.archived(rows)
         }
         return scoped.filter { RepoTable.matches($0, query: query) }
     }

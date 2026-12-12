@@ -8,6 +8,8 @@ enum SandboxGitHub {
     static let archivedMarker = "repo-sync-archived"
     // In an org's folder, it leaves the org out of your memberships while its repos still list, like an org you've left.
     static let notMemberMarker = "repo-sync-not-member"
+    // In an org's folder: listing its repos answers with a server error.
+    static let listingDownMarker = "repo-sync-listing-down"
     // In the sandbox folder: the network is down, so the stand-in GitHub can't be reached.
     static let offlineMarker = "repo-sync-offline"
     // In the sandbox folder: the network is up, but the stand-in GitHub doesn't answer, like a blocked port or an outage.
@@ -126,6 +128,8 @@ enum SandboxGitHub {
             return json(["login": all[index], "id": id])
         case 3 where parts[0] == "orgs" && parts[2] == "repos":
             guard orgs(in: root).contains(parts[1]) else { return notFound }
+            let listingDown = origins(in: root).appendingPathComponent(parts[1]).appendingPathComponent(listingDownMarker)
+            guard !FileManager.default.fileExists(atPath: listingDown.path) else { return (serverErrorStatus, Data("{}".utf8)) }
             return json(repos(org: parts[1], root: root))
         case 3 where parts[0] == "repos":
             guard let fullName = fullName(owner: parts[1], name: parts[2], root: root) else { return notFound }

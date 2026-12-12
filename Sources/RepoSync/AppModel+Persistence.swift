@@ -120,7 +120,8 @@ extension AppModel {
     }
 
     func saveState() {
-        githubNames = GitHubNames.kept(githubNames, repos: repos, known: knownPaths, pending: pendingDeletionPaths)
+        let keptNames = GitHubNames.kept(githubNames, repos: repos, known: knownPaths, pending: pendingDeletionPaths)
+        if keptNames != githubNames { githubNames = keptNames }
         let state = PersistedState.saving(
             lastSync: lastSync, statuses: statuses, access: access, accessChecked: accessChecked,
             knownPaths: knownPaths, pendingDeletionPaths: pendingDeletionPaths, legacy: legacyMirror, resolvedOwners: resolvedOwners,

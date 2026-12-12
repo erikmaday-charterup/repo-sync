@@ -97,6 +97,16 @@ final class SandboxWorld {
         Git.environment = SandboxGitHub.gitEnvironment(previousEnvironment, root: root)
     }
 
+    // Listing the org's repos fails while everything else answers.
+    func setListingDown(_ org: String, _ on: Bool) {
+        let marker = SandboxGitHub.origins(in: root).appendingPathComponent(org).appendingPathComponent(SandboxGitHub.listingDownMarker)
+        if on {
+            FileManager.default.createFile(atPath: marker.path, contents: nil)
+        } else {
+            try? FileManager.default.removeItem(at: marker)
+        }
+    }
+
     // The network is down.
     func setOffline(_ on: Bool) {
         setMarker(SandboxGitHub.offlineMarker, on)

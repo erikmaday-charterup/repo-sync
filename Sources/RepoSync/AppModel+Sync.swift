@@ -357,8 +357,9 @@ extension AppModel {
     private func noteArchivedRepos(_ result: CloneStepResult?) -> [String] {
         let listings = (result?.listings ?? [:]).merging(result?.markListings ?? [:]) { first, _ in first }
         let before = archivedPaths
-        archivedPaths = ArchivedRepos.updated(before, repos: repos, listings: listings)
-        return ArchivedRepos.newlyArchived(before: before, after: archivedPaths, repos: repos).map(GitHubChangeCopy.archivedNote)
+        let after = ArchivedRepos.updated(before, repos: repos, listings: listings, known: knownPaths)
+        if after != before { archivedPaths = after }
+        return ArchivedRepos.newlyArchived(before: before, after: after, repos: repos).map(GitHubChangeCopy.archivedNote)
     }
 
     private func adopt(_ report: AccessReport) {
