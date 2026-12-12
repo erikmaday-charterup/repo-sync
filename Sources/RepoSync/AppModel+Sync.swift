@@ -248,6 +248,7 @@ extension AppModel {
         saveState()
         logSummary(duration: Date().timeIntervalSince(started))
         announce(news)
+        await checkLeftoverBranches()
         await loadLive()
     }
 

@@ -302,7 +302,8 @@ enum SyncEngine {
             path: repo.url.path,
             branch: main?.branch ?? "detached",
             defaultBranch: defaultBranch,
-            worktrees: extras
+            worktrees: extras,
+            worktreesListed: main != nil
         )
     }
 }

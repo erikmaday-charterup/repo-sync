@@ -86,6 +86,8 @@ struct RepoLive: Identifiable {
     let branch: String
     let defaultBranch: String
     let worktrees: [Worktree]
+    // False when git couldn't list the worktrees, which would otherwise read as having none.
+    var worktreesListed = true
 
     var id: String { path }
     var isOffDefault: Bool { branch != defaultBranch || !worktrees.isEmpty }

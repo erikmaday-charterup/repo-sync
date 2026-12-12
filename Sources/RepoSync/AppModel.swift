@@ -165,6 +165,7 @@ final class AppModel: ObservableObject {
     @Published var worktreeDetails: [WorktreeDetails] = []
     @Published var liveLoaded = false
     @Published var backToMainPlan: BackToMainPlan?
+    @Published var leftoverBranches: [LeftoverBranch] = []
     // Brings the menu panel up for an action started from another window; tests replace it.
     private(set) var revealPanel: () -> Void = { PanelControl.show() }
 
@@ -218,6 +219,12 @@ final class AppModel: ObservableObject {
     private var darkSince: Date?
     // Repos the last sync never got to judge, which go first in the next one.
     var unjudgedPaths: Set<String> = []
+    // GitHub's saved answers about leftover branches, by `BranchCheckCache.key`.
+    var branchChecks: [String: BranchCheck] = [:]
+    // The tip each failed pull request lookup was for, kept only until the next sync asks again.
+    var failedBranchTips: [String: String] = [:]
+    // Keys of repos whose worktrees couldn't be listed, so none of their leftovers is asked about.
+    var unlistedWorktreeRepos: Set<String> = []
     static let tickInterval: TimeInterval = 30
     static let sleepGap: TimeInterval = tickInterval * 3
     // A dark wake is over in a minute or two; awake longer than this with the display off, the Mac is being kept awake.
@@ -253,6 +260,7 @@ final class AppModel: ObservableObject {
     let stateURL: URL
     let historyURL: URL
     let actionHistoryStore: ActionHistoryStore
+    let branchCheckStore: BranchCheckStore
     let logURL: URL
     let mode: RunMode
     let onboardingHome: URL
@@ -347,6 +355,7 @@ final class AppModel: ObservableObject {
         stateURL = support.appendingPathComponent("state.json")
         historyURL = support.appendingPathComponent("history.json")
         actionHistoryStore = ActionHistoryStore(url: support.appendingPathComponent("actions.json"))
+        branchCheckStore = BranchCheckStore(url: support.appendingPathComponent(BranchCheckStore.fileName))
 
         if let repos = folders.repos {
             try? fileManager.createDirectory(at: repos, withIntermediateDirectories: true)
@@ -377,6 +386,7 @@ final class AppModel: ObservableObject {
         // A saved state that couldn't reach GitHub gets a sync at launch, rather than a promise of one in a few minutes.
         if case .unreachable = access { schedule = schedule.attempted(at: .distantPast, outcome: .unreachable) }
         actionHistory = actionHistoryStore.load()
+        if !isPreview { branchChecks = branchCheckStore.load() }
         if sourcesRefused { log("Sandbox: refused the saved repo sources, which have a folder outside the sandbox folder") }
 
         openAtLogin = SMAppService.mainApp.status == .enabled

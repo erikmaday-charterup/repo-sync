@@ -56,4 +56,49 @@ final class BranchChecksTests: XCTestCase {
         let missing = await BranchChecks.isBehind(first, c, in: clone)
         XCTAssertEqual([behind, ahead, missing], [true, false, false])
     }
+
+    func testASavedAnswerIsUsedOnlyForTheSameTipAndGoesStaleUnlessMerged() {
+        let now = Date(timeIntervalSince1970: 1_797_000_000), tip = String(repeating: "a", count: 40)
+        let branch = LeftoverBranch(repoName: "api", repoPath: "/code/api", name: "feature/x", upstream: "feature/x", tip: tip, verdict: .notChecked)
+        let key = BranchCheckCache.key(repoPath: "/code/api", branch: "feature/x")
+        let saved = { (verdict: SavedVerdict, age: TimeInterval, savedTip: String) in [key: BranchCheck(tip: savedTip, verdict: verdict, checked: now.addingTimeInterval(-age))] }
+        let year: TimeInterval = 365 * 86_400
+
+        XCTAssertEqual(BranchCheckCache.verdict(for: branch, in: saved(.merged(88), year, tip), now: now), .mergedInPullRequest(88))
+        XCTAssertEqual(BranchCheckCache.verdict(for: branch, in: saved(.notMerged, 3600, tip), now: now), .notMerged)
+        XCTAssertNil(BranchCheckCache.verdict(for: branch, in: saved(.notMerged, 86_400, tip), now: now))
+        XCTAssertNil(BranchCheckCache.verdict(for: branch, in: saved(.merged(88), 0, String(repeating: "b", count: 40)), now: now))
+        XCTAssertEqual(BranchCheckCache.pruned(saved(.merged(88), 0, tip), keeping: []), [:])
+    }
+
+    func testOnlyAnswersFromGitHubAreEverSaved() {
+        XCTAssertEqual(SavedVerdict(.mergedInPullRequest(88)), .merged(88))
+        XCTAssertEqual(SavedVerdict(.neverPushed), .neverPushed)
+        XCTAssertEqual(SavedVerdict(.notMerged), .notMerged)
+        for verdict in [BranchVerdict.couldNotCheck, .notChecked, .checkedOut, .inWorktree, .hasStash, .mergedIntoDefault("main")] {
+            XCTAssertNil(SavedVerdict(verdict))
+        }
+    }
+
+    func testNothingIsDeletableOrSettledInARepoWhoseWorktreesCouldntBeListed() {
+        let now = Date(timeIntervalSince1970: 1_797_000_000)
+        let leftover = { (name: String, verdict: BranchVerdict) in
+            LeftoverBranch(repoName: "api", repoPath: "/code/api", name: name, upstream: name, tip: self.a, verdict: verdict)
+        }
+        let branches = [leftover("chore/typos", .mergedIntoDefault("main")), leftover("feature/x", .notChecked), leftover("wip", .hasStash)]
+        let cache = [BranchCheckCache.key(repoPath: "/code/api", branch: "feature/x"): BranchCheck(tip: a, verdict: .merged(88), checked: now)]
+
+        let unlisted = BranchCheckCache.settled(branches, worktreesListed: false, cache: cache, failedTips: [:], now: now)
+        XCTAssertEqual(unlisted.map(\.verdict), [.notChecked, .notChecked, .hasStash])
+        let listed = BranchCheckCache.settled(branches, worktreesListed: true, cache: cache, failedTips: [:], now: now)
+        XCTAssertEqual(listed.map(\.verdict), [.mergedIntoDefault("main"), .mergedInPullRequest(88), .hasStash])
+    }
+
+    func testAFailedRequestIsRememberedOnlyForTheTipItWasFor() {
+        let now = Date(timeIntervalSince1970: 1_797_000_000)
+        let branch = LeftoverBranch(repoName: "api", repoPath: "/code/api", name: "feature/x", upstream: "feature/x", tip: a, verdict: .notChecked)
+        let key = BranchCheckCache.key(repoPath: "/code/api", branch: "feature/x")
+        XCTAssertEqual(BranchCheckCache.settled([branch], worktreesListed: true, cache: [:], failedTips: [key: a], now: now).map(\.verdict), [.couldNotCheck])
+        XCTAssertEqual(BranchCheckCache.settled([branch], worktreesListed: true, cache: [:], failedTips: [key: b], now: now).map(\.verdict), [.notChecked])
+    }
 }
