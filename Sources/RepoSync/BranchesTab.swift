@@ -41,6 +41,7 @@ struct BranchesTab: View {
                     if branch.verdict.isDeletable {
                         TextButton(title: BranchCopy.delete) { model.deleteBranch(branch) }
                             .disabled(busy)
+                            .accessibilityLabel(BranchCopy.deleteLabel(branch.name, repo: branch.repoName))
                     }
                 }
                 .width(min: 60, ideal: 60, max: 60)

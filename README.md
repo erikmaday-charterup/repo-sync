@@ -25,10 +25,10 @@ From then on it keeps the default branch current on a schedule. It never deletes
 
 ## What it never does
 
-- It never changes your git or gh settings. It only tells you what to run.
+- It never changes your git or gh settings on its own. It only tells you what to run.
 - It never clones a repo you didn't choose. Cloning starts only after you've looked through an organization's repos in Choose repos and pressed the button.
 - It never deletes a repo folder, and it never stashes unless you ask.
-- It never deletes a branch unless you click, and only a local branch that GitHub merged. Nothing is ever deleted on GitHub.
+- It never deletes a branch unless you click, and only a local branch whose commits are already on GitHub. Nothing is ever deleted on GitHub.
 
 ## Organizations and folders
 
@@ -95,7 +95,7 @@ Deleting removes only the local branch. History records each deleted branch with
 git branch fix/rate-limits a1b2c3d
 ```
 
-Git keeps a deleted branch's commits for a while, not for ever. A branch that was merged into the default branch is always there. For one merged by pull request, GitHub keeps its commits on the pull request.
+Git keeps a deleted branch's commits for a while, not forever. A branch that was merged into the default branch is always there. For one merged by pull request, GitHub keeps its commits on the pull request.
 
 A branch that was pushed without tracking set up looks like it was never pushed, so it isn't listed.
 
@@ -123,7 +123,7 @@ gh auth login            # sign gh in to GitHub
 gh auth setup-git        # let git use gh's login
 ```
 
-Repo Sync never changes your git or gh setup; it only tells you what to run. Background syncs never show a password prompt. If gh is later signed out or uninstalled, the panel says what's wrong and which command fixes it, and existing repos keep syncing as long as git can still reach GitHub.
+Repo Sync never changes your git or gh setup on its own; it only tells you what to run. Background syncs never show a password prompt. If gh is later signed out or uninstalled, the panel says what's wrong and which command fixes it, and existing repos keep syncing as long as git can still reach GitHub.
 
 ## Command line
 

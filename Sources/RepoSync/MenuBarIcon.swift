@@ -27,11 +27,10 @@ enum MenuBarIcon {
     private static let dotSize: CGFloat = 6
     private static let failureSize: CGFloat = 9
 
-    // Nil for the update mark, which takes the menu bar's own color.
-    private static var updateImage: NSImage? {
-        NSImage(systemSymbolName: updateSymbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 8.5, weight: .regular))
-    }
+    private static let updateImage = NSImage(systemSymbolName: updateSymbol, accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 8.5, weight: .regular))
 
+    // Nil for the update mark, which takes the menu bar's own color.
     static func color(of badge: MenuBadge) -> NSColor? {
         switch badge {
         case .failure: return .systemRed

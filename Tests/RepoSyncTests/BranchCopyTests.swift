@@ -11,6 +11,10 @@ final class BranchCopyTests: XCTestCase {
         XCTAssertNil(BranchCopy.menuRow(0))
     }
 
+    func testEachDeleteButtonNamesItsBranchForVoiceOver() {
+        XCTAssertEqual(BranchCopy.deleteLabel("feature/login-form", repo: "api"), "Delete feature/login-form in api")
+    }
+
     func testTheFooterCountsWhatIsShown() {
         XCTAssertEqual(BranchCopy.footer(shown: 5, total: 5), "5 branches")
         XCTAssertEqual(BranchCopy.footer(shown: 1, total: 1), "1 branch")

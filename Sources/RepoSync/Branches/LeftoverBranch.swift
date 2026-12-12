@@ -45,6 +45,10 @@ enum BranchCopy {
     }
 
     static let delete = "Delete"
+
+    static func deleteLabel(_ branch: String, repo: String) -> String {
+        "Delete \(branch) in \(repo)"
+    }
     static let confirmTitle = "Delete these merged branches?"
     static let confirmNote = "Only the local branches are deleted. Each one's last commit is recorded in History."
     static let emptyTitle = "No leftover branches"

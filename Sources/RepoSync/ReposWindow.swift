@@ -465,14 +465,19 @@ enum ReposWindow {
     nonisolated static let scopeRequested = Notification.Name("ReposWindowScopeRequested")
     private static var window: NSWindow?
 
-    static func show(model: AppModel) {
-        show(model: model, scope: .all)
+    // Only a row that asks for a tab moves an open window off the tab it shows.
+    nonisolated static func scopeToRequest(alreadyOpen: Bool, asked: RepoScope?) -> RepoScope? {
+        alreadyOpen ? asked : nil
     }
 
-    static func show(model: AppModel, scope: RepoScope) {
+    static func show(model: AppModel) {
+        show(model: model, scope: nil)
+    }
+
+    static func show(model: AppModel, scope: RepoScope?) {
         let opened = window != nil
         if window == nil {
-            let hosting = NSHostingController(rootView: ReposView(scope: scope).environmentObject(model))
+            let hosting = NSHostingController(rootView: ReposView(scope: scope ?? .all).environmentObject(model))
             // Only the minimum size, so the resizable window never chases SwiftUI's preferred size (see OnboardingWindow).
             hosting.sizingOptions = [.minSize]
             let newWindow = NSWindow(contentViewController: hosting)
@@ -484,7 +489,7 @@ enum ReposWindow {
             newWindow.setFrameAutosaveName("ReposWindow")
             window = newWindow
         }
-        if opened { NotificationCenter.default.post(name: scopeRequested, object: scope) }
+        if let request = scopeToRequest(alreadyOpen: opened, asked: scope) { NotificationCenter.default.post(name: scopeRequested, object: request) }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }

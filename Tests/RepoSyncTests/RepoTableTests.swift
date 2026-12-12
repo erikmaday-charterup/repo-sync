@@ -215,6 +215,12 @@ final class RepoTableTests: XCTestCase {
         XCTAssertEqual(rows.first { $0.name == "web-app" }?.status, "Excluded")
     }
 
+    func testOnlyTheBranchCleanupRowMovesAnOpenWindowToAnotherTab() {
+        XCTAssertNil(ReposWindow.scopeToRequest(alreadyOpen: true, asked: nil))
+        XCTAssertEqual(ReposWindow.scopeToRequest(alreadyOpen: true, asked: .branches), .branches)
+        XCTAssertNil(ReposWindow.scopeToRequest(alreadyOpen: false, asked: .branches))
+    }
+
     func testTheMostUsefulChangeIsTheOneShown() {
         XCTAssertEqual(GitHubChange(archived: true, renamedTo: "core-api").status, "Renamed to core-api on GitHub")
         XCTAssertEqual(GitHubChange(archived: true, renamedTo: "core-api", movedTo: "other-org").status, "Moved to other-org on GitHub")
