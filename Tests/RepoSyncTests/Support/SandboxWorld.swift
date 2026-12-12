@@ -122,6 +122,15 @@ final class SandboxWorld {
         setMarker(SandboxGitHub.lookupDownMarker, on)
     }
 
+    // Pull request lookups time out while the rest of GitHub answers.
+    func setPullsUnreachable(_ on: Bool) {
+        setMarker(SandboxGitHub.pullsUnreachableMarker, on)
+    }
+
+    var pullRequestLookups: Int {
+        (try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(SandboxGitHub.pullsRequestsFolderName).path))?.count ?? 0
+    }
+
     // GitHub's API answers with an HTTP status ("500", "401") or asks for single sign-on ("sso"); nil answers normally.
     func setGitHubError(_ answer: String?) {
         setMarker(SandboxGitHub.githubErrorMarker, answer != nil, contents: answer ?? "")

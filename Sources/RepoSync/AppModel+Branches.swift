@@ -124,10 +124,12 @@ extension AppModel {
             guard let saved = SavedVerdict(verdict) else { continue }
             updated[BranchCheckCache.key(branch)] = BranchCheck(tip: branch.tip, verdict: saved, checked: now)
         }
-        failedBranchTips = Dictionary(
-            answers.filter { $0.1 == .couldNotCheck }.map { (BranchCheckCache.key($0.0), $0.0.tip) }, uniquingKeysWith: { first, _ in first }
-        )
         let answered = Dictionary(answers.map { (BranchCheckCache.key($0.0), $0) }, uniquingKeysWith: { first, _ in first })
+        // A branch not asked about this sync keeps the failure it had.
+        let unasked = failedBranchTips.filter { answered[$0.key] == nil }
+        failedBranchTips = unasked.merging(
+            answers.filter { $0.1 == .couldNotCheck }.map { (BranchCheckCache.key($0.0), $0.0.tip) }, uniquingKeysWith: { _, new in new }
+        )
         leftoverBranches = leftoverBranches.map { branch in
             guard let answer = answered[BranchCheckCache.key(branch)], answer.0.tip == branch.tip else { return branch }
             var settled = branch
@@ -140,17 +142,26 @@ extension AppModel {
         branchCheckStore.save(kept)
     }
 
-    // With no token it asks nothing.
+    // With no token it asks nothing. Once GitHub can't be reached, no further lookup starts; the branches left are asked at the next sync.
     private func ask(about asking: [(LeftoverBranch, RepoRef)]) async -> [(LeftoverBranch, BranchVerdict)] {
         guard let client = await githubClient() else { return [] }
-        return await concurrentMap(asking, limit: Self.pullRequestConcurrency) { branch, repo -> (LeftoverBranch, BranchVerdict) in
+        let reach = ReachLost()
+        let answers = await concurrentMap(asking, limit: Self.pullRequestConcurrency) { branch, repo -> (LeftoverBranch, BranchVerdict)? in
+            guard !reach.lost else { return nil }
             do {
                 let pulls = try await client.closedPullRequests(owner: repo.movedTo ?? repo.owner, repo: repo.renamedTo ?? repo.githubName, head: branch.upstream)
                 return (branch, await BranchChecks.verdict(tip: branch.tip, pulls: pulls) { await BranchChecks.isBehind($0, $1, in: repo.url) })
             } catch {
+                if error is URLError { reach.lost = true }
                 self.log("Couldn't check \(branch.name) in \(branch.repoName) with GitHub: \(Self.describe(error))")
                 return (branch, .couldNotCheck)
             }
         }
+        return answers.compactMap { $0 }
     }
+}
+
+@MainActor
+private final class ReachLost {
+    var lost = false
 }

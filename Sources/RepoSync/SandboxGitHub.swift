@@ -18,6 +18,10 @@ enum SandboxGitHub {
     static let githubErrorMarker = "repo-sync-github-error"
     // In the sandbox folder: lookups of single repos answer with a server error while listings still answer.
     static let lookupDownMarker = "repo-sync-lookup-down"
+    // In the sandbox folder: pull request lookups time out, as when GitHub stops answering partway through a sync.
+    static let pullsUnreachableMarker = "repo-sync-pulls-unreachable"
+    // In the sandbox folder: one file per pull request lookup the stand-in GitHub received, so lookups at once never overwrite each other.
+    static let pullsRequestsFolderName = "repo-sync-pulls-requests"
     // In a bare repo: the pull requests the stand-in GitHub answers with, as GitHub's own array shape.
     static let pullsFileName = "repo-sync-pulls.json"
     static let offlineDetail = "Could not resolve host: github.com"
@@ -86,6 +90,17 @@ enum SandboxGitHub {
         return (Int(text) ?? serverErrorStatus, [:])
     }
 
+    private static func isPullsLookup(_ url: URL) -> Bool {
+        let parts = url.path.split(separator: "/")
+        return parts.count == 4 && parts[0] == "repos" && parts[3] == "pulls"
+    }
+
+    private static func notePullsRequest(_ url: URL, root: URL) {
+        let folder = root.appendingPathComponent(pullsRequestsFolderName)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: folder.appendingPathComponent(UUID().uuidString).path, contents: Data(url.absoluteString.utf8))
+    }
+
     static func checkAccess(using repo: RepoRef, root: URL) async -> AccessState {
         if isOffline(root: root) { return .unreachable(detail: offlineDetail) }
         if has(githubDownMarker, root: root) { return .unreachable(detail: downDetail) }
@@ -97,6 +112,10 @@ enum SandboxGitHub {
             guard let url = request.url else { throw GitHubError.malformed }
             if isOffline(root: root) { throw URLError(.notConnectedToInternet) }
             if has(githubDownMarker, root: root) { throw URLError(.timedOut) }
+            if isPullsLookup(url) {
+                notePullsRequest(url, root: root)
+                if has(pullsUnreachableMarker, root: root) { throw URLError(.timedOut) }
+            }
             if let answer = errorAnswer(root: root), let http = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: nil, headerFields: answer.headers) {
                 return (Data("{}".utf8), http)
             }

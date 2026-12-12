@@ -55,6 +55,30 @@ final class BranchCleanupEndToEndTests: XCTestCase {
         XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.notMerged])
     }
 
+    func testOnceGitHubCantBeReachedNoFurtherBranchIsAskedAboutInThatSync() async throws {
+        let clone = try world.folder("Code").appendingPathComponent("api")
+        let names = (1...10).map { "feature/task-\($0)" }
+        for name in names {
+            let tip = try world.makeLeftoverBranch(name, in: clone, org: "acme-web", name: "api", merged: .squash)
+            try world.recordPullRequest("acme-web", "api", number: 100 + names.firstIndex(of: name)!, head: name, headSHA: tip, merged: true)
+        }
+        world.setOffline(true)
+        let model = try await world.launch()
+        world.setOffline(false)
+        world.setPullsUnreachable(true)
+        await sync(model)
+        XCTAssertEqual(model.leftoverBranches.count, names.count)
+        XCTAssertGreaterThan(world.pullRequestLookups, 0)
+        XCTAssertLessThanOrEqual(world.pullRequestLookups, AppModel.pullRequestConcurrency)
+        XCTAssertEqual(model.deletableBranches, [])
+        XCTAssertTrue(model.leftoverBranches.allSatisfy { $0.verdict == .notChecked || $0.verdict == .couldNotCheck })
+        XCTAssertNil(model.menuBadge)
+
+        world.setPullsUnreachable(false)
+        await sync(model)
+        XCTAssertEqual(Set(model.deletableBranches.map(\.name)), Set(names))
+    }
+
     // Offline from the launch, since launching syncs at once and that sync would ask.
     func testNothingIsAskedWhileOffline() async throws {
         let clone = try world.folder("Code").appendingPathComponent("api")
