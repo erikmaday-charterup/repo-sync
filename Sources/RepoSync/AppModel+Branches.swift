@@ -39,7 +39,7 @@ extension AppModel {
     func deleteBranch(_ branch: LeftoverBranch) -> Task<Void, Never>? {
         runAction(total: 1, recordsSummary: false) { [self] in
             let outcome = await deleteRecordingEach([branch]).first ?? .changed
-            return (branchLine(branch, outcome: outcome), outcome != .deleted)
+            return (ActionSummary.branchLine(branch.name, repo: branch.repoName, commit: branch.tip, outcome: outcome), outcome != .deleted)
         }
     }
 
@@ -72,8 +72,13 @@ extension AppModel {
                 fresh[key] = read
             }
             let outcome = await deleteIfStillDeletable(branch, fresh: read)
-            if case .failed(let reason) = outcome { log("Couldn't delete \(branch.name) in \(branch.repoName): \(reason)") }
-            recordAction(ActionRun(started: Date(), summary: branchLine(branch, outcome: outcome), failed: outcome != .deleted))
+            let line = ActionSummary.branchLine(branch.name, repo: branch.repoName, commit: branch.tip, outcome: outcome)
+            switch outcome {
+            case .deleted: log(ActionSummary.deletedBranchLog(branch.name, repo: branch.repoName, commit: branch.tip))
+            case .failed: log(line)
+            case .changed, .inUse: break
+            }
+            recordAction(ActionRun(started: Date(), summary: line, failed: outcome != .deleted))
             outcomes.append(outcome)
             advanceActionProgress(done: outcomes.count, total: branches.count)
         }
@@ -101,12 +106,6 @@ extension AppModel {
         guard entry.worktreesListed else { return .unreadable(ActionSummary.worktreesNotListed) }
         guard let stashed = await Stashes.stashedBranches(in: repo.url) else { return .unreadable(ActionSummary.stashesNotListed) }
         return .listed(await Self.leftovers(in: repo, entry: entry, stashed: stashed, cache: branchChecks, failedTips: failedBranchTips, now: now))
-    }
-
-    private func branchLine(_ branch: LeftoverBranch, outcome: BranchDelete.Outcome) -> String {
-        outcome == .deleted
-            ? ActionSummary.deletedBranch(branch.name, repo: branch.repoName, commit: branch.tip)
-            : ActionSummary.keptBranch(branch.name, repo: branch.repoName, outcome: outcome)
     }
 
     // Runs on the leftovers read after this sync's fetch and publishes the answers; a failed request fails nothing in the sync.

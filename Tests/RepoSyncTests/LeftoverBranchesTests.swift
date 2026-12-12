@@ -56,6 +56,28 @@ final class LeftoverBranchesTests: XCTestCase {
         XCTAssertEqual(Dictionary(uniqueKeysWithValues: found.map { ($0.name, $0.verdict) }), ["here": .checkedOut, "elsewhere": .inWorktree, "stashed": .hasStash])
     }
 
+    func testABranchMergedOnGitHubWithAFurtherLocalCommitIsNotCalledMerged() async throws {
+        try world.makeLeftoverBranch("chore/typos", in: clone, org: "acme-web", name: "api", merged: .mergeCommit)
+        try world.git(["switch", "-q", "chore/typos"], in: clone)
+        try world.git(["commit", "-q", "--allow-empty", "-m", "One more"], in: clone)
+        try world.git(["switch", "-q", "main"], in: clone)
+        let verdicts = await read().map(\.verdict)
+        XCTAssertEqual(verdicts, [.notChecked])
+    }
+
+    func testABranchWhoseUpstreamIsGoneFromAnotherRemoteIsNotListed() async throws {
+        try world.git(["remote", "add", "fork", world.bare("acme-web", "api").path], in: clone)
+        try world.git(["switch", "-q", "-c", "feature/forked"], in: clone)
+        try world.git(["commit", "-q", "--allow-empty", "-m", "Work on the fork"], in: clone)
+        try world.git(["push", "-q", "-u", "fork", "feature/forked"], in: clone)
+        try world.git(["switch", "-q", "main"], in: clone)
+        try world.git(["push", "-q", "fork", "--delete", "feature/forked"], in: clone)
+        try world.git(["fetch", "-q", "--prune", "fork"], in: clone)
+        XCTAssertTrue(try world.git(["for-each-ref", "--format=%(upstream:track)", "refs/heads/feature/forked"], in: clone).contains("gone"))
+        let found = await read()
+        XCTAssertEqual(found, [])
+    }
+
     func testNothingIsCalledMergedWhenTheOriginHasNoDefaultBranchRef() async throws {
         try world.makeLeftoverBranch("chore/typos", in: clone, org: "acme-web", name: "api", merged: .mergeCommit)
         try world.git(["update-ref", "-d", "refs/remotes/origin/main"], in: clone)
@@ -63,7 +85,7 @@ final class LeftoverBranchesTests: XCTestCase {
         XCTAssertEqual(verdicts, [.notChecked])
     }
 
-    func testTheStatusTextsAreTheOnesTheDesignNames() {
+    func testEachVerdictHasItsStatusText() {
         XCTAssertEqual(BranchCopy.status(.mergedIntoDefault("main")), "Merged into main")
         XCTAssertEqual(BranchCopy.status(.mergedInPullRequest(412)), "Merged in #412")
         XCTAssertEqual(BranchCopy.status(.neverPushed), "Has commits that were never pushed")

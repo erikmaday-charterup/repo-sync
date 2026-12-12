@@ -136,7 +136,7 @@ enum SandboxGitHub {
             return json(["full_name": fullName])
         case 4 where parts[0] == "repos" && parts[3] == "pulls":
             guard let bare = bareRepo(owner: parts[1], name: parts[2], root: root) else { return notFound }
-            return json(pulls(in: bare, head: headBranch(of: url)))
+            return json(pulls(in: bare, head: head(of: url)))
         default:
             return notFound
         }
@@ -194,15 +194,22 @@ enum SandboxGitHub {
         return nil
     }
 
-    private static func headBranch(of url: URL) -> String? {
-        let head = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == headQueryName }?.value
-        return head?.split(separator: headSeparator, maxSplits: 1).last.map(String.init)
+    // GitHub's `owner:branch`, where the owner is the one the repo's pull requests come from.
+    private static func head(of url: URL) -> (owner: String?, branch: String)? {
+        guard let head = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == headQueryName })?.value else {
+            return nil
+        }
+        let parts = head.split(separator: headSeparator, maxSplits: 1).map(String.init)
+        return parts.count == 2 ? (parts[0], parts[1]) : (nil, head)
     }
 
-    private static func pulls(in bare: URL, head branch: String?) -> [[String: Any]] {
+    // A head naming another owner than the one the repo is under now matches nothing, as on GitHub.
+    private static func pulls(in bare: URL, head: (owner: String?, branch: String)?) -> [[String: Any]] {
         guard let data = FileManager.default.contents(atPath: bare.appendingPathComponent(pullsFileName).path),
               let all = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return [] }
-        return all.filter { ($0["head"] as? [String: Any])?["ref"] as? String == branch }
+        let currentOwner = bare.deletingLastPathComponent().lastPathComponent
+        if let owner = head?.owner, owner.caseInsensitiveCompare(currentOwner) != .orderedSame { return [] }
+        return all.filter { ($0["head"] as? [String: Any])?["ref"] as? String == head?.branch }
     }
 
     private static func isLink(_ url: URL) -> Bool {

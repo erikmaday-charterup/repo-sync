@@ -91,6 +91,55 @@ final class BranchDeleteTests: XCTestCase {
         XCTAssertEqual(trimmed(try world.git(["rev-parse", "refs/heads/fix/rate-limits"], in: clone)), moved)
     }
 
+    // `git rebase --update-refs` moves the branches stacked under the one it rebases when it finishes, so those are in use too.
+    func testABranchARebaseWillMoveIsKept() async throws {
+        let tree = URL(fileURLWithPath: world.path("Trees/stack"))
+        try world.git(["worktree", "add", "-q", "-b", "feature/stack", tree.path, "main"], in: clone)
+        try Data("stacked".utf8).write(to: tree.appendingPathComponent("stack.txt"))
+        try world.git(["add", "stack.txt"], in: tree)
+        try world.git(["commit", "-q", "-m", "Stack a change"], in: tree)
+        try world.git(["branch", "fix/stack-base"], in: tree)
+        let base = trimmed(try world.git(["rev-parse", "HEAD"], in: tree))
+        try world.git(["commit", "-q", "--allow-empty", "-m", "Stack another"], in: tree)
+        try world.git(["switch", "-q", "-c", "conflict", "main"], in: clone)
+        try Data("other".utf8).write(to: clone.appendingPathComponent("stack.txt"))
+        try world.git(["add", "stack.txt"], in: clone)
+        try world.git(["commit", "-q", "-m", "Change it differently"], in: clone)
+        try world.git(["switch", "-q", "main"], in: clone)
+        XCTAssertThrowsError(try world.git(["rebase", "--update-refs", "conflict"], in: tree))
+
+        let stacked = LeftoverBranch(
+            repoName: "api", repoPath: clone.path, name: "fix/stack-base", upstream: "fix/stack-base", tip: base, verdict: .mergedIntoDefault("main")
+        )
+        let outcome = await BranchDelete.delete(stacked, repo: clone)
+        XCTAssertEqual(outcome, .inUse)
+        XCTAssertEqual(trimmed(try world.git(["rev-parse", "refs/heads/fix/stack-base"], in: clone)), base)
+    }
+
+    func testABranchInAWorktreeWhoseFolderWasDeletedByHandIsKept() async throws {
+        let tree = URL(fileURLWithPath: world.path("Trees/fix"))
+        try world.git(["worktree", "add", tree.path, "fix/rate-limits"], in: clone)
+        try FileManager.default.removeItem(at: tree)
+        XCTAssertTrue(try world.git(["worktree", "list", "--porcelain"], in: clone).contains("prunable"))
+        let outcome = await BranchDelete.delete(leftover, repo: clone)
+        XCTAssertEqual(outcome, .inUse)
+        XCTAssertNotEqual(try world.git(["branch", "--list", "fix/rate-limits"], in: clone), "")
+    }
+
+    // Run from a linked worktree, the main checkout and every other worktree still count.
+    func testABranchCheckedOutInTheMainCheckoutIsKeptWhenDeletingFromALinkedWorktree() async throws {
+        let tree = URL(fileURLWithPath: world.path("Trees/side"))
+        try world.git(["worktree", "add", "-q", "-b", "side", tree.path, "main"], in: clone)
+        try world.git(["switch", "-q", "fix/rate-limits"], in: clone)
+        let checkedOut = await BranchDelete.delete(leftover, repo: tree)
+        XCTAssertEqual(checkedOut, .inUse)
+        try world.git(["bisect", "start"], in: clone)
+        try world.git(["switch", "-q", "--detach", "main"], in: clone)
+        let bisecting = await BranchDelete.delete(leftover, repo: tree)
+        XCTAssertEqual(bisecting, .inUse)
+        XCTAssertNotEqual(try world.git(["branch", "--list", "fix/rate-limits"], in: clone), "")
+    }
+
     func testABranchBeingBisectedHereIsKept() async throws {
         try world.git(["switch", "-q", "fix/rate-limits"], in: clone)
         try world.git(["bisect", "start"], in: clone)
@@ -127,9 +176,14 @@ final class BranchDeleteTests: XCTestCase {
 
     func testTheHistoryLineCarriesTheCommit() {
         XCTAssertEqual(ActionSummary.deletedBranch("fix/rate-limits", repo: "api", commit: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"), "Deleted fix/rate-limits in api (was a1b2c3d)")
-        XCTAssertEqual(ActionSummary.keptBranch("fix/rate-limits", repo: "api", outcome: .changed), "Kept fix/rate-limits in api: it changed since it was checked")
-        XCTAssertEqual(ActionSummary.keptBranch("fix/rate-limits", repo: "api", outcome: .inUse), "Kept fix/rate-limits in api: it's checked out")
-        XCTAssertEqual(ActionSummary.keptBranch("fix/rate-limits", repo: "api", outcome: .failed("its worktrees couldn't be listed")), "Couldn't delete fix/rate-limits in api: its worktrees couldn't be listed")
+        XCTAssertEqual(ActionSummary.branchLine("fix/rate-limits", repo: "api", commit: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", outcome: .changed), "Kept fix/rate-limits in api: it changed since it was checked")
+        XCTAssertEqual(ActionSummary.branchLine("fix/rate-limits", repo: "api", commit: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", outcome: .inUse), "Kept fix/rate-limits in api: it's checked out")
+        XCTAssertEqual(ActionSummary.branchLine("fix/rate-limits", repo: "api", commit: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", outcome: .failed("its worktrees couldn't be listed")), "Couldn't delete fix/rate-limits in api: its worktrees couldn't be listed")
+        XCTAssertEqual(ActionSummary.branchLine("fix/rate-limits", repo: "api", commit: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", outcome: .deleted), "Deleted fix/rate-limits in api (was a1b2c3d)")
+        XCTAssertEqual(
+            ActionSummary.deletedBranchLog("fix/rate-limits", repo: "api", commit: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"),
+            "Deleted fix/rate-limits in api, which was at commit a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+        )
         XCTAssertEqual(ActionSummary.deletedBranches(3), "Deleted 3 merged branches")
         XCTAssertEqual(ActionSummary.deletedBranches(1), "Deleted 1 merged branch")
     }

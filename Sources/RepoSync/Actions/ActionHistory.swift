@@ -150,13 +150,18 @@ enum ActionSummary {
         "Deleted \(name) in \(repo) (was \(BranchCopy.shortCommit(commit)))"
     }
 
-    static func keptBranch(_ name: String, repo: String, outcome: BranchDelete.Outcome) -> String {
+    static func branchLine(_ name: String, repo: String, commit: String, outcome: BranchDelete.Outcome) -> String {
         switch outcome {
+        case .deleted: return deletedBranch(name, repo: repo, commit: commit)
         case .changed: return "Kept \(name) in \(repo): it changed since it was checked"
         case .inUse: return "Kept \(name) in \(repo): it's checked out"
         case .failed(let reason): return "Couldn't delete \(name) in \(repo): \(reason)"
-        case .deleted: return "Deleted \(name) in \(repo)"
         }
+    }
+
+    // The full commit, since a short one can be ambiguous when the branch is made again from it.
+    static func deletedBranchLog(_ name: String, repo: String, commit: String) -> String {
+        "Deleted \(name) in \(repo), which was at commit \(commit)"
     }
 
     static func deletedBranches(_ count: Int) -> String {

@@ -45,7 +45,7 @@ final class BranchChecksTests: XCTestCase {
 
     func testBehindIsTrueForAnAncestorAndFalseForACommitTheCloneLacks() async throws {
         let world = try SandboxWorld()
-        defer { Task { await world.cleanup() } }
+        addTeardownBlock { await world.cleanup() }
         try world.makeOrigin("acme-web", "api")
         let clone = try world.clone("acme-web", "api", into: "Code")
         let first = try world.git(["rev-parse", "HEAD"], in: clone).trimmingCharacters(in: .whitespacesAndNewlines)

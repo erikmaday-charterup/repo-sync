@@ -95,6 +95,47 @@ final class BranchCleanupEndToEndTests: XCTestCase {
         XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.mergedInPullRequest(88)])
     }
 
+    // Marked bare, the clone's own worktree is listed with no branch, so its listing can't be trusted.
+    func testARepoWhoseWorktreesCantBeListedIsNotAskedAbout() async throws {
+        let clone = try world.folder("Code").appendingPathComponent("api")
+        let tip = try world.makeLeftoverBranch("feature/login-form", in: clone, org: "acme-web", name: "api", merged: .squash)
+        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, merged: true)
+        try world.git(["config", "core.bare", "true"], in: clone)
+        let model = try await world.launch()
+        await sync(model)
+        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.notChecked])
+        XCTAssertEqual(model.deletableBranches, [])
+    }
+
+    // other-org isn't in the sources, so the repo keeps syncing under acme-web and is asked about under other-org.
+    func testABranchInARepoMovedOnGitHubIsAskedAboutUnderItsCurrentOwner() async throws {
+        let clone = try world.folder("Code").appendingPathComponent("api")
+        let tip = try world.makeLeftoverBranch("feature/login-form", in: clone, org: "acme-web", name: "api", merged: .squash)
+        try world.moveOrigin("acme-web", "api", to: "other-org")
+        try world.recordPullRequest("other-org", "api", number: 88, head: "feature/login-form", headSHA: tip, merged: true)
+        let model = try await world.launch()
+        await sync(model)
+        XCTAssertEqual(model.repos.map(\.movedTo), ["other-org"])
+        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.mergedInPullRequest(88)])
+    }
+
+    // After the rename is seen, a new repo takes the old name, so only the current name answers with the pull request.
+    func testABranchInARepoRenamedOnGitHubIsAskedAboutUnderItsCurrentName() async throws {
+        let clone = try world.folder("Code").appendingPathComponent("api")
+        try world.renameOrigin("acme-web", "api", to: "core-api")
+        let model = try await world.launch()
+        XCTAssertEqual(model.repos.map(\.renamedTo), ["core-api"])
+
+        try FileManager.default.removeItem(at: world.bare("acme-web", "api"))
+        try FileManager.default.removeItem(at: world.folder("seeds/acme-web/api"))
+        try world.makeOrigin("acme-web", "api")
+        let tip = try world.makeLeftoverBranch("feature/login-form", in: clone, org: "acme-web", name: "api", merged: .none)
+        try world.recordPullRequest("acme-web", "core-api", number: 88, head: "feature/login-form", headSHA: tip, merged: true)
+        await sync(model)
+        XCTAssertEqual(model.repos.map(\.renamedTo), ["core-api"])
+        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.mergedInPullRequest(88)])
+    }
+
     func testABranchDeletedOnGitHubIsSettledInTheSyncThatFetchesIt() async throws {
         let clone = try world.folder("Code").appendingPathComponent("api")
         try world.git(["switch", "-q", "-c", "feature/login-form"], in: clone)
@@ -141,7 +182,8 @@ final class BranchCleanupEndToEndTests: XCTestCase {
     func testDeletingAllMergedBranchesRecordsEachCommitAndLeavesGitHubAlone() async throws {
         let (model, clone) = try await launchWithTwoMergedBranches()
         let originRefs = try world.git(["for-each-ref"], in: world.bare("acme-web", "api"))
-        let tips = Dictionary(uniqueKeysWithValues: model.leftoverBranches.map { ($0.name, BranchCopy.shortCommit($0.tip)) })
+        let fullTips = Dictionary(uniqueKeysWithValues: model.leftoverBranches.map { ($0.name, $0.tip) })
+        let tips = fullTips.mapValues(BranchCopy.shortCommit)
         await model.deleteMergedBranches(model.deletableBranches)?.value
         await world.settle(model)
         XCTAssertEqual(model.leftoverBranches, [])
@@ -152,6 +194,10 @@ final class BranchCleanupEndToEndTests: XCTestCase {
         XCTAssertEqual(try world.git(["for-each-ref"], in: world.bare("acme-web", "api")), originRefs)
         XCTAssertEqual(model.actionResult, ActionSummary.deletedBranches(2))
         XCTAssertNil(model.menuBadge)
+        let log = try String(contentsOf: model.logURL, encoding: .utf8)
+        for (name, tip) in fullTips {
+            XCTAssertTrue(log.contains(ActionSummary.deletedBranchLog(name, repo: "api", commit: tip)))
+        }
     }
 
     func testABranchThatIsNotProvenMergedIsNeverDeleted() async throws {
@@ -162,6 +208,10 @@ final class BranchCleanupEndToEndTests: XCTestCase {
         let kept = LeftoverBranch(repoName: "api", repoPath: clone.path, name: "spike/new-cache", upstream: "spike/new-cache", tip: tip, verdict: .notMerged)
         await model.deleteBranch(kept)?.value
         XCTAssertNotEqual(try world.git(["branch", "--list", "spike/new-cache"], in: clone), "")
+        let line = ActionSummary.branchLine("spike/new-cache", repo: "api", commit: tip, outcome: .changed)
+        XCTAssertEqual(model.actionHistory.first?.summary, line)
+        XCTAssertEqual(model.actionHistory.first?.failed, true)
+        XCTAssertEqual(model.actionResult, line)
     }
 
     func testABranchHandedInWithAForgedVerdictIsNeverDeleted() async throws {
@@ -172,7 +222,7 @@ final class BranchCleanupEndToEndTests: XCTestCase {
         let forged = LeftoverBranch(repoName: "api", repoPath: clone.path, name: "spike/new-cache", upstream: "spike/new-cache", tip: tip, verdict: .mergedIntoDefault("main"))
         await model.deleteBranch(forged)?.value
         XCTAssertTrue(try branchExists("spike/new-cache", in: clone))
-        XCTAssertEqual(model.actionHistory.first?.summary, ActionSummary.keptBranch("spike/new-cache", repo: "api", outcome: .changed))
+        XCTAssertEqual(model.actionHistory.first?.summary, ActionSummary.branchLine("spike/new-cache", repo: "api", commit: "", outcome: .changed))
         XCTAssertEqual(model.actionHistory.first?.failed, true)
     }
 
@@ -186,7 +236,7 @@ final class BranchCleanupEndToEndTests: XCTestCase {
         XCTAssertTrue(try branchExists("chore/typos", in: clone))
         XCTAssertFalse(try branchExists("feature/login-form", in: clone))
         let lines = Set(model.actionHistory.map(\.summary))
-        XCTAssertTrue(lines.contains(ActionSummary.keptBranch("chore/typos", repo: "api", outcome: .changed)))
+        XCTAssertTrue(lines.contains(ActionSummary.branchLine("chore/typos", repo: "api", commit: "", outcome: .changed)))
         XCTAssertEqual(model.actionResult, ActionSummary.deletedBranches(1))
     }
 
@@ -200,6 +250,22 @@ final class BranchCleanupEndToEndTests: XCTestCase {
         await model.deleteMergedBranches(listed)?.value
         XCTAssertTrue(try branchExists("chore/typos", in: clone))
         XCTAssertFalse(try branchExists("feature/login-form", in: clone))
+        let lines = Set(model.actionHistory.map(\.summary))
+        XCTAssertTrue(lines.contains(ActionSummary.branchLine("chore/typos", repo: "api", commit: "", outcome: .changed)))
+        XCTAssertTrue(lines.contains { $0.hasPrefix("Deleted feature/login-form in api") })
+        XCTAssertEqual(model.actionResult, ActionSummary.deletedBranches(1))
+    }
+
+    func testNothingIsDeletedWhileTheStashesCantBeListed() async throws {
+        let (model, clone) = try await launchWithTwoMergedBranches()
+        let listed = model.deletableBranches
+        try Data("1234567890123456789012345678901234567890\n".utf8).write(to: clone.appendingPathComponent(".git/refs/stash"))
+        await model.deleteMergedBranches(listed)?.value
+        XCTAssertTrue(try branchExists("chore/typos", in: clone))
+        XCTAssertTrue(try branchExists("feature/login-form", in: clone))
+        let failure = ActionSummary.branchLine("chore/typos", repo: "api", commit: "", outcome: .failed(ActionSummary.stashesNotListed))
+        XCTAssertTrue(model.actionHistory.map(\.summary).contains(failure))
+        XCTAssertEqual(model.actionResult, ActionSummary.deletedBranches(0))
     }
 
     func testABranchInARepoExcludedAfterTheListIsKept() async throws {

@@ -10,6 +10,8 @@ enum BranchDelete {
     private static let linkedWorktreesFolder = "worktrees"
     // git keeps these in each worktree's own git folder while a rebase or bisect runs, and lists that worktree as detached.
     private static let rebaseHeadNames = ["rebase-merge/head-name", "rebase-apply/head-name"]
+    // `git rebase --update-refs` lists, among commit ids, the full ref of each branch it will move when it finishes.
+    private static let rebaseUpdateRefs = "rebase-merge/update-refs"
     private static let bisectStart = "BISECT_START"
     private static let commitIdLengths: Set<Int> = [40, 64]
     private static let commitIdCharacters = Set("0123456789abcdef")
@@ -63,6 +65,13 @@ enum BranchDelete {
                     // A rebase records the full ref, a bisect the short name.
                     names.insert(text.hasPrefix(headsPrefix) ? String(text.dropFirst(headsPrefix.count)) : text)
                 }
+            }
+            switch read(folder.appendingPathComponent(rebaseUpdateRefs)) {
+            case .missing: continue
+            case .unreadable: return nil
+            case .text(let text):
+                let refs = text.split(whereSeparator: \.isNewline).filter { $0.hasPrefix(headsPrefix) }
+                names.formUnion(refs.map { String($0.dropFirst(headsPrefix.count)) })
             }
         }
         return names

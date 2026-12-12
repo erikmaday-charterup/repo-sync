@@ -3,7 +3,9 @@ import Foundation
 enum LeftoverBranches {
     // A ref name can't contain control characters, so the unit separator splits fields safely.
     private static let fieldSeparator: Character = "\u{1F}"
-    private static let format = ["%(refname:lstrip=2)", "%(objectname)", "%(upstream)", "%(upstream:track)"].joined(separator: "%1f")
+    // for-each-ref takes the separator as a hex escape.
+    private static let formatSeparator = String(format: "%%%02x", Int(fieldSeparator.asciiValue ?? 0))
+    private static let format = ["%(refname:lstrip=2)", "%(objectname)", "%(upstream)", "%(upstream:track)"].joined(separator: formatSeparator)
     private static let remotePrefix = "refs/remotes/origin/"
     private static let goneTrack = "[gone]"
 
