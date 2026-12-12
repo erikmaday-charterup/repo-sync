@@ -122,7 +122,8 @@ enum LeftFolders {
                 pendingDeletionPaths: pending,
                 exclusions: RepoPaths.union(state.exclusions, state.exclusions.compactMap(rebased)),
                 resolvedOwners: state.resolvedOwners,
-                githubNames: shared ? state.githubNames : state.githubNames.filter { RepoPaths.name(of: $0.key, in: folder) == nil }
+                githubNames: shared ? state.githubNames : state.githubNames.filter { RepoPaths.name(of: $0.key, in: folder) == nil },
+                archivedPaths: state.archivedPaths
             )
         )
     }

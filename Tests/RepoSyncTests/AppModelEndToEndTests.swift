@@ -924,6 +924,37 @@ final class AppModelEndToEndTests: XCTestCase {
         XCTAssertEqual(clock.scheduled, 0)
         XCTAssertEqual(try world.git(["rev-parse", "--abbrev-ref", "HEAD"], in: repo), "feature/x")
     }
+
+    // MARK: Repos archived on GitHub
+
+    // acme-web/api (archived on GitHub) is cloned in Code; acme-infrastructure/infra (archived) is cloned in Infra and only syncs
+    func testArchivedReposAreMarkedOnceAndTheMarkSurvivesARelaunch() async throws {
+        try world.makeOrigin("acme-web", "api")
+        try world.makeOrigin("acme-infrastructure", "infra")
+        try world.makeOrigin("acme-infrastructure", "core-api")
+        try world.clone("acme-web", "api", into: "Code")
+        try world.clone("acme-infrastructure", "infra", into: "Infra")
+        world.save(RepoSources(orgs: [org("acme-web", "Code"), org("acme-infrastructure", "Infra", clones: false)], other: nil))
+        let model = try await world.launch()
+        XCTAssertEqual(model.archivedPaths, [])
+        // Archived after the launch's first sync, so the next sync is the one that sees it.
+        world.archive("acme-web", "api")
+        world.archive("acme-infrastructure", "infra")
+        await model.syncNow()?.value
+        await world.settle(model)
+        XCTAssertEqual(model.archivedPaths.count, 2)
+        XCTAssertEqual(model.history.first?.notes.sorted(), ["api was archived on GitHub.", "infra was archived on GitHub."])
+        XCTAssertNil(model.menuBadge)
+        XCTAssertEqual(world.entries(in: "Infra"), ["infra"])
+
+        await model.syncNow()?.value
+        await world.settle(model)
+        XCTAssertEqual(model.history.first?.notes, [])
+
+        world.setGitHubDown(true)
+        let relaunched = try await world.launch()
+        XCTAssertEqual(relaunched.archivedPaths.count, 2)
+    }
 }
 
 // What a test does right after a named repo clones, while the clone step is still running.

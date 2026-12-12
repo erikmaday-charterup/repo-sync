@@ -12,6 +12,8 @@ struct CloneStepSettings {
     // Owners of the org rows that sync, each checked for access on its own.
     let orgs: [String]
     let targets: [OrgFolder]
+    // Orgs that only sync, listed for their repos' marks and never cloned from.
+    var markOnly: [OrgFolder] = []
     // Paths, like `exclusions` and `pending`.
     let known: Set<String>?
     let exclusions: Set<String>
@@ -31,6 +33,8 @@ struct CloneRun {
     let result: CloneStepResult
     // nil when a clone folder changed or vanished mid-run, so known repos and deletions must stay as they are.
     let bookkeeping: CloneBookkeeping?
+    // No org clones this run, so only the orgs that sync were listed, for their marks.
+    var marksOnly = false
 }
 
 // The part of a sync that runs before pulling: folder and access checks, then cloning new org repos.
@@ -89,7 +93,7 @@ struct CloneStep {
             if !exists { log("Didn't clone for \(target.owner): its folder \(target.folderPath) is missing") }
             return exists
         }
-        guard !targets.isEmpty, let token = await readToken() else { return nil }
+        guard !targets.isEmpty || !initial.markOnly.isEmpty, let token = await readToken() else { return nil }
         var seen = Set<String>()
         let leftFolders = targets.flatMap(\.leftIn).filter { folderExists(Self.url($0)) }
         let folders = (targets.map(\.folderPath) + leftFolders).filter { seen.insert(RepoPaths.key($0)).inserted }
@@ -106,7 +110,7 @@ struct CloneStep {
         let excludedAliases = aliases.filter { RepoPaths.contains(initial.exclusions, $0.value) }.keys
         onStart()
         let result = await makeCoordinator(token).run(
-            targets: targets, disk: disk, known: initial.known.map { RepoPaths.union($0, aliases.keys) },
+            targets: targets, markOnly: initial.markOnly, disk: disk, known: initial.known.map { RepoPaths.union($0, aliases.keys) },
             excluded: RepoPaths.union(initial.exclusions, excludedAliases), holding: initial.heldOwners, allowed: initial.allowedWhileHeld,
             progress: progress
         )
@@ -126,6 +130,8 @@ struct CloneStep {
             let listing = failure.path == nil && result.listingProblems[failure.name.lowercased()] != nil
             log(listing ? "\(failure.name): \(failure.reason)" : "Clone failed for \(failure.name): \(failure.reason)")
         }
+        for failure in result.markListingFailures { log("Couldn't check for archived repos in \(failure)") }
+        guard !targets.isEmpty else { return CloneRun(result: result, bookkeeping: nil, marksOnly: true) }
 
         let current = settings()
         guard current.targets == initial.targets, folders.allSatisfy({ folderExists(Self.url($0)) }) else {

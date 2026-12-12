@@ -372,7 +372,7 @@ final class CloneStepTests: XCTestCase {
     func testAfterAFolderChangeTheOrgsExcludedReposAreNeverCloned() async throws {
         let before = MovePathState(
             statuses: [], knownPaths: [harness.path("here")], pendingDeletionPaths: [],
-            exclusions: [harness.path("skip-a"), harness.path("skip-b")], resolvedOwners: [:], githubNames: [:]
+            exclusions: [harness.path("skip-a"), harness.path("skip-b")], resolvedOwners: [:], githubNames: [:], archivedPaths: []
         )
         let after = carried(before, disk: [StepHarness.codeFolder: ["here"], StepHarness.otherFolder: []])
         harness.targets = [OrgFolder(owner: "test-org", folderPath: StepHarness.otherFolder.path, enabled: true, leftIn: [StepHarness.codeFolder.path])]
@@ -390,7 +390,8 @@ final class CloneStepTests: XCTestCase {
 
     func testAfterAFolderChangeFromAFolderThatCantBeReadExcludedReposAreNeverCloned() async throws {
         let before = MovePathState(
-            statuses: [], knownPaths: [], pendingDeletionPaths: [], exclusions: [harness.path("skip")], resolvedOwners: [:], githubNames: [:]
+            statuses: [], knownPaths: [], pendingDeletionPaths: [], exclusions: [harness.path("skip")], resolvedOwners: [:], githubNames: [:],
+            archivedPaths: []
         )
         let after = carried(before, disk: [StepHarness.otherFolder: []])
         harness.targets = [OrgFolder(owner: "test-org", folderPath: StepHarness.otherFolder.path, enabled: true, leftIn: [StepHarness.codeFolder.path])]
@@ -411,7 +412,7 @@ final class CloneStepTests: XCTestCase {
                         outcome: .moved(newPath: harness.path("api", in: StepHarness.otherFolder)))],
             to: MovePathState(
                 statuses: [], knownPaths: [harness.path("api"), harness.path("gone")], pendingDeletionPaths: [harness.path("gone")],
-                exclusions: [], resolvedOwners: [:], githubNames: [:]
+                exclusions: [], resolvedOwners: [:], githubNames: [:], archivedPaths: []
             )
         )
         let after = carried(moved, disk: [StepHarness.codeFolder: [], StepHarness.otherFolder: ["api"]])

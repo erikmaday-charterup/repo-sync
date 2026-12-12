@@ -298,6 +298,7 @@ private struct RunRow: View {
                     .buttonStyle(.plain)
                 }
             }
+            if !run.notes.isEmpty { RunNotes(notes: run.notes) }
             if expanded && !issues.isEmpty {
                 IssueList(issues: issues, hints: FolderHints(paths: run.listedPaths + model.live.map(\.path)))
             }
@@ -320,6 +321,26 @@ private struct RunRow: View {
         } else {
             Color.clear.frame(width: 12, height: 16)
         }
+    }
+}
+
+private struct RunNotes: View {
+    let notes: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
+                Text(note)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.leading, 56)
+        .padding(.trailing, 16)
+        .padding(.top, 1)
+        .padding(.bottom, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

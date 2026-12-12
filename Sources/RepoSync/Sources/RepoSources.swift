@@ -75,4 +75,9 @@ struct RepoSources: Codable, Equatable {
     func cloneTargets() -> [OrgFolder] {
         orgs.filter { $0.enabled && $0.clones }
     }
+
+    // Listed only so their repos' marks stay current; nothing is ever cloned from them.
+    func markOnlyOrgs() -> [OrgFolder] {
+        orgs.filter { $0.enabled && !$0.clones }
+    }
 }

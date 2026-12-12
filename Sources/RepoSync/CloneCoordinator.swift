@@ -23,6 +23,10 @@ struct CloneStepResult {
     var cloneTotal = 0
     // Names of new repos the plan would have cloned while cloning was held.
     var held: [String] = []
+    // Listings of the orgs that only sync, kept apart so nothing is planned from them.
+    var markListings: [String: [GitHubRepo]] = [:]
+    // "owner: reason" for each of those listings that failed, for the log only.
+    var markListingFailures: [String] = []
 }
 
 struct CloneCoordinator {
@@ -39,6 +43,7 @@ struct CloneCoordinator {
     @MainActor
     func run(
         targets: [OrgFolder],
+        markOnly: [OrgFolder] = [],
         disk: CloneDisk,
         known: Set<String>?,
         excluded: Set<String>,
@@ -67,6 +72,7 @@ struct CloneCoordinator {
         }
 
         let listingFailures = failed.count
+        let marks = await markListings(of: markOnly)
         let candidates = listed.isEmpty || fullName == nil
             ? [] : OwnerResolver.candidates(local: disk.repos, listings: listings, cached: disk.resolvedOwners)
         var resolved: [String: ResolvedOwner] = [:]
@@ -119,8 +125,24 @@ struct CloneCoordinator {
             stopped: stopped,
             cloneDone: done,
             cloneTotal: total,
-            held: plan.jobs.filter(isHeld).map(\.repo.name).sorted()
+            held: plan.jobs.filter(isHeld).map(\.repo.name).sorted(),
+            markListings: marks.listings,
+            markListingFailures: marks.failures
         )
+    }
+
+    // Any failure here only leaves the marks as they were, so it gets no retry and never reaches the menu.
+    private func markListings(of orgs: [OrgFolder]) async -> (listings: [String: [GitHubRepo]], failures: [String]) {
+        var listings: [String: [GitHubRepo]] = [:]
+        var failures: [String] = []
+        for org in orgs {
+            do {
+                listings[org.owner] = try await listRepos(org.owner)
+            } catch {
+                failures.append("\(org.owner): \(describe(error))")
+            }
+        }
+        return (listings, failures)
     }
 
     // A listing the network dropped gets one more try, since a single lost request is common and the next sync is an interval away.

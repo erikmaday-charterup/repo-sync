@@ -50,7 +50,7 @@ final class FailureNewsTests: XCTestCase {
         let repo = RepoRef(name: "api", url: URL(fileURLWithPath: failing.path), owner: "acme-web", folder: "/code")
         let moved = MoveBookkeeping.applying(
             [MoveResult(item: MoveItem(repo: repo, worktreesInside: 0), outcome: .moved(newPath: "/work/api"))],
-            to: MovePathState(statuses: [failing], knownPaths: nil, pendingDeletionPaths: [], exclusions: [], resolvedOwners: [:], githubNames: [:])
+            to: MovePathState(statuses: [failing], knownPaths: nil, pendingDeletionPaths: [], exclusions: [], resolvedOwners: [:], githubNames: [:], archivedPaths: [])
         )
 
         XCTAssertEqual(moved.statuses.map(\.path), ["/work/api"])

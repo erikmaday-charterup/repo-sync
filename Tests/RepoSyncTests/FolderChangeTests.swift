@@ -7,10 +7,12 @@ final class FolderChangeTests: XCTestCase {
     private let unplugged = "/Volumes/Backup/Code"
 
     private func state(
-        known: Set<String>? = nil, pending: [String] = [], exclusions: Set<String> = [], githubNames: [String: String] = [:]
+        known: Set<String>? = nil, pending: [String] = [], exclusions: Set<String> = [], githubNames: [String: String] = [:],
+        archived: Set<String> = []
     ) -> MovePathState {
         MovePathState(
-            statuses: [], knownPaths: known, pendingDeletionPaths: pending, exclusions: exclusions, resolvedOwners: [:], githubNames: githubNames
+            statuses: [], knownPaths: known, pendingDeletionPaths: pending, exclusions: exclusions, resolvedOwners: [:], githubNames: githubNames,
+            archivedPaths: archived
         )
     }
 
@@ -29,6 +31,14 @@ final class FolderChangeTests: XCTestCase {
 
         XCTAssertEqual(after.knownPaths, [infra + "/core-api", infra + "/gone"])
         XCTAssertEqual(after.pendingDeletionPaths, [infra + "/core-api"])
+    }
+
+    // A repo still on disk keeps its archived mark until it moves; marks of repos that are gone drop at the next sync.
+    func testArchivedMarksStayAsTheyAreWhenAFolderChangesOrIsForgotten() {
+        let marks: Set<String> = [RepoPaths.key(code + "/web"), RepoPaths.key(unplugged + "/deploy")]
+
+        XCTAssertEqual(carry(state(archived: marks), disk: [code: ["web"], infra: []]).archivedPaths, marks)
+        XCTAssertEqual(LeftFolders.forgetting(unplugged, of: "infra-org", in: leftSources(), state: state(archived: marks)).state.archivedPaths, marks)
     }
 
     // MARK: Exclusions
@@ -148,7 +158,7 @@ final class FolderChangeTests: XCTestCase {
             from: OrganizationRows.oldFolders(of: "infra-org", in: before), to: infra,
             state: MovePathState(
                 statuses: [], knownPaths: [code + "/deploy", code + "/gone"], pendingDeletionPaths: [code + "/gone"], exclusions: [],
-                resolvedOwners: [:], githubNames: [:]
+                resolvedOwners: [:], githubNames: [:], archivedPaths: []
             ),
             entries: { $0 == self.code ? ["deploy"] : [] }, sharedFolders: OrganizationRows.foldersUsed(byOthersThan: "infra-org", in: before)
         )

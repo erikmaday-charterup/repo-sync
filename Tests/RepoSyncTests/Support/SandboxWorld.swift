@@ -46,9 +46,16 @@ final class SandboxWorld {
         let seed = try folder("seeds/\(org)/\(name)")
         try git(["init", "-q", "-b", "main"], in: seed)
         try git(["commit", "-q", "--allow-empty", "-m", "Start \(name)"], in: seed)
-        let bare = SandboxGitHub.origins(in: root).appendingPathComponent(org).appendingPathComponent("\(name).git")
-        try git(["clone", "-q", "--bare", seed.path, bare.path], in: root)
-        if archived { FileManager.default.createFile(atPath: bare.appendingPathComponent(SandboxGitHub.archivedMarker).path, contents: nil) }
+        try git(["clone", "-q", "--bare", seed.path, bare(org, name).path], in: root)
+        if archived { archive(org, name) }
+    }
+
+    func archive(_ org: String, _ name: String) {
+        FileManager.default.createFile(atPath: bare(org, name).appendingPathComponent(SandboxGitHub.archivedMarker).path, contents: nil)
+    }
+
+    private func bare(_ org: String, _ name: String) -> URL {
+        SandboxGitHub.origins(in: root).appendingPathComponent(org).appendingPathComponent("\(name).git")
     }
 
     func leaveOrg(_ org: String) {

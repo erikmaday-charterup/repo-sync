@@ -70,6 +70,20 @@ final class PersistedStateTests: XCTestCase {
         XCTAssertEqual(old.githubNames, [:])
     }
 
+    func testArchivedPathsSurviveARoundTripAndOldFilesLoadWithNone() throws {
+        let saved = PersistedState.saving(
+            lastSync: nil, statuses: [], access: .working, accessChecked: nil,
+            knownPaths: [], pendingDeletionPaths: [], legacy: legacy(known: [], pending: []), resolvedOwners: [:],
+            archivedPaths: ["/users/me/code/api"]
+        )
+
+        let loaded = try JSONDecoder().decode(PersistedState.self, from: JSONEncoder().encode(saved))
+        XCTAssertEqual(loaded.archivedPaths, ["/users/me/code/api"])
+
+        let old = try JSONDecoder().decode(PersistedState.self, from: Data(#"{"statuses":[],"access":{"working":{}}}"#.utf8))
+        XCTAssertEqual(old.archivedPaths, [])
+    }
+
     func testOldDecoderReadsNewState() throws {
         let pulled = Date(timeIntervalSince1970: 1_700_000_000)
         let state = PersistedState.saving(

@@ -27,7 +27,8 @@ final class MoveBookkeepingTests: XCTestCase {
             pendingDeletionPaths: [code + "/gone"],
             exclusions: [code + "/Deploy/"],
             resolvedOwners: [code + "/deploy": ResolvedOwner(owner: "infra-org"), code + "/web": ResolvedOwner(owner: "infra-org")],
-            githubNames: [:]
+            githubNames: [:],
+            archivedPaths: []
         )
     }
 
@@ -53,7 +54,7 @@ final class MoveBookkeepingTests: XCTestCase {
     func testAMovedRepoTakesItsGitHubNameToTheNewPathAndOneThatDidntMoveKeepsIt() {
         let before = MovePathState(
             statuses: [], knownPaths: ["/old/backend", "/old/web"], pendingDeletionPaths: [], exclusions: [], resolvedOwners: [:],
-            githubNames: ["/old/backend": "core-api", "/old/web": "web-app"]
+            githubNames: ["/old/backend": "core-api", "/old/web": "web-app"], archivedPaths: []
         )
         let backend = RepoRef(name: "backend", url: URL(fileURLWithPath: "/old/backend", isDirectory: true), owner: "acme-web", folder: "/old")
         let moved = MoveItem(repo: backend, worktreesInside: 0)
@@ -61,6 +62,17 @@ final class MoveBookkeepingTests: XCTestCase {
         let updated = MoveBookkeeping.applying([MoveResult(item: moved, outcome: .moved(newPath: "/new/backend"))], to: before)
 
         XCTAssertEqual(updated.githubNames, ["/new/backend": "core-api", "/old/web": "web-app"])
+    }
+
+    func testAMovedRepoTakesItsArchivedMarkToTheNewPath() {
+        let before = MovePathState(
+            statuses: [], knownPaths: nil, pendingDeletionPaths: [], exclusions: [], resolvedOwners: [:], githubNames: [:],
+            archivedPaths: [RepoPaths.key(code + "/Deploy"), RepoPaths.key(code + "/web")]
+        )
+
+        let updated = MoveBookkeeping.applying([MoveResult(item: item("deploy"), outcome: .moved(newPath: infra + "/deploy"))], to: before)
+
+        XCTAssertEqual(updated.archivedPaths, [RepoPaths.key(infra + "/deploy"), RepoPaths.key(code + "/web")])
     }
 
     func testNothingKnownStaysNothingKnown() {

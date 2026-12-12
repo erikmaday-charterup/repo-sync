@@ -553,4 +553,44 @@ final class CloneCoordinatorTests: XCTestCase {
         XCTAssertEqual(lookups, 0)
         XCTAssertEqual(run.cloned, ["infra-new"])
     }
+
+    // MARK: Organizations that only sync
+
+    func testAnOrgThatOnlySyncsIsListedForMarksAndNeverClonedFrom() async {
+        var cloned: [String] = []
+        let coordinator = CloneCoordinator(listRepos: { owner in [self.repo("api", owner: owner)] }, clone: { repo, _ in cloned.append(repo.name); return .cloned })
+        let result = await coordinator.run(targets: [], markOnly: [target("acme-infrastructure")], disk: disk(), known: nil, excluded: []) { _, _ in }
+        XCTAssertEqual(cloned, [])
+        XCTAssertEqual(result.listings, [:])
+        XCTAssertEqual(result.markListings.keys.sorted(), ["acme-infrastructure"])
+    }
+
+    func testAFailedMarkListingIsQuiet() async {
+        let coordinator = CloneCoordinator(listRepos: { _ in throw URLError(.timedOut) }, clone: { _, _ in .cloned })
+        let result = await coordinator.run(targets: [], markOnly: [target("acme-infrastructure")], disk: disk(), known: nil, excluded: []) { _, _ in }
+        XCTAssertTrue(result.failed.isEmpty)
+        XCTAssertTrue(result.listingProblems.isEmpty)
+        XCTAssertFalse(result.tokenRevoked)
+        XCTAssertEqual(result.markListingFailures.count, 1)
+    }
+
+    func testARefusedMarkListingIsQuietAndTheCloneTargetsStillClone() async {
+        var cloned: [String] = []
+        let coordinator = CloneCoordinator(
+            listRepos: { owner in
+                if owner == "acme-infrastructure" { throw GitHubError.unauthorized }
+                return [self.repo("web-app", owner: owner)]
+            },
+            clone: { repo, _ in cloned.append(repo.name); return .cloned }
+        )
+        let result = await coordinator.run(
+            targets: [target("acme-web")], markOnly: [target("acme-infrastructure", folder: "/Users/someone/Infra")], disk: disk(), known: nil, excluded: []
+        ) { _, _ in }
+        XCTAssertEqual(cloned, ["web-app"])
+        XCTAssertFalse(result.tokenRevoked)
+        XCTAssertFalse(result.listingFailed)
+        XCTAssertEqual(result.listings.keys.sorted(), ["acme-web"])
+        XCTAssertEqual(result.markListings, [:])
+        XCTAssertEqual(result.markListingFailures, ["acme-infrastructure: GitHub refused the sign-in"])
+    }
 }
