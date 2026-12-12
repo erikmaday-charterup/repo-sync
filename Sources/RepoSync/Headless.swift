@@ -1423,7 +1423,9 @@ private struct MenuBarIconSheet: View {
         ("Attention", MenuBarIconState(badge: .attention, isSyncing: false), 1),
         ("Failure", MenuBarIconState(badge: .failure, isSyncing: false), 1),
         ("Attention, syncing", MenuBarIconState(badge: .attention, isSyncing: true), 1),
-        ("Failure, syncing", MenuBarIconState(badge: .failure, isSyncing: true), 1)
+        ("Failure, syncing", MenuBarIconState(badge: .failure, isSyncing: true), 1),
+        ("Update", MenuBarIconState(badge: .update, isSyncing: false), 1),
+        ("Update, syncing", MenuBarIconState(badge: .update, isSyncing: true), 1)
     ]
 
     var body: some View {

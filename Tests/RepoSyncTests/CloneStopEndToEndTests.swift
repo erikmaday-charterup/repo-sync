@@ -23,7 +23,7 @@ final class CloneStopEndToEndTests: XCTestCase {
 
     private func tooltip(_ model: AppModel) -> String {
         MenuBarTooltip.text(
-            isSyncing: model.isSyncing, isCloning: model.clonesInProgress, progress: model.progress, attentionCount: 0, needsFix: false,
+            isSyncing: model.isSyncing, isCloning: model.clonesInProgress, progress: model.progress, attentionCount: 0, needsFix: false, updateVersion: nil,
             lastSync: model.lastSync, now: Date()
         )
     }

@@ -4,7 +4,7 @@ import Network
 import ServiceManagement
 
 enum MenuBadge: Equatable {
-    case failure, attention
+    case failure, attention, update
 }
 
 @MainActor
@@ -545,10 +545,11 @@ final class AppModel: ObservableObject {
         live.filter(\.isOffDefault)
     }
 
-    // The dot on the menu bar icon: red when something needs fixing, orange when repos need a look.
+    // The mark on the menu bar icon: red when something needs fixing, orange when repos need a look, an arrow when only an update is waiting.
     var menuBadge: MenuBadge? {
         if hasFailure { return .failure }
         if !needsAttention.isEmpty || hasPendingDeletions || setupProblem != nil { return .attention }
+        if availableUpdate != nil { return .update }
         return nil
     }
 

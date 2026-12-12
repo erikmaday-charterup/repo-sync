@@ -15,6 +15,20 @@ final class PreviewModeTests: XCTestCase {
         XCTAssertEqual(model.exclusions, [])
     }
 
+    func testAnUpdateWaitingRanksBelowFailureAndAttention() {
+        let model = AppModel(mode: .preview)
+        let release = Release(tag: "v1.2.1", htmlURL: URL(string: "https://example.com/release")!, zipAssetID: 1)
+        model.showPreviewUpdate(AppModel.AvailableUpdate(version: Version("1.2.1")!, release: release), failed: false)
+        XCTAssertEqual(model.menuBadge, .update)
+        model.showPreviewStatuses([RepoStatus(name: "api", path: "/code/api", outcome: .skipped(reason: "Uncommitted changes on main", behind: 1))])
+        XCTAssertEqual(model.menuBadge, .attention)
+        model.showPreviewStatuses([RepoStatus(name: "api", path: "/code/api", outcome: .failed(reason: "x"))])
+        XCTAssertEqual(model.menuBadge, .failure)
+        model.showPreviewStatuses([])
+        model.showPreviewUpdate(nil, failed: false)
+        XCTAssertNil(model.menuBadge)
+    }
+
     func testPreviewOnlyLooksInsideItsOwnFolder() {
         let model = AppModel(mode: .preview)
         let previewFolder = RepoPaths.key(model.onboardingHome.path)
