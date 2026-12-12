@@ -7,6 +7,11 @@ struct RepoRef: Hashable {
     let folder: String
     var excluded: Bool = false
     var usesHTTPS: Bool = true
+    var originName: String? = nil
+    var renamedTo: String? = nil
+    var movedTo: String? = nil
+
+    var githubName: String { originName ?? name }
 }
 
 enum RepoOutcome: Codable, Equatable {

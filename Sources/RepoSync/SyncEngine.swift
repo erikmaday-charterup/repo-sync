@@ -61,7 +61,8 @@ enum SyncEngine {
             let resolved = ownerByKey[RepoPaths.key(repo.url.path)].flatMap { $0.applies(to: repo.owner) ? $0.owner : nil }
             return RepoRef(
                 name: repo.name, url: repo.url, owner: resolved ?? repo.owner, folder: repo.folder,
-                excluded: repo.excluded, usesHTTPS: repo.usesHTTPS
+                excluded: repo.excluded, usesHTTPS: repo.usesHTTPS,
+                originName: repo.originName, renamedTo: repo.renamedTo, movedTo: repo.movedTo
             )
         }
     }
@@ -80,7 +81,8 @@ enum SyncEngine {
                 guard result.ok, let owner = githubOwner(of: result.trimmed) else { return nil }
                 return RepoRef(
                     name: url.lastPathComponent, url: url, owner: owner, folder: normalized,
-                    usesHTTPS: result.trimmed.lowercased().hasPrefix("https://")
+                    usesHTTPS: result.trimmed.lowercased().hasPrefix("https://"),
+                    originName: GitHubWeb.identity(forRemote: result.trimmed)?.name
                 )
             }
             found += repos.compactMap { $0 }

@@ -56,4 +56,17 @@ final class OpenersTests: XCTestCase {
         XCTAssertEqual(UpdateCheckStatus.couldNotCheck(URLError(.timedOut)), "Couldn't check: GitHub didn't answer")
         XCTAssertEqual(UpdateCheckStatus.couldNotCheck(GitHubError.http(500)), "Couldn't check for updates")
     }
+
+    func testTheIdentityReadsOwnerAndNameFromEveryOriginStyle() {
+        let remotes = ["https://github.com/acme-web/core-api.git", "git@github.com:acme-web/core-api.git",
+                       "ssh://git@github.com/acme-web/core-api", "git@github.com-work:acme-web/core-api.git/"]
+        for remote in remotes {
+            XCTAssertEqual(GitHubWeb.identity(forRemote: remote), GitHubIdentity(owner: "acme-web", name: "core-api"), remote)
+        }
+        XCTAssertNil(GitHubWeb.identity(forRemote: "https://example.com/acme-web/core-api.git"))
+    }
+
+    func testAnOriginWithExtraPathPartsHasNoIdentity() {
+        XCTAssertNil(GitHubWeb.identity(forRemote: "https://github.com/acme-web/api/extra"))
+    }
 }

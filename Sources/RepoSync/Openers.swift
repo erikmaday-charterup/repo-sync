@@ -34,6 +34,11 @@ struct Editor: Equatable, Identifiable {
     }
 }
 
+struct GitHubIdentity: Hashable {
+    let owner: String
+    let name: String
+}
+
 enum GitHubWeb {
     private static let base = "https://github.com/"
     private static let host = "github.com"
@@ -47,6 +52,11 @@ enum GitHubWeb {
 
     // The repo's page on GitHub, from what its origin is set to.
     static func page(forRemote remote: String) -> URL? {
+        identity(forRemote: remote).flatMap { URL(string: base + $0.owner + "/" + $0.name) }
+    }
+
+    // The owner and name the origin address names.
+    static func identity(forRemote remote: String) -> GitHubIdentity? {
         let trimmed = remote.trimmingCharacters(in: .whitespacesAndNewlines)
         let scheme = schemes.first { trimmed.lowercased().hasPrefix($0) }
         var rest = String(trimmed.dropFirst(scheme?.count ?? 0))
@@ -62,7 +72,7 @@ enum GitHubWeb {
         guard parts.count == 3, parts.allSatisfy({ !$0.isEmpty }) else { return nil }
         let named = parts[0].lowercased()
         guard named == host || named == webHost || named.hasPrefix(aliasPrefix) else { return nil }
-        return URL(string: base + parts[1] + "/" + parts[2])
+        return GitHubIdentity(owner: parts[1], name: parts[2])
     }
 }
 

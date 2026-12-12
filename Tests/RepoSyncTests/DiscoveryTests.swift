@@ -171,3 +171,39 @@ final class DiscoveryTests: XCTestCase {
         XCTAssertEqual(found.map(\.name), ["cloned", "listed"])
     }
 }
+
+@MainActor
+final class RepoGitHubNameTests: XCTestCase {
+    private var world: SandboxWorld!
+
+    override func setUp() async throws {
+        try await super.setUp()
+        world = try SandboxWorld()
+        try world.makeOrigin("acme-web", "core-api")
+        let clone = try world.clone("acme-web", "core-api", into: "Code")
+        try FileManager.default.moveItem(at: clone, to: clone.deletingLastPathComponent().appendingPathComponent("backend"))
+    }
+
+    override func tearDown() async throws {
+        await world?.cleanup()
+        world = nil
+        try await super.tearDown()
+    }
+
+    func testARepoKeepsItsGitHubNameWhenItsFolderIsNamedSomethingElse() async throws {
+        let repos = await SyncEngine.scan(folders: [world.path("Code")])
+        XCTAssertEqual(repos.map(\.name), ["backend"])
+        XCTAssertEqual(repos.map(\.githubName), ["core-api"])
+        let applied = SyncEngine.applying(["\(world.path("Code"))/backend": ResolvedOwner(owner: "other-org", origin: "acme-web")], to: repos)
+        XCTAssertEqual(applied.map(\.githubName), ["core-api"])
+    }
+
+    func testARepoWhoseOriginNameCannotBeReadFallsBackToItsFolderName() async throws {
+        let backend = try world.folder("Code").appendingPathComponent("backend")
+        _ = try world.git(["remote", "set-url", "origin", "https://github.com/acme-web/api/extra"], in: backend)
+        let repos = await SyncEngine.scan(folders: [world.path("Code")])
+        XCTAssertEqual(repos.map(\.owner), ["acme-web"])
+        XCTAssertNil(repos[0].originName)
+        XCTAssertEqual(repos[0].githubName, "backend")
+    }
+}
