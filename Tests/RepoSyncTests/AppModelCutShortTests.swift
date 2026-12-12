@@ -19,7 +19,7 @@ final class AppModelCutShortTests: XCTestCase {
     }
 
     private func launched(
-        repos count: Int = 12, notifier: FailureNotifier = .silent, isDisplayAwake: @escaping () -> Bool = { true }
+        repos count: Int = 12, notifier: Notifier = .silent, isDisplayAwake: @escaping () -> Bool = { true }
     ) async throws -> AppModel {
         for index in 0..<count {
             try world.makeOrigin("acme-web", "repo-\(index)")
@@ -109,7 +109,7 @@ final class AppModelCutShortTests: XCTestCase {
 
     func testAFailureFirstSeenInARunThatWasCutShortIsAnnounced() async throws {
         var posted: [FailureNotice] = []
-        let model = try await launched(notifier: FailureNotifier(requestPermission: { true }, post: { posted.append($0) }))
+        let model = try await launched(notifier: Notifier(requestPermission: { true }, post: { posted.append($0) }, postUpdate: { _ in }))
         await model.setNotifiesFailures(true)?.value
         script.set { repo in
             switch repo.name {
@@ -181,7 +181,7 @@ final class AppModelCutShortTests: XCTestCase {
 
     func testANewFailureIsAnnouncedOnceAndOnlyWhenAskedFor() async throws {
         var posted: [FailureNotice] = []
-        let model = try await launched(notifier: FailureNotifier(requestPermission: { true }, post: { posted.append($0) }))
+        let model = try await launched(notifier: Notifier(requestPermission: { true }, post: { posted.append($0) }, postUpdate: { _ in }))
         script.set { $0.name == "repo-2" ? .failed(reason: "Couldn't compare main with GitHub") : .current }
 
         await sync(model)
@@ -198,7 +198,7 @@ final class AppModelCutShortTests: XCTestCase {
     }
 
     func testNotificationsTurnBackOffWhenMacOSRefuses() async throws {
-        let model = try await launched(repos: 1, notifier: FailureNotifier(requestPermission: { false }, post: { _ in }))
+        let model = try await launched(repos: 1, notifier: Notifier(requestPermission: { false }, post: { _ in }, postUpdate: { _ in }))
 
         await model.setNotifiesFailures(true)?.value
 

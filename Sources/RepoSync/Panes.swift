@@ -582,6 +582,18 @@ struct SettingsPane: View {
                 if model.notificationsRefused {
                     RowNotes { RowNote(text: AppSettingsCopy.notifyRefused, warning: true) }.padding(.horizontal, 10)
                 }
+                if model.mode.checksForUpdates {
+                    RowDivider()
+                    SettingsRow(AppSettingsCopy.notifyUpdates) {
+                        Toggle(AppSettingsCopy.notifyUpdates, isOn: Binding(get: { model.notifiesUpdates }, set: { model.setNotifiesUpdates($0) }))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.mini)
+                    }
+                    if model.updateNotificationsRefused {
+                        RowNotes { RowNote(text: AppSettingsCopy.notifyRefused, warning: true) }.padding(.horizontal, 10)
+                    }
+                }
                 if let editor = model.editor {
                     RowDivider()
                     SettingsRow(AppSettingsCopy.editor) {
@@ -717,6 +729,7 @@ struct SettingsPane: View {
 
 enum AppSettingsCopy {
     static let notify = "Notify when a repo stops syncing"
+    static let notifyUpdates = "Notify about new versions"
     static let notifyRefused = "macOS isn't letting Repo Sync notify you. Allow it in System Settings, under Notifications."
     static let editor = "Open repos in"
     static let updates = "Updates"

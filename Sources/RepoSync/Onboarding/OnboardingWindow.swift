@@ -5,6 +5,7 @@ import SwiftUI
 enum OnboardingWindow {
     private static var window: NSWindow?
     private static var onboarding: OnboardingModel?
+    private static var appModel: AppModel?
     private static let delegate = OnboardingWindowDelegate()
 
     // `choosing` limits the Choose repos step to those orgs, which start cloning when it finishes.
@@ -29,6 +30,8 @@ enum OnboardingWindow {
         window.center()
         self.window = window
         self.onboarding = onboarding
+        appModel = model
+        model.setOnboardingOpen(true)
         onboarding.begin()
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
@@ -46,6 +49,7 @@ enum OnboardingWindow {
     fileprivate static func windowWillClose() {
         onboarding?.windowClosed()
         onboarding = nil
+        appModel?.setOnboardingOpen(false)
     }
 
     private static func makeWindow() -> NSWindow {

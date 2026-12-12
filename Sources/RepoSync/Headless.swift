@@ -123,6 +123,8 @@ enum Headless {
         renderSettings("settings-app")
         model.showPreviewAppSettings(editors: [], updateCheck: .failed(UpdateCheckStatus.couldNotCheck(URLError(.timedOut))), refused: true)
         renderSettings("settings-app-refused")
+        model.showPreviewAppSettings(editors: [], updateCheck: nil, notifiesUpdates: false, updatesRefused: true)
+        renderSettings("settings-update-notifications-refused")
         model.showPreviewAppSettings(editors: [], updateCheck: nil)
         let statuses = model.statuses
         let code = RepoPaths.normalized("~/Code")

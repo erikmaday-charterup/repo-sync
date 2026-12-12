@@ -62,7 +62,7 @@ Right-click a repo or worktree to open it in Terminal, Finder, your editor, or o
 
 ## Updates
 
-Repo Sync looks for a new version once a day, and when you open the menu if it hasn't looked in the last few hours. **Check for updates** in Settings looks right away.
+Repo Sync looks for a new version when it starts and then every hour. When one is waiting, the menu bar icon shows a small down arrow and you get one notification for that version. **Notify about new versions** in Settings turns the notification off, and **Check for updates** looks right away. Copies on 1.1.2 or older keep checking once a day until they update.
 
 ## Back to main
 

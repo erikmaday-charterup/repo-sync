@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import SwiftUI
+import UserNotifications
 
 @main
 struct RepoSyncApp: App {
@@ -38,6 +39,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             exit(2)
         }
         model = AppModel(mode: mode)
+        if model.mode.isLive, Bundle.main.bundleIdentifier != nil {
+            UNUserNotificationCenter.current().delegate = NotificationClicks.shared
+        }
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.target = self

@@ -143,7 +143,7 @@ final class SandboxWorld {
         probeAccess: ((RepoRef) async -> AccessState)? = nil,
         awakeTime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         isDisplayAwake: @escaping () -> Bool = { true },
-        notifier: FailureNotifier = .silent
+        notifier: Notifier = .silent
     ) async throws -> AppModel {
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         // Checks after wake or a network return run at once, so none is left waiting on the real clock after a test.

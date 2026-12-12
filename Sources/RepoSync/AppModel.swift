@@ -24,6 +24,8 @@ final class AppModel: ObservableObject {
         static let whatsNewShown = "multiOrgIntroShown"
         static let pathExclusions = "pathExclusions"
         static let notifiesFailures = "notifiesFailures"
+        static let notifiesUpdates = "notifiesUpdates"
+        static let lastNotifiedUpdate = "lastNotifiedUpdate"
         static let editor = "editorBundleIdentifier"
     }
 
@@ -83,6 +85,13 @@ final class AppModel: ObservableObject {
     }
     // Set when the person turned notifications on and macOS refused, so Settings can say where to allow them.
     @Published var notificationsRefused = false
+    // On until the person switches it off, and off again if macOS says no.
+    @Published var notifiesUpdates: Bool {
+        didSet { if !isPreview { defaults.set(notifiesUpdates, forKey: Key.notifiesUpdates) } }
+    }
+    @Published var updateNotificationsRefused = false
+    // The setup window is up, so nothing may ask macOS for anything yet.
+    @Published var isOnboardingOpen = false
     // The editor repos open in, by bundle identifier; nil picks the first one installed.
     @Published var editorChoice: String? {
         didSet { if !isPreview { defaults.set(editorChoice, forKey: Key.editor) } }
@@ -254,7 +263,7 @@ final class AppModel: ObservableObject {
     let syncRepo: (RepoRef) async -> SyncResult
     // Asks GitHub about one repo, to tell a lost connection from repos that are unreachable on their own.
     let probeAccess: (RepoRef) async -> AccessState
-    let notifier: FailureNotifier
+    let notifier: Notifier
     // Where an app is installed, by bundle identifier. Preview finds none, so its renders don't depend on this Mac's apps.
     let locateApp: (String) -> URL?
     // Seconds the Mac has been awake, which stand still while it sleeps.
@@ -276,7 +285,7 @@ final class AppModel: ObservableObject {
         probeAccess: ((RepoRef) async -> AccessState)? = nil,
         awakeTime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         isDisplayAwake: (() -> Bool)? = nil,
-        notifier: FailureNotifier? = nil,
+        notifier: Notifier? = nil,
         locateApp: ((String) -> URL?)? = nil,
         watchesSystem: Bool = true
     ) {
@@ -343,6 +352,7 @@ final class AppModel: ObservableObject {
             ?? SourcesStorage.legacy(in: defaults)
         whatsNewShown = defaults.bool(forKey: Key.whatsNewShown)
         notifiesFailures = defaults.bool(forKey: Key.notifiesFailures)
+        notifiesUpdates = defaults.object(forKey: Key.notifiesUpdates) as? Bool ?? true
         editorChoice = defaults.string(forKey: Key.editor)
         let storedInterval = defaults.integer(forKey: Key.intervalMinutes)
         intervalMinutes = Self.intervalChoices.contains(storedInterval) ? storedInterval : 60

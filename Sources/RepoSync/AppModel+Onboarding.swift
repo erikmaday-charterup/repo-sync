@@ -4,6 +4,11 @@ import Foundation
 extension AppModel {
     // A folder from before the update counts, even when nothing in it was set to sync.
     var hasSources: Bool { !sources.orgs.isEmpty || sources.other != nil || firstFolder != nil }
+    var isSetupFinished: Bool { hasSources && !isOnboardingOpen }
+
+    func setOnboardingOpen(_ open: Bool) {
+        isOnboardingOpen = open
+    }
 
     // Names of repos known or last seen in a configured folder that's missing now; the clone planner leaves them alone.
     func namesInMissingFolders() -> Set<String> {
