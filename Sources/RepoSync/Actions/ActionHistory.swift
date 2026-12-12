@@ -146,6 +146,32 @@ enum ActionSummary {
         "Nothing to move back in \(repo)."
     }
 
+    static func deletedBranch(_ name: String, repo: String, commit: String) -> String {
+        "Deleted \(name) in \(repo) (was \(BranchCopy.shortCommit(commit)))"
+    }
+
+    static func keptBranch(_ name: String, repo: String, outcome: BranchDelete.Outcome) -> String {
+        switch outcome {
+        case .changed: return "Kept \(name) in \(repo): it changed since it was checked"
+        case .inUse: return "Kept \(name) in \(repo): it's checked out"
+        case .failed(let reason): return "Couldn't delete \(name) in \(repo): \(reason)"
+        case .deleted: return "Deleted \(name) in \(repo)"
+        }
+    }
+
+    static func deletedBranches(_ count: Int) -> String {
+        switch count {
+        case 0: return "No merged branches were deleted"
+        case 1: return "Deleted 1 merged branch"
+        default: return "Deleted \(count) merged branches"
+        }
+    }
+
+    static let worktreesNotListed = "its worktrees couldn't be listed"
+    static let worktreeStateUnreadable = "couldn't tell whether a worktree is rebasing or bisecting it"
+    static let stashesNotListed = "its stashes couldn't be listed"
+    static let gitRefusedDelete = "git couldn't delete it"
+
     static let waitingForSync = "A sync is running, so nothing changed. Try again when it finishes."
 }
 

@@ -291,10 +291,21 @@ enum SyncEngine {
         return trees
     }
 
+    // Nil when git couldn't list the worktrees: a failed listing reads as none, so the repo's own folder must be in it.
+    static func listedWorktrees(in repo: URL) async -> (own: Worktree, others: [Worktree])? {
+        let all = await worktrees(in: repo)
+        guard let own = ownWorktree(in: all, repo: repo) else { return nil }
+        return (own, all.filter { $0.path != own.path })
+    }
+
+    private static func ownWorktree(in all: [Worktree], repo: URL) -> Worktree? {
+        let ownPath = repo.resolvingSymlinksInPath().path
+        return all.first { URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().path == ownPath }
+    }
+
     static func live(_ repo: RepoRef) async -> RepoLive {
         let all = await worktrees(in: repo.url)
-        let ownPath = repo.url.resolvingSymlinksInPath().path
-        let main = all.first { URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().path == ownPath }
+        let main = ownWorktree(in: all, repo: repo.url)
         let extras = all.filter { $0.path != main?.path }
         let defaultBranch = await Self.defaultBranch(of: repo.url)
         return RepoLive(

@@ -121,4 +121,106 @@ final class BranchCleanupEndToEndTests: XCTestCase {
         XCTAssertEqual([listed.worktreesListed, unlisted.worktreesListed], [true, false])
         XCTAssertEqual(listed.worktrees, [])
     }
+
+    // Two leftovers in api: chore/typos (merge commit) and feature/login-form (squash, pull request 88 recorded); synced once.
+    private func launchWithTwoMergedBranches() async throws -> (AppModel, URL) {
+        let clone = try world.folder("Code").appendingPathComponent("api")
+        try world.makeLeftoverBranch("chore/typos", in: clone, org: "acme-web", name: "api", merged: .mergeCommit)
+        let squashed = try world.makeLeftoverBranch("feature/login-form", in: clone, org: "acme-web", name: "api", merged: .squash)
+        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: squashed, merged: true)
+        let model = try await world.launch()
+        await sync(model)
+        XCTAssertEqual(model.deletableBranches.map(\.name), ["chore/typos", "feature/login-form"])
+        return (model, clone)
+    }
+
+    private func branchExists(_ name: String, in clone: URL) throws -> Bool {
+        try world.git(["branch", "--list", name], in: clone) != ""
+    }
+
+    func testDeletingAllMergedBranchesRecordsEachCommitAndLeavesGitHubAlone() async throws {
+        let (model, clone) = try await launchWithTwoMergedBranches()
+        let originRefs = try world.git(["for-each-ref"], in: world.bare("acme-web", "api"))
+        let tips = Dictionary(uniqueKeysWithValues: model.leftoverBranches.map { ($0.name, BranchCopy.shortCommit($0.tip)) })
+        await model.deleteMergedBranches(model.deletableBranches)?.value
+        await world.settle(model)
+        XCTAssertEqual(model.leftoverBranches, [])
+        let lines = Set(model.actionHistory.map(\.summary))
+        XCTAssertTrue(lines.contains("Deleted chore/typos in api (was \(tips["chore/typos"]!))"))
+        XCTAssertTrue(lines.contains("Deleted feature/login-form in api (was \(tips["feature/login-form"]!))"))
+        XCTAssertEqual(try world.git(["branch", "--list"], in: clone).contains("main"), true)
+        XCTAssertEqual(try world.git(["for-each-ref"], in: world.bare("acme-web", "api")), originRefs)
+        XCTAssertEqual(model.actionResult, ActionSummary.deletedBranches(2))
+        XCTAssertNil(model.menuBadge)
+    }
+
+    func testABranchThatIsNotProvenMergedIsNeverDeleted() async throws {
+        let clone = try world.folder("Code").appendingPathComponent("api")
+        let tip = try world.makeLeftoverBranch("spike/new-cache", in: clone, org: "acme-web", name: "api", merged: .none)
+        let model = try await world.launch()
+        await sync(model)
+        let kept = LeftoverBranch(repoName: "api", repoPath: clone.path, name: "spike/new-cache", upstream: "spike/new-cache", tip: tip, verdict: .notMerged)
+        await model.deleteBranch(kept)?.value
+        XCTAssertNotEqual(try world.git(["branch", "--list", "spike/new-cache"], in: clone), "")
+    }
+
+    func testABranchHandedInWithAForgedVerdictIsNeverDeleted() async throws {
+        let clone = try world.folder("Code").appendingPathComponent("api")
+        let tip = try world.makeLeftoverBranch("spike/new-cache", in: clone, org: "acme-web", name: "api", merged: .none)
+        let model = try await world.launch()
+        await sync(model)
+        let forged = LeftoverBranch(repoName: "api", repoPath: clone.path, name: "spike/new-cache", upstream: "spike/new-cache", tip: tip, verdict: .mergedIntoDefault("main"))
+        await model.deleteBranch(forged)?.value
+        XCTAssertTrue(try branchExists("spike/new-cache", in: clone))
+        XCTAssertEqual(model.actionHistory.first?.summary, ActionSummary.keptBranch("spike/new-cache", repo: "api", outcome: .changed))
+        XCTAssertEqual(model.actionHistory.first?.failed, true)
+    }
+
+    func testABranchThatGainedACommitAfterTheListIsKept() async throws {
+        let (model, clone) = try await launchWithTwoMergedBranches()
+        let listed = model.deletableBranches
+        try world.git(["switch", "-q", "chore/typos"], in: clone)
+        try world.git(["commit", "-q", "--allow-empty", "-m", "one more"], in: clone)
+        try world.git(["switch", "-q", "main"], in: clone)
+        await model.deleteMergedBranches(listed)?.value
+        XCTAssertTrue(try branchExists("chore/typos", in: clone))
+        XCTAssertFalse(try branchExists("feature/login-form", in: clone))
+        let lines = Set(model.actionHistory.map(\.summary))
+        XCTAssertTrue(lines.contains(ActionSummary.keptBranch("chore/typos", repo: "api", outcome: .changed)))
+        XCTAssertEqual(model.actionResult, ActionSummary.deletedBranches(1))
+    }
+
+    func testABranchStashedOnAfterTheListIsKept() async throws {
+        let (model, clone) = try await launchWithTwoMergedBranches()
+        let listed = model.deletableBranches
+        try world.git(["switch", "-q", "chore/typos"], in: clone)
+        try Data("unsaved".utf8).write(to: clone.appendingPathComponent("chore-typos.txt"))
+        try world.git(["stash", "push", "-q", "-m", "\(BackToMainRunner.stashMarker)chore/typos"], in: clone)
+        try world.git(["switch", "-q", "main"], in: clone)
+        await model.deleteMergedBranches(listed)?.value
+        XCTAssertTrue(try branchExists("chore/typos", in: clone))
+        XCTAssertFalse(try branchExists("feature/login-form", in: clone))
+    }
+
+    func testABranchInARepoExcludedAfterTheListIsKept() async throws {
+        let (model, clone) = try await launchWithTwoMergedBranches()
+        let listed = model.deletableBranches
+        model.exclude(path: clone.path)
+        await model.deleteMergedBranches(listed)?.value
+        XCTAssertTrue(try branchExists("chore/typos", in: clone))
+        XCTAssertTrue(try branchExists("feature/login-form", in: clone))
+    }
+
+    func testNothingIsDeletedWhileASyncIsRunning() async throws {
+        let (model, clone) = try await launchWithTwoMergedBranches()
+        let listed = model.deletableBranches
+        let running = model.syncNow()
+        XCTAssertNotNil(running)
+        XCTAssertNil(model.deleteMergedBranches(listed))
+        XCTAssertNil(model.deleteBranch(listed[0]))
+        await running?.value
+        await world.settle(model)
+        XCTAssertTrue(try branchExists("chore/typos", in: clone))
+        XCTAssertTrue(try branchExists("feature/login-form", in: clone))
+    }
 }

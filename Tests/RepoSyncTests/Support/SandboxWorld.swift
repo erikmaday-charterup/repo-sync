@@ -78,7 +78,7 @@ final class SandboxWorld {
         try FileManager.default.createSymbolicLink(at: old, withDestinationURL: new)
     }
 
-    private func bare(_ org: String, _ name: String) -> URL {
+    func bare(_ org: String, _ name: String) -> URL {
         SandboxGitHub.origins(in: root).appendingPathComponent(org).appendingPathComponent("\(name).git")
     }
 

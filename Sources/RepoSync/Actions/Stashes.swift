@@ -15,6 +15,7 @@ enum Stashes {
     private static let detachedPrefix = "\(BackToMainItem.detachedLabel) "
     private static let subjectPrefix = "On "
     private static let subjectSeparator = ": "
+    private static let listArguments = ["stash", "list", "--format=%H%x09%gs%x09%ct"]
 
     static func parseList(_ output: String) -> [(hash: String, subject: String, created: Date)] {
         output.split(separator: "\n").compactMap { line -> (hash: String, subject: String, created: Date)? in
@@ -35,7 +36,7 @@ enum Stashes {
     }
 
     static func load(repoName: String, repo: URL) async -> [RepoSyncStash] {
-        let list = await Git.run(["stash", "list", "--format=%H%x09%gs%x09%ct"], in: repo, timeout: 30)
+        let list = await Git.run(listArguments, in: repo, timeout: 30)
         guard list.ok else { return [] }
         var stashes: [RepoSyncStash] = []
         for entry in parseList(list.stdout) {
@@ -49,6 +50,13 @@ enum Stashes {
             ))
         }
         return stashes
+    }
+
+    // Nil when git couldn't list the stashes, which `load` would otherwise read as having none.
+    static func stashedBranches(in repo: URL) async -> Set<String>? {
+        let list = await Git.run(listArguments, in: repo, timeout: 30)
+        guard list.ok else { return nil }
+        return Set(parseList(list.stdout).compactMap { branch(fromSubject: $0.subject) ?? nil })
     }
 
     static func newestFirst(_ stashes: [RepoSyncStash]) -> [RepoSyncStash] {

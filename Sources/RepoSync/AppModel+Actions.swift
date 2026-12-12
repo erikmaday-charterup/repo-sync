@@ -244,6 +244,11 @@ extension AppModel {
         return (summary, !failed.isEmpty)
     }
 
+    func recordAction(_ run: ActionRun) {
+        actionHistory = actionHistoryStore.appending(run, to: actionHistory, limit: Self.historyLimit)
+        actionHistoryStore.save(actionHistory)
+    }
+
     // Progress callbacks hop to the main actor out of order, so only a higher count is taken.
     func advanceActionProgress(done: Int, total: Int) {
         guard isActing, done > actionProgress.done else { return }
@@ -258,11 +263,12 @@ extension AppModel {
         if !isSyncing { refreshLive() }
     }
 
+    // An action that records its own History lines passes recordsSummary false, so its summary is only shown.
     @discardableResult
     func runAction(
-        total: Int = 0, moving: Set<String> = [], _ work: @escaping () async -> (summary: String, failed: Bool)
+        total: Int = 0, moving: Set<String> = [], recordsSummary: Bool = true, _ work: @escaping () async -> (summary: String, failed: Bool)
     ) -> Task<Void, Never>? {
-        runSettlingAction(total: total, moving: moving) {
+        runSettlingAction(total: total, moving: moving, recordsSummary: recordsSummary) {
             let (summary, failed) = await work()
             return (summary, failed, nil)
         }
@@ -271,7 +277,7 @@ extension AppModel {
     // A settling result shows its check at once and holds it until the list below has reloaded.
     @discardableResult
     func runSettlingAction(
-        total: Int = 0, moving: Set<String> = [], _ work: @escaping () async -> (summary: String, failed: Bool, settling: SettlingStash?)
+        total: Int = 0, moving: Set<String> = [], recordsSummary: Bool = true, _ work: @escaping () async -> (summary: String, failed: Bool, settling: SettlingStash?)
     ) -> Task<Void, Never>? {
         guard !isActing else { return nil }
         guard actionGate.requestAction(isSyncing: isSyncing) else {
@@ -287,9 +293,7 @@ extension AppModel {
         let started = Date()
         return Task {
             let (summary, failed, settling) = await work()
-            let run = ActionRun(started: started, summary: summary, failed: failed)
-            actionHistory = actionHistoryStore.appending(run, to: actionHistory, limit: Self.historyLimit)
-            actionHistoryStore.save(actionHistory)
+            if recordsSummary { recordAction(ActionRun(started: started, summary: summary, failed: failed)) }
             let settled = failed ? nil : settling
             if let settled { showSettled(settled) } else { showResult(summary, failed: failed) }
             if pane == .backToMainAll { pane = .main }
