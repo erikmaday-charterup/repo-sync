@@ -1,6 +1,7 @@
 import XCTest
 @testable import RepoSync
 
+@MainActor
 final class SandboxGitHubTests: XCTestCase {
     private var root: URL!
 
@@ -22,6 +23,43 @@ final class SandboxGitHubTests: XCTestCase {
 
     private func client() -> GitHubClient {
         GitHubClient(token: SandboxGitHub.token, transport: SandboxGitHub.transport(root: root))
+    }
+
+    func testARecordedPullRequestIsAnsweredForItsBranchOnly() async throws {
+        let world = try SandboxWorld()
+        try world.makeOrigin("acme-web", "api")
+        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: String(repeating: "1", count: 40), merged: true)
+        let client = GitHubClient(token: SandboxGitHub.token, transport: SandboxGitHub.transport(root: world.root))
+        let found = try await client.closedPullRequests(owner: "acme-web", repo: "api", head: "feature/login-form")
+        XCTAssertEqual(found, [PullRequestRef(number: 88, headSHA: String(repeating: "1", count: 40), merged: true)])
+        let other = try await client.closedPullRequests(owner: "acme-web", repo: "api", head: "feature/other")
+        XCTAssertEqual(other, [])
+        await world.cleanup()
+    }
+
+    func testARenamedRepoAnswersItsPullRequestsUnderTheOldName() async throws {
+        let world = try SandboxWorld()
+        try world.makeOrigin("acme-web", "api")
+        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: String(repeating: "1", count: 40), merged: true)
+        try world.renameOrigin("acme-web", "api", to: "core-api")
+        let client = GitHubClient(token: SandboxGitHub.token, transport: SandboxGitHub.transport(root: world.root))
+        let found = try await client.closedPullRequests(owner: "acme-web", repo: "api", head: "feature/login-form")
+        XCTAssertEqual(found.map(\.number), [88])
+        await world.cleanup()
+    }
+
+    func testThePullRequestLookupFailsWhileLookupsAreDown() async throws {
+        let world = try SandboxWorld()
+        try world.makeOrigin("acme-web", "api")
+        world.setLookupDown(true)
+        let client = GitHubClient(token: SandboxGitHub.token, transport: SandboxGitHub.transport(root: world.root))
+        do {
+            _ = try await client.closedPullRequests(owner: "acme-web", repo: "api", head: "feature/login-form")
+            XCTFail("lookups are down, so the request must fail")
+        } catch {
+            XCTAssertEqual(error as? GitHubError, .http(500))
+        }
+        await world.cleanup()
     }
 
     func testUserIsTheSandboxLogin() async throws {

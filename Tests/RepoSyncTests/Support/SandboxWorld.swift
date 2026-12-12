@@ -65,6 +65,14 @@ final class SandboxWorld {
         try relink(bare(org, name), to: bare(newOrg, name))
     }
 
+    // The stand-in GitHub lists it among the repo's closed pull requests, for the branch it came from.
+    func recordPullRequest(_ org: String, _ name: String, number: Int, head branch: String, headSHA: String, merged: Bool) throws {
+        let file = bare(org, name).resolvingSymlinksInPath().appendingPathComponent(SandboxGitHub.pullsFileName)
+        var pulls = (FileManager.default.contents(atPath: file.path).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [[String: Any]]) ?? []
+        pulls.append(["number": number, "merged_at": merged ? "2026-12-01T00:00:00Z" : NSNull(), "head": ["ref": branch, "sha": headSHA]])
+        try JSONSerialization.data(withJSONObject: pulls, options: [.sortedKeys]).write(to: file)
+    }
+
     private func relink(_ old: URL, to new: URL) throws {
         try FileManager.default.moveItem(at: old, to: new)
         try FileManager.default.createSymbolicLink(at: old, withDestinationURL: new)

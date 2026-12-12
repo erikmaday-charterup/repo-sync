@@ -16,6 +16,8 @@ enum SandboxGitHub {
     static let githubErrorMarker = "repo-sync-github-error"
     // In the sandbox folder: lookups of single repos answer with a server error while listings still answer.
     static let lookupDownMarker = "repo-sync-lookup-down"
+    // In a bare repo: the pull requests the stand-in GitHub answers with, as GitHub's own array shape.
+    static let pullsFileName = "repo-sync-pulls.json"
     static let offlineDetail = "Could not resolve host: github.com"
     static let downDetail = "ssh: connect to host github.com port 22: Connection timed out"
     private static let serverErrorStatus = 500
@@ -27,6 +29,8 @@ enum SandboxGitHub {
     private static let githubURLPrefixes = [githubPrefix, "git@github.com:", "ssh://git@github.com/"]
     private static let apiHost = "api.github.com"
     private static let repoLookupPrefix = "/repos/"
+    private static let headQueryName = "head"
+    private static let headSeparator: Character = ":"
     private static let bareSuffix = ".git"
     private static let repoSizeKB = 128
     private static let sandboxIdentity = (name: "Sandbox", email: "sandbox@example.com")
@@ -126,6 +130,9 @@ enum SandboxGitHub {
         case 3 where parts[0] == "repos":
             guard let fullName = fullName(owner: parts[1], name: parts[2], root: root) else { return notFound }
             return json(["full_name": fullName])
+        case 4 where parts[0] == "repos" && parts[3] == "pulls":
+            guard let bare = bareRepo(owner: parts[1], name: parts[2], root: root) else { return notFound }
+            return json(pulls(in: bare, head: headBranch(of: url)))
         default:
             return notFound
         }
@@ -168,15 +175,30 @@ enum SandboxGitHub {
     // GitHub follows a transfer's redirect, so a repo missing under its asked owner is found under whichever org holds it now.
     // A rename or move leaves a link under the old name, which answers with the name it leads to.
     private static func fullName(owner: String, name: String, root: URL) -> String? {
+        guard let current = bareRepo(owner: owner, name: name, root: root) else { return nil }
+        return "\(current.deletingLastPathComponent().lastPathComponent)/\(current.lastPathComponent.dropLast(bareSuffix.count))"
+    }
+
+    private static func bareRepo(owner: String, name: String, root: URL) -> URL? {
         let all = orgs(in: root)
         let ordered = all.filter { $0 == owner } + all.filter { $0 != owner }
         for org in ordered {
             let bare = origins(in: root).appendingPathComponent(org).appendingPathComponent(name + bareSuffix)
             guard FileManager.default.fileExists(atPath: bare.path) else { continue }
-            let current = bare.resolvingSymlinksInPath()
-            return "\(current.deletingLastPathComponent().lastPathComponent)/\(current.lastPathComponent.dropLast(bareSuffix.count))"
+            return bare.resolvingSymlinksInPath()
         }
         return nil
+    }
+
+    private static func headBranch(of url: URL) -> String? {
+        let head = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == headQueryName }?.value
+        return head?.split(separator: headSeparator, maxSplits: 1).last.map(String.init)
+    }
+
+    private static func pulls(in bare: URL, head branch: String?) -> [[String: Any]] {
+        guard let data = FileManager.default.contents(atPath: bare.appendingPathComponent(pullsFileName).path),
+              let all = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return [] }
+        return all.filter { ($0["head"] as? [String: Any])?["ref"] as? String == branch }
     }
 
     private static func isLink(_ url: URL) -> Bool {
