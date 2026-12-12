@@ -141,6 +141,35 @@ final class SandboxWorld {
         try git(["remote", "add", "origin", "https://github.com/\(owner)/\(name).git"], in: repo)
     }
 
+    enum OriginMerge { case none, mergeCommit, squash }
+
+    // Merges inside a scratch clone of the origin, so the clone only learns of it through the fetch.
+    @discardableResult
+    func makeLeftoverBranch(_ branch: String, in clone: URL, org: String, name: String, merged: OriginMerge) throws -> String {
+        let file = branch.replacingOccurrences(of: "/", with: "-") + ".txt"
+        try git(["switch", "-q", "-c", branch, "main"], in: clone)
+        try Data(branch.utf8).write(to: clone.appendingPathComponent(file))
+        try git(["add", file], in: clone)
+        try git(["commit", "-q", "-m", "Work on \(branch)"], in: clone)
+        try git(["push", "-q", "-u", "origin", branch], in: clone)
+        let tip = try git(["rev-parse", "HEAD"], in: clone).trimmingCharacters(in: .whitespacesAndNewlines)
+        try git(["switch", "-q", "main"], in: clone)
+        let scratch = try folder("scratch/\(UUID().uuidString)")
+        try git(["clone", "-q", bare(org, name).path, scratch.path], in: root)
+        switch merged {
+        case .none: break
+        case .mergeCommit:
+            try git(["merge", "-q", "--no-ff", "-m", "Merge \(branch)", "origin/\(branch)"], in: scratch)
+        case .squash:
+            try git(["merge", "-q", "--squash", "origin/\(branch)"], in: scratch)
+            try git(["commit", "-q", "-m", "Squash \(branch)"], in: scratch)
+        }
+        if merged != .none { try git(["push", "-q", "origin", "main"], in: scratch) }
+        try git(["push", "-q", "origin", "--delete", branch], in: scratch)
+        try git(["fetch", "-q", "--prune", "origin"], in: clone)
+        return tip
+    }
+
     func entries(in relativeFolder: String) -> Set<String> {
         Set((try? FileManager.default.contentsOfDirectory(atPath: path(relativeFolder))) ?? [])
     }
