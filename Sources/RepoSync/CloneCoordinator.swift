@@ -41,7 +41,7 @@ struct CloneCoordinator {
     var fullName: ((_ owner: String, _ name: String) async throws -> String)?
     var wait: (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }
 
-    // `known` and `excluded` are paths; each org clones into its own folder.
+    // `known` and `excluded` are paths; each org clones into its own folder. `configured` adds org rows that aren't targets, like disabled ones.
     @MainActor
     func run(
         targets: [OrgFolder],
@@ -51,6 +51,7 @@ struct CloneCoordinator {
         excluded: Set<String>,
         holding: Set<String> = [],
         allowed: Set<String> = [],
+        configured: Set<String> = [],
         progress: @escaping (Int, Int) -> Void
     ) async -> CloneStepResult {
         var listed: [(target: OrgFolder, repos: [GitHubRepo])] = []
@@ -75,7 +76,10 @@ struct CloneCoordinator {
 
         let listingFailures = failed.count
         let marks = await markListings(of: markOnly)
-        let lookups = await lookUp(disk: disk, listings: listings.merging(marks.listings) { first, _ in first })
+        let lookups = await lookUp(
+            disk: disk, listings: listings.merging(marks.listings) { first, _ in first },
+            configured: configured.union((targets + markOnly).map(\.owner))
+        )
         let resolved = lookups.resolved
         let plan = ClonePlanner.plan(
             listings: listed, disk: disk.resolving(resolved), known: known, excluded: excluded,
@@ -139,7 +143,9 @@ struct CloneCoordinator {
     }
 
     // One lookup per repo, whether it may have been transferred or renamed.
-    private func lookUp(disk: CloneDisk, listings: [String: [GitHubRepo]]) async -> (resolved: [String: ResolvedOwner], unconfirmed: [RepoRef]) {
+    private func lookUp(
+        disk: CloneDisk, listings: [String: [GitHubRepo]], configured: Set<String>
+    ) async -> (resolved: [String: ResolvedOwner], unconfirmed: [RepoRef]) {
         guard let fullName, !listings.isEmpty else { return ([:], []) }
         let transferred = OwnerResolver.candidates(local: disk.repos, listings: listings, cached: disk.resolvedOwners)
         let transferredPaths = Set(transferred.map { RepoPaths.key($0.url.path) })
@@ -147,7 +153,7 @@ struct CloneCoordinator {
             .filter { !transferredPaths.contains(RepoPaths.key($0.url.path)) }
         let candidates = transferred + renamed
         guard !candidates.isEmpty else { return ([:], []) }
-        return await OwnerResolver.resolve(candidates, listings: listings, cached: disk.resolvedOwners, lookup: fullName)
+        return await OwnerResolver.resolve(candidates, listings: listings, cached: disk.resolvedOwners, configured: configured, lookup: fullName)
     }
 
     // Any failure here only leaves the marks as they were, so it gets no retry and never reaches the menu.

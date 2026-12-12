@@ -27,6 +27,8 @@ struct CloneStepSettings {
     var allowedWhileHeld: Set<String> = []
     // Path to GitHub name for known repos whose folder has another name.
     var githubNames: [String: String] = [:]
+    // Owners of every org row, enabled or not.
+    var configuredOwners: Set<String> = []
 }
 
 struct CloneRun {
@@ -112,7 +114,7 @@ struct CloneStep {
         let result = await makeCoordinator(token).run(
             targets: targets, markOnly: initial.markOnly, disk: disk, known: initial.known.map { RepoPaths.union($0, aliases.keys) },
             excluded: RepoPaths.union(initial.exclusions, excludedAliases), holding: initial.heldOwners, allowed: initial.allowedWhileHeld,
-            progress: progress
+            configured: initial.configuredOwners, progress: progress
         )
 
         if result.tokenRevoked {

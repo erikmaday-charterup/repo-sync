@@ -11,6 +11,10 @@ struct ResolvedOwner: Codable, Equatable {
     var name: String?
     // GitHub was asked while the owner's listing didn't hold the repo and named nothing new.
     var askedWhileUnlisted = false
+    // An owner that isn't configured; `owner` stays the origin's so a build that doesn't know this field keeps syncing the repo there.
+    var movedOwner: String?
+
+    var current: String { movedOwner ?? owner }
 
     // A different repo at the path, like a fork cloned where a transferred repo was, names another owner in its origin.
     func applies(to originOwner: String) -> Bool {
@@ -20,7 +24,7 @@ struct ResolvedOwner: Codable, Equatable {
 
 extension ResolvedOwner {
     private enum CodingKeys: String, CodingKey {
-        case owner, origin, checked, name, askedWhileUnlisted
+        case owner, origin, checked, name, askedWhileUnlisted, movedOwner
     }
 
     // Older builds saved the owner alone.
@@ -35,7 +39,8 @@ extension ResolvedOwner {
             origin: try container.decodeIfPresent(String.self, forKey: .origin),
             checked: try container.decodeIfPresent([String].self, forKey: .checked) ?? [],
             name: try container.decodeIfPresent(String.self, forKey: .name),
-            askedWhileUnlisted: try container.decodeIfPresent(Bool.self, forKey: .askedWhileUnlisted) ?? false
+            askedWhileUnlisted: try container.decodeIfPresent(Bool.self, forKey: .askedWhileUnlisted) ?? false,
+            movedOwner: try container.decodeIfPresent(String.self, forKey: .movedOwner)
         )
     }
 }
@@ -62,7 +67,7 @@ enum OwnerResolver {
         let namesByOwner = listedNames(in: listings)
         return local.filter { repo in
             let entry = applying(cachedByKey, to: repo)
-            guard let listed = namesByOwner[(entry?.owner ?? repo.owner).lowercased()] else { return false }
+            guard let listed = namesByOwner[(entry?.current ?? repo.owner).lowercased()] else { return false }
             guard !listed.contains(repo.githubName.lowercased()), !(entry?.name.map { listed.contains($0.lowercased()) } ?? false) else { return false }
             return entry.map { $0.name != nil || !$0.askedWhileUnlisted } ?? true
         }
@@ -71,24 +76,25 @@ enum OwnerResolver {
     // A lookup that finds nothing new (GitHub can't find the repo, or names it as before) is saved too, with no `name` and the
     // repo's own owner in `checked`, so it isn't asked again. `unconfirmed` holds the repos whose lookup failed any other way.
     static func resolve(
-        _ candidates: [RepoRef], listings: [String: [GitHubRepo]], cached: [String: ResolvedOwner] = [:],
+        _ candidates: [RepoRef], listings: [String: [GitHubRepo]], cached: [String: ResolvedOwner] = [:], configured: Set<String>,
         lookup: (String, String) async throws -> String
     ) async -> (resolved: [String: ResolvedOwner], unconfirmed: [RepoRef]) {
         let listedOwners = owners(in: listings)
         let namesByOwner = listedNames(in: listings)
         let cachedByKey = RepoPaths.keyed(cached)
+        let configuredKeys = Set(configured.map { $0.lowercased() })
         var resolved: [String: ResolvedOwner] = [:]
         var unconfirmed: [RepoRef] = []
         for repo in candidates {
             let checked = listedOwners[repo.githubName.lowercased()] ?? []
             let key = RepoPaths.key(repo.url.path)
-            let owner = applying(cachedByKey, to: repo)?.owner ?? repo.owner
+            let owner = applying(cachedByKey, to: repo)?.current ?? repo.owner
             let unlisted = namesByOwner[owner.lowercased()].map { !$0.contains(repo.githubName.lowercased()) } ?? false
             let fullName: String
             do {
                 fullName = try await lookup(repo.owner, repo.githubName)
             } catch GitHubError.notFound {
-                resolved[key] = unchanged(repo, owner: owner, checked: checked, unlisted: unlisted)
+                resolved[key] = unchanged(repo, owner: owner, configured: configuredKeys, checked: checked, unlisted: unlisted)
                 continue
             } catch {
                 unconfirmed.append(repo)
@@ -101,18 +107,29 @@ enum OwnerResolver {
             }
             let renamed = parts[1].caseInsensitiveCompare(repo.githubName) != .orderedSame
             if parts[0].caseInsensitiveCompare(owner) == .orderedSame, !renamed {
-                resolved[key] = unchanged(repo, owner: owner, checked: checked, unlisted: unlisted)
+                resolved[key] = unchanged(repo, owner: owner, configured: configuredKeys, checked: checked, unlisted: unlisted)
             } else {
-                resolved[key] = ResolvedOwner(owner: parts[0], origin: repo.owner, checked: checked, name: renamed ? parts[1] : nil)
+                resolved[key] = entry(repo, owner: parts[0], configured: configuredKeys, checked: checked, name: renamed ? parts[1] : nil)
             }
         }
         return (resolved, unconfirmed)
     }
 
-    private static func unchanged(_ repo: RepoRef, owner: String, checked: [String], unlisted: Bool) -> ResolvedOwner {
-        let key = owner.lowercased()
+    // The saved owner goes in `checked`, never an unconfigured one, so adding that org later asks again and saves a plain transfer.
+    private static func unchanged(_ repo: RepoRef, owner: String, configured: Set<String>, checked: [String], unlisted: Bool) -> ResolvedOwner {
+        let saved = entry(repo, owner: owner, configured: configured, checked: checked, askedWhileUnlisted: unlisted)
+        let key = saved.owner.lowercased()
+        guard !checked.contains(key) else { return saved }
+        return entry(repo, owner: owner, configured: configured, checked: checked + [key], askedWhileUnlisted: unlisted)
+    }
+
+    private static func entry(
+        _ repo: RepoRef, owner: String, configured: Set<String>, checked: [String], name: String? = nil, askedWhileUnlisted: Bool = false
+    ) -> ResolvedOwner {
+        let unconfigured = owner.caseInsensitiveCompare(repo.owner) != .orderedSame && !configured.contains(owner.lowercased())
         return ResolvedOwner(
-            owner: owner, origin: repo.owner, checked: checked.contains(key) ? checked : checked + [key], askedWhileUnlisted: unlisted
+            owner: unconfigured ? repo.owner : owner, origin: repo.owner, checked: checked, name: name, askedWhileUnlisted: askedWhileUnlisted,
+            movedOwner: unconfigured ? owner : nil
         )
     }
 

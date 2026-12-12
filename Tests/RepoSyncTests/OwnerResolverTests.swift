@@ -6,6 +6,7 @@ private let code = "/Code"
 final class OwnerResolverTests: XCTestCase {
     private let moved = "acme-infrastructure"
     private let old = "acme-engineering"
+    private let orgs: Set<String> = ["acme-infrastructure", "acme-engineering", "new-org", "acme-web", "acme", "acme-data", "other-org"]
 
     private func local(_ name: String, owner: String, in folder: String = code, originName: String? = nil) -> RepoRef {
         RepoRef(name: name, url: URL(fileURLWithPath: "\(folder)/\(name)"), owner: owner, folder: folder, originName: originName)
@@ -32,7 +33,7 @@ final class OwnerResolverTests: XCTestCase {
         let listings = ["new-org": [listed("core-api", owner: "new-org")]]
         XCTAssertEqual(OwnerResolver.candidates(local: [repo], listings: listings, cached: [:]), [repo])
         var asked: [String] = []
-        let resolved = await OwnerResolver.resolve([repo], listings: listings) { owner, name in asked.append("\(owner)/\(name)"); return "new-org/core-api" }.resolved
+        let resolved = await OwnerResolver.resolve([repo], listings: listings, configured: orgs) { owner, name in asked.append("\(owner)/\(name)"); return "new-org/core-api" }.resolved
         XCTAssertEqual(asked, ["old-org/core-api"])
         XCTAssertEqual(resolved[RepoPaths.key(repo.url.path)]?.owner, "new-org")
     }
@@ -72,7 +73,7 @@ final class OwnerResolverTests: XCTestCase {
     func testResolveMapsThePathToTheOwnerPartOfFullName() async {
         let repo = local("deploy-tools", owner: old)
         var asked: [[String]] = []
-        let resolved = await OwnerResolver.resolve([repo], listings: [moved: [listed("deploy-tools", owner: moved)]]) { owner, name in
+        let resolved = await OwnerResolver.resolve([repo], listings: [moved: [listed("deploy-tools", owner: moved)]], configured: orgs) { owner, name in
             asked.append([owner, name])
             return "acme-infrastructure/deploy-tools"
         }.resolved
@@ -83,7 +84,7 @@ final class OwnerResolverTests: XCTestCase {
     func testAThrowingLookupLeavesTheRepoOut() async {
         let good = local("good", owner: old)
         let bad = local("bad", owner: old)
-        let resolved = await OwnerResolver.resolve([bad, good], listings: [:]) { _, name in
+        let resolved = await OwnerResolver.resolve([bad, good], listings: [:], configured: orgs) { _, name in
             if name == "bad" { throw URLError(.timedOut) }
             return "\(self.moved)/\(name)"
         }.resolved
@@ -91,7 +92,7 @@ final class OwnerResolverTests: XCTestCase {
     }
 
     func testAMalformedFullNameLeavesTheRepoOut() async {
-        let resolved = await OwnerResolver.resolve([local("api", owner: old)], listings: [:]) { _, _ in "api" }.resolved
+        let resolved = await OwnerResolver.resolve([local("api", owner: old)], listings: [:], configured: orgs) { _, _ in "api" }.resolved
         XCTAssertEqual(resolved, [:])
     }
 
@@ -153,7 +154,7 @@ final class OwnerResolverTests: XCTestCase {
         let fork = local("api", owner: "jdoe")
         let listings = ["acme": [listed("api", owner: "acme")]]
         let resolved = await OwnerResolver.resolve(
-            OwnerResolver.candidates(local: [fork], listings: listings, cached: [:]), listings: listings
+            OwnerResolver.candidates(local: [fork], listings: listings, cached: [:]), listings: listings, configured: orgs
         ) { owner, name in "\(owner)/\(name)" }.resolved
         return (fork, resolved)
     }
@@ -197,7 +198,7 @@ final class OwnerResolverTests: XCTestCase {
         XCTAssertEqual(OwnerResolver.renameCandidates(local: [repo], listings: [:], cached: [:]), [])
         XCTAssertEqual(OwnerResolver.renameCandidates(local: [repo], listings: ["acme-web": [listed("API", owner: "acme-web")]], cached: [:]), [])
 
-        let result = await OwnerResolver.resolve([repo], listings: listings) { _, _ in "acme-web/core-api" }
+        let result = await OwnerResolver.resolve([repo], listings: listings, configured: orgs) { _, _ in "acme-web/core-api" }
         let entry = result.resolved[RepoPaths.key(repo.url.path)]
         XCTAssertEqual(entry?.owner, "acme-web")
         XCTAssertEqual(entry?.name, "core-api")
@@ -209,11 +210,11 @@ final class OwnerResolverTests: XCTestCase {
 
     func testALookupThatFailsIsUnconfirmedAndOneGitHubCannotFindIsNot() async {
         let repo = local("api", owner: "acme-web", in: code)
-        let failed = await OwnerResolver.resolve([repo], listings: [:]) { _, _ in throw URLError(.timedOut) }
+        let failed = await OwnerResolver.resolve([repo], listings: [:], configured: orgs) { _, _ in throw URLError(.timedOut) }
         XCTAssertEqual(failed.unconfirmed, [repo])
         XCTAssertEqual(failed.resolved, [:])
         let listings = ["acme-web": [listed("web-app", owner: "acme-web")]]
-        let gone = await OwnerResolver.resolve([repo], listings: listings) { _, _ in throw GitHubError.notFound }
+        let gone = await OwnerResolver.resolve([repo], listings: listings, configured: orgs) { _, _ in throw GitHubError.notFound }
         XCTAssertEqual(gone.unconfirmed, [])
         XCTAssertNil(gone.resolved[RepoPaths.key(repo.url.path)]?.name)
         XCTAssertEqual(OwnerResolver.renameCandidates(local: [repo], listings: listings, cached: gone.resolved), [])
@@ -226,11 +227,11 @@ final class OwnerResolverTests: XCTestCase {
         let listings = ["new-org": [listed("core-api", owner: "new-org")]]
         XCTAssertEqual(OwnerResolver.renameCandidates(local: [repo], listings: listings, cached: cached), [repo])
 
-        let renamed = await OwnerResolver.resolve([repo], listings: listings, cached: cached) { _, _ in "new-org/core-api" }.resolved
+        let renamed = await OwnerResolver.resolve([repo], listings: listings, cached: cached, configured: orgs) { _, _ in "new-org/core-api" }.resolved
         XCTAssertEqual(renamed[RepoPaths.key(repo.url.path)]?.owner, "new-org")
         XCTAssertEqual(renamed[RepoPaths.key(repo.url.path)]?.name, "core-api")
 
-        let unchanged = await OwnerResolver.resolve([repo], listings: listings, cached: cached) { _, _ in "new-org/api" }.resolved
+        let unchanged = await OwnerResolver.resolve([repo], listings: listings, cached: cached, configured: orgs) { _, _ in "new-org/api" }.resolved
         XCTAssertEqual(unchanged[RepoPaths.key(repo.url.path)]?.owner, "new-org")
         XCTAssertEqual(OwnerResolver.renameCandidates(local: [repo], listings: listings, cached: unchanged), [])
     }
@@ -238,9 +239,55 @@ final class OwnerResolverTests: XCTestCase {
     func testARepoConfirmedWhileItsOwnListingHeldItIsLookedUpWhenItLeavesThatListing() async {
         let repo = local("api", owner: "acme-web")
         let both = ["acme-web": [listed("api", owner: "acme-web")], "other-org": [listed("api", owner: "other-org")]]
-        let confirmed = await OwnerResolver.resolve([repo], listings: both) { owner, name in "\(owner)/\(name)" }.resolved
+        let confirmed = await OwnerResolver.resolve([repo], listings: both, configured: orgs) { owner, name in "\(owner)/\(name)" }.resolved
         let renamed = ["acme-web": [listed("core-api", owner: "acme-web")]]
         XCTAssertEqual(OwnerResolver.renameCandidates(local: [repo], listings: renamed, cached: confirmed), [repo])
+    }
+
+    func testAMoveToAnOwnerThatIsNotConfiguredIsSavedUnderTheOriginOwner() async {
+        let repo = local("api", owner: "acme-web")
+        let listings = ["acme-web": [listed("web-app", owner: "acme-web")]]
+        let resolved = await OwnerResolver.resolve([repo], listings: listings, configured: ["acme-web"]) { _, _ in "other-org/api" }.resolved
+        let entry = resolved[RepoPaths.key(repo.url.path)]
+        XCTAssertEqual(entry?.owner, "acme-web")
+        XCTAssertEqual(entry?.movedOwner, "other-org")
+        XCTAssertFalse(entry?.checked.contains("other-org") ?? true)
+        XCTAssertEqual(OwnerResolver.renameCandidates(local: [repo], listings: listings, cached: resolved), [])
+
+        let applied = SyncEngine.applying(resolved, to: [repo], configured: ["acme-web"])
+        XCTAssertEqual(applied.map(\.owner), ["acme-web"])
+        XCTAssertEqual(applied.map(\.movedTo), ["other-org"])
+        XCTAssertEqual(SyncEngine.applying(resolved, to: [repo]).map(\.owner), ["other-org"])
+    }
+
+    func testAddingTheOrgARepoMovedToAsksAgainAndSavesAPlainTransfer() async {
+        let repo = local("api", owner: "acme-web")
+        let before = await OwnerResolver.resolve([repo], listings: [:], configured: ["acme-web"]) { _, _ in "other-org/api" }.resolved
+        let listings = ["acme-web": [listed("web-app", owner: "acme-web")], "other-org": [listed("api", owner: "other-org")]]
+        XCTAssertEqual(OwnerResolver.candidates(local: [repo], listings: listings, cached: before), [repo])
+
+        let after = await OwnerResolver.resolve(
+            [repo], listings: listings, cached: before, configured: ["acme-web", "other-org"]
+        ) { _, _ in "other-org/api" }.resolved
+        XCTAssertEqual(after[RepoPaths.key(repo.url.path)]?.owner, "other-org")
+        XCTAssertNil(after[RepoPaths.key(repo.url.path)]?.movedOwner)
+        XCTAssertEqual(OwnerResolver.candidates(local: [repo], listings: listings, cached: after), [])
+    }
+
+    func testAnEntrySavedWithTheUnconfiguredOwnerInOwnerStillReadsAsMoved() throws {
+        let saved = try JSONDecoder().decode(
+            [String: ResolvedOwner].self, from: Data(#"{"/Code/api":{"owner":"other-org","origin":"acme-web","checked":[]}}"#.utf8)
+        )
+        let repo = local("api", owner: "acme-web")
+        XCTAssertNil(saved["/Code/api"]?.movedOwner)
+        let applied = SyncEngine.applying(saved, to: [repo], configured: ["acme-web"])
+        XCTAssertEqual(applied.map(\.owner), ["acme-web"])
+        XCTAssertEqual(applied.map(\.movedTo), ["other-org"])
+    }
+
+    func testAMovedEntrySurvivesARoundTrip() throws {
+        let entry = ["/Code/api": ResolvedOwner(owner: "acme-web", origin: "acme-web", checked: ["acme-web"], movedOwner: "other-org")]
+        XCTAssertEqual(try JSONDecoder().decode([String: ResolvedOwner].self, from: JSONEncoder().encode(entry)), entry)
     }
 
     func testAnEntrySavedBeforeNamesWereKeptStillLoads() throws {

@@ -62,13 +62,13 @@ enum SyncEngine {
         let configuredKeys = configured.map { Set($0.map { $0.lowercased() }) }
         return repos.map { repo in
             guard let entry = ownerByKey[RepoPaths.key(repo.url.path)], entry.applies(to: repo.owner) else { return repo }
-            let moved = entry.owner.caseInsensitiveCompare(repo.owner) != .orderedSame
-            let followed = !moved || configuredKeys.map { $0.contains(entry.owner.lowercased()) } ?? true
+            let moved = entry.current.caseInsensitiveCompare(repo.owner) != .orderedSame
+            let followed = !moved || configuredKeys.map { $0.contains(entry.current.lowercased()) } ?? true
             let renamed = entry.name.flatMap { $0.caseInsensitiveCompare(repo.githubName) == .orderedSame ? nil : $0 }
             return RepoRef(
-                name: repo.name, url: repo.url, owner: followed ? entry.owner : repo.owner, folder: repo.folder,
+                name: repo.name, url: repo.url, owner: followed ? entry.current : repo.owner, folder: repo.folder,
                 excluded: repo.excluded, usesHTTPS: repo.usesHTTPS,
-                originName: repo.originName, renamedTo: renamed ?? repo.renamedTo, movedTo: followed ? repo.movedTo : entry.owner
+                originName: repo.originName, renamedTo: renamed ?? repo.renamedTo, movedTo: followed ? repo.movedTo : entry.current
             )
         }
     }

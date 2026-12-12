@@ -402,7 +402,7 @@ extension AppModel {
                     known: knownPaths, exclusions: exclusions,
                     pending: pendingDeletionPaths, resolvedOwners: resolvedOwners, lastSeen: lastSeen,
                     heldOwners: cloneHold.map { hold in Set(sources.cloneTargets().map(\.id).filter(hold.holds)) } ?? [],
-                    allowedWhileHeld: cloneHold?.allowedPaths ?? [], githubNames: githubNames
+                    allowedWhileHeld: cloneHold?.allowedPaths ?? [], githubNames: githubNames, configuredOwners: sources.configuredOwners
                 )
             },
             folderExists: CloneStep.folderIsReadable,
