@@ -41,7 +41,7 @@ enum OwnerResolver {
         let cachedByKey = RepoPaths.keyed(cached)
         let listedOwners = owners(in: listings)
         return local.filter { repo in
-            guard let owners = listedOwners[repo.name.lowercased()] else { return false }
+            guard let owners = listedOwners[repo.githubName.lowercased()] else { return false }
             let entry = cachedByKey[RepoPaths.key(repo.url.path)].flatMap { $0.applies(to: repo.owner) ? $0 : nil }
             let known = entry?.owner ?? repo.owner
             guard !owners.contains(known.lowercased()) else { return false }
@@ -55,10 +55,10 @@ enum OwnerResolver {
         let listedOwners = owners(in: listings)
         var resolved: [String: ResolvedOwner] = [:]
         for repo in candidates {
-            guard let fullName = try? await lookup(repo.owner, repo.name),
+            guard let fullName = try? await lookup(repo.owner, repo.githubName),
                   let owner = fullName.split(separator: "/").first, fullName.contains("/") else { continue }
             resolved[RepoPaths.key(repo.url.path)] = ResolvedOwner(
-                owner: String(owner), origin: repo.owner, checked: listedOwners[repo.name.lowercased()] ?? []
+                owner: String(owner), origin: repo.owner, checked: listedOwners[repo.githubName.lowercased()] ?? []
             )
         }
         return resolved

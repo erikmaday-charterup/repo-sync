@@ -173,6 +173,22 @@ final class AppModelEndToEndTests: XCTestCase {
         XCTAssertEqual(world.entries(in: "Data"), ["billing", "etl"])
     }
 
+    // MARK: A folder named differently from its repo
+
+    func testARepoInAFolderWithAnotherNameIsNotClonedAgain() async throws {
+        try world.makeOrigin("acme-web", "core-api")
+        let clone = try world.clone("acme-web", "core-api", into: "Code")
+        try FileManager.default.moveItem(at: clone, to: clone.deletingLastPathComponent().appendingPathComponent("backend"))
+        world.save(RepoSources(orgs: [org("acme-web", "Code")], other: nil))
+
+        let model = try await world.launch()
+        await model.syncNow()?.value
+        await world.settle(model)
+
+        XCTAssertEqual(world.entries(in: "Code"), ["backend"])
+        XCTAssertEqual(names(model.statuses), ["backend"])
+    }
+
     // MARK: Moving an org to its own folder
 
     private static let webRepos = ["storefront", "api"]

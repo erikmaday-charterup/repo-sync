@@ -1112,6 +1112,13 @@ final class OnboardingModelTests: XCTestCase {
         XCTAssertEqual(disk.inTheWay, ["notes"])
     }
 
+    func testARepoInAFolderWithAnotherNameCountsAsHere() {
+        let repo = RepoRef(name: "backend", url: URL(fileURLWithPath: "/code/backend"), owner: "acme-web", folder: "/code", originName: "core-api")
+        let disk = ChoiceDisk.reading(owner: "acme-web", folders: ["/code"], repos: [repo], entries: ["backend"])
+        XCTAssertEqual(disk.here[RepoName.key("core-api")], "/code/backend")
+        XCTAssertEqual(disk.inTheWay, [])
+    }
+
     // MARK: What the next sync would clone
 
     // A plain folder with the name keeps it, as in the clone planner, so the repo can't be cloned there and isn't counted.

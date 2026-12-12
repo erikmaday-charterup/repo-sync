@@ -87,6 +87,7 @@ struct ChoiceDisk: Equatable {
         for repo in inFolder where here[RepoName.key(repo.name)] == nil && takenBy[RepoName.key(repo.name)] == nil {
             takenBy[RepoName.key(repo.name)] = repo.owner
         }
+        for repo in own where here[RepoName.key(repo.githubName)] == nil { here[RepoName.key(repo.githubName)] = repo.url.path }
         return ChoiceDisk(here: here, takenBy: takenBy, inTheWay: inTheWay)
     }
 }

@@ -144,7 +144,7 @@ extension ClonePlanner {
             let ownedKeys = RepoName.keys(reposHere.map(\.name))
             // An entry that isn't a GitHub repo can't be another org's, so it quietly keeps the name as before.
             let unowned = disk.entries(in: folder).filter { !ownedKeys.contains(RepoName.key($0)) }
-            let orgsRepos = owned.filter { $0.owner.caseInsensitiveCompare(target.owner) == .orderedSame }.map(\.name)
+            let orgsRepos = owned.filter { $0.owner.caseInsensitiveCompare(target.owner) == .orderedSame }.flatMap { [$0.name, $0.githubName] }
             let occupiedBy = Dictionary(reposHere.map { ($0.name, $0.owner) }, uniquingKeysWith: { first, _ in first })
                 .merging(claimed[folderKey] ?? [:]) { current, _ in current }
 

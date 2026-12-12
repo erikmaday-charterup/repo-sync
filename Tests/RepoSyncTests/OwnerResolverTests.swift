@@ -1,12 +1,14 @@
 import XCTest
 @testable import RepoSync
 
+private let code = "/Code"
+
 final class OwnerResolverTests: XCTestCase {
     private let moved = "acme-infrastructure"
     private let old = "acme-engineering"
 
-    private func local(_ name: String, owner: String, in folder: String = "/Code") -> RepoRef {
-        RepoRef(name: name, url: URL(fileURLWithPath: "\(folder)/\(name)"), owner: owner, folder: folder)
+    private func local(_ name: String, owner: String, in folder: String = code, originName: String? = nil) -> RepoRef {
+        RepoRef(name: name, url: URL(fileURLWithPath: "\(folder)/\(name)"), owner: owner, folder: folder, originName: originName)
     }
 
     private func owners(_ owners: [String: String]) -> [String: ResolvedOwner] {
@@ -23,6 +25,16 @@ final class OwnerResolverTests: XCTestCase {
             local: [repo], listings: [moved: [listed("deploy-tools", owner: moved)]], cached: [:]
         )
         XCTAssertEqual(found, [repo])
+    }
+
+    func testATransferIsLookedUpUnderTheGitHubNameNotTheFolderName() async {
+        let repo = local("backend", owner: "old-org", in: code, originName: "core-api")
+        let listings = ["new-org": [listed("core-api", owner: "new-org")]]
+        XCTAssertEqual(OwnerResolver.candidates(local: [repo], listings: listings, cached: [:]), [repo])
+        var asked: [String] = []
+        let resolved = await OwnerResolver.resolve([repo], listings: listings) { owner, name in asked.append("\(owner)/\(name)"); return "new-org/core-api" }
+        XCTAssertEqual(asked, ["old-org/core-api"])
+        XCTAssertEqual(resolved[RepoPaths.key(repo.url.path)]?.owner, "new-org")
     }
 
     func testARepoWhoseOwnerMatchesItsListingIsNotACandidate() {
