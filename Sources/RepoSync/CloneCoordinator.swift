@@ -71,7 +71,7 @@ struct CloneCoordinator {
             ? [] : OwnerResolver.candidates(local: disk.repos, listings: listings, cached: disk.resolvedOwners)
         var resolved: [String: ResolvedOwner] = [:]
         if let fullName, !candidates.isEmpty { resolved = await OwnerResolver.resolve(candidates, listings: listings, lookup: fullName) }
-        let unconfirmed = candidates.filter { resolved[RepoPaths.key($0.url.path)] == nil }.map(\.name)
+        let unconfirmed = candidates.filter { resolved[RepoPaths.key($0.url.path)] == nil }.flatMap { [$0.name, $0.githubName] }
         let plan = ClonePlanner.plan(
             listings: listed, disk: disk.resolving(resolved), known: known, excluded: excluded, unconfirmed: Set(unconfirmed)
         )

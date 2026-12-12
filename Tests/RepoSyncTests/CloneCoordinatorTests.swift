@@ -511,6 +511,28 @@ final class CloneCoordinatorTests: XCTestCase {
         XCTAssertEqual(ownFolder.result.resolvedOwners, [:])
     }
 
+    func testAFailedTransferLookupNeverClonesARepoInAFolderWithAnotherNameASecondTime() async {
+        let oldFolder = "/work/old-org"
+        let renamed = RepoRef(
+            name: "backend", url: URL(fileURLWithPath: path("backend", in: oldFolder)), owner: "old-org", folder: oldFolder, originName: "core-api"
+        )
+        var cloned: [String] = []
+        let coordinator = CloneCoordinator(
+            listRepos: { org in org == "acme-web" ? [self.repo("core-api", owner: org), self.repo("docs-site", owner: org)] : [] },
+            clone: { repo, _ in cloned.append(repo.name); return .cloned },
+            fullName: { _, _ in throw GitHubError.http(503) }
+        )
+
+        let result = await coordinator.run(
+            targets: [target("old-org", folder: oldFolder), target("acme-web", folder: "/work/acme-web")],
+            disk: CloneDisk(entries: [oldFolder: ["backend"], "/work/acme-web": []], repos: [renamed]),
+            known: nil, excluded: []
+        ) { _, _ in }
+
+        XCTAssertEqual(cloned, ["docs-site"])
+        XCTAssertEqual(result.failed, [])
+    }
+
     func testTheTransferLookupAsksForTheOwnerInOriginNotTheCachedOne() async {
         var lookups: [String] = []
         _ = await transferRun(folder: "/work/infra", cached: ["/work/eng/deploy": ResolvedOwner(owner: "data")]) { owner, name in
