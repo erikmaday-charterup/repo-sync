@@ -565,6 +565,33 @@ final class CloneCoordinatorTests: XCTestCase {
         XCTAssertEqual(result.markListings.keys.sorted(), ["acme-infrastructure"])
     }
 
+    func testARenameInAnOrgThatOnlySyncsIsFoundFromItsMarkListing() async {
+        let coordinator = CloneCoordinator(
+            listRepos: { owner in [self.repo("core-api", owner: owner)] }, clone: { _, _ in .cloned },
+            fullName: { owner, _ in "\(owner)/core-api" }
+        )
+        let api = local("api", owner: "acme-infrastructure", in: Self.code)
+        let result = await coordinator.run(
+            targets: [], markOnly: [target("acme-infrastructure")], disk: disk(["api"], repos: [api]), known: nil, excluded: []
+        ) { _, _ in }
+        XCTAssertEqual(result.resolvedOwners[RepoPaths.key(api.url.path)]?.name, "core-api")
+    }
+
+    func testARepoThatMayBeTransferredOrRenamedIsLookedUpOnce() async {
+        var lookups: [String] = []
+        let coordinator = CloneCoordinator(
+            listRepos: { owner in owner == "infra" ? [self.repo("deploy", owner: owner)] : [self.repo("web-app", owner: owner)] },
+            clone: { _, _ in .cloned },
+            fullName: { owner, name in lookups.append("\(owner)/\(name)"); return "infra/\(name)" }
+        )
+        _ = await coordinator.run(
+            targets: [target("eng", folder: "/work/eng"), target("infra", folder: "/work/infra")],
+            disk: CloneDisk(entries: ["/work/eng": ["deploy"], "/work/infra": []], repos: [local("deploy", owner: "eng", in: "/work/eng")]),
+            known: nil, excluded: []
+        ) { _, _ in }
+        XCTAssertEqual(lookups, ["eng/deploy"])
+    }
+
     func testAFailedMarkListingIsQuiet() async {
         let coordinator = CloneCoordinator(listRepos: { _ in throw URLError(.timedOut) }, clone: { _, _ in .cloned })
         let result = await coordinator.run(targets: [], markOnly: [target("acme-infrastructure")], disk: disk(), known: nil, excluded: []) { _, _ in }

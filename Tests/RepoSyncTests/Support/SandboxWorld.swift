@@ -54,6 +54,22 @@ final class SandboxWorld {
         FileManager.default.createFile(atPath: bare(org, name).appendingPathComponent(SandboxGitHub.archivedMarker).path, contents: nil)
     }
 
+    // GitHub still answers a renamed repo's old name, so a link under it leads to the moved bare repo.
+    func renameOrigin(_ org: String, _ name: String, to newName: String) throws {
+        try relink(bare(org, name), to: bare(org, newName))
+    }
+
+    // GitHub redirects a transferred repo's old URL, so a link under the old org leads to the moved bare repo.
+    func moveOrigin(_ org: String, _ name: String, to newOrg: String) throws {
+        try FileManager.default.createDirectory(at: SandboxGitHub.origins(in: root).appendingPathComponent(newOrg), withIntermediateDirectories: true)
+        try relink(bare(org, name), to: bare(newOrg, name))
+    }
+
+    private func relink(_ old: URL, to new: URL) throws {
+        try FileManager.default.moveItem(at: old, to: new)
+        try FileManager.default.createSymbolicLink(at: old, withDestinationURL: new)
+    }
+
     private func bare(_ org: String, _ name: String) -> URL {
         SandboxGitHub.origins(in: root).appendingPathComponent(org).appendingPathComponent("\(name).git")
     }
@@ -81,6 +97,11 @@ final class SandboxWorld {
     // The network is up, but GitHub doesn't answer.
     func setGitHubDown(_ on: Bool) {
         setMarker(SandboxGitHub.githubDownMarker, on)
+    }
+
+    // Every lookup of a single repo fails while listings still answer.
+    func setLookupDown(_ on: Bool) {
+        setMarker(SandboxGitHub.lookupDownMarker, on)
     }
 
     // GitHub's API answers with an HTTP status ("500", "401") or asks for single sign-on ("sso"); nil answers normally.

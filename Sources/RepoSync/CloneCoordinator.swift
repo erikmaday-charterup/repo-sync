@@ -23,6 +23,8 @@ struct CloneStepResult {
     var cloneTotal = 0
     // Names of new repos the plan would have cloned while cloning was held.
     var held: [String] = []
+    // Names of new repos not cloned because a lookup of another repo from their owner failed.
+    var waitingOnLookup: [String] = []
     // Listings of the orgs that only sync, kept apart so nothing is planned from them.
     var markListings: [String: [GitHubRepo]] = [:]
     // "owner: reason" for each of those listings that failed, for the log only.
@@ -73,17 +75,21 @@ struct CloneCoordinator {
 
         let listingFailures = failed.count
         let marks = await markListings(of: markOnly)
-        let candidates = listed.isEmpty || fullName == nil
-            ? [] : OwnerResolver.candidates(local: disk.repos, listings: listings, cached: disk.resolvedOwners)
-        var resolved: [String: ResolvedOwner] = [:]
-        if let fullName, !candidates.isEmpty { resolved = await OwnerResolver.resolve(candidates, listings: listings, lookup: fullName) }
-        let unconfirmed = candidates.filter { resolved[RepoPaths.key($0.url.path)] == nil }.flatMap { [$0.name, $0.githubName] }
+        let lookups = await lookUp(disk: disk, listings: listings.merging(marks.listings) { first, _ in first })
+        let resolved = lookups.resolved
         let plan = ClonePlanner.plan(
-            listings: listed, disk: disk.resolving(resolved), known: known, excluded: excluded, unconfirmed: Set(unconfirmed)
+            listings: listed, disk: disk.resolving(resolved), known: known, excluded: excluded,
+            unconfirmed: Set(lookups.unconfirmed.flatMap { [$0.name, $0.githubName] })
         )
         failed += plan.clashes
+        // Until a failed lookup answers, any new repo from its owner could be that repo under a new name.
+        let unconfirmedOwners = Set(lookups.unconfirmed.map { $0.owner.lowercased() })
+        let targetOwners = Dictionary(targets.map { ($0.id, $0.owner.lowercased()) }, uniquingKeysWith: { first, _ in first })
+        let isUnconfirmed = { (job: CloneJob) in
+            [job.repo.owner.lowercased(), targetOwners[job.targetID]].contains { $0.map(unconfirmedOwners.contains) ?? false }
+        }
         let isHeld = { (job: CloneJob) in holding.contains(job.targetID) && !RepoPaths.contains(allowed, job.path) }
-        let jobs = plan.jobs.filter { !isHeld($0) }
+        let jobs = plan.jobs.filter { !isHeld($0) && !isUnconfirmed($0) }
         let total = jobs.count
         var cloned: [CloneJob] = []
         var done = 0
@@ -126,9 +132,22 @@ struct CloneCoordinator {
             cloneDone: done,
             cloneTotal: total,
             held: plan.jobs.filter(isHeld).map(\.repo.name).sorted(),
+            waitingOnLookup: plan.jobs.filter { !isHeld($0) && isUnconfirmed($0) }.map(\.repo.name).sorted(),
             markListings: marks.listings,
             markListingFailures: marks.failures
         )
+    }
+
+    // One lookup per repo, whether it may have been transferred or renamed.
+    private func lookUp(disk: CloneDisk, listings: [String: [GitHubRepo]]) async -> (resolved: [String: ResolvedOwner], unconfirmed: [RepoRef]) {
+        guard let fullName, !listings.isEmpty else { return ([:], []) }
+        let transferred = OwnerResolver.candidates(local: disk.repos, listings: listings, cached: disk.resolvedOwners)
+        let transferredPaths = Set(transferred.map { RepoPaths.key($0.url.path) })
+        let renamed = OwnerResolver.renameCandidates(local: disk.repos, listings: listings, cached: disk.resolvedOwners)
+            .filter { !transferredPaths.contains(RepoPaths.key($0.url.path)) }
+        let candidates = transferred + renamed
+        guard !candidates.isEmpty else { return ([:], []) }
+        return await OwnerResolver.resolve(candidates, listings: listings, lookup: fullName)
     }
 
     // Any failure here only leaves the marks as they were, so it gets no retry and never reaches the menu.

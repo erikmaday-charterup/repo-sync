@@ -170,6 +170,18 @@ final class DiscoveryTests: XCTestCase {
 
         XCTAssertEqual(found.map(\.name), ["cloned", "listed"])
     }
+
+    func testAMoveToAnOwnerThatIsNotConfiguredKeepsTheRepoUnderItsOwnOwner() {
+        let repo = RepoRef(name: "api", url: URL(fileURLWithPath: "/code/api"), owner: "acme-web", folder: "/code", originName: "api")
+        let resolved = ["/code/api": ResolvedOwner(owner: "other-org", origin: "acme-web", name: "core-api")]
+        let kept = SyncEngine.applying(resolved, to: [repo], configured: ["acme-web"])[0]
+        XCTAssertEqual(kept.owner, "acme-web")
+        XCTAssertEqual(kept.movedTo, "other-org")
+        XCTAssertEqual(kept.renamedTo, "core-api")
+        let followed = SyncEngine.applying(resolved, to: [repo], configured: ["acme-web", "Other-Org"])[0]
+        XCTAssertEqual(followed.owner, "other-org")
+        XCTAssertNil(followed.movedTo)
+    }
 }
 
 @MainActor

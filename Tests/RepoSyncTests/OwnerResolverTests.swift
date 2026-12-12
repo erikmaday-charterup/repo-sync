@@ -32,7 +32,7 @@ final class OwnerResolverTests: XCTestCase {
         let listings = ["new-org": [listed("core-api", owner: "new-org")]]
         XCTAssertEqual(OwnerResolver.candidates(local: [repo], listings: listings, cached: [:]), [repo])
         var asked: [String] = []
-        let resolved = await OwnerResolver.resolve([repo], listings: listings) { owner, name in asked.append("\(owner)/\(name)"); return "new-org/core-api" }
+        let resolved = await OwnerResolver.resolve([repo], listings: listings) { owner, name in asked.append("\(owner)/\(name)"); return "new-org/core-api" }.resolved
         XCTAssertEqual(asked, ["old-org/core-api"])
         XCTAssertEqual(resolved[RepoPaths.key(repo.url.path)]?.owner, "new-org")
     }
@@ -75,7 +75,7 @@ final class OwnerResolverTests: XCTestCase {
         let resolved = await OwnerResolver.resolve([repo], listings: [moved: [listed("deploy-tools", owner: moved)]]) { owner, name in
             asked.append([owner, name])
             return "acme-infrastructure/deploy-tools"
-        }
+        }.resolved
         XCTAssertEqual(resolved, [RepoPaths.key(repo.url.path): ResolvedOwner(owner: moved, origin: old, checked: [moved])])
         XCTAssertEqual(asked, [[old, "deploy-tools"]])
     }
@@ -84,14 +84,14 @@ final class OwnerResolverTests: XCTestCase {
         let good = local("good", owner: old)
         let bad = local("bad", owner: old)
         let resolved = await OwnerResolver.resolve([bad, good], listings: [:]) { _, name in
-            if name == "bad" { throw GitHubError.notFound }
+            if name == "bad" { throw URLError(.timedOut) }
             return "\(self.moved)/\(name)"
-        }
+        }.resolved
         XCTAssertEqual(resolved.mapValues(\.owner), [RepoPaths.key(good.url.path): moved])
     }
 
     func testAMalformedFullNameLeavesTheRepoOut() async {
-        let resolved = await OwnerResolver.resolve([local("api", owner: old)], listings: [:]) { _, _ in "api" }
+        let resolved = await OwnerResolver.resolve([local("api", owner: old)], listings: [:]) { _, _ in "api" }.resolved
         XCTAssertEqual(resolved, [:])
     }
 
@@ -154,7 +154,7 @@ final class OwnerResolverTests: XCTestCase {
         let listings = ["acme": [listed("api", owner: "acme")]]
         let resolved = await OwnerResolver.resolve(
             OwnerResolver.candidates(local: [fork], listings: listings, cached: [:]), listings: listings
-        ) { owner, name in "\(owner)/\(name)" }
+        ) { owner, name in "\(owner)/\(name)" }.resolved
         return (fork, resolved)
     }
 
@@ -186,6 +186,44 @@ final class OwnerResolverTests: XCTestCase {
 
         XCTAssertEqual(saved, ["/Code/deploy-tools": ResolvedOwner(owner: moved)])
         XCTAssertEqual(SyncEngine.applying(saved, to: [local("deploy-tools", owner: old)]).map(\.owner), [moved])
+    }
+
+    // MARK: Renames
+
+    func testARepoMissingFromItsOwnListingIsLookedUpOnce() async {
+        let repo = local("api", owner: "acme-web", in: code)
+        let listings = ["acme-web": [listed("core-api", owner: "acme-web")]]
+        XCTAssertEqual(OwnerResolver.renameCandidates(local: [repo], listings: listings, cached: [:]), [repo])
+        XCTAssertEqual(OwnerResolver.renameCandidates(local: [repo], listings: [:], cached: [:]), [])
+        XCTAssertEqual(OwnerResolver.renameCandidates(local: [repo], listings: ["acme-web": [listed("API", owner: "acme-web")]], cached: [:]), [])
+
+        let result = await OwnerResolver.resolve([repo], listings: listings) { _, _ in "acme-web/core-api" }
+        let entry = result.resolved[RepoPaths.key(repo.url.path)]
+        XCTAssertEqual(entry?.owner, "acme-web")
+        XCTAssertEqual(entry?.name, "core-api")
+        XCTAssertEqual(OwnerResolver.renameCandidates(local: [repo], listings: listings, cached: result.resolved), [])
+        XCTAssertEqual(
+            OwnerResolver.renameCandidates(local: [repo], listings: ["acme-web": [listed("api-v2", owner: "acme-web")]], cached: result.resolved), [repo]
+        )
+    }
+
+    func testALookupThatFailsIsUnconfirmedAndOneGitHubCannotFindIsNot() async {
+        let repo = local("api", owner: "acme-web", in: code)
+        let failed = await OwnerResolver.resolve([repo], listings: [:]) { _, _ in throw URLError(.timedOut) }
+        XCTAssertEqual(failed.unconfirmed, [repo])
+        XCTAssertEqual(failed.resolved, [:])
+        let listings = ["acme-web": [listed("web-app", owner: "acme-web")]]
+        let gone = await OwnerResolver.resolve([repo], listings: listings) { _, _ in throw GitHubError.notFound }
+        XCTAssertEqual(gone.unconfirmed, [])
+        XCTAssertNil(gone.resolved[RepoPaths.key(repo.url.path)]?.name)
+        XCTAssertEqual(OwnerResolver.renameCandidates(local: [repo], listings: listings, cached: gone.resolved), [])
+        XCTAssertEqual(SyncEngine.applying(gone.resolved, to: [repo], configured: ["acme-web"]), [repo])
+    }
+
+    func testAnEntrySavedBeforeNamesWereKeptStillLoads() throws {
+        let old = try JSONDecoder().decode(ResolvedOwner.self, from: Data(#"{"owner":"new-org","origin":"old-org","checked":["new-org"]}"#.utf8))
+        XCTAssertNil(old.name)
+        XCTAssertEqual(old.owner, "new-org")
     }
 
     func testAnOwnerWithItsOriginSurvivesARoundTrip() throws {

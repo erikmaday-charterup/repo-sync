@@ -76,6 +76,7 @@ extension AppModel {
         }
 
         let hadNothingToSync = repos.allSatisfy(\.excluded)
+        let reposBefore = repos
         let stepRun = cloning ? await cloneNewRepos(step, access: accessReport) : nil
         // A step that only listed the orgs that sync, for their marks, cloned nothing.
         let cloneRun = stepRun?.marksOnly == true ? nil : stepRun
@@ -97,7 +98,7 @@ extension AppModel {
             cloneProblem = problem.failedTitle
         }
         orgProblems = OrgAccess.updated(previous: orgProblems, orgs: syncedOrgs, access: accessReport, listing: cloneRun?.result)
-        if let cloneRun { await followTransfers(cloneRun.result.resolvedOwners) }
+        if let stepRun { await followTransfers(stepRun.result.resolvedOwners) }
         let cloned = cloneRun?.result.cloned ?? []
         let clonedPaths = cloneRun?.result.clonedPaths ?? []
         let cloneFailures = cloneRun?.result.failed ?? []
@@ -108,7 +109,7 @@ extension AppModel {
                 accessChecked = Date()
             }
         }
-        let notes = noteArchivedRepos(stepRun?.result)
+        let notes = noteArchivedRepos(stepRun?.result) + GitHubMoves.notes(before: reposBefore, after: repos)
         if accessReport == nil, let result = cloneRun?.result, cloned.isEmpty, case .unreachable = access, Self.githubAnswered(result) {
             // GitHub answered, so it's reachable again, though git's own access is still unchecked.
             access = .unknown

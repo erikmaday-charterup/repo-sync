@@ -131,3 +131,29 @@ final class SandboxGitHubTests: XCTestCase {
         XCTAssertTrue(version.ok)
     }
 }
+
+@MainActor
+final class SandboxGitHubRenameTests: XCTestCase {
+    private var world: SandboxWorld!
+
+    override func setUp() async throws {
+        try await super.setUp()
+        world = try SandboxWorld()
+    }
+
+    override func tearDown() async throws {
+        await world?.cleanup()
+        world = nil
+        try await super.tearDown()
+    }
+
+    func testARenamedRepoListsOnceAndItsOldNameAnswersWithTheNewOne() async throws {
+        try world.makeOrigin("acme-web", "api")
+        try world.renameOrigin("acme-web", "api", to: "core-api")
+        let client = GitHubClient(token: SandboxGitHub.token, transport: SandboxGitHub.transport(root: world.root))
+        let names = try await client.repos(org: "acme-web").map(\.name)
+        XCTAssertEqual(names, ["core-api"])
+        let fullName = try await client.fullName(owner: "acme-web", name: "api")
+        XCTAssertEqual(fullName, "acme-web/core-api")
+    }
+}

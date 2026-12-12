@@ -955,6 +955,54 @@ final class AppModelEndToEndTests: XCTestCase {
         let relaunched = try await world.launch()
         XCTAssertEqual(relaunched.archivedPaths.count, 2)
     }
+
+    // MARK: Repos renamed or moved on GitHub
+
+    private func launchWithAPICloned() async throws -> AppModel {
+        try world.makeOrigin("acme-web", "api")
+        try world.clone("acme-web", "api", into: "Code")
+        world.save(RepoSources(orgs: [org("acme-web", "Code")], other: nil))
+        return try await world.launch()
+    }
+
+    // acme-web/api cloned in Code and synced once
+    func testARenamedRepoIsFollowedAndNotClonedASecondTime() async throws {
+        let model = try await launchWithAPICloned()
+        try world.renameOrigin("acme-web", "api", to: "core-api")
+        await model.syncNow()?.value
+        await world.settle(model)
+        XCTAssertEqual(world.entries(in: "Code"), ["api"])
+        XCTAssertEqual(model.repos.map(\.renamedTo), ["core-api"])
+        XCTAssertEqual(model.history.first?.notes, ["api was renamed to core-api on GitHub."])
+        XCTAssertEqual(outcomes(model).values.filter(\.needsAttention).count, 0)
+
+        await model.syncNow()?.value
+        await world.settle(model)
+        XCTAssertEqual(model.history.first?.notes, [])
+        XCTAssertEqual(world.entries(in: "Code"), ["api"])
+    }
+
+    // acme-web/api cloned in Code and synced once; other-org is not in the sources
+    func testARepoMovedToAnOrgThatIsNotConfiguredKeepsSyncing() async throws {
+        let model = try await launchWithAPICloned()
+        try world.moveOrigin("acme-web", "api", to: "other-org")
+        await model.syncNow()?.value
+        await world.settle(model)
+        XCTAssertEqual(names(model.statuses), ["api"])
+        XCTAssertEqual(model.repos.map(\.movedTo), ["other-org"])
+        XCTAssertEqual(model.history.first?.notes, ["api moved to other-org on GitHub."])
+    }
+
+    // acme-web/api cloned and synced once, then renamed to core-api, then acme-web/web-app is created on GitHub
+    func testNothingIsClonedFromAnOwnerWhileARenameLookupIsFailing() async throws {
+        let model = try await launchWithAPICloned()
+        try world.renameOrigin("acme-web", "api", to: "core-api")
+        try world.makeOrigin("acme-web", "web-app")
+        world.setLookupDown(true)
+        await model.syncNow()?.value
+        await world.settle(model)
+        XCTAssertEqual(world.entries(in: "Code"), ["api"])
+    }
 }
 
 // What a test does right after a named repo clones, while the clone step is still running.

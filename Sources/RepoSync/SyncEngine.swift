@@ -39,9 +39,10 @@ enum SyncEngine {
 
     // MARK: Discovery
 
+    // A repo moved to an owner that isn't configured stays under its own owner, so the rule that kept it before the move still keeps it.
     static func discover(sources: RepoSources, resolvedOwners: [String: ResolvedOwner], excluded: Set<String>) async -> [RepoRef] {
         let excludedKeys = Set(excluded.map(RepoPaths.key))
-        return await scan(folders: sources.folders, resolvedOwners: resolvedOwners).compactMap { repo -> RepoRef? in
+        return await scan(folders: sources.folders, resolvedOwners: resolvedOwners, configured: sources.configuredOwners).compactMap { repo -> RepoRef? in
             guard sources.syncs(owner: repo.owner, inFolder: repo.folder) else { return nil }
             var found = repo
             found.excluded = excludedKeys.contains(RepoPaths.key(repo.url.path))
@@ -50,19 +51,24 @@ enum SyncEngine {
     }
 
     // Every repo in the folders with its real owner: the resolved one when a transfer was followed, else the one its origin names.
-    static func scan(folders: [String], resolvedOwners: [String: ResolvedOwner]) async -> [RepoRef] {
-        applying(resolvedOwners, to: await scan(folders: folders))
+    static func scan(folders: [String], resolvedOwners: [String: ResolvedOwner], configured: Set<String>? = nil) async -> [RepoRef] {
+        applying(resolvedOwners, to: await scan(folders: folders), configured: configured)
     }
 
-    static func applying(_ resolvedOwners: [String: ResolvedOwner], to repos: [RepoRef]) -> [RepoRef] {
+    // With `configured` given, a resolved owner outside it is not applied: the repo keeps its origin's owner and gets `movedTo`.
+    static func applying(_ resolvedOwners: [String: ResolvedOwner], to repos: [RepoRef], configured: Set<String>? = nil) -> [RepoRef] {
         guard !resolvedOwners.isEmpty else { return repos }
         let ownerByKey = RepoPaths.keyed(resolvedOwners)
+        let configuredKeys = configured.map { Set($0.map { $0.lowercased() }) }
         return repos.map { repo in
-            let resolved = ownerByKey[RepoPaths.key(repo.url.path)].flatMap { $0.applies(to: repo.owner) ? $0.owner : nil }
+            guard let entry = ownerByKey[RepoPaths.key(repo.url.path)], entry.applies(to: repo.owner) else { return repo }
+            let moved = entry.owner.caseInsensitiveCompare(repo.owner) != .orderedSame
+            let followed = !moved || configuredKeys.map { $0.contains(entry.owner.lowercased()) } ?? true
+            let renamed = entry.name.flatMap { $0.caseInsensitiveCompare(repo.githubName) == .orderedSame ? nil : $0 }
             return RepoRef(
-                name: repo.name, url: repo.url, owner: resolved ?? repo.owner, folder: repo.folder,
+                name: repo.name, url: repo.url, owner: followed ? entry.owner : repo.owner, folder: repo.folder,
                 excluded: repo.excluded, usesHTTPS: repo.usesHTTPS,
-                originName: repo.originName, renamedTo: repo.renamedTo, movedTo: repo.movedTo
+                originName: repo.originName, renamedTo: renamed ?? repo.renamedTo, movedTo: followed ? repo.movedTo : entry.owner
             )
         }
     }

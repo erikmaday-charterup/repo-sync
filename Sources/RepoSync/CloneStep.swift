@@ -124,6 +124,9 @@ struct CloneStep {
             let count = result.held.count == 1 ? "1 new repo" : "\(result.held.count) new repos"
             log("Didn't clone \(count) until repos are chosen again: \(result.held.joined(separator: ", "))")
         }
+        if !result.waitingOnLookup.isEmpty {
+            log("Didn't clone \(result.waitingOnLookup.joined(separator: ", ")) yet: GitHub didn't answer whether a repo from the same organization was renamed")
+        }
         if !result.cloned.isEmpty { log("Cloned \(result.cloned.count) new repos: \(result.cloned.joined(separator: ", "))") }
         for failure in result.failed {
             // An org's listing failure carries no path and says what failed itself; nothing was cloned or tried.

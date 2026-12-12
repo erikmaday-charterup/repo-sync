@@ -52,6 +52,10 @@ struct RepoSources: Codable, Equatable {
         return RepoSources(orgs: orgs.map { $0.id == id ? change($0) : $0 }, other: other)
     }
 
+    var configuredOwners: Set<String> {
+        Set(orgs.map(\.owner))
+    }
+
     func syncs(owner: String, inFolder folder: String) -> Bool {
         if let org = orgs.first(where: { $0.owner.caseInsensitiveCompare(owner) == .orderedSame }) {
             return org.enabled
