@@ -50,19 +50,6 @@ final class OpenersTests: XCTestCase {
         XCTAssertFalse(MenuRowAction.openInEditor(name: "Cursor").waitsForIdle)
     }
 
-    func testAnUpdateCheckWaitsAfterATryAndComesSoonerFromTheMenu() {
-        let now = Date()
-        let hours = { (count: Double) in now.addingTimeInterval(-count * 3600) }
-
-        XCTAssertTrue(Updater.isCheckDue(lastCheck: hours(5), now: now, every: Updater.menuOpenInterval))
-        XCTAssertFalse(Updater.isCheckDue(lastCheck: hours(3), now: now, every: Updater.menuOpenInterval))
-        XCTAssertFalse(Updater.isCheckDue(lastCheck: hours(5), now: now))
-        // A try that failed left the last check old; the next try still waits.
-        XCTAssertFalse(Updater.isCheckDue(lastCheck: hours(30), lastAttempt: hours(0.5), now: now))
-        XCTAssertTrue(Updater.isCheckDue(lastCheck: hours(30), lastAttempt: hours(1), now: now))
-        XCTAssertFalse(Updater.isCheckDue(lastCheck: nil, lastAttempt: now, now: now))
-    }
-
     func testTheCheckInSettingsSaysHowItWent() {
         XCTAssertEqual(UpdateCheckStatus.upToDate("1.1.2").text, "1.1.2 is the latest version")
         XCTAssertEqual(UpdateCheckStatus.available("1.2.0").text, "1.2.0 is available. Update from the menu.")

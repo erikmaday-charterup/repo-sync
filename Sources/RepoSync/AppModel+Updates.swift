@@ -3,9 +3,8 @@ import Foundation
 
 @MainActor
 extension AppModel {
-    func checkForUpdateIfDue(every interval: TimeInterval = Updater.checkInterval, now: Date = Date()) {
-        let lastCheck = defaults.object(forKey: Key.lastUpdateCheck) as? Date
-        guard Updater.isCheckDue(lastCheck: lastCheck, lastAttempt: lastUpdateAttempt, now: now, every: interval) else { return }
+    func checkForUpdateIfDue(now: Date = Date()) {
+        guard Updater.isCheckDue(lastAttempt: lastUpdateAttempt, now: now, asleep: schedule.isAsleep) else { return }
         Task { await checkForUpdate() }
     }
 

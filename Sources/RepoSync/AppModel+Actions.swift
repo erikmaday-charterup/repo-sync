@@ -167,7 +167,7 @@ extension AppModel {
     // The result stays through the first menu open after it was set and clears on the second.
     func menuOpened() {
         refreshEditors()
-        checkForUpdateIfDue(every: Updater.menuOpenInterval)
+        checkForUpdateIfDue()
         guard actionResult != nil else { return }
         menuOpensSinceResult += 1
         if menuOpensSinceResult >= Self.resultMenuOpens { actionResult = nil }

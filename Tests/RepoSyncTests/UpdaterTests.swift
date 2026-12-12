@@ -162,17 +162,20 @@ final class UpdaterTests: XCTestCase {
         }
     }
 
-    func testCheckDueWhenNeverCheckedOrADayHasPassed() {
-        let now = Date()
-        XCTAssertTrue(Updater.isCheckDue(lastCheck: nil, now: now))
-        XCTAssertTrue(Updater.isCheckDue(lastCheck: now.addingTimeInterval(-24 * 3600), now: now))
-        XCTAssertFalse(Updater.isCheckDue(lastCheck: now.addingTimeInterval(-24 * 3600 + 1), now: now))
-        XCTAssertFalse(Updater.isCheckDue(lastCheck: now, now: now))
+    private let checkTime = Date(timeIntervalSince1970: 1_797_000_000)
+
+    func testACheckIsDueWhenNeverTriedOrAnHourAfterTheLastTry() {
+        XCTAssertTrue(Updater.isCheckDue(lastAttempt: nil, now: checkTime))
+        XCTAssertFalse(Updater.isCheckDue(lastAttempt: checkTime.addingTimeInterval(-3599), now: checkTime))
+        XCTAssertTrue(Updater.isCheckDue(lastAttempt: checkTime.addingTimeInterval(-3600), now: checkTime))
     }
 
-    func testCheckDueWhenClockMovedBackwards() {
-        let now = Date()
-        XCTAssertTrue(Updater.isCheckDue(lastCheck: now.addingTimeInterval(3600), now: now))
+    func testACheckIsDueWhenTheClockMovedBackwards() {
+        XCTAssertTrue(Updater.isCheckDue(lastAttempt: checkTime.addingTimeInterval(60), now: checkTime))
+    }
+
+    func testNoCheckIsDueWhileTheScheduleIsHeldForSleep() {
+        XCTAssertFalse(Updater.isCheckDue(lastAttempt: nil, now: checkTime, asleep: true))
     }
 
     func testInstallRejectsWrongBundleID() async throws {
