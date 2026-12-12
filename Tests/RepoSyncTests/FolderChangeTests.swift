@@ -7,9 +7,11 @@ final class FolderChangeTests: XCTestCase {
     private let unplugged = "/Volumes/Backup/Code"
 
     private func state(
-        known: Set<String>? = nil, pending: [String] = [], exclusions: Set<String> = []
+        known: Set<String>? = nil, pending: [String] = [], exclusions: Set<String> = [], githubNames: [String: String] = [:]
     ) -> MovePathState {
-        MovePathState(statuses: [], knownPaths: known, pendingDeletionPaths: pending, exclusions: exclusions, resolvedOwners: [:], githubNames: [:])
+        MovePathState(
+            statuses: [], knownPaths: known, pendingDeletionPaths: pending, exclusions: exclusions, resolvedOwners: [:], githubNames: githubNames
+        )
     }
 
     private func carry(
@@ -18,6 +20,15 @@ final class FolderChangeTests: XCTestCase {
         FolderChange.carrying(
             from: old ?? [code], to: infra, state: state, entries: { disk[$0] }, sharedFolders: shared
         )
+    }
+
+    func testAGoneRepoWhoseFolderHadAnotherNameFollowsTheOrgUnderItsGitHubName() {
+        let before = state(known: [code + "/backend", code + "/gone"], pending: [code + "/backend"], githubNames: [code + "/backend": "core-api"])
+
+        let after = carry(before, disk: [code: [], infra: []])
+
+        XCTAssertEqual(after.knownPaths, [infra + "/core-api", infra + "/gone"])
+        XCTAssertEqual(after.pendingDeletionPaths, [infra + "/core-api"])
     }
 
     // MARK: Exclusions
@@ -240,5 +251,32 @@ final class FolderChangeTests: XCTestCase {
         XCTAssertEqual(
             forgotten.state.knownPaths, [infra + "/vpc", unplugged + "/deploy", unplugged + "/dns", infra + "/deploy", code + "/web"]
         )
+    }
+
+    func testForgettingCarriesARepoWhoseFolderHadAnotherNameUnderItsListedGitHubName() {
+        let before = state(known: [unplugged + "/backend"], githubNames: [unplugged + "/backend": "core-api"])
+
+        let forgotten = LeftFolders.forgetting(unplugged, of: "infra-org", in: leftSources(), state: before, listed: ["core-api"])
+
+        XCTAssertEqual(forgotten.state.knownPaths, [infra + "/core-api"])
+        XCTAssertEqual(forgotten.state.githubNames, [:])
+    }
+
+    func testForgettingWithoutAListingCarriesARepoWhoseFolderHadAnotherNameUnderItsGitHubName() {
+        let before = state(known: [unplugged + "/backend"], githubNames: [unplugged + "/backend": "core-api"])
+
+        let forgotten = LeftFolders.forgetting(unplugged, of: "infra-org", in: leftSources(), state: before)
+
+        XCTAssertEqual(forgotten.state.knownPaths, [infra + "/core-api"])
+        XCTAssertEqual(forgotten.state.githubNames, [:])
+    }
+
+    func testForgettingCarriesARepoWithNoGitHubNameEntryUnderItsFolderName() {
+        let before = state(known: [unplugged + "/web-app"], githubNames: [code + "/backend": "core-api"])
+
+        let forgotten = LeftFolders.forgetting(unplugged, of: "infra-org", in: leftSources(), state: before, listed: ["web-app"])
+
+        XCTAssertEqual(forgotten.state.knownPaths, [infra + "/web-app"])
+        XCTAssertEqual(forgotten.state.githubNames, [code + "/backend": "core-api"])
     }
 }
