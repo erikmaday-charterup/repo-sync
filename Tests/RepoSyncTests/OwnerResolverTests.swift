@@ -290,6 +290,18 @@ final class OwnerResolverTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode([String: ResolvedOwner].self, from: JSONEncoder().encode(entry)), entry)
     }
 
+    func testALookupRedirectedToAnotherOrgWhoseListingLacksTheRepoIsNotAskedAgain() async {
+        let repo = local("api", owner: "acme-web")
+        let listings = ["acme-web": [listed("web-app", owner: "acme-web")], "other-org": [listed("docs-site", owner: "other-org")]]
+        XCTAssertEqual(OwnerResolver.renameCandidates(local: [repo], listings: listings, cached: [:]), [repo])
+        let resolved = await OwnerResolver.resolve([repo], listings: listings, configured: orgs) { _, _ in "other-org/api" }.resolved
+        XCTAssertEqual(resolved[RepoPaths.key(repo.url.path)]?.owner, "other-org")
+        XCTAssertEqual(OwnerResolver.renameCandidates(local: [repo], listings: listings, cached: resolved), [])
+        XCTAssertEqual(OwnerResolver.candidates(local: [repo], listings: listings, cached: resolved), [])
+        let renamedThere = ["other-org": [listed("core-api", owner: "other-org")]]
+        XCTAssertEqual(OwnerResolver.renameCandidates(local: [repo], listings: renamedThere, cached: resolved), [])
+    }
+
     func testAnEntrySavedBeforeNamesWereKeptStillLoads() throws {
         let old = try JSONDecoder().decode(ResolvedOwner.self, from: Data(#"{"owner":"new-org","origin":"old-org","checked":["new-org"]}"#.utf8))
         XCTAssertNil(old.name)

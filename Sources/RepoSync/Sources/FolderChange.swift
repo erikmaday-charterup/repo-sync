@@ -21,7 +21,8 @@ enum FolderChange {
             let shared = sharedKeys.contains(RepoPaths.key(old))
             let movable = { (path: String) -> String? in
                 guard let name = RepoPaths.name(of: path, in: old), !onDisk.containsRepo(name), !newEntries.containsRepo(name) else { return nil }
-                return name
+                let githubName = githubNamesByKey[RepoPaths.key(path)]
+                return githubName.map(newEntries.containsRepo) == true ? nil : name
             }
             // A repo whose folder had another name follows the org under its GitHub name, the name the next sync plans it by.
             let moved = { (path: String) -> String? in

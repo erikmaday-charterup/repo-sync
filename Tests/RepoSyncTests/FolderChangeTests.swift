@@ -33,6 +33,18 @@ final class FolderChangeTests: XCTestCase {
         XCTAssertEqual(after.pendingDeletionPaths, [infra + "/core-api"])
     }
 
+    func testARecordNeverLandsOnAWorkingCloneHeldInTheNewFolderUnderItsGitHubName() {
+        let before = state(
+            known: [code + "/backend"], pending: [code + "/backend"], exclusions: [code + "/backend"], githubNames: [code + "/backend": "core-api"]
+        )
+
+        let after = carry(before, disk: [code: [], infra: ["core-api"]])
+
+        XCTAssertEqual(after.exclusions, [code + "/backend"])
+        XCTAssertEqual(after.pendingDeletionPaths, [code + "/backend"])
+        XCTAssertEqual(after.knownPaths, [code + "/backend"])
+    }
+
     // A repo still on disk keeps its archived mark until it moves; marks of repos that are gone drop at the next sync.
     func testArchivedMarksStayAsTheyAreWhenAFolderChangesOrIsForgotten() {
         let marks: Set<String> = [RepoPaths.key(code + "/web"), RepoPaths.key(unplugged + "/deploy")]

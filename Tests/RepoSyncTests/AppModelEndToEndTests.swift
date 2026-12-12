@@ -1116,6 +1116,12 @@ final class AppModelEndToEndTests: XCTestCase {
         await model.syncNow()?.value
         await world.settle(model)
         XCTAssertEqual(world.entries(in: "Code"), ["api"])
+
+        world.setLookupDown(false)
+        await model.syncNow()?.value
+        await world.settle(model)
+        XCTAssertEqual(world.entries(in: "Code"), ["api", "web-app"])
+        XCTAssertEqual(model.repos.first { $0.name == "api" }?.renamedTo, "core-api")
     }
 }
 

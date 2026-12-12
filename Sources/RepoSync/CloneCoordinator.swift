@@ -89,8 +89,10 @@ struct CloneCoordinator {
         // Until a failed lookup answers, any new repo from its owner could be that repo under a new name.
         let unconfirmedOwners = Set(lookups.unconfirmed.map { $0.owner.lowercased() })
         let targetOwners = Dictionary(targets.map { ($0.id, $0.owner.lowercased()) }, uniquingKeysWith: { first, _ in first })
-        let isUnconfirmed = { (job: CloneJob) in
-            [job.repo.owner.lowercased(), targetOwners[job.targetID]].contains { $0.map(unconfirmedOwners.contains) ?? false }
+        let isUnconfirmed = { (job: CloneJob) -> Bool in
+            let listedOwnerUnconfirmed = unconfirmedOwners.contains(job.repo.owner.lowercased())
+            let targetOwnerUnconfirmed = targetOwners[job.targetID].map(unconfirmedOwners.contains) ?? false
+            return listedOwnerUnconfirmed || targetOwnerUnconfirmed
         }
         let isHeld = { (job: CloneJob) in holding.contains(job.targetID) && !RepoPaths.contains(allowed, job.path) }
         let jobs = plan.jobs.filter { !isHeld($0) && !isUnconfirmed($0) }

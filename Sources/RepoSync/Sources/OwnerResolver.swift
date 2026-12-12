@@ -73,8 +73,8 @@ enum OwnerResolver {
         }
     }
 
-    // A lookup that finds nothing new (GitHub can't find the repo, or names it as before) is saved too, with no `name` and the
-    // repo's own owner in `checked`, so it isn't asked again. `unconfirmed` holds the repos whose lookup failed any other way.
+    // A lookup that finds nothing new (GitHub can't find the repo, or names it as before) is saved too, with no `name`: `checked` keeps it
+    // from being asked again as a transfer and `askedWhileUnlisted` as a rename. `unconfirmed` holds the repos whose lookup failed any other way.
     static func resolve(
         _ candidates: [RepoRef], listings: [String: [GitHubRepo]], cached: [String: ResolvedOwner] = [:], configured: Set<String>,
         lookup: (String, String) async throws -> String
@@ -109,7 +109,11 @@ enum OwnerResolver {
             if parts[0].caseInsensitiveCompare(owner) == .orderedSame, !renamed {
                 resolved[key] = unchanged(repo, owner: owner, configured: configuredKeys, checked: checked, unlisted: unlisted)
             } else {
-                resolved[key] = entry(repo, owner: parts[0], configured: configuredKeys, checked: checked, name: renamed ? parts[1] : nil)
+                let unlistedThere = namesByOwner[parts[0].lowercased()].map { !$0.contains(repo.githubName.lowercased()) } ?? false
+                resolved[key] = entry(
+                    repo, owner: parts[0], configured: configuredKeys, checked: checked, name: renamed ? parts[1] : nil,
+                    askedWhileUnlisted: !renamed && unlistedThere
+                )
             }
         }
         return (resolved, unconfirmed)

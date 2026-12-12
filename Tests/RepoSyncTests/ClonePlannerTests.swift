@@ -35,9 +35,14 @@ final class ClonePlannerTests: XCTestCase {
 
     func testTheSameRepoInTwoFoldersIsNotClonedAThirdTime() {
         let other = "/Users/someone/Work"
-        let disk = CloneDisk(entries: [code: ["core-api"], other: ["core-api-copy"]],
-                             repos: [local("core-api", owner: "test-org", in: code), local("core-api-copy", owner: "test-org", in: other, originName: "core-api")])
-        let plan = ClonePlanner.plan(listings: [(target("test-org", folder: other), [repo("core-api")])], disk: disk, known: nil, excluded: [], unconfirmed: [])
+        let disk = CloneDisk(
+            entries: [code: ["backend"], other: ["core-api-copy"]],
+            repos: [
+                local("backend", owner: "acme-web", in: code, originName: "core-api"),
+                local("core-api-copy", owner: "acme-web", in: other, originName: "core-api"),
+            ]
+        )
+        let plan = ClonePlanner.plan(listings: [(target("acme-web", folder: other), [repo("core-api", owner: "acme-web")])], disk: disk, known: nil, excluded: [], unconfirmed: [])
         XCTAssertEqual(plan.jobs.map(\.repo.name), [])
     }
 

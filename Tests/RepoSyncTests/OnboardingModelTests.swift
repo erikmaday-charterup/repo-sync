@@ -1119,6 +1119,13 @@ final class OnboardingModelTests: XCTestCase {
         XCTAssertEqual(disk.inTheWay, [])
     }
 
+    func testARepoUnderItsGitHubNameNeverTakesTheNameOfAnotherReposFolder() {
+        let renamed = RepoRef(name: "api", url: URL(fileURLWithPath: "/code/api"), owner: "acme-web", folder: "/code", originName: "web-app")
+        let named = RepoRef(name: "web-app", url: URL(fileURLWithPath: "/code/web-app"), owner: "acme-web", folder: "/code", originName: "docs-site")
+        let disk = ChoiceDisk.reading(owner: "acme-web", folders: ["/code"], repos: [renamed, named], entries: ["api", "web-app"])
+        XCTAssertEqual(disk.here, ["api": "/code/api", "web-app": "/code/web-app", "docs-site": "/code/web-app"])
+    }
+
     // MARK: What the next sync would clone
 
     // A plain folder with the name keeps it, as in the clone planner, so the repo can't be cloned there and isn't counted.
