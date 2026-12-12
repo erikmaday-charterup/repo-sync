@@ -255,7 +255,7 @@ extension AppModel {
     private var pathState: MovePathState {
         MovePathState(
             statuses: statuses, knownPaths: knownPaths, pendingDeletionPaths: pendingDeletionPaths, exclusions: exclusions,
-            resolvedOwners: resolvedOwners
+            resolvedOwners: resolvedOwners, githubNames: githubNames
         )
     }
 
@@ -265,6 +265,7 @@ extension AppModel {
         pendingDeletionPaths = state.pendingDeletionPaths
         if state.exclusions != exclusions { exclusions = state.exclusions }
         resolvedOwners = state.resolvedOwners
+        githubNames = state.githubNames
     }
 
     func usesHTTPS(owner: String) -> Bool {

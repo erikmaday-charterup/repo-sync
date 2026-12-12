@@ -9,7 +9,7 @@ final class FolderChangeTests: XCTestCase {
     private func state(
         known: Set<String>? = nil, pending: [String] = [], exclusions: Set<String> = []
     ) -> MovePathState {
-        MovePathState(statuses: [], knownPaths: known, pendingDeletionPaths: pending, exclusions: exclusions, resolvedOwners: [:])
+        MovePathState(statuses: [], knownPaths: known, pendingDeletionPaths: pending, exclusions: exclusions, resolvedOwners: [:], githubNames: [:])
     }
 
     private func carry(
@@ -137,7 +137,7 @@ final class FolderChangeTests: XCTestCase {
             from: OrganizationRows.oldFolders(of: "infra-org", in: before), to: infra,
             state: MovePathState(
                 statuses: [], knownPaths: [code + "/deploy", code + "/gone"], pendingDeletionPaths: [code + "/gone"], exclusions: [],
-                resolvedOwners: [:]
+                resolvedOwners: [:], githubNames: [:]
             ),
             entries: { $0 == self.code ? ["deploy"] : [] }, sharedFolders: OrganizationRows.foldersUsed(byOthersThan: "infra-org", in: before)
         )

@@ -24,6 +24,7 @@ struct MovePathState {
     var pendingDeletionPaths: [String]
     var exclusions: Set<String>
     var resolvedOwners: [String: ResolvedOwner]
+    var githubNames: [String: String]
 }
 
 enum MoveBookkeeping {
@@ -50,7 +51,8 @@ enum MoveBookkeeping {
             knownPaths: state.knownPaths.map { Set($0.map(replace)) },
             pendingDeletionPaths: state.pendingDeletionPaths.map(replace),
             exclusions: Set(state.exclusions.map(replace)),
-            resolvedOwners: Dictionary(state.resolvedOwners.map { (replace($0.key), $0.value) }, uniquingKeysWith: { first, _ in first })
+            resolvedOwners: Dictionary(state.resolvedOwners.map { (replace($0.key), $0.value) }, uniquingKeysWith: { first, _ in first }),
+            githubNames: Dictionary(state.githubNames.map { (replace($0.key), $0.value) }, uniquingKeysWith: { first, _ in first })
         )
     }
 }

@@ -114,7 +114,8 @@ enum LeftFolders {
                 },
                 pendingDeletionPaths: pending,
                 exclusions: RepoPaths.union(state.exclusions, state.exclusions.compactMap(rebased)),
-                resolvedOwners: state.resolvedOwners
+                resolvedOwners: state.resolvedOwners,
+                githubNames: state.githubNames
             )
         )
     }

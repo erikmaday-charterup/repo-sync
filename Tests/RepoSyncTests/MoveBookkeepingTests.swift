@@ -26,7 +26,8 @@ final class MoveBookkeepingTests: XCTestCase {
             knownPaths: [code + "/deploy", code + "/broken", code + "/web", code + "/gone"],
             pendingDeletionPaths: [code + "/gone"],
             exclusions: [code + "/Deploy/"],
-            resolvedOwners: [code + "/deploy": ResolvedOwner(owner: "infra-org"), code + "/web": ResolvedOwner(owner: "infra-org")]
+            resolvedOwners: [code + "/deploy": ResolvedOwner(owner: "infra-org"), code + "/web": ResolvedOwner(owner: "infra-org")],
+            githubNames: [:]
         )
     }
 
@@ -47,6 +48,19 @@ final class MoveBookkeepingTests: XCTestCase {
         XCTAssertEqual(updated.pendingDeletionPaths, [code + "/gone"])
         XCTAssertEqual(updated.exclusions, [infra + "/deploy"])
         XCTAssertEqual(updated.resolvedOwners.mapValues(\.owner), [infra + "/deploy": "infra-org", infra + "/web": "infra-org"])
+    }
+
+    func testAMovedRepoTakesItsGitHubNameToTheNewPathAndOneThatDidntMoveKeepsIt() {
+        let before = MovePathState(
+            statuses: [], knownPaths: ["/old/backend", "/old/web"], pendingDeletionPaths: [], exclusions: [], resolvedOwners: [:],
+            githubNames: ["/old/backend": "core-api", "/old/web": "web-app"]
+        )
+        let backend = RepoRef(name: "backend", url: URL(fileURLWithPath: "/old/backend", isDirectory: true), owner: "acme-web", folder: "/old")
+        let moved = MoveItem(repo: backend, worktreesInside: 0)
+
+        let updated = MoveBookkeeping.applying([MoveResult(item: moved, outcome: .moved(newPath: "/new/backend"))], to: before)
+
+        XCTAssertEqual(updated.githubNames, ["/new/backend": "core-api", "/old/web": "web-app"])
     }
 
     func testNothingKnownStaysNothingKnown() {
