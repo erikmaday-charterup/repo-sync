@@ -137,6 +137,50 @@ final class CloneBookkeepingTests: XCTestCase {
         XCTAssertEqual(update.knownPaths, ["/work/eng/api", path("here"), "/work/revops/ops"])
     }
 
+    func testADeletionFoundUnderItsGitHubNameMovesTheKnownRecordToThatPath() {
+        let update = CloneBookkeeping.apply(
+            result: result(deleted: paths("core-api")), present: paths("here"), known: paths("backend", "here"), exclusions: [], pending: [],
+            aliases: [path("core-api"): path("backend")]
+        )
+
+        XCTAssertEqual(update.pendingDeletionPaths, [path("core-api")])
+        XCTAssertEqual(update.knownPaths, paths("core-api", "here"))
+    }
+
+    func testADeletionUnderTheGitHubNameOfAnExcludedRepoIsNotAskedAbout() {
+        let update = CloneBookkeeping.apply(
+            result: result(deleted: paths("core-api")), present: [], known: paths("backend"), exclusions: paths("backend"), pending: [],
+            aliases: [path("core-api"): path("backend")]
+        )
+
+        XCTAssertEqual(update.pendingDeletionPaths, [])
+        XCTAssertEqual(update.knownPaths, paths("backend"))
+    }
+
+    func testGitHubNamesHoldOnlyFoldersWithAnotherName() {
+        let repos = [localRepo("backend", originName: "core-api"), localRepo("api", originName: "api"), localRepo("web", originName: nil)]
+
+        let kept = GitHubNames.kept([:], repos: repos, known: paths("backend", "api", "web"), pending: [])
+
+        XCTAssertEqual(kept, [path("backend"): "core-api"])
+    }
+
+    func testGitHubNamesKeepGoneReposAndDropOnesNoLongerKnownOrPending() {
+        let previous = [path("backend"): "core-api", path("old"): "old-api", path("waiting"): "waiting-api"]
+
+        let kept = GitHubNames.kept(previous, repos: [], known: paths("backend"), pending: [path("waiting")])
+
+        XCTAssertEqual(kept, [path("backend"): "core-api", path("waiting"): "waiting-api"])
+    }
+
+    func testAKnownRepoStillOnDiskGetsNoAlias() {
+        let names = [path("backend"): "core-api", path("gone"): "gone-api"]
+
+        let aliases = GitHubNames.aliases(names, known: paths("backend", "gone"), present: paths("backend"))
+
+        XCTAssertEqual(aliases, [path("gone-api"): path("gone")])
+    }
+
     func testFollowUpSyncRunsAfterCurrentOneWhenRequestedMidSync() {
         var followUp = FollowUpSync()
 
@@ -161,6 +205,10 @@ final class CloneBookkeepingTests: XCTestCase {
         XCTAssertEqual(followUp.finishSync(), .sync(clonesAfterStop: true))
         XCTAssertFalse(followUp.request(whileSyncing: true))
         XCTAssertEqual(followUp.finishSync(), .sync(clonesAfterStop: false))
+    }
+
+    private func localRepo(_ name: String, originName: String?) -> RepoRef {
+        RepoRef(name: name, url: URL(fileURLWithPath: path(name)), owner: "test-org", folder: folder, originName: originName)
     }
 
     private func repo(_ name: String) -> GitHubRepo {

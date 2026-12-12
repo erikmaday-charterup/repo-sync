@@ -261,6 +261,8 @@ struct PersistedState: Codable {
     // Lowercased owners whose repo listing has worked, so a later 404 means the organization was renamed or deleted.
     var listedOwners: Set<String> = []
     var cloneHold: CloneHold?
+    // Path to GitHub name, for known repos whose folder has another name, so one that's deleted is asked about under its GitHub name.
+    var githubNames: [String: String] = [:]
     // Read, never written: the file had clone records that couldn't be decoded.
     var cloneRecordsLost = false
 }
@@ -297,14 +299,14 @@ extension CloneHold {
 extension PersistedState {
     private enum CodingKeys: String, CodingKey {
         case lastSync, statuses, access, accessChecked, knownRepos, pendingDeletions, knownPaths, pendingDeletionPaths, resolvedOwners, lastSeen
-        case listedOwners, cloneHold
+        case listedOwners, cloneHold, githubNames
     }
 
     // An older version decides what not to re-clone from the name fields, so they're always written.
     static func saving(
         lastSync: Date?, statuses: [RepoStatus], access: AccessState, accessChecked: Date?,
         knownPaths: Set<String>?, pendingDeletionPaths: [String], legacy: LegacyMirror, resolvedOwners: [String: ResolvedOwner],
-        lastSeen: Set<String> = [], listedOwners: Set<String> = [], cloneHold: CloneHold? = nil
+        lastSeen: Set<String> = [], listedOwners: Set<String> = [], cloneHold: CloneHold? = nil, githubNames: [String: String] = [:]
     ) -> PersistedState {
         PersistedState(
             lastSync: lastSync, statuses: statuses, access: access, accessChecked: accessChecked,
@@ -315,7 +317,8 @@ extension PersistedState {
             resolvedOwners: resolvedOwners,
             lastSeen: lastSeen,
             listedOwners: listedOwners,
-            cloneHold: cloneHold
+            cloneHold: cloneHold,
+            githubNames: githubNames
         )
     }
 
@@ -347,6 +350,7 @@ extension PersistedState {
             .compactMapValues(\.value)
         lastSeen = (try? container.decodeIfPresent(Set<String>.self, forKey: .lastSeen)) ?? []
         listedOwners = (try? container.decodeIfPresent(Set<String>.self, forKey: .listedOwners)) ?? []
+        githubNames = ((try? container.decodeIfPresent([String: Lossy<String>].self, forKey: .githubNames)) ?? [:]).compactMapValues(\.value)
         // A hold that can't be read still holds, since dropping it could clone what the person deleted.
         if container.contains(.cloneHold) { cloneHold = (try? container.decode(CloneHold.self, forKey: .cloneHold)) ?? CloneHold() }
     }

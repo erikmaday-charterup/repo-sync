@@ -12,23 +12,61 @@ struct CloneBookkeeping: Equatable {
         known: Set<String>?,
         exclusions: Set<String>,
         pending: [String],
-        unlistedFolders: Set<String> = []
+        unlistedFolders: Set<String> = [],
+        aliases: [String: String] = [:]
     ) -> CloneBookkeeping {
-        let stillPending = result.deleted.filter { path in
-            known.map { RepoPaths.contains($0, path) } == true && !RepoPaths.contains(exclusions, path)
+        let originals = RepoPaths.keyed(aliases)
+        let original = { (path: String) -> String? in
+            guard let known, !RepoPaths.contains(known, path), let knownPath = originals[RepoPaths.key(path)],
+                  RepoPaths.contains(known, knownPath), !RepoPaths.contains(exclusions, knownPath) else { return nil }
+            return knownPath
         }
+        let stillPending = result.deleted.filter { path in
+            (known.map { RepoPaths.contains($0, path) } == true || original(path) != nil) && !RepoPaths.contains(exclusions, path)
+        }
+        // A deletion found under its GitHub name keeps that path from then on, so Clone it again and Exclude act on one path.
+        let moved = Dictionary(stillPending.compactMap { path in original(path).map { (path, $0) } }, uniquingKeysWith: { first, _ in first })
+        let movedKeys = Set(moved.values.map(RepoPaths.key))
+        let knownStaying = Set((known ?? []).filter { !movedKeys.contains(RepoPaths.key($0)) })
         let unlistedKeys = Set(unlistedFolders.map(RepoPaths.key))
         let unchecked = pending.filter { path in
             unlistedKeys.contains(RepoPaths.key(RepoPaths.folder(of: path)))
                 && !RepoPaths.contains(present, path) && !RepoPaths.contains(exclusions, path)
         }
         let updatedKnown = result.listed || known != nil
-            ? RepoPaths.union(RepoPaths.union(known ?? [], present), result.clonedPaths)
+            ? RepoPaths.union(RepoPaths.union(RepoPaths.union(knownStaying, moved.keys), present), result.clonedPaths)
             : known
         return CloneBookkeeping(
             knownPaths: updatedKnown,
             pendingDeletionPaths: result.listed ? RepoPaths.union(stillPending, unchecked).sorted() : pending
         )
+    }
+}
+
+enum GitHubNames {
+    // Known or pending paths whose repo is on disk under another GitHub name; one not on disk keeps its entry, one no longer known or pending loses it.
+    static func kept(_ previous: [String: String], repos: [RepoRef], known: Set<String>?, pending: [String]) -> [String: String] {
+        let onDisk = RepoPaths.keyed(Dictionary(repos.map { ($0.url.path, $0.githubName) }, uniquingKeysWith: { first, _ in first }))
+        let previousByKey = RepoPaths.keyed(previous)
+        var kept: [String: String] = [:]
+        for path in RepoPaths.union(known ?? [], pending) {
+            let key = RepoPaths.key(path)
+            guard let name = onDisk[key] ?? previousByKey[key] else { continue }
+            let folderName = URL(fileURLWithPath: RepoPaths.normalized(path)).lastPathComponent
+            if RepoName.key(name) != RepoName.key(folderName) { kept[path] = name }
+        }
+        return kept
+    }
+
+    // The path under its GitHub name of each known repo that's gone from disk, mapped to its known path.
+    static func aliases(_ githubNames: [String: String], known: Set<String>?, present: Set<String>) -> [String: String] {
+        let presentKeys = Set(present.map(RepoPaths.key))
+        let namesByKey = RepoPaths.keyed(githubNames)
+        return Dictionary((known ?? []).compactMap { path in
+            let key = RepoPaths.key(path)
+            guard !presentKeys.contains(key), let name = namesByKey[key] else { return nil }
+            return (RepoPaths.path(of: name, in: RepoPaths.folder(of: path)), path)
+        }, uniquingKeysWith: { first, _ in first })
     }
 }
 

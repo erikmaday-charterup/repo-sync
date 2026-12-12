@@ -127,6 +127,8 @@ final class AppModel: ObservableObject {
     // Paths of repos seen in the clone folders, so one that disappears is reported instead of cloned again.
     @Published var knownPaths: Set<String>?
     @Published var pendingDeletionPaths: [String] = []
+    // Path to GitHub name for known repos whose folder has another name.
+    @Published var githubNames: [String: String] = [:]
     // Set when state.json was there but its clone records couldn't be read; syncs list and pull but clone nothing until Choose repos finishes.
     @Published var cloneHold: CloneHold?
     // True when every configured folder is missing; one missing folder only stops what lives in it.

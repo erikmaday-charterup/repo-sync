@@ -189,6 +189,31 @@ final class AppModelEndToEndTests: XCTestCase {
         XCTAssertEqual(names(model.statuses), ["backend"])
     }
 
+    func testADeletedRepoWhoseFolderHadAnotherNameIsAskedAboutNotCloned() async throws {
+        try world.makeOrigin("acme-web", "core-api")
+        let clone = try world.clone("acme-web", "core-api", into: "Code")
+        try FileManager.default.moveItem(at: clone, to: clone.deletingLastPathComponent().appendingPathComponent("backend"))
+        world.save(RepoSources(orgs: [org("acme-web", "Code")], other: nil))
+        let model = try await world.launch()
+        await model.syncNow()?.value
+        await world.settle(model)
+        XCTAssertEqual(model.githubNames.map { RepoPaths.key($0.key) }, [RepoPaths.key(world.path("Code/backend"))])
+        XCTAssertEqual(Array(model.githubNames.values), ["core-api"])
+
+        try FileManager.default.removeItem(at: try world.folder("Code").appendingPathComponent("backend"))
+        await model.syncNow()?.value
+        await world.settle(model)
+        XCTAssertEqual(world.entries(in: "Code"), [])
+        XCTAssertEqual(model.pendingDeletionPaths.map { URL(fileURLWithPath: $0).lastPathComponent }, ["core-api"])
+
+        model.recloneDeleted(path: model.pendingDeletionPaths[0])
+        await model.syncNow()?.value
+        await world.settle(model)
+        XCTAssertEqual(world.entries(in: "Code"), ["core-api"])
+        XCTAssertEqual(model.pendingDeletionPaths, [])
+        XCTAssertEqual(model.githubNames, [:])
+    }
+
     // MARK: Moving an org to its own folder
 
     private static let webRepos = ["storefront", "api"]

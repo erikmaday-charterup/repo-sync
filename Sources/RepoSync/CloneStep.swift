@@ -23,6 +23,8 @@ struct CloneStepSettings {
     // apart from the paths in `allowedWhileHeld`, which the person asked to clone again.
     var heldOwners: Set<String> = []
     var allowedWhileHeld: Set<String> = []
+    // Path to GitHub name for known repos whose folder has another name.
+    var githubNames: [String: String] = [:]
 }
 
 struct CloneRun {
@@ -99,9 +101,14 @@ struct CloneStep {
             lastSeen: initial.lastSeen
         )
 
+        // A known repo that's gone counts under its GitHub name too, so a deleted folder that had another name is asked about, not cloned.
+        let aliases = GitHubNames.aliases(initial.githubNames, known: initial.known, present: disk.entryPaths(in: folders))
+        let excludedAliases = aliases.filter { RepoPaths.contains(initial.exclusions, $0.value) }.keys
         onStart()
         let result = await makeCoordinator(token).run(
-            targets: targets, disk: disk, known: initial.known, excluded: initial.exclusions, holding: initial.heldOwners, allowed: initial.allowedWhileHeld, progress: progress
+            targets: targets, disk: disk, known: initial.known.map { RepoPaths.union($0, aliases.keys) },
+            excluded: RepoPaths.union(initial.exclusions, excludedAliases), holding: initial.heldOwners, allowed: initial.allowedWhileHeld,
+            progress: progress
         )
 
         if result.tokenRevoked {
@@ -129,7 +136,7 @@ struct CloneStep {
         let unlistedFolders = Set(initial.targets.filter { !listedOwners.contains($0.owner.lowercased()) }.flatMap { [$0.folderPath] + $0.leftIn })
         let bookkeeping = CloneBookkeeping.apply(
             result: result, present: disk.entryPaths(in: folders), known: current.known, exclusions: current.exclusions, pending: current.pending,
-            unlistedFolders: unlistedFolders
+            unlistedFolders: unlistedFolders, aliases: aliases
         )
         return CloneRun(result: result, bookkeeping: bookkeeping)
     }
