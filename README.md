@@ -59,9 +59,9 @@ A repo that fails is listed under **Not pulled** with the reason. After a day it
 
 ## Archived, renamed and moved repos
 
-A repo archived on GitHub keeps syncing and says **Archived on GitHub** in All repos. Exclude it there to stop syncing it. The folder stays.
+A repo archived on GitHub keeps syncing and says **Archived on GitHub** in All repos. The **Archived** view in All repos lists the archived repos that still sync. Exclude one there to stop syncing it. The folder stays.
 
-A repo renamed on GitHub keeps syncing under its old address, which GitHub redirects, and is never cloned a second time. Right-click it and choose **Use the new address** to point it at the new name. The folder keeps its name.
+A repo renamed on GitHub keeps syncing under its old address, which GitHub redirects, and is never cloned a second time. Right-click it and choose **Use the new address** to point it at the new name. That is the only time Repo Sync changes a repo's git address, and it happens only when you click. The folder keeps its name.
 
 A repo moved to an organization you haven't added keeps syncing and says where it went.
 
@@ -87,7 +87,7 @@ A linked worktree is shown under its repo, never as a repo of its own. The Workt
 
 ## Branches
 
-When a branch is deleted on GitHub, your local copy of it stays behind. **Branches** in All repos lists those leftovers and says which ones are safe to delete: a branch whose commits are all in the default branch, or one whose pull request GitHub recorded as merged and that has nothing on it the pull request didn't. Everything else is listed and kept, with the reason.
+When a branch is deleted on GitHub, your local copy of it stays behind. **Branches** in All repos lists those leftovers and says which ones are safe to delete: a branch whose commits are all in the default branch, or one whose pull request GitHub recorded as merged and that has nothing on it the pull request didn't. Everything else is listed and kept, with the reason. If GitHub can't be reached for a branch, it says so and is checked again at the next sync. When at least one branch can be deleted, the menu shows a quiet row that opens the tab.
 
 Deleting removes only the local branch. History records each deleted branch with its last commit, so you can bring one back while git still has it:
 
