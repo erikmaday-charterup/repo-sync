@@ -44,6 +44,36 @@ enum BranchCopy {
         }
     }
 
+    static let delete = "Delete"
+    static let confirmTitle = "Delete these merged branches?"
+    static let confirmNote = "Only the local branches are deleted. Each one's last commit is recorded in History."
+    static let emptyTitle = "No leftover branches"
+    static let emptyNote = "A branch shows up here after its branch on GitHub is deleted."
+
+    static func scope(_ count: Int) -> String {
+        "Branches \(count)"
+    }
+
+    static func deleteAll(_ count: Int) -> String {
+        "Delete \(mergedBranches(count))"
+    }
+
+    static func menuRow(_ count: Int) -> String? {
+        count > 0 ? "\(mergedBranches(count)) to clean up" : nil
+    }
+
+    static func footer(shown: Int, total: Int) -> String {
+        shown == total ? branches(total) : "Showing \(shown) of \(branches(total))"
+    }
+
+    private static func mergedBranches(_ count: Int) -> String {
+        "\(count) merged \(count == 1 ? "branch" : "branches")"
+    }
+
+    private static func branches(_ count: Int) -> String {
+        "\(count) \(count == 1 ? "branch" : "branches")"
+    }
+
     static func shortCommit(_ id: String) -> String {
         String(id.prefix(shortCommitLength))
     }

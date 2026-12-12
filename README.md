@@ -28,6 +28,7 @@ From then on it keeps the default branch current on a schedule. It never deletes
 - It never changes your git or gh settings. It only tells you what to run.
 - It never clones a repo you didn't choose. Cloning starts only after you've looked through an organization's repos in Choose repos and pressed the button.
 - It never deletes a repo folder, and it never stashes unless you ask.
+- It never deletes a branch unless you click, and only a local branch that GitHub merged. Nothing is ever deleted on GitHub.
 
 ## Organizations and folders
 
@@ -83,6 +84,20 @@ Changes it stashed are listed under **Stashed** in the menu. **Restore** switche
 ## Worktrees
 
 A linked worktree is shown under its repo, never as a repo of its own. The Worktrees tab in the All repos window lists them with their changes and last commit. From there you can open one in Terminal, remove one you're done with (its branch stays in the repo), and clear entries whose folders are gone. When a repo moves to another folder, the worktrees inside it go along and git's links to the others are repaired.
+
+## Branches
+
+When a branch is deleted on GitHub, your local copy of it stays behind. **Branches** in All repos lists those leftovers and says which ones are safe to delete: a branch whose commits are all in the default branch, or one whose pull request GitHub recorded as merged and that has nothing on it the pull request didn't. Everything else is listed and kept, with the reason.
+
+Deleting removes only the local branch. History records each deleted branch with its last commit, so you can bring one back while git still has it:
+
+```
+git branch fix/rate-limits a1b2c3d
+```
+
+Git keeps a deleted branch's commits for a while, not for ever. A branch that was merged into the default branch is always there. For one merged by pull request, GitHub keeps its commits on the pull request.
+
+A branch that was pushed without tracking set up looks like it was never pushed, so it isn't listed.
 
 ## Build from source
 

@@ -44,6 +44,7 @@ enum Headless {
             renderActions(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderRepeatedNames(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderGitHubChanges(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            renderBranches(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderOnboarding(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
         }
         // Last, so the renders above draw from the same state as before these were added.
@@ -450,6 +451,44 @@ enum Headless {
         model.showPreviewGitHubChanges(repos: previousRepos, archived: previousArchived)
         showMenuSample(model)
         model.pane = .main
+    }
+
+    @MainActor
+    private static func renderBranches(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        func render<V: View>(_ name: String, _ view: V) {
+            snapshot(view.environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        let previous = model.leftoverBranches
+        let code = sampleHome.appendingPathComponent("Code")
+        func branch(_ repo: String, _ name: String, _ verdict: BranchVerdict) -> LeftoverBranch {
+            LeftoverBranch(
+                repoName: repo, repoPath: code.appendingPathComponent(repo).path, name: name, upstream: "origin/\(name)",
+                tip: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", verdict: verdict
+            )
+        }
+        let sample = [
+            branch("api", "fix/rate-limits", .mergedInPullRequest(412)),
+            branch("api", "old/experiment", .inWorktree),
+            branch("core-api", "spike/new-cache", .notMerged),
+            branch("docs-site", "feature/login-form", .mergedIntoDefault("main")),
+            branch("web-app", "chore/typos", .mergedInPullRequest(87))
+        ]
+        model.showPreviewIdle()
+        model.showPreviewBranches(sample)
+        render("branches-tab", ReposView(scope: .branches).frame(width: 820, height: 360))
+        render("branches-delete-confirm", ConfirmBranchDeletionSheet(branches: sample.filter(\.verdict.isDeletable)).background(Color(nsColor: .windowBackgroundColor)))
+        render("main-branch-cleanup", MenuPanel())
+
+        model.showPreviewBranches([
+            branch("core-api", "spike/new-cache", .notMerged),
+            branch("api", "old/experiment", .inWorktree),
+            branch("docs-site", "chore/typos", .couldNotCheck),
+            branch("web-app", "feature/login-form", .notChecked)
+        ])
+        render("branches-tab-kept-only", ReposView(scope: .branches).frame(width: 820, height: 360))
+        model.showPreviewBranches([])
+        render("branches-tab-empty", ReposView(scope: .branches).frame(width: 820, height: 360))
+        model.showPreviewBranches(previous)
     }
 
     // Generic names only. One repo is archived, one renamed and one moved, among ordinary ones.

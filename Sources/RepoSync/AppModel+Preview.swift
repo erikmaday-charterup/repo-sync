@@ -39,6 +39,10 @@ extension AppModel {
         actionResultFailed = resultFailed
     }
 
+    func showPreviewBranches(_ branches: [LeftoverBranch]) {
+        leftoverBranches = branches
+    }
+
     func showPreviewSettling(_ settling: SettlingStash?) {
         settlingStash = settling
     }

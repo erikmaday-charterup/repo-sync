@@ -100,13 +100,19 @@ enum RepoTable {
     static func emptyMessage(scope: RepoScope, query: String, shown: Int, loaded: Bool = true, hasSynced: Bool = true) -> String? {
         guard shown == 0, loaded else { return nil }
         let needle = query.trimmingCharacters(in: .whitespaces)
-        let noun = scope == .worktrees ? "worktrees" : "repos"
+        let noun: String
+        switch scope {
+        case .worktrees: noun = "worktrees"
+        case .branches: noun = "branches"
+        default: noun = "repos"
+        }
         if !needle.isEmpty { return "No \(noun) match \"\(needle)\"." }
         switch scope {
         case .all: return "No repos yet."
         case .notPulled: return hasSynced ? "Everything was pulled on the last sync." : "Nothing to show until the first sync."
         case .offMain: return "Every repo is on its default branch."
         case .worktrees: return "No worktrees."
+        case .branches: return BranchCopy.emptyTitle
         case .archived: return "No archived repos."
         }
     }
@@ -200,7 +206,7 @@ extension View {
 }
 
 enum RepoScope: String, CaseIterable, Identifiable {
-    case all, notPulled, offMain, worktrees, archived
+    case all, notPulled, offMain, worktrees, branches, archived
     var id: String { rawValue }
 }
 
@@ -228,6 +234,7 @@ struct ReposView: View {
                     Text("Not pulled \(all.filter { $0.statusRank > 0 }.count)").tag(RepoScope.notPulled)
                     Text("\(offTitle) \(all.filter(\.isOffDefault).count)").tag(RepoScope.offMain)
                     Text("Worktrees \(model.worktreeDetails.count)").tag(RepoScope.worktrees)
+                    Text(BranchCopy.scope(model.leftoverBranches.count)).tag(RepoScope.branches)
                     if archivedCount > 0 { Text(GitHubChangeCopy.archivedScope(archivedCount)).tag(RepoScope.archived) }
                 }
                 .pickerStyle(.segmented)
@@ -261,6 +268,8 @@ struct ReposView: View {
 
             if scope == .worktrees {
                 WorktreesTab(query: query)
+            } else if scope == .branches {
+                BranchesTab(query: query)
             } else {
                 reposTable(all: all, shown: shown)
             }
@@ -269,6 +278,9 @@ struct ReposView: View {
         .onChange(of: query) { _ in selection = RepoTable.pruned(selection, to: filtered(rows)) }
         .onChange(of: scope) { _ in selection = RepoTable.pruned(selection, to: filtered(rows)) }
         .onChange(of: archivedCount) { count in if count == 0 && scope == .archived { scope = .all } }
+        .onReceive(NotificationCenter.default.publisher(for: ReposWindow.scopeRequested)) { note in
+            if let requested = note.object as? RepoScope { scope = requested }
+        }
         .onAppear { model.refreshLive() }
     }
 
@@ -433,7 +445,7 @@ struct ReposView: View {
     private func filtered(_ rows: [RepoTableRow]) -> [RepoTableRow] {
         let scoped: [RepoTableRow]
         switch scope {
-        case .all, .worktrees: scoped = rows
+        case .all, .worktrees, .branches: scoped = rows
         case .notPulled: scoped = rows.filter { $0.statusRank > 0 }
         case .offMain: scoped = rows.filter(\.isOffDefault)
         case .archived: scoped = rows.filter { $0.change?.archived == true }
@@ -445,11 +457,17 @@ struct ReposView: View {
 @MainActor
 enum ReposWindow {
     nonisolated static let title = "All repos"
+    nonisolated static let scopeRequested = Notification.Name("ReposWindowScopeRequested")
     private static var window: NSWindow?
 
     static func show(model: AppModel) {
+        show(model: model, scope: .all)
+    }
+
+    static func show(model: AppModel, scope: RepoScope) {
+        let opened = window != nil
         if window == nil {
-            let hosting = NSHostingController(rootView: ReposView().environmentObject(model))
+            let hosting = NSHostingController(rootView: ReposView(scope: scope).environmentObject(model))
             // Only the minimum size, so the resizable window never chases SwiftUI's preferred size (see OnboardingWindow).
             hosting.sizingOptions = [.minSize]
             let newWindow = NSWindow(contentViewController: hosting)
@@ -461,6 +479,7 @@ enum ReposWindow {
             newWindow.setFrameAutosaveName("ReposWindow")
             window = newWindow
         }
+        if opened { NotificationCenter.default.post(name: scopeRequested, object: scope) }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
