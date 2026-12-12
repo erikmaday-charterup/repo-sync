@@ -86,8 +86,30 @@ final class BranchCleanupEndToEndTests: XCTestCase {
         SourcesStorage.saveExclusions([clone.path], defaults: world.defaults)
         let model = try await world.launch()
         await sync(model)
-        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.notChecked])
+        XCTAssertEqual(model.leftoverBranches, [])
         XCTAssertEqual(model.deletableBranches, [])
+
+        model.unexclude(path: clone.path)
+        await sync(model)
+        XCTAssertEqual(model.leftoverBranches.map(\.name), ["feature/login-form"])
+        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.mergedInPullRequest(88)])
+    }
+
+    func testABranchDeletedOnGitHubIsSettledInTheSyncThatFetchesIt() async throws {
+        let clone = try world.folder("Code").appendingPathComponent("api")
+        try world.git(["switch", "-q", "-c", "feature/login-form"], in: clone)
+        try world.git(["commit", "-q", "--allow-empty", "-m", "Work on feature/login-form"], in: clone)
+        try world.git(["push", "-q", "-u", "origin", "feature/login-form"], in: clone)
+        let tip = try world.git(["rev-parse", "HEAD"], in: clone).trimmingCharacters(in: .whitespacesAndNewlines)
+        try world.git(["switch", "-q", "main"], in: clone)
+        let model = try await world.launch()
+        XCTAssertEqual(model.leftoverBranches, [])
+
+        let elsewhere = try world.clone("acme-web", "api", into: "Elsewhere")
+        try world.git(["push", "-q", "origin", "--delete", "feature/login-form"], in: elsewhere)
+        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, merged: true)
+        await sync(model)
+        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.mergedInPullRequest(88)])
     }
 
     func testAFailedWorktreeListingIsToldApartFromAnEmptyOne() async throws {

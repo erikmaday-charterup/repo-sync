@@ -248,8 +248,8 @@ extension AppModel {
         saveState()
         logSummary(duration: Date().timeIntervalSince(started))
         announce(news)
-        await checkLeftoverBranches()
         await loadLive()
+        await checkLeftoverBranches()
     }
 
     // In a task of its own, so going to sleep cancels the pulls and never the rest of the sync.

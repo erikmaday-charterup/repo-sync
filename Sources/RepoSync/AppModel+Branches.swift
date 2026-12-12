@@ -14,7 +14,8 @@ extension AppModel {
         let stashed = Dictionary(
             stashes.compactMap { stash in stash.branch.map { (RepoPaths.key(stash.repoPath), Set([$0])) } }, uniquingKeysWith: { $0.union($1) }
         )
-        let pairs = Array(zip(repos, live))
+        // An excluded repo isn't fetched, so whether its branches are gone on GitHub isn't known.
+        let pairs = zip(repos, live).filter { !$0.0.excluded }
         let cache = branchChecks
         let failed = failedBranchTips
         let found = await concurrentMap(pairs, limit: Self.inspectionConcurrency) { repo, entry -> [LeftoverBranch] in
@@ -29,7 +30,7 @@ extension AppModel {
         return found.flatMap { $0 }.sorted { ($0.repoName, $0.name, $0.repoPath) < ($1.repoName, $1.name, $1.repoPath) }
     }
 
-    // Asks GitHub about the leftovers git couldn't settle and no saved answer covers; a failed request fails nothing in the sync.
+    // Runs on the leftovers read after this sync's fetch and publishes the answers; a failed request fails nothing in the sync.
     func checkLeftoverBranches(now: Date = Date()) async {
         guard !isPreview else { return }
         let synced = Dictionary(repos.filter { !$0.excluded }.map { (RepoPaths.key($0.url.path), $0) }, uniquingKeysWith: { first, _ in first })
@@ -48,6 +49,13 @@ extension AppModel {
         failedBranchTips = Dictionary(
             answers.filter { $0.1 == .couldNotCheck }.map { (BranchCheckCache.key($0.0), $0.0.tip) }, uniquingKeysWith: { first, _ in first }
         )
+        let answered = Dictionary(answers.map { (BranchCheckCache.key($0.0), $0) }, uniquingKeysWith: { first, _ in first })
+        leftoverBranches = leftoverBranches.map { branch in
+            guard let answer = answered[BranchCheckCache.key(branch)], answer.0.tip == branch.tip else { return branch }
+            var settled = branch
+            settled.verdict = answer.1
+            return settled
+        }
         let kept = BranchCheckCache.pruned(updated, keeping: leftoverBranches)
         guard kept != branchChecks else { return }
         branchChecks = kept
@@ -62,7 +70,7 @@ extension AppModel {
                 let pulls = try await client.closedPullRequests(owner: repo.movedTo ?? repo.owner, repo: repo.renamedTo ?? repo.githubName, head: branch.upstream)
                 return (branch, await BranchChecks.verdict(tip: branch.tip, pulls: pulls) { await BranchChecks.isBehind($0, $1, in: repo.url) })
             } catch {
-                await self.log("Couldn't check \(branch.name) in \(branch.repoName) with GitHub: \(Self.describe(error))")
+                self.log("Couldn't check \(branch.name) in \(branch.repoName) with GitHub: \(Self.describe(error))")
                 return (branch, .couldNotCheck)
             }
         }
