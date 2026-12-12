@@ -35,7 +35,39 @@ enum GitHubMoves {
     }
 }
 
+struct GitHubChange: Equatable {
+    var archived = false
+    var renamedTo: String?
+    var movedTo: String?
+
+    var isEmpty: Bool { !archived && renamedTo == nil && movedTo == nil }
+
+    var status: String {
+        if let movedTo { return GitHubChangeCopy.movedStatus(to: movedTo) }
+        if let renamedTo { return GitHubChangeCopy.renamedStatus(to: renamedTo) }
+        return GitHubChangeCopy.archivedStatus
+    }
+}
+
+extension AppModel {
+    // By RepoPaths.key(path); only repos GitHub has something to say about.
+    var githubChanges: [String: GitHubChange] {
+        Dictionary(repos.compactMap { repo -> (String, GitHubChange)? in
+            let key = RepoPaths.key(repo.url.path)
+            let change = GitHubChange(archived: archivedPaths.contains(key), renamedTo: repo.renamedTo, movedTo: repo.movedTo)
+            return change.isEmpty ? nil : (key, change)
+        }, uniquingKeysWith: { first, _ in first })
+    }
+}
+
 enum GitHubChangeCopy {
+    static let archivedStatus = "Archived on GitHub"
+    static let useNewAddress = "Use the new address"
+
+    static func renamedStatus(to name: String) -> String { "Renamed to \(name) on GitHub" }
+    static func movedStatus(to owner: String) -> String { "Moved to \(owner) on GitHub" }
+    static func archivedScope(_ count: Int) -> String { "Archived \(count)" }
+
     static func archivedNote(_ name: String) -> String {
         "\(name) was archived on GitHub."
     }

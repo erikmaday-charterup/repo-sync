@@ -48,6 +48,28 @@ extension AppModel {
         }
     }
 
+    // Only from the person's click, never during a sync. The folder keeps its name; the next scan clears the rename mark.
+    @discardableResult
+    func useNewAddress(path: String) -> Task<Void, Never>? {
+        guard let repo = repos.first(where: { RepoPaths.key($0.url.path) == RepoPaths.key(path) }),
+              let name = repo.renamedTo, repo.movedTo == nil else { return nil }
+        return runAction { [self] in
+            let failure = (ActionSummary.couldNotUseNewAddress(repo: repo.name, name: name), true)
+            let remote = await Git.run(["config", "--get", "remote.origin.url"], in: repo.url, timeout: 10)
+            guard remote.ok, let address = RemoteAddress.replacing(remote.trimmed, owner: repo.owner, name: name) else {
+                log("Couldn't build a new address for \(repo.name) from \(remote.trimmed)")
+                return failure
+            }
+            let set = await Git.run(["remote", "set-url", "origin", address], in: repo.url, timeout: 10)
+            guard set.ok else {
+                log("Couldn't set the address of \(repo.name): \(set.stderr)")
+                return failure
+            }
+            await refreshRepos()
+            return (ActionSummary.newAddress(repo: repo.name, name: name), false)
+        }
+    }
+
     func restore(hash: String, newBranch: String? = nil) {
         guard let stash = stashes.first(where: { $0.hash == hash }), let mode = restoreModes[hash] else { return }
         // A settle still showing goes as this one's check appears, so the index counts only the reloaded list.

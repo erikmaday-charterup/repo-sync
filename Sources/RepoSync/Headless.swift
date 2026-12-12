@@ -43,6 +43,7 @@ enum Headless {
             renderOrganizations(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderActions(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderRepeatedNames(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            renderGitHubChanges(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderOnboarding(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
         }
         // Last, so the renders above draw from the same state as before these were added.
@@ -423,6 +424,64 @@ enum Headless {
         model.loadPreviewHistory(previousHistory)
         showMenuSample(model)
         model.pane = .main
+    }
+
+    @MainActor
+    private static func renderGitHubChanges(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        func render<V: View>(_ name: String, _ view: V) {
+            snapshot(view.environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        let sample = GitHubChangesSample()
+        let previousStatuses = model.statuses
+        let previousDeleted = model.pendingDeletionPaths
+        let previousRepos = model.repos
+        let previousArchived = model.archivedPaths
+        model.showPreviewIdle()
+        model.showPreviewActions(
+            live: sample.live, repoCount: sample.live.count, lastSync: Date().addingTimeInterval(-240), stashes: [], restoreModes: [:],
+            worktrees: [], plan: nil, result: nil
+        )
+        model.showPreviewStatuses(sample.statuses, pendingDeletionPaths: [], repos: sample.repos)
+        model.showPreviewGitHubChanges(repos: sample.repos, archived: sample.archived)
+        render("repos-github-changes", ReposView().frame(width: 820, height: 400))
+        render("repos-github-changes-archived", ReposView(scope: .archived).frame(width: 820, height: 300))
+
+        model.showPreviewStatuses(previousStatuses, pendingDeletionPaths: previousDeleted, repos: previousRepos)
+        model.showPreviewGitHubChanges(repos: previousRepos, archived: previousArchived)
+        showMenuSample(model)
+        model.pane = .main
+    }
+
+    // Generic names only. One repo is archived, one renamed and one moved, among ordinary ones.
+    private struct GitHubChangesSample {
+        private let now = Date()
+        private let folder = sampleHome.appendingPathComponent("Code").path
+
+        private func path(_ name: String) -> String { "\(folder)/\(name)" }
+
+        var live: [RepoLive] {
+            ["api", "docs-site", "legacy-tools", "web-app", "reports"].map {
+                RepoLive(name: $0, path: path($0), branch: "main", defaultBranch: "main", worktrees: [])
+            }
+        }
+
+        var statuses: [RepoStatus] {
+            live.enumerated().map { index, repo in
+                RepoStatus(name: repo.name, path: repo.path, outcome: index == 3 ? .pulled(commits: 2) : .current,
+                           lastPulled: now.addingTimeInterval(-240))
+            }
+        }
+
+        var repos: [RepoRef] {
+            live.map { repo in
+                RepoRef(
+                    name: repo.name, url: URL(fileURLWithPath: repo.path), owner: "acme-web", folder: folder,
+                    renamedTo: repo.name == "api" ? "core-api" : nil, movedTo: repo.name == "reports" ? "other-org" : nil
+                )
+            }
+        }
+
+        var archived: Set<String> { [path("legacy-tools")] }
     }
 
     // Generic names only. Two folders each hold a docs repo, and api appears in both too once one is deleted.

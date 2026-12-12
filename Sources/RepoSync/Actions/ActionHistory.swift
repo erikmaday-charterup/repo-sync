@@ -42,6 +42,9 @@ enum HistoryEntry: Identifiable {
 }
 
 enum ActionSummary {
+    static func newAddress(repo: String, name: String) -> String { "Pointed \(repo) at \(name) on GitHub" }
+    static func couldNotUseNewAddress(repo: String, name: String) -> String { "Couldn't point \(repo) at \(name) on GitHub" }
+
     // `defaultBranches` are the moved repos' own default branches, so a mixed set reads "the default branch".
     static func backToMain(
         moved: [String], defaultBranches: [String], stashed: [String], skipped: [String],

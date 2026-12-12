@@ -17,6 +17,7 @@ struct RepoTableRow: Identifiable {
     let isOffDefault: Bool
     let defaultBranch: String
     let isExcluded: Bool
+    let change: GitHubChange?
 
     var id: String { path }
     var lastPulledSort: Date { lastPulled ?? .distantPast }
@@ -42,7 +43,7 @@ struct StatusSymbol: Equatable {
 
 // Rows, selection and exclusion go by path, since two folders can hold repos with one name.
 enum RepoTable {
-    static func rows(live: [RepoLive], statuses: [RepoStatus], exclusions: Set<String>) -> [RepoTableRow] {
+    static func rows(live: [RepoLive], statuses: [RepoStatus], exclusions: Set<String>, changes: [String: GitHubChange] = [:]) -> [RepoTableRow] {
         let byPath = RepoStatuses.byPath(statuses)
         let excludedKeys = Set(exclusions.map(RepoPaths.key))
         var seen = Set<String>()
@@ -51,7 +52,9 @@ enum RepoTable {
         return live.map { repo in
             let status = byPath[RepoPaths.key(repo.path)]
             let excluded = excludedKeys.contains(RepoPaths.key(repo.path))
-            let (text, rank, mark) = excluded ? ("Excluded", 0, nil) : describe(status?.outcome)
+            let (described, rank, mark) = excluded ? ("Excluded", 0, nil) : describe(status?.outcome)
+            let change = changes[RepoPaths.key(repo.path)]
+            let text = change.flatMap { !excluded && rank == 0 ? $0.status : nil } ?? described
             let symbol = excluded ? nil : statusSymbol(for: status?.outcome)
             return RepoTableRow(
                 name: repo.name,
@@ -67,7 +70,8 @@ enum RepoTable {
                 worktrees: repo.worktrees.map(\.branch).joined(separator: ", "),
                 isOffDefault: repo.isOffDefault,
                 defaultBranch: repo.defaultBranch,
-                isExcluded: excluded
+                isExcluded: excluded,
+                change: change
             )
         }
     }
@@ -103,6 +107,7 @@ enum RepoTable {
         case .notPulled: return hasSynced ? "Everything was pulled on the last sync." : "Nothing to show until the first sync."
         case .offMain: return "Every repo is on its default branch."
         case .worktrees: return "No worktrees."
+        case .archived: return "No archived repos."
         }
     }
 
@@ -163,8 +168,8 @@ struct ColumnWidths {
     }
 
     static let usual = ColumnWidths(
-        repo: Span(min: 160, ideal: 190), folder: nil, branch: Span(min: 90, ideal: 120),
-        status: Span(min: 120, ideal: 200), lastPulled: Span(min: 80, ideal: 95), worktrees: Span(min: 80, ideal: 130)
+        repo: Span(min: 160, ideal: 175), folder: nil, branch: Span(min: 90, ideal: 120),
+        status: Span(min: 120, ideal: 240), lastPulled: Span(min: 80, ideal: 95), worktrees: Span(min: 80, ideal: 105)
     )
     static let withFolder = ColumnWidths(
         repo: Span(min: 105, ideal: 130, max: 220), folder: Span(min: 80, ideal: 100, max: 100), branch: Span(min: 75, ideal: 80, max: 240),
@@ -195,7 +200,7 @@ extension View {
 }
 
 enum RepoScope: String, CaseIterable, Identifiable {
-    case all, notPulled, offMain, worktrees
+    case all, notPulled, offMain, worktrees, archived
     var id: String { rawValue }
 }
 
@@ -223,6 +228,7 @@ struct ReposView: View {
                     Text("Not pulled \(all.filter { $0.statusRank > 0 }.count)").tag(RepoScope.notPulled)
                     Text("\(offTitle) \(all.filter(\.isOffDefault).count)").tag(RepoScope.offMain)
                     Text("Worktrees \(model.worktreeDetails.count)").tag(RepoScope.worktrees)
+                    if archivedCount > 0 { Text(GitHubChangeCopy.archivedScope(archivedCount)).tag(RepoScope.archived) }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -262,6 +268,7 @@ struct ReposView: View {
         .frame(minWidth: 620, minHeight: 320)
         .onChange(of: query) { _ in selection = RepoTable.pruned(selection, to: filtered(rows)) }
         .onChange(of: scope) { _ in selection = RepoTable.pruned(selection, to: filtered(rows)) }
+        .onChange(of: archivedCount) { count in if count == 0 && scope == .archived { scope = .all } }
         .onAppear { model.refreshLive() }
     }
 
@@ -309,6 +316,10 @@ struct ReposView: View {
                     Divider()
                     if RepoTable.offersBackToMain(row) {
                         Button(BackToMainLabel.row(defaultBranch: row.defaultBranch)) { model.backToMain(path: row.path, revealingPanel: true) }
+                            .disabled(model.isSyncing || model.isActing)
+                    }
+                    if row.change?.renamedTo != nil, row.change?.movedTo == nil {
+                        Button(GitHubChangeCopy.useNewAddress) { model.useNewAddress(path: row.path) }
                             .disabled(model.isSyncing || model.isActing)
                     }
                     if row.isExcluded {
@@ -412,7 +423,11 @@ struct ReposView: View {
     }
 
     private var rows: [RepoTableRow] {
-        RepoTable.rows(live: model.live, statuses: model.statuses, exclusions: model.exclusions)
+        RepoTable.rows(live: model.live, statuses: model.statuses, exclusions: model.exclusions, changes: model.githubChanges)
+    }
+
+    private var archivedCount: Int {
+        rows.filter { $0.change?.archived == true }.count
     }
 
     private func filtered(_ rows: [RepoTableRow]) -> [RepoTableRow] {
@@ -421,6 +436,7 @@ struct ReposView: View {
         case .all, .worktrees: scoped = rows
         case .notPulled: scoped = rows.filter { $0.statusRank > 0 }
         case .offMain: scoped = rows.filter(\.isOffDefault)
+        case .archived: scoped = rows.filter { $0.change?.archived == true }
         }
         return scoped.filter { RepoTable.matches($0, query: query) }
     }

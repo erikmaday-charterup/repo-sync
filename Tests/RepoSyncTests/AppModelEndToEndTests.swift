@@ -982,6 +982,28 @@ final class AppModelEndToEndTests: XCTestCase {
         XCTAssertEqual(world.entries(in: "Code"), ["api"])
     }
 
+    // acme-web/api cloned in Code and synced once, then renamed to core-api and synced again
+    func testUsingTheNewAddressPointsTheRepoAtItsNewNameAndClearsTheMark() async throws {
+        let model = try await launchWithAPICloned()
+        try world.renameOrigin("acme-web", "api", to: "core-api")
+        await model.syncNow()?.value
+        await world.settle(model)
+        let path = try XCTUnwrap(model.repos.first).url.path
+        await model.useNewAddress(path: path)?.value
+        await world.settle(model)
+        let origin = try world.git(["config", "--get", "remote.origin.url"], in: URL(fileURLWithPath: path))
+        XCTAssertTrue(origin.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("acme-web/core-api.git"))
+        XCTAssertEqual(model.repos.map(\.renamedTo), [nil])
+        XCTAssertTrue(model.actionHistory.map(\.summary).contains("Pointed api at core-api on GitHub"))
+        XCTAssertEqual(world.entries(in: "Code"), ["api"])
+
+        await model.syncNow()?.value
+        await world.settle(model)
+        XCTAssertEqual(world.entries(in: "Code"), ["api"])
+        XCTAssertEqual(outcomes(model).values.filter(\.needsAttention).count, 0)
+        XCTAssertEqual(model.githubChanges, [:])
+    }
+
     // acme-web/api cloned in Code and synced once; other-org is not in the sources
     func testARepoMovedToAnOrgThatIsNotConfiguredKeepsSyncing() async throws {
         let model = try await launchWithAPICloned()
@@ -993,6 +1015,34 @@ final class AppModelEndToEndTests: XCTestCase {
         XCTAssertEqual(model.history.first?.notes, ["api moved to other-org on GitHub."])
         XCTAssertEqual(outcomes(model).values.filter(\.needsAttention).count, 0)
         XCTAssertEqual(outcomes(model).values.map(\.reachedGitHub), [true])
+    }
+
+    // acme-web/api cloned in Code, transferred to other-org (which clones into Other), then renamed to core-api
+    func testUsingTheNewAddressAfterATransferAndARenamePointsAtTheCurrentOwner() async throws {
+        try world.makeOrigin("acme-web", "api")
+        try world.clone("acme-web", "api", into: "Code")
+        _ = try world.folder("Other")
+        world.save(RepoSources(orgs: [org("acme-web", "Code"), org("other-org", "Other")], other: nil))
+        let model = try await world.launch()
+        try world.moveOrigin("acme-web", "api", to: "other-org")
+        try world.renameOrigin("other-org", "api", to: "core-api")
+        await model.syncNow()?.value
+        await world.settle(model)
+        let path = try XCTUnwrap(model.repos.first).url.path
+        await model.useNewAddress(path: path)?.value
+        let origin = try world.git(["config", "--get", "remote.origin.url"], in: URL(fileURLWithPath: path))
+        XCTAssertTrue(origin.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("other-org/core-api.git"))
+        XCTAssertEqual(world.entries(in: "Code"), ["api"])
+    }
+
+    // acme-web/api cloned in Code and synced once, then moved to other-org, which is not in the sources
+    func testUsingTheNewAddressDoesNothingForARepoMovedToAnOrgThatIsNotConfigured() async throws {
+        let model = try await launchWithAPICloned()
+        try world.moveOrigin("acme-web", "api", to: "other-org")
+        await model.syncNow()?.value
+        await world.settle(model)
+        let path = try XCTUnwrap(model.repos.first).url.path
+        XCTAssertNil(model.useNewAddress(path: path))
     }
 
     // acme-web/api cloned in Code and synced once; other-org clones into Other

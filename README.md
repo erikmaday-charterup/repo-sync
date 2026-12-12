@@ -56,6 +56,14 @@ The same goes for a sync that loses GitHub partway or that your Mac sleeps throu
 
 A repo that fails is listed under **Not pulled** with the reason. After a day it also says since when. To hear about a new failure without opening the menu, turn on **Notify when a repo stops syncing** in Settings. It's off by default, and macOS asks for your permission the first time.
 
+## Archived, renamed and moved repos
+
+A repo archived on GitHub keeps syncing and says **Archived on GitHub** in All repos. Exclude it there to stop syncing it. The folder stays.
+
+A repo renamed on GitHub keeps syncing under its old address, which GitHub redirects, and is never cloned a second time. Right-click it and choose **Use the new address** to point it at the new name. The folder keeps its name.
+
+A repo moved to an organization you haven't added keeps syncing and says where it went.
+
 ## Opening a repo
 
 Right-click a repo or worktree to open it in Terminal, Finder, your editor, or on GitHub. Repo Sync finds the common editors installed on your Mac. If you have more than one, pick which in Settings under **Open repos in**.

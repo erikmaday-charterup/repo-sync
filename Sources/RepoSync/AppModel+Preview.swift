@@ -49,6 +49,11 @@ extension AppModel {
         self.repos = repos
     }
 
+    func showPreviewGitHubChanges(repos: [RepoRef], archived: Set<String>) {
+        self.repos = repos
+        archivedPaths = Set(archived.map(RepoPaths.key))
+    }
+
     func showPreviewAccess(_ state: AccessState, folderMissing: Bool = false, overHTTPS: Bool = true, checked: Date? = nil) {
         access = state
         accessChecked = checked
