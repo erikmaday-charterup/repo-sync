@@ -9,6 +9,7 @@ enum FolderChange {
         // The new folder may not exist yet, so nothing is in it.
         let newEntries = entries(newFolder) ?? []
         let sharedKeys = Set(sharedFolders.map(RepoPaths.key))
+        let githubNamesByKey = RepoPaths.keyed(state.githubNames)
         var result = state
         for old in oldFolders where RepoPaths.key(old) != newKey {
             // Copying never loses an exclusion, so one from a folder that can't be read is copied as it is.
@@ -20,23 +21,25 @@ enum FolderChange {
             let shared = sharedKeys.contains(RepoPaths.key(old))
             let movable = { (path: String) -> String? in
                 guard let name = RepoPaths.name(of: path, in: old), !onDisk.containsRepo(name), !newEntries.containsRepo(name) else { return nil }
-                return name
+                let githubName = githubNamesByKey[RepoPaths.key(path)]
+                return githubName.map(newEntries.containsRepo) == true ? nil : name
             }
-            let excludedNames = state.exclusions.compactMap(movable)
-            result.exclusions = RepoPaths.union(result.exclusions, excludedNames.map { RepoPaths.path(of: $0, in: newFolder) })
+            // A repo whose folder had another name follows the org under its GitHub name, the name the next sync plans it by.
+            let moved = { (path: String) -> String? in
+                movable(path).map { RepoPaths.path(of: githubNamesByKey[RepoPaths.key(path)] ?? $0, in: newFolder) }
+            }
+            result.exclusions = RepoPaths.union(result.exclusions, state.exclusions.compactMap(moved))
 
             let gone = (state.knownPaths ?? []).filter { movable($0) != nil }
             if let known = result.knownPaths, !gone.isEmpty {
                 let goneKeys = Set(gone.map(RepoPaths.key))
                 let kept = shared ? known : known.filter { !goneKeys.contains(RepoPaths.key($0)) }
-                result.knownPaths = RepoPaths.union(kept, gone.compactMap(movable).map { RepoPaths.path(of: $0, in: newFolder) })
+                result.knownPaths = RepoPaths.union(kept, gone.compactMap(moved))
             }
 
             // A deletion in a folder another row uses may be that row's, so its prompt stays where it is.
             if !shared {
-                result.pendingDeletionPaths = result.pendingDeletionPaths.map { path in
-                    movable(path).map { RepoPaths.path(of: $0, in: newFolder) } ?? path
-                }
+                result.pendingDeletionPaths = result.pendingDeletionPaths.map { path in moved(path) ?? path }
             }
         }
         var seen = Set<String>()
@@ -93,14 +96,19 @@ enum LeftFolders {
             kept.leftIn = other.leftIn.filter { RepoPaths.key($0) != key }
             return kept
         }
+        let githubNamesByKey = RepoPaths.keyed(state.githubNames)
+        // A repo whose folder had another name is listed and carried under its GitHub name.
+        let listedName = { (path: String) -> String? in
+            RepoPaths.name(of: path, in: folder).map { githubNamesByKey[RepoPaths.key(path)] ?? $0 }
+        }
         let rebased = { (path: String) -> String? in
-            RepoPaths.name(of: path, in: folder).map { RepoPaths.path(of: $0, in: org.folderPath) }
+            listedName(path).map { RepoPaths.path(of: $0, in: org.folderPath) }
         }
         // A folder another row uses keeps its own record, as it does when an org's folder changes.
         let shared = OrganizationRows.foldersUsed(byOthersThan: owner, in: sources).contains { RepoPaths.key($0) == key }
         let listedKeys = listed.map(RepoName.keys)
         let carried = { (path: String) -> String? in
-            guard let name = RepoPaths.name(of: path, in: folder), listedKeys?.contains(RepoName.key(name)) ?? true else { return nil }
+            guard let name = listedName(path), listedKeys?.contains(RepoName.key(name)) ?? true else { return nil }
             return rebased(path)
         }
         var seen = Set<String>()
@@ -114,7 +122,9 @@ enum LeftFolders {
                 },
                 pendingDeletionPaths: pending,
                 exclusions: RepoPaths.union(state.exclusions, state.exclusions.compactMap(rebased)),
-                resolvedOwners: state.resolvedOwners
+                resolvedOwners: state.resolvedOwners,
+                githubNames: shared ? state.githubNames : state.githubNames.filter { RepoPaths.name(of: $0.key, in: folder) == nil },
+                archivedPaths: state.archivedPaths
             )
         )
     }

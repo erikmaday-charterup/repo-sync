@@ -35,7 +35,7 @@ final class DowngradeTests: XCTestCase {
     }
 
     private func state(known: Set<String>, pending: [String] = [], exclusions: Set<String> = []) -> MovePathState {
-        MovePathState(statuses: [], knownPaths: known, pendingDeletionPaths: pending, exclusions: exclusions, resolvedOwners: [:])
+        MovePathState(statuses: [], knownPaths: known, pendingDeletionPaths: pending, exclusions: exclusions, resolvedOwners: [:], githubNames: [:], archivedPaths: [])
     }
 
     // What 1.0.1 would plan after reading the old keys and state.json this version wrote.

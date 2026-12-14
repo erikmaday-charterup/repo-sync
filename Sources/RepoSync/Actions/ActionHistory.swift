@@ -42,6 +42,9 @@ enum HistoryEntry: Identifiable {
 }
 
 enum ActionSummary {
+    static func newAddress(repo: String, name: String) -> String { "Pointed \(repo) at \(name) on GitHub" }
+    static func couldNotUseNewAddress(repo: String, name: String) -> String { "Couldn't point \(repo) at \(name) on GitHub" }
+
     // `defaultBranches` are the moved repos' own default branches, so a mixed set reads "the default branch".
     static func backToMain(
         moved: [String], defaultBranches: [String], stashed: [String], skipped: [String],
@@ -142,6 +145,37 @@ enum ActionSummary {
     static func nothingToMoveBack(repo: String) -> String {
         "Nothing to move back in \(repo)."
     }
+
+    static func deletedBranch(_ name: String, repo: String, commit: String) -> String {
+        "Deleted \(name) in \(repo) (was \(BranchCopy.shortCommit(commit)))"
+    }
+
+    static func branchLine(_ name: String, repo: String, commit: String, outcome: BranchDelete.Outcome) -> String {
+        switch outcome {
+        case .deleted: return deletedBranch(name, repo: repo, commit: commit)
+        case .changed: return "Kept \(name) in \(repo): it changed since it was checked"
+        case .inUse: return "Kept \(name) in \(repo): it's checked out"
+        case .failed(let reason): return "Couldn't delete \(name) in \(repo): \(reason)"
+        }
+    }
+
+    // The full commit, since a short one can be ambiguous when the branch is made again from it.
+    static func deletedBranchLog(_ name: String, repo: String, commit: String) -> String {
+        "Deleted \(name) in \(repo), which was at commit \(commit)"
+    }
+
+    static func deletedBranches(_ count: Int) -> String {
+        switch count {
+        case 0: return "No merged branches were deleted"
+        case 1: return "Deleted 1 merged branch"
+        default: return "Deleted \(count) merged branches"
+        }
+    }
+
+    static let worktreesNotListed = "its worktrees couldn't be listed"
+    static let worktreeStateUnreadable = "couldn't tell whether a worktree is rebasing or bisecting it"
+    static let stashesNotListed = "its stashes couldn't be listed"
+    static let gitRefusedDelete = "git couldn't delete it"
 
     static let waitingForSync = "A sync is running, so nothing changed. Try again when it finishes."
 }

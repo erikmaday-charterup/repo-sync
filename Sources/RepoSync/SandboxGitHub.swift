@@ -8,12 +8,22 @@ enum SandboxGitHub {
     static let archivedMarker = "repo-sync-archived"
     // In an org's folder, it leaves the org out of your memberships while its repos still list, like an org you've left.
     static let notMemberMarker = "repo-sync-not-member"
+    // In an org's folder: listing its repos answers with a server error.
+    static let listingDownMarker = "repo-sync-listing-down"
     // In the sandbox folder: the network is down, so the stand-in GitHub can't be reached.
     static let offlineMarker = "repo-sync-offline"
     // In the sandbox folder: the network is up, but the stand-in GitHub doesn't answer, like a blocked port or an outage.
     static let githubDownMarker = "repo-sync-github-down"
     // In the sandbox folder: the stand-in GitHub's API answers with a server error.
     static let githubErrorMarker = "repo-sync-github-error"
+    // In the sandbox folder: lookups of single repos answer with a server error while listings still answer.
+    static let lookupDownMarker = "repo-sync-lookup-down"
+    // In the sandbox folder: pull request lookups time out, as when GitHub stops answering partway through a sync.
+    static let pullsUnreachableMarker = "repo-sync-pulls-unreachable"
+    // In the sandbox folder: one file per pull request lookup the stand-in GitHub received, so lookups at once never overwrite each other.
+    static let pullsRequestsFolderName = "repo-sync-pulls-requests"
+    // In a bare repo: the pull requests the stand-in GitHub answers with, as GitHub's own array shape.
+    static let pullsFileName = "repo-sync-pulls.json"
     static let offlineDetail = "Could not resolve host: github.com"
     static let downDetail = "ssh: connect to host github.com port 22: Connection timed out"
     private static let serverErrorStatus = 500
@@ -24,6 +34,9 @@ enum SandboxGitHub {
     private static let githubPrefix = "https://github.com/"
     private static let githubURLPrefixes = [githubPrefix, "git@github.com:", "ssh://git@github.com/"]
     private static let apiHost = "api.github.com"
+    private static let repoLookupPrefix = "/repos/"
+    private static let headQueryName = "head"
+    private static let headSeparator: Character = ":"
     private static let bareSuffix = ".git"
     private static let repoSizeKB = 128
     private static let sandboxIdentity = (name: "Sandbox", email: "sandbox@example.com")
@@ -77,6 +90,17 @@ enum SandboxGitHub {
         return (Int(text) ?? serverErrorStatus, [:])
     }
 
+    private static func isPullsLookup(_ url: URL) -> Bool {
+        let parts = url.path.split(separator: "/")
+        return parts.count == 4 && parts[0] == "repos" && parts[3] == "pulls"
+    }
+
+    private static func notePullsRequest(_ url: URL, root: URL) {
+        let folder = root.appendingPathComponent(pullsRequestsFolderName)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: folder.appendingPathComponent(UUID().uuidString).path, contents: Data(url.absoluteString.utf8))
+    }
+
     static func checkAccess(using repo: RepoRef, root: URL) async -> AccessState {
         if isOffline(root: root) { return .unreachable(detail: offlineDetail) }
         if has(githubDownMarker, root: root) { return .unreachable(detail: downDetail) }
@@ -88,7 +112,15 @@ enum SandboxGitHub {
             guard let url = request.url else { throw GitHubError.malformed }
             if isOffline(root: root) { throw URLError(.notConnectedToInternet) }
             if has(githubDownMarker, root: root) { throw URLError(.timedOut) }
+            if isPullsLookup(url) {
+                notePullsRequest(url, root: root)
+                if has(pullsUnreachableMarker, root: root) { throw URLError(.timedOut) }
+            }
             if let answer = errorAnswer(root: root), let http = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: nil, headerFields: answer.headers) {
+                return (Data("{}".utf8), http)
+            }
+            if has(lookupDownMarker, root: root), url.path.hasPrefix(repoLookupPrefix),
+               let http = HTTPURLResponse(url: url, statusCode: serverErrorStatus, httpVersion: nil, headerFields: nil) {
                 return (Data("{}".utf8), http)
             }
             let (status, body) = response(for: url, root: root)
@@ -115,10 +147,15 @@ enum SandboxGitHub {
             return json(["login": all[index], "id": id])
         case 3 where parts[0] == "orgs" && parts[2] == "repos":
             guard orgs(in: root).contains(parts[1]) else { return notFound }
+            let listingDown = origins(in: root).appendingPathComponent(parts[1]).appendingPathComponent(listingDownMarker)
+            guard !FileManager.default.fileExists(atPath: listingDown.path) else { return (serverErrorStatus, Data("{}".utf8)) }
             return json(repos(org: parts[1], root: root))
         case 3 where parts[0] == "repos":
             guard let fullName = fullName(owner: parts[1], name: parts[2], root: root) else { return notFound }
             return json(["full_name": fullName])
+        case 4 where parts[0] == "repos" && parts[3] == "pulls":
+            guard let bare = bareRepo(owner: parts[1], name: parts[2], root: root) else { return notFound }
+            return json(pulls(in: bare, head: head(of: url)))
         default:
             return notFound
         }
@@ -145,7 +182,7 @@ enum SandboxGitHub {
 
     private static func repos(org: String, root: URL) -> [[String: Any]] {
         let folder = origins(in: root).appendingPathComponent(org, isDirectory: true)
-        return entries(in: folder).filter { $0.hasSuffix(bareSuffix) }.map { entry in
+        return entries(in: folder).filter { $0.hasSuffix(bareSuffix) && !isLink(folder.appendingPathComponent($0)) }.map { entry in
             let name = String(entry.dropLast(bareSuffix.count))
             let archived = FileManager.default.fileExists(atPath: folder.appendingPathComponent(entry).appendingPathComponent(archivedMarker).path)
             return [
@@ -159,14 +196,43 @@ enum SandboxGitHub {
     }
 
     // GitHub follows a transfer's redirect, so a repo missing under its asked owner is found under whichever org holds it now.
+    // A rename or move leaves a link under the old name, which answers with the name it leads to.
     private static func fullName(owner: String, name: String, root: URL) -> String? {
+        guard let current = bareRepo(owner: owner, name: name, root: root) else { return nil }
+        return "\(current.deletingLastPathComponent().lastPathComponent)/\(current.lastPathComponent.dropLast(bareSuffix.count))"
+    }
+
+    private static func bareRepo(owner: String, name: String, root: URL) -> URL? {
         let all = orgs(in: root)
         let ordered = all.filter { $0 == owner } + all.filter { $0 != owner }
         for org in ordered {
             let bare = origins(in: root).appendingPathComponent(org).appendingPathComponent(name + bareSuffix)
-            if FileManager.default.fileExists(atPath: bare.path) { return "\(org)/\(name)" }
+            guard FileManager.default.fileExists(atPath: bare.path) else { continue }
+            return bare.resolvingSymlinksInPath()
         }
         return nil
+    }
+
+    // GitHub's `owner:branch`, where the owner is the one the repo's pull requests come from.
+    private static func head(of url: URL) -> (owner: String?, branch: String)? {
+        guard let head = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == headQueryName })?.value else {
+            return nil
+        }
+        let parts = head.split(separator: headSeparator, maxSplits: 1).map(String.init)
+        return parts.count == 2 ? (parts[0], parts[1]) : (nil, head)
+    }
+
+    // A head naming another owner than the one the repo is under now matches nothing, as on GitHub.
+    private static func pulls(in bare: URL, head: (owner: String?, branch: String)?) -> [[String: Any]] {
+        guard let data = FileManager.default.contents(atPath: bare.appendingPathComponent(pullsFileName).path),
+              let all = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return [] }
+        let currentOwner = bare.deletingLastPathComponent().lastPathComponent
+        if let owner = head?.owner, owner.caseInsensitiveCompare(currentOwner) != .orderedSame { return [] }
+        return all.filter { ($0["head"] as? [String: Any])?["ref"] as? String == head?.branch }
+    }
+
+    private static func isLink(_ url: URL) -> Bool {
+        (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) != nil
     }
 
     private static func entries(in folder: URL) -> [String] {

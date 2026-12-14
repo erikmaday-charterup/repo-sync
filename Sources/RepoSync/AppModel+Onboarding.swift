@@ -4,17 +4,26 @@ import Foundation
 extension AppModel {
     // A folder from before the update counts, even when nothing in it was set to sync.
     var hasSources: Bool { !sources.orgs.isEmpty || sources.other != nil || firstFolder != nil }
+    var isSetupFinished: Bool { hasSources && !isOnboardingOpen }
+
+    func setOnboardingOpen(_ open: Bool) {
+        isOnboardingOpen = open
+    }
 
     // Names of repos known or last seen in a configured folder that's missing now; the clone planner leaves them alone.
     func namesInMissingFolders() -> Set<String> {
-        Set(RepoPaths.union(knownPaths ?? [], lastSeen).filter { missingFolders.contains(RepoPaths.key(RepoPaths.folder(of: $0))) }.map {
-            URL(fileURLWithPath: RepoPaths.normalized($0)).lastPathComponent
-        })
+        names(inFolders: missingFolders)
     }
 
     func namesInUnreadableFolders() -> Set<String> {
-        Set(RepoPaths.union(knownPaths ?? [], lastSeen).filter { unreadableFolders.contains(RepoPaths.key(RepoPaths.folder(of: $0))) }.map {
-            URL(fileURLWithPath: RepoPaths.normalized($0)).lastPathComponent
+        names(inFolders: unreadableFolders)
+    }
+
+    // Each repo's folder name, and its GitHub name when that differs.
+    private func names(inFolders folderKeys: Set<String>) -> Set<String> {
+        let githubNamesByKey = RepoPaths.keyed(githubNames)
+        return Set(RepoPaths.union(knownPaths ?? [], lastSeen).filter { folderKeys.contains(RepoPaths.key(RepoPaths.folder(of: $0))) }.flatMap { path in
+            [URL(fileURLWithPath: RepoPaths.normalized(path)).lastPathComponent] + (githubNamesByKey[RepoPaths.key(path)].map { [$0] } ?? [])
         })
     }
 

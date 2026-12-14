@@ -44,7 +44,7 @@ final class MoveRunnerTests: XCTestCase {
         var sources = before
         var state = MovePathState(
             statuses: [], knownPaths: Set((["api"] + infraNames).map { code + "/" + $0 }), pendingDeletionPaths: [], exclusions: [],
-            resolvedOwners: [:]
+            resolvedOwners: [:], githubNames: [:], archivedPaths: []
         )
         var paths = Dictionary(uniqueKeysWithValues: (["api"] + infraNames).map { ($0, code + "/" + $0) })
         var snapshots: [Saved] = []

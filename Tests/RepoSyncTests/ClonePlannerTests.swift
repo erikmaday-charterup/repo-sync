@@ -1,7 +1,21 @@
 import XCTest
 @testable import RepoSync
 
+private let code = "/Users/someone/Code"
+
 final class ClonePlannerTests: XCTestCase {
+    private func target(_ owner: String, folder: String = code) -> OrgFolder {
+        OrgFolder(owner: owner, folderPath: folder, enabled: true)
+    }
+
+    private func disk(_ entries: Set<String> = [], in folder: String = code, repos: [RepoRef] = []) -> CloneDisk {
+        CloneDisk(entries: [folder: entries], repos: repos)
+    }
+
+    private func local(_ name: String, owner: String, in folder: String = code, originName: String? = nil) -> RepoRef {
+        RepoRef(name: name, url: URL(fileURLWithPath: "\(folder)/\(name)"), owner: owner, folder: folder, originName: originName)
+    }
+
     private func repo(_ name: String, archived: Bool = false, owner: String = "test-org") -> GitHubRepo {
         GitHubRepo(
             name: name,
@@ -10,6 +24,26 @@ final class ClonePlannerTests: XCTestCase {
             archived: archived,
             owner: owner
         )
+    }
+
+    func testARepoIsPresentUnderItsGitHubNameOrItsFolderName() {
+        let disk = disk(["backend", "api"], repos: [local("backend", owner: "test-org", originName: "core-api"), local("api", owner: "test-org", originName: "legacy-api")])
+        let plan = ClonePlanner.plan(listings: [(target("test-org"), [repo("core-api"), repo("api"), repo("web-app")])], disk: disk, known: nil, excluded: [], unconfirmed: [])
+        XCTAssertEqual(plan.jobs.map(\.repo.name), ["web-app"])
+        XCTAssertEqual(plan.clashes, [])
+    }
+
+    func testTheSameRepoInTwoFoldersIsNotClonedAThirdTime() {
+        let other = "/Users/someone/Work"
+        let disk = CloneDisk(
+            entries: [code: ["backend"], other: ["core-api-copy"]],
+            repos: [
+                local("backend", owner: "acme-web", in: code, originName: "core-api"),
+                local("core-api-copy", owner: "acme-web", in: other, originName: "core-api"),
+            ]
+        )
+        let plan = ClonePlanner.plan(listings: [(target("acme-web", folder: other), [repo("core-api", owner: "acme-web")])], disk: disk, known: nil, excluded: [], unconfirmed: [])
+        XCTAssertEqual(plan.jobs.map(\.repo.name), [])
     }
 
     func testRepoWhoseCloneFailedIsPlannedAgainNextSync() {

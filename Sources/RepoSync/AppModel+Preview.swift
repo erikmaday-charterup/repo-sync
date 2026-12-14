@@ -39,6 +39,10 @@ extension AppModel {
         actionResultFailed = resultFailed
     }
 
+    func showPreviewBranches(_ branches: [LeftoverBranch]) {
+        leftoverBranches = branches
+    }
+
     func showPreviewSettling(_ settling: SettlingStash?) {
         settlingStash = settling
     }
@@ -47,6 +51,11 @@ extension AppModel {
         self.statuses = statuses
         self.pendingDeletionPaths = pendingDeletionPaths
         self.repos = repos
+    }
+
+    func showPreviewGitHubChanges(repos: [RepoRef], archived: Set<String>) {
+        self.repos = repos
+        archivedPaths = Set(archived.map(RepoPaths.key))
     }
 
     func showPreviewAccess(_ state: AccessState, folderMissing: Bool = false, overHTTPS: Bool = true, checked: Date? = nil) {
@@ -84,11 +93,13 @@ extension AppModel {
         missingFolders = Set(folders.map(RepoPaths.key))
     }
 
-    func showPreviewAppSettings(editors: [Editor], updateCheck: UpdateCheckStatus?, notifies: Bool = false, refused: Bool = false) {
+    func showPreviewAppSettings(editors: [Editor], updateCheck: UpdateCheckStatus?, notifies: Bool = false, refused: Bool = false, notifiesUpdates: Bool = true, updatesRefused: Bool = false) {
         installedEditors = editors
         self.updateCheck = updateCheck
         notifiesFailures = notifies
         notificationsRefused = refused
+        self.notifiesUpdates = notifiesUpdates
+        updateNotificationsRefused = updatesRefused
     }
 
     func showPreviewUpdate(_ update: AvailableUpdate?, failed: Bool) {

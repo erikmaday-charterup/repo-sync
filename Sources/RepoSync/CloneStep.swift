@@ -12,6 +12,8 @@ struct CloneStepSettings {
     // Owners of the org rows that sync, each checked for access on its own.
     let orgs: [String]
     let targets: [OrgFolder]
+    // Orgs that only sync, listed for their repos' marks and never cloned from.
+    var markOnly: [OrgFolder] = []
     // Paths, like `exclusions` and `pending`.
     let known: Set<String>?
     let exclusions: Set<String>
@@ -23,12 +25,18 @@ struct CloneStepSettings {
     // apart from the paths in `allowedWhileHeld`, which the person asked to clone again.
     var heldOwners: Set<String> = []
     var allowedWhileHeld: Set<String> = []
+    // Path to GitHub name for known repos whose folder has another name.
+    var githubNames: [String: String] = [:]
+    // Owners of every org row, enabled or not.
+    var configuredOwners: Set<String> = []
 }
 
 struct CloneRun {
     let result: CloneStepResult
     // nil when a clone folder changed or vanished mid-run, so known repos and deletions must stay as they are.
     let bookkeeping: CloneBookkeeping?
+    // No org clones this run, so only the orgs that sync were listed, for their marks.
+    var marksOnly = false
 }
 
 // The part of a sync that runs before pulling: folder and access checks, then cloning new org repos.
@@ -87,7 +95,7 @@ struct CloneStep {
             if !exists { log("Didn't clone for \(target.owner): its folder \(target.folderPath) is missing") }
             return exists
         }
-        guard !targets.isEmpty, let token = await readToken() else { return nil }
+        guard !targets.isEmpty || !initial.markOnly.isEmpty, let token = await readToken() else { return nil }
         var seen = Set<String>()
         let leftFolders = targets.flatMap(\.leftIn).filter { folderExists(Self.url($0)) }
         let folders = (targets.map(\.folderPath) + leftFolders).filter { seen.insert(RepoPaths.key($0)).inserted }
@@ -99,9 +107,14 @@ struct CloneStep {
             lastSeen: initial.lastSeen
         )
 
+        // A known repo that's gone counts under its GitHub name too, so a deleted folder that had another name is asked about, not cloned.
+        let aliases = GitHubNames.aliases(initial.githubNames, known: initial.known, present: disk.entryPaths(in: folders))
+        let excludedAliases = aliases.filter { RepoPaths.contains(initial.exclusions, $0.value) }.keys
         onStart()
         let result = await makeCoordinator(token).run(
-            targets: targets, disk: disk, known: initial.known, excluded: initial.exclusions, holding: initial.heldOwners, allowed: initial.allowedWhileHeld, progress: progress
+            targets: targets, markOnly: initial.markOnly, disk: disk, known: initial.known.map { RepoPaths.union($0, aliases.keys) },
+            excluded: RepoPaths.union(initial.exclusions, excludedAliases), holding: initial.heldOwners, allowed: initial.allowedWhileHeld,
+            configured: initial.configuredOwners, progress: progress
         )
 
         if result.tokenRevoked {
@@ -113,12 +126,17 @@ struct CloneStep {
             let count = result.held.count == 1 ? "1 new repo" : "\(result.held.count) new repos"
             log("Didn't clone \(count) until repos are chosen again: \(result.held.joined(separator: ", "))")
         }
+        if !result.waitingOnLookup.isEmpty {
+            log("Didn't clone \(result.waitingOnLookup.joined(separator: ", ")) yet: GitHub didn't answer whether a repo from the same organization was renamed")
+        }
         if !result.cloned.isEmpty { log("Cloned \(result.cloned.count) new repos: \(result.cloned.joined(separator: ", "))") }
         for failure in result.failed {
             // An org's listing failure carries no path and says what failed itself; nothing was cloned or tried.
             let listing = failure.path == nil && result.listingProblems[failure.name.lowercased()] != nil
             log(listing ? "\(failure.name): \(failure.reason)" : "Clone failed for \(failure.name): \(failure.reason)")
         }
+        for failure in result.markListingFailures { log("Couldn't check for archived repos in \(failure)") }
+        guard !targets.isEmpty else { return CloneRun(result: result, bookkeeping: nil, marksOnly: true) }
 
         let current = settings()
         guard current.targets == initial.targets, folders.allSatisfy({ folderExists(Self.url($0)) }) else {
@@ -129,7 +147,7 @@ struct CloneStep {
         let unlistedFolders = Set(initial.targets.filter { !listedOwners.contains($0.owner.lowercased()) }.flatMap { [$0.folderPath] + $0.leftIn })
         let bookkeeping = CloneBookkeeping.apply(
             result: result, present: disk.entryPaths(in: folders), known: current.known, exclusions: current.exclusions, pending: current.pending,
-            unlistedFolders: unlistedFolders
+            unlistedFolders: unlistedFolders, aliases: aliases
         )
         return CloneRun(result: result, bookkeeping: bookkeeping)
     }

@@ -134,7 +134,7 @@ extension AppModel {
 
     // This org's repos in the configured folders, or only in `from`, that would move to the folder.
     func movePlan(for owner: String, to folder: String, from: [String]?) async -> MovePlan {
-        let repos = await SyncEngine.scan(folders: from ?? sources.folders, resolvedOwners: resolvedOwners).filter {
+        let repos = await SyncEngine.scan(folders: from ?? sources.folders, resolvedOwners: resolvedOwners, configured: sources.configuredOwners).filter {
             $0.owner.caseInsensitiveCompare(owner) == .orderedSame
         }
         return await Self.movePlan(org: owner, repos: repos, to: folder)
@@ -255,7 +255,7 @@ extension AppModel {
     private var pathState: MovePathState {
         MovePathState(
             statuses: statuses, knownPaths: knownPaths, pendingDeletionPaths: pendingDeletionPaths, exclusions: exclusions,
-            resolvedOwners: resolvedOwners
+            resolvedOwners: resolvedOwners, githubNames: githubNames, archivedPaths: archivedPaths
         )
     }
 
@@ -265,6 +265,8 @@ extension AppModel {
         pendingDeletionPaths = state.pendingDeletionPaths
         if state.exclusions != exclusions { exclusions = state.exclusions }
         resolvedOwners = state.resolvedOwners
+        githubNames = state.githubNames
+        archivedPaths = state.archivedPaths
     }
 
     func usesHTTPS(owner: String) -> Bool {

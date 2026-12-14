@@ -17,19 +17,25 @@ struct MenuBarIconState: Equatable {
     }
 }
 
-// The stack, a sync disc at its lower right while syncing or cloning, and at its upper right a small orange dot for attention or a larger red dot with a knocked-out exclamation mark for a failure.
+// The stack, a sync disc at its lower right while syncing or cloning, and at its upper right a small orange dot for attention, a larger red dot with a knocked-out exclamation mark for a failure, or an uncolored arrow disc for an update.
 enum MenuBarIcon {
     static let stackSymbol = "square.stack.3d.down.right"
     static let syncSymbol = "arrow.triangle.2.circlepath.circle.fill"
+    static let updateSymbol = "arrow.down.circle.fill"
     // Every variant shares one size, so items beside it in the menu bar never shift when a sync starts or a dot appears.
     static let size = NSSize(width: 20, height: 21)
     private static let dotSize: CGFloat = 6
     private static let failureSize: CGFloat = 9
 
-    static func color(of badge: MenuBadge) -> NSColor {
+    private static let updateImage = NSImage(systemSymbolName: updateSymbol, accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 8.5, weight: .regular))
+
+    // Nil for the update mark, which takes the menu bar's own color.
+    static func color(of badge: MenuBadge) -> NSColor? {
         switch badge {
         case .failure: return .systemRed
         case .attention: return .systemOrange
+        case .update: return nil
         }
     }
 
@@ -43,6 +49,7 @@ enum MenuBarIcon {
         switch badge {
         case .failure: return "has a problem"
         case .attention: return "needs attention"
+        case .update: return "has an update"
         }
     }
 
@@ -55,7 +62,8 @@ enum MenuBarIcon {
         let disc = state.isSyncing
             ? NSImage(systemSymbolName: syncSymbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 8.5, weight: .regular))
             : nil
-        let badgeColor = state.badge.map(color(of:))
+        let update = state.badge == .update ? updateImage : nil
+        let badgeColor = state.badge.flatMap(color(of:))
 
         let image = NSImage(size: size, flipped: false) { rect in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
@@ -64,6 +72,11 @@ enum MenuBarIcon {
             stack.draw(in: NSRect(x: 0, y: (rect.height - stack.size.height) / 2, width: stack.size.width, height: stack.size.height))
             if state.badge == .failure {
                 clear(NSBezierPath(ovalIn: failureRect(in: rect).insetBy(dx: -1, dy: -1)))
+            }
+            if let update {
+                let mark = updateRect(in: rect)
+                clear(NSBezierPath(ovalIn: mark.insetBy(dx: -1, dy: -1)))
+                update.draw(in: mark)
             }
             if let disc {
                 let discRect = NSRect(x: rect.maxX - disc.size.width, y: 2, width: disc.size.width, height: disc.size.height)
@@ -93,6 +106,11 @@ enum MenuBarIcon {
 
     static func dotRect(in rect: NSRect) -> NSRect {
         NSRect(x: rect.maxX - dotSize, y: rect.maxY - dotSize, width: dotSize, height: dotSize)
+    }
+
+    static func updateRect(in rect: NSRect) -> NSRect {
+        let size = updateImage?.size ?? .zero
+        return NSRect(x: rect.maxX - size.width, y: rect.maxY - size.height, width: size.width, height: size.height)
     }
 
     static func failureRect(in rect: NSRect) -> NSRect {

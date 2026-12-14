@@ -46,9 +46,42 @@ final class SandboxWorld {
         let seed = try folder("seeds/\(org)/\(name)")
         try git(["init", "-q", "-b", "main"], in: seed)
         try git(["commit", "-q", "--allow-empty", "-m", "Start \(name)"], in: seed)
-        let bare = SandboxGitHub.origins(in: root).appendingPathComponent(org).appendingPathComponent("\(name).git")
-        try git(["clone", "-q", "--bare", seed.path, bare.path], in: root)
-        if archived { FileManager.default.createFile(atPath: bare.appendingPathComponent(SandboxGitHub.archivedMarker).path, contents: nil) }
+        try git(["clone", "-q", "--bare", seed.path, bare(org, name).path], in: root)
+        if archived { archive(org, name) }
+    }
+
+    func archive(_ org: String, _ name: String) {
+        FileManager.default.createFile(atPath: bare(org, name).appendingPathComponent(SandboxGitHub.archivedMarker).path, contents: nil)
+    }
+
+    // GitHub still answers a renamed repo's old name, so a link under it leads to the moved bare repo.
+    func renameOrigin(_ org: String, _ name: String, to newName: String) throws {
+        try relink(bare(org, name), to: bare(org, newName))
+    }
+
+    // GitHub redirects a transferred repo's old URL, so a link under the old org leads to the moved bare repo.
+    func moveOrigin(_ org: String, _ name: String, to newOrg: String) throws {
+        try FileManager.default.createDirectory(at: SandboxGitHub.origins(in: root).appendingPathComponent(newOrg), withIntermediateDirectories: true)
+        try relink(bare(org, name), to: bare(newOrg, name))
+    }
+
+    // The stand-in GitHub lists it among the repo's closed pull requests, for the branch it came from.
+    func recordPullRequest(_ org: String, _ name: String, number: Int, head branch: String, headSHA: String, merged: Bool) throws {
+        let file = bare(org, name).resolvingSymlinksInPath().appendingPathComponent(SandboxGitHub.pullsFileName)
+        var pulls = (FileManager.default.contents(atPath: file.path).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [[String: Any]]) ?? []
+        pulls.append(["number": number, "merged_at": merged ? "2026-12-01T00:00:00Z" : NSNull(), "head": ["ref": branch, "sha": headSHA]])
+        try JSONSerialization.data(withJSONObject: pulls, options: [.sortedKeys]).write(to: file)
+    }
+
+    // A move back lands where the first move left a link.
+    private func relink(_ old: URL, to new: URL) throws {
+        if (try? FileManager.default.destinationOfSymbolicLink(atPath: new.path)) != nil { try FileManager.default.removeItem(at: new) }
+        try FileManager.default.moveItem(at: old, to: new)
+        try FileManager.default.createSymbolicLink(at: old, withDestinationURL: new)
+    }
+
+    func bare(_ org: String, _ name: String) -> URL {
+        SandboxGitHub.origins(in: root).appendingPathComponent(org).appendingPathComponent("\(name).git")
     }
 
     func leaveOrg(_ org: String) {
@@ -66,6 +99,16 @@ final class SandboxWorld {
         Git.environment = SandboxGitHub.gitEnvironment(previousEnvironment, root: root)
     }
 
+    // Listing the org's repos fails while everything else answers.
+    func setListingDown(_ org: String, _ on: Bool) {
+        let marker = SandboxGitHub.origins(in: root).appendingPathComponent(org).appendingPathComponent(SandboxGitHub.listingDownMarker)
+        if on {
+            FileManager.default.createFile(atPath: marker.path, contents: nil)
+        } else {
+            try? FileManager.default.removeItem(at: marker)
+        }
+    }
+
     // The network is down.
     func setOffline(_ on: Bool) {
         setMarker(SandboxGitHub.offlineMarker, on)
@@ -74,6 +117,20 @@ final class SandboxWorld {
     // The network is up, but GitHub doesn't answer.
     func setGitHubDown(_ on: Bool) {
         setMarker(SandboxGitHub.githubDownMarker, on)
+    }
+
+    // Every lookup of a single repo fails while listings still answer.
+    func setLookupDown(_ on: Bool) {
+        setMarker(SandboxGitHub.lookupDownMarker, on)
+    }
+
+    // Pull request lookups time out while the rest of GitHub answers.
+    func setPullsUnreachable(_ on: Bool) {
+        setMarker(SandboxGitHub.pullsUnreachableMarker, on)
+    }
+
+    var pullRequestLookups: Int {
+        (try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(SandboxGitHub.pullsRequestsFolderName).path))?.count ?? 0
     }
 
     // GitHub's API answers with an HTTP status ("500", "401") or asks for single sign-on ("sso"); nil answers normally.
@@ -113,6 +170,35 @@ final class SandboxWorld {
         try git(["remote", "add", "origin", "https://github.com/\(owner)/\(name).git"], in: repo)
     }
 
+    enum OriginMerge { case none, mergeCommit, squash }
+
+    // Merges inside a scratch clone of the origin, so the clone only learns of it through the fetch.
+    @discardableResult
+    func makeLeftoverBranch(_ branch: String, in clone: URL, org: String, name: String, merged: OriginMerge) throws -> String {
+        let file = branch.replacingOccurrences(of: "/", with: "-") + ".txt"
+        try git(["switch", "-q", "-c", branch, "main"], in: clone)
+        try Data(branch.utf8).write(to: clone.appendingPathComponent(file))
+        try git(["add", file], in: clone)
+        try git(["commit", "-q", "-m", "Work on \(branch)"], in: clone)
+        try git(["push", "-q", "-u", "origin", branch], in: clone)
+        let tip = try git(["rev-parse", "HEAD"], in: clone).trimmingCharacters(in: .whitespacesAndNewlines)
+        try git(["switch", "-q", "main"], in: clone)
+        let scratch = try folder("scratch/\(UUID().uuidString)")
+        try git(["clone", "-q", bare(org, name).path, scratch.path], in: root)
+        switch merged {
+        case .none: break
+        case .mergeCommit:
+            try git(["merge", "-q", "--no-ff", "-m", "Merge \(branch)", "origin/\(branch)"], in: scratch)
+        case .squash:
+            try git(["merge", "-q", "--squash", "origin/\(branch)"], in: scratch)
+            try git(["commit", "-q", "-m", "Squash \(branch)"], in: scratch)
+        }
+        if merged != .none { try git(["push", "-q", "origin", "main"], in: scratch) }
+        try git(["push", "-q", "origin", "--delete", branch], in: scratch)
+        try git(["fetch", "-q", "--prune", "origin"], in: clone)
+        return tip
+    }
+
     func entries(in relativeFolder: String) -> Set<String> {
         Set((try? FileManager.default.contentsOfDirectory(atPath: path(relativeFolder))) ?? [])
     }
@@ -143,7 +229,7 @@ final class SandboxWorld {
         probeAccess: ((RepoRef) async -> AccessState)? = nil,
         awakeTime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         isDisplayAwake: @escaping () -> Bool = { true },
-        notifier: FailureNotifier = .silent
+        notifier: Notifier = .silent
     ) async throws -> AppModel {
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         // Checks after wake or a network return run at once, so none is left waiting on the real clock after a test.

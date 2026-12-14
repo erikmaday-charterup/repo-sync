@@ -76,7 +76,10 @@ extension AppModel {
         }
 
         let hadNothingToSync = repos.allSatisfy(\.excluded)
-        let cloneRun = cloning ? await cloneNewRepos(step, access: accessReport) : nil
+        let reposBefore = repos
+        let stepRun = cloning ? await cloneNewRepos(step, access: accessReport) : nil
+        // A step that only listed the orgs that sync, for their marks, cloned nothing.
+        let cloneRun = stepRun?.marksOnly == true ? nil : stepRun
         if !cloning { log("Didn't clone in this follow-up sync: cloning was stopped, so the rest clone on the next sync") }
         let clonesStopped = cloneRun?.result.stopped == true
         if cloning { cloneStopped = clonesStopped }
@@ -95,7 +98,7 @@ extension AppModel {
             cloneProblem = problem.failedTitle
         }
         orgProblems = OrgAccess.updated(previous: orgProblems, orgs: syncedOrgs, access: accessReport, listing: cloneRun?.result)
-        if let cloneRun { await followTransfers(cloneRun.result.resolvedOwners) }
+        if let stepRun { await followTransfers(stepRun.result.resolvedOwners) }
         let cloned = cloneRun?.result.cloned ?? []
         let clonedPaths = cloneRun?.result.clonedPaths ?? []
         let cloneFailures = cloneRun?.result.failed ?? []
@@ -106,6 +109,7 @@ extension AppModel {
                 accessChecked = Date()
             }
         }
+        let notes = noteArchivedRepos(stepRun?.result) + GitHubMoves.notes(before: reposBefore, after: repos)
         if accessReport == nil, let result = cloneRun?.result, cloned.isEmpty, case .unreachable = access, Self.githubAnswered(result) {
             // GitHub answered, so it's reachable again, though git's own access is still unchecked.
             access = .unknown
@@ -122,22 +126,22 @@ extension AppModel {
         let isUnjudged = { (repo: RepoRef) in self.unjudgedPaths.contains(RepoPaths.key(repo.url.path)) }
         let targets = unblocked.filter(isUnjudged) + unblocked.filter { !isUnjudged($0) }
         if syncable.isEmpty, cloned.isEmpty, let result = cloneRun?.result, result.tokenRevoked {
-            stopRun(started: started, trigger: trigger, reason: StopReason.loginRejected)
+            stopRun(started: started, trigger: trigger, reason: StopReason.loginRejected, notes: notes)
             return
         }
         if syncable.isEmpty, cloned.isEmpty, let result = cloneRun?.result, result.listingFailed, !result.listed {
-            stopListing(result, started: started, trigger: trigger)
+            stopListing(result, started: started, trigger: trigger, notes: notes)
             return
         }
         guard !targets.isEmpty else {
             lastSync = started
             schedule = schedule.attempted(at: started, outcome: .reached)
             statuses = RepoStatuses.sorted(blocked.statuses)
-            if !cloned.isEmpty || !otherFailures.isEmpty || clonesStopped {
+            if !cloned.isEmpty || !otherFailures.isEmpty || clonesStopped || !notes.isEmpty {
                 record(SyncRun(
                     started: started, duration: Date().timeIntervalSince(started), trigger: trigger,
                     repoCount: 0, failed: otherFailures.sorted { $0.name < $1.name }, cloned: cloned, clonedPaths: clonedPaths,
-                    clonesStopped: stoppedClones
+                    clonesStopped: stoppedClones, notes: notes
                 ))
             }
             saveState()
@@ -150,7 +154,7 @@ extension AppModel {
         let pass = await pull(targets, previous: previous)
         let verdict = PullVerdict.make(pass, of: targets.count, slept: sleptWhilePulling || clock.slept(now: Date(), awake: awakeTime()))
         var results: [RepoStatus] = []
-        var run = SyncRun(started: started, duration: 0, trigger: trigger, repoCount: targets.count)
+        var run = SyncRun(started: started, duration: 0, trigger: trigger, repoCount: targets.count, notes: notes)
         for (repo, result) in verdict.counted {
             let outcome = result.outcome
             let pulledNow: Bool
@@ -188,7 +192,7 @@ extension AppModel {
             if verdict.lostConnection, !reachedGitHub {
                 access = .unreachable(detail: SyncEngine.unreachableReason)
                 accessChecked = Date()
-                stopRun(started: started, trigger: trigger, reason: StopReason.unreachable, outcome: reachOutcome)
+                stopRun(started: started, trigger: trigger, reason: StopReason.unreachable, outcome: reachOutcome, notes: notes)
                 announce(news)
                 return
             }
@@ -196,7 +200,7 @@ extension AppModel {
             schedule = schedule.attempted(at: started, outcome: .offline)
             // The run can end after the wake, and the wait for the network still holds.
             if verdict.slept, !schedule.isAsleep { schedule = schedule.woke(at: Date()) }
-            guard reachedGitHub || !run.failed.isEmpty else {
+            guard reachedGitHub || !run.failed.isEmpty || !notes.isEmpty else {
                 saveState()
                 return
             }
@@ -208,7 +212,7 @@ extension AppModel {
                 pulled: run.pulled.sorted { $0.name < $1.name },
                 skipped: run.skipped.sorted { $0.name < $1.name },
                 failed: (run.failed + otherFailures.filter { !droppedListings.contains($0.name.lowercased()) }).sorted { $0.name < $1.name },
-                cloned: cloned, clonedPaths: clonedPaths, clonesStopped: stoppedClones
+                cloned: cloned, clonedPaths: clonedPaths, clonesStopped: stoppedClones, notes: notes
             ))
             saveState()
             announce(news)
@@ -221,7 +225,7 @@ extension AppModel {
             log("Sync stopped: no repo could reach GitHub")
             access = .unreachable(detail: SyncEngine.unreachableReason)
             accessChecked = Date()
-            stopRun(started: started, trigger: trigger, reason: StopReason.unreachable, outcome: reachOutcome)
+            stopRun(started: started, trigger: trigger, reason: StopReason.unreachable, outcome: reachOutcome, notes: notes)
             return
         }
         let news = FailureNews.make(before: statuses, after: results + blocked.statuses)
@@ -238,12 +242,14 @@ extension AppModel {
             failed: (run.failed + otherFailures).sorted { $0.name < $1.name },
             cloned: cloned,
             clonedPaths: clonedPaths,
-            clonesStopped: stoppedClones
+            clonesStopped: stoppedClones,
+            notes: notes
         ))
         saveState()
         logSummary(duration: Date().timeIntervalSince(started))
         announce(news)
         await loadLive()
+        await checkLeftoverBranches()
     }
 
     // In a task of its own, so going to sleep cancels the pulls and never the rest of the sync.
@@ -307,7 +313,9 @@ extension AppModel {
 
     // A stopped run isn't a sync, so the last sync stays; one that couldn't reach GitHub retries soon.
     // A retry that stops for that same reason again isn't news, so history keeps one entry for the stretch.
-    private func stopRun(started: Date, trigger: SyncTrigger, reason given: String, outcome: SyncSchedule.Outcome = .stopped) {
+    private func stopRun(
+        started: Date, trigger: SyncTrigger, reason given: String, outcome: SyncSchedule.Outcome = .stopped, notes: [String] = []
+    ) {
         schedule = schedule.attempted(at: started, outcome: outcome)
         // The try that turns it red is news, so history says so.
         let reason = outcome == .unreachable && schedule.onlineTries == SyncSchedule.failingAfter ? StopReason.unreachableRepeatedly : given
@@ -317,7 +325,8 @@ extension AppModel {
             repoCount: repos.filter { !$0.excluded }.count
         )
         run.stopped = reason
-        if !(reason == StopReason.unreachable && history.first?.stopped == StopReason.unreachable) { record(run) }
+        run.notes = notes
+        if !notes.isEmpty || !(reason == StopReason.unreachable && history.first?.stopped == StopReason.unreachable) { record(run) }
         saveState()
     }
 
@@ -327,21 +336,30 @@ extension AppModel {
     }
 
     // Nothing is here yet and no organization's repos could be listed: a stop, not a sync.
-    private func stopListing(_ result: CloneStepResult, started: Date, trigger: SyncTrigger) {
+    private func stopListing(_ result: CloneStepResult, started: Date, trigger: SyncTrigger, notes: [String]) {
         let problems = Array(result.listingProblems.values)
         if !problems.isEmpty, problems.allSatisfy({ $0 == .unreachable }) {
             log("Sync stopped: couldn't reach GitHub to list repos")
             access = .unreachable(detail: StopReason.listingFailed)
             accessChecked = Date()
-            stopRun(started: started, trigger: trigger, reason: StopReason.unreachable, outcome: reachOutcome)
+            stopRun(started: started, trigger: trigger, reason: StopReason.unreachable, outcome: reachOutcome, notes: notes)
             return
         }
         let failed = result.listingProblems.keys.sorted()
         let owners = failed.map { key in syncedOrgs.first { $0.lowercased() == key } ?? key }
         let copy = ListingStopCopy.make(owners: owners, problems: failed.compactMap { result.listingProblems[$0] })
         log("Sync stopped: \(copy.problem)")
-        stopRun(started: started, trigger: trigger, reason: copy.problem)
+        stopRun(started: started, trigger: trigger, reason: copy.problem, notes: notes)
         cloneNextStep = copy.nextStep
+    }
+
+    // Marks follow this run's listings, the clone targets' and the mark-only orgs' alike; returns a note per repo newly archived.
+    private func noteArchivedRepos(_ result: CloneStepResult?) -> [String] {
+        let listings = (result?.listings ?? [:]).merging(result?.markListings ?? [:]) { first, _ in first }
+        let before = archivedPaths
+        let after = ArchivedRepos.updated(before, repos: repos, listings: listings, known: knownPaths)
+        if after != before { archivedPaths = after }
+        return ArchivedRepos.newlyArchived(before: before, after: after, repos: repos).map(GitHubChangeCopy.archivedNote)
     }
 
     private func adopt(_ report: AccessReport) {
@@ -381,10 +399,11 @@ extension AppModel {
         CloneStep(
             settings: { [unowned self] in
                 CloneStepSettings(
-                    folders: sources.folders, orgs: syncedOrgs, targets: sources.cloneTargets(), known: knownPaths, exclusions: exclusions,
+                    folders: sources.folders, orgs: syncedOrgs, targets: sources.cloneTargets(), markOnly: sources.markOnlyOrgs(),
+                    known: knownPaths, exclusions: exclusions,
                     pending: pendingDeletionPaths, resolvedOwners: resolvedOwners, lastSeen: lastSeen,
                     heldOwners: cloneHold.map { hold in Set(sources.cloneTargets().map(\.id).filter(hold.holds)) } ?? [],
-                    allowedWhileHeld: cloneHold?.allowedPaths ?? []
+                    allowedWhileHeld: cloneHold?.allowedPaths ?? [], githubNames: githubNames, configuredOwners: sources.configuredOwners
                 )
             },
             folderExists: CloneStep.folderIsReadable,

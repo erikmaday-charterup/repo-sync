@@ -1,6 +1,7 @@
 import XCTest
 @testable import RepoSync
 
+@MainActor
 final class SandboxGitHubTests: XCTestCase {
     private var root: URL!
 
@@ -22,6 +23,45 @@ final class SandboxGitHubTests: XCTestCase {
 
     private func client() -> GitHubClient {
         GitHubClient(token: SandboxGitHub.token, transport: SandboxGitHub.transport(root: root))
+    }
+
+    func testARecordedPullRequestIsAnsweredForItsBranchOnly() async throws {
+        let world = try SandboxWorld()
+        addTeardownBlock { await world.cleanup() }
+        try world.makeOrigin("acme-web", "api")
+        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: String(repeating: "1", count: 40), merged: true)
+        let client = GitHubClient(token: SandboxGitHub.token, transport: SandboxGitHub.transport(root: world.root))
+        let found = try await client.closedPullRequests(owner: "acme-web", repo: "api", head: "feature/login-form")
+        XCTAssertEqual(found, [PullRequestRef(number: 88, headSHA: String(repeating: "1", count: 40), merged: true)])
+        let other = try await client.closedPullRequests(owner: "acme-web", repo: "api", head: "feature/other")
+        XCTAssertEqual(other, [])
+        let anotherOwner = try await client.closedPullRequests(owner: "other-org", repo: "api", head: "feature/login-form")
+        XCTAssertEqual(anotherOwner, [])
+    }
+
+    func testARenamedRepoAnswersItsPullRequestsUnderTheOldName() async throws {
+        let world = try SandboxWorld()
+        addTeardownBlock { await world.cleanup() }
+        try world.makeOrigin("acme-web", "api")
+        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: String(repeating: "1", count: 40), merged: true)
+        try world.renameOrigin("acme-web", "api", to: "core-api")
+        let client = GitHubClient(token: SandboxGitHub.token, transport: SandboxGitHub.transport(root: world.root))
+        let found = try await client.closedPullRequests(owner: "acme-web", repo: "api", head: "feature/login-form")
+        XCTAssertEqual(found.map(\.number), [88])
+    }
+
+    func testThePullRequestLookupFailsWhileLookupsAreDown() async throws {
+        let world = try SandboxWorld()
+        addTeardownBlock { await world.cleanup() }
+        try world.makeOrigin("acme-web", "api")
+        world.setLookupDown(true)
+        let client = GitHubClient(token: SandboxGitHub.token, transport: SandboxGitHub.transport(root: world.root))
+        do {
+            _ = try await client.closedPullRequests(owner: "acme-web", repo: "api", head: "feature/login-form")
+            XCTFail("lookups are down, so the request must fail")
+        } catch {
+            XCTAssertEqual(error as? GitHubError, .http(500))
+        }
     }
 
     func testUserIsTheSandboxLogin() async throws {
@@ -129,5 +169,31 @@ final class SandboxGitHubTests: XCTestCase {
         XCTAssertEqual(token, "sandbox-token")
         let version = await SandboxGitHub.ghStatus.runGh(["--version"])
         XCTAssertTrue(version.ok)
+    }
+}
+
+@MainActor
+final class SandboxGitHubRenameTests: XCTestCase {
+    private var world: SandboxWorld!
+
+    override func setUp() async throws {
+        try await super.setUp()
+        world = try SandboxWorld()
+    }
+
+    override func tearDown() async throws {
+        await world?.cleanup()
+        world = nil
+        try await super.tearDown()
+    }
+
+    func testARenamedRepoListsOnceAndItsOldNameAnswersWithTheNewOne() async throws {
+        try world.makeOrigin("acme-web", "api")
+        try world.renameOrigin("acme-web", "api", to: "core-api")
+        let client = GitHubClient(token: SandboxGitHub.token, transport: SandboxGitHub.transport(root: world.root))
+        let names = try await client.repos(org: "acme-web").map(\.name)
+        XCTAssertEqual(names, ["core-api"])
+        let fullName = try await client.fullName(owner: "acme-web", name: "api")
+        XCTAssertEqual(fullName, "acme-web/core-api")
     }
 }

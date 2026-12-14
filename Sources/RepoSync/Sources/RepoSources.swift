@@ -52,6 +52,10 @@ struct RepoSources: Codable, Equatable {
         return RepoSources(orgs: orgs.map { $0.id == id ? change($0) : $0 }, other: other)
     }
 
+    var configuredOwners: Set<String> {
+        Set(orgs.map(\.owner))
+    }
+
     func syncs(owner: String, inFolder folder: String) -> Bool {
         if let org = orgs.first(where: { $0.owner.caseInsensitiveCompare(owner) == .orderedSame }) {
             return org.enabled
@@ -74,5 +78,10 @@ struct RepoSources: Codable, Equatable {
 
     func cloneTargets() -> [OrgFolder] {
         orgs.filter { $0.enabled && $0.clones }
+    }
+
+    // Listed only so their repos' marks stay current; nothing is ever cloned from them.
+    func markOnlyOrgs() -> [OrgFolder] {
+        orgs.filter { $0.enabled && !$0.clones }
     }
 }

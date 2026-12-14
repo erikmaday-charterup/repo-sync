@@ -60,6 +60,8 @@ extension AppModel {
         resolvedOwners = state.resolvedOwners
         lastSeen = state.lastSeen
         listedOwners = state.listedOwners
+        githubNames = state.githubNames
+        archivedPaths = state.archivedPaths
         cloneHold = state.cloneHold
         // A hold saved before owners were kept holds every org that clones.
         if cloneHold != nil, cloneHold?.heldOwners == nil { cloneHold?.heldOwners = Set(sources.cloneTargets().map(\.id)) }
@@ -118,10 +120,13 @@ extension AppModel {
     }
 
     func saveState() {
+        let keptNames = GitHubNames.kept(githubNames, repos: repos, known: knownPaths, pending: pendingDeletionPaths)
+        if keptNames != githubNames { githubNames = keptNames }
         let state = PersistedState.saving(
             lastSync: lastSync, statuses: statuses, access: access, accessChecked: accessChecked,
             knownPaths: knownPaths, pendingDeletionPaths: pendingDeletionPaths, legacy: legacyMirror, resolvedOwners: resolvedOwners,
-            lastSeen: lastSeen, listedOwners: listedOwners, cloneHold: cloneHold
+            lastSeen: lastSeen, listedOwners: listedOwners, cloneHold: cloneHold, githubNames: githubNames,
+            archivedPaths: archivedPaths
         )
         if let data = try? JSONEncoder().encode(state) {
             try? data.write(to: stateURL, options: .atomic)

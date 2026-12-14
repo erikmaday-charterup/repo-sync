@@ -188,4 +188,42 @@ final class RepoTableTests: XCTestCase {
         XCTAssertEqual(RepoTable.target(of: selection, in: offMain)?.path, "\(eng)/acme-api")
         XCTAssertEqual(RepoTable.pruned(selection, to: []), [])
     }
+
+    func testAGitHubChangeShowsOnlyWhenTheSyncIsOtherwiseFineAndNeverRaisesTheRank() {
+        let api = "\(eng)/api"
+        let webApp = "\(eng)/web-app"
+        let changes = [RepoPaths.key(api): GitHubChange(archived: true), RepoPaths.key(webApp): GitHubChange(archived: true)]
+        let statuses = [
+            RepoStatus(name: "api", path: api, outcome: .current),
+            RepoStatus(name: "web-app", path: webApp, outcome: .failed(reason: "Couldn't reach GitHub"))
+        ]
+        let repos = [live("api", in: eng), live("web-app", in: eng)]
+        let plain = RepoTable.rows(live: repos, statuses: statuses, exclusions: [])
+        let rows = RepoTable.rows(live: repos, statuses: statuses, exclusions: [], changes: changes)
+        XCTAssertEqual(rows[0].status, "Archived on GitHub")
+        XCTAssertEqual(rows[1].status, plain[1].status)
+        XCTAssertEqual(rows.map(\.statusRank), plain.map(\.statusRank))
+        XCTAssertEqual(rows.map { $0.change?.archived }, [true, true])
+    }
+
+    func testTheArchivedScopeHoldsOnlyArchivedReposThatStillSync() {
+        let api = "\(eng)/api"
+        let webApp = "\(eng)/web-app"
+        let changes = [RepoPaths.key(api): GitHubChange(archived: true), RepoPaths.key(webApp): GitHubChange(archived: true)]
+        let rows = RepoTable.rows(live: [live("api", in: eng), live("web-app", in: eng), live("docs-site", in: eng)], statuses: [], exclusions: [webApp], changes: changes)
+        XCTAssertEqual(RepoTable.archived(rows).map(\.name), ["api"])
+        XCTAssertEqual(rows.first { $0.name == "web-app" }?.status, "Excluded")
+    }
+
+    func testOnlyTheBranchCleanupRowMovesAnOpenWindowToAnotherTab() {
+        XCTAssertNil(ReposWindow.scopeToRequest(alreadyOpen: true, asked: nil))
+        XCTAssertEqual(ReposWindow.scopeToRequest(alreadyOpen: true, asked: .branches), .branches)
+        XCTAssertNil(ReposWindow.scopeToRequest(alreadyOpen: false, asked: .branches))
+    }
+
+    func testTheMostUsefulChangeIsTheOneShown() {
+        XCTAssertEqual(GitHubChange(archived: true, renamedTo: "core-api").status, "Renamed to core-api on GitHub")
+        XCTAssertEqual(GitHubChange(archived: true, renamedTo: "core-api", movedTo: "other-org").status, "Moved to other-org on GitHub")
+        XCTAssertEqual(GitHubChangeCopy.archivedScope(3), "Archived 3")
+    }
 }

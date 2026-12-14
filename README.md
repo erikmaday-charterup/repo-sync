@@ -25,9 +25,10 @@ From then on it keeps the default branch current on a schedule. It never deletes
 
 ## What it never does
 
-- It never changes your git or gh settings. It only tells you what to run.
+- It never changes your git or gh settings on its own. It only tells you what to run.
 - It never clones a repo you didn't choose. Cloning starts only after you've looked through an organization's repos in Choose repos and pressed the button.
 - It never deletes a repo folder, and it never stashes unless you ask.
+- It never deletes a branch unless you click, and only a local branch whose commits are already on GitHub. Nothing is ever deleted on GitHub.
 
 ## Organizations and folders
 
@@ -56,13 +57,21 @@ The same goes for a sync that loses GitHub partway or that your Mac sleeps throu
 
 A repo that fails is listed under **Not pulled** with the reason. After a day it also says since when. To hear about a new failure without opening the menu, turn on **Notify when a repo stops syncing** in Settings. It's off by default, and macOS asks for your permission the first time.
 
+## Archived, renamed and moved repos
+
+A repo archived on GitHub keeps syncing and says **Archived on GitHub** in All repos. The **Archived** view in All repos lists the archived repos that still sync. Exclude one there to stop syncing it. The folder stays.
+
+A repo renamed on GitHub keeps syncing under its old address, which GitHub redirects, and is never cloned a second time. Right-click it and choose **Use the new address** to point it at the new name. That is the only time Repo Sync changes a repo's git address, and it happens only when you click. The folder keeps its name.
+
+A repo moved to an organization you haven't added keeps syncing and says where it went.
+
 ## Opening a repo
 
 Right-click a repo or worktree to open it in Terminal, Finder, your editor, or on GitHub. Repo Sync finds the common editors installed on your Mac. If you have more than one, pick which in Settings under **Open repos in**.
 
 ## Updates
 
-Repo Sync looks for a new version once a day, and when you open the menu if it hasn't looked in the last few hours. **Check for updates** in Settings looks right away.
+Repo Sync looks for a new version when it starts and then every hour. When one is waiting, the menu bar icon shows a small down arrow and you get one notification for that version. **Notify about new versions** in Settings turns the notification off, and **Check for updates** looks right away. Copies on 1.1.2 or older keep checking once a day until they update.
 
 ## Back to main
 
@@ -75,6 +84,20 @@ Changes it stashed are listed under **Stashed** in the menu. **Restore** switche
 ## Worktrees
 
 A linked worktree is shown under its repo, never as a repo of its own. The Worktrees tab in the All repos window lists them with their changes and last commit. From there you can open one in Terminal, remove one you're done with (its branch stays in the repo), and clear entries whose folders are gone. When a repo moves to another folder, the worktrees inside it go along and git's links to the others are repaired.
+
+## Branches
+
+When a branch is deleted on GitHub, your local copy of it stays behind. **Branches** in All repos lists those leftovers and says which ones are safe to delete: a branch whose commits are all in the default branch, or one whose pull request GitHub recorded as merged and that has nothing on it the pull request didn't. Everything else is listed and kept, with the reason. If GitHub can't be reached for a branch, it says so and is checked again at the next sync. When at least one branch can be deleted, the menu shows a quiet row that opens the tab.
+
+Deleting removes only the local branch. History records each deleted branch with its last commit, so you can bring one back while git still has it:
+
+```
+git branch fix/rate-limits a1b2c3d
+```
+
+Git keeps a deleted branch's commits for a while, not forever. A branch that was merged into the default branch is always there. For one merged by pull request, GitHub keeps its commits on the pull request.
+
+A branch that was pushed without tracking set up looks like it was never pushed, so it isn't listed.
 
 ## Build from source
 
@@ -100,7 +123,7 @@ gh auth login            # sign gh in to GitHub
 gh auth setup-git        # let git use gh's login
 ```
 
-Repo Sync never changes your git or gh setup; it only tells you what to run. Background syncs never show a password prompt. If gh is later signed out or uninstalled, the panel says what's wrong and which command fixes it, and existing repos keep syncing as long as git can still reach GitHub.
+Repo Sync never changes your git or gh setup on its own; it only tells you what to run. Background syncs never show a password prompt. If gh is later signed out or uninstalled, the panel says what's wrong and which command fixes it, and existing repos keep syncing as long as git can still reach GitHub.
 
 ## Command line
 

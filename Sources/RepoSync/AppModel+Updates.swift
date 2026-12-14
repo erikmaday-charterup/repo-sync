@@ -3,9 +3,8 @@ import Foundation
 
 @MainActor
 extension AppModel {
-    func checkForUpdateIfDue(every interval: TimeInterval = Updater.checkInterval, now: Date = Date()) {
-        let lastCheck = defaults.object(forKey: Key.lastUpdateCheck) as? Date
-        guard Updater.isCheckDue(lastCheck: lastCheck, lastAttempt: lastUpdateAttempt, now: now, every: interval) else { return }
+    func checkForUpdateIfDue(now: Date = Date()) {
+        guard Updater.isCheckDue(lastAttempt: lastUpdateAttempt, now: now, asleep: schedule.isAsleep) else { return }
         Task { await checkForUpdate() }
     }
 
@@ -44,6 +43,7 @@ extension AppModel {
                 if availableUpdate?.version != version { updateFailed = false }
                 availableUpdate = AvailableUpdate(version: version, release: release)
                 report(.available(version.description))
+                await announceUpdate(version)
             }
         } catch GitHubError.unauthorized {
             log("Update check failed: GitHub rejected gh's login")
@@ -53,6 +53,24 @@ extension AppModel {
             log("Update check failed: \(Self.describe(error))")
             report(.failed(UpdateCheckStatus.couldNotCheck(error)))
         }
+    }
+
+    // One notification per version, and the first ask for permission waits for an update worth telling about.
+    func announceUpdate(_ version: Version) async {
+        guard notifiesUpdates, isSetupFinished, UpdateNews.isNews(version, lastNotified: defaults.string(forKey: Key.lastNotifiedUpdate)) else { return }
+        guard await notifier.requestPermission() else {
+            notifiesUpdates = false
+            updateNotificationsRefused = true
+            return
+        }
+        notifier.postUpdate(UpdateNotice(version: version))
+        defaults.set(version.description, forKey: Key.lastNotifiedUpdate)
+    }
+
+    // Asks macOS nothing; that waits for the first update there is to tell about.
+    func setNotifiesUpdates(_ on: Bool) {
+        updateNotificationsRefused = false
+        notifiesUpdates = on
     }
 
     // Only opens the release page; nothing is downloaded or installed.

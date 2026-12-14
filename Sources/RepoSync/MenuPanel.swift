@@ -1244,6 +1244,12 @@ private struct Footer: View {
                     install: { model.installUpdate() }, showNotes: { model.openReleaseNotes() }
                 )
             }
+            if let row = BranchCopy.menuRow(model.deletableBranches.count) {
+                FooterItem(title: row, shortcut: "") {
+                    PanelControl.close()
+                    ReposWindow.show(model: model, scope: .branches)
+                }
+            }
             if model.hasSources && model.repoCount > 0 {
                 FooterItem(title: "All repos", shortcut: MenuListCopy.allReposShortcut(count: model.repoCount)) {
                     PanelControl.close()

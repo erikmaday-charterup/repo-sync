@@ -1,5 +1,4 @@
 import Foundation
-import UserNotifications
 
 enum FailingSince {
     // A day of failing before the row says since when, so a failure the next sync clears never shows a date.
@@ -61,27 +60,6 @@ enum FailureNews {
         }
         return FailureNotice(began: RepoStatuses.sorted(began))
     }
-}
-
-// Posts to Notification Center. Tests and the sandbox pass one that records instead.
-struct FailureNotifier {
-    // Asks macOS once; later calls answer with what the person chose.
-    var requestPermission: () async -> Bool
-    var post: (FailureNotice) -> Void
-
-    static let silent = FailureNotifier(requestPermission: { true }, post: { _ in })
-
-    static let notificationCenter = FailureNotifier(
-        requestPermission: {
-            (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])) ?? false
-        },
-        post: { notice in
-            let content = UNMutableNotificationContent()
-            content.title = FailureNotice.title
-            content.body = notice.body
-            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
-        }
-    )
 }
 
 enum CutShortCopy {

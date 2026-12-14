@@ -4,7 +4,7 @@ import Network
 import ServiceManagement
 
 enum MenuBadge: Equatable {
-    case failure, attention
+    case failure, attention, update
 }
 
 @MainActor
@@ -24,6 +24,8 @@ final class AppModel: ObservableObject {
         static let whatsNewShown = "multiOrgIntroShown"
         static let pathExclusions = "pathExclusions"
         static let notifiesFailures = "notifiesFailures"
+        static let notifiesUpdates = "notifiesUpdates"
+        static let lastNotifiedUpdate = "lastNotifiedUpdate"
         static let editor = "editorBundleIdentifier"
     }
 
@@ -83,6 +85,13 @@ final class AppModel: ObservableObject {
     }
     // Set when the person turned notifications on and macOS refused, so Settings can say where to allow them.
     @Published var notificationsRefused = false
+    // On until the person switches it off, and off again if macOS says no.
+    @Published var notifiesUpdates: Bool {
+        didSet { if !isPreview { defaults.set(notifiesUpdates, forKey: Key.notifiesUpdates) } }
+    }
+    @Published var updateNotificationsRefused = false
+    // The setup window is up, so nothing may ask macOS for anything yet.
+    @Published var isOnboardingOpen = false
     // The editor repos open in, by bundle identifier; nil picks the first one installed.
     @Published var editorChoice: String? {
         didSet { if !isPreview { defaults.set(editorChoice, forKey: Key.editor) } }
@@ -118,6 +127,10 @@ final class AppModel: ObservableObject {
     // Paths of repos seen in the clone folders, so one that disappears is reported instead of cloned again.
     @Published var knownPaths: Set<String>?
     @Published var pendingDeletionPaths: [String] = []
+    // Path to GitHub name for known repos whose folder has another name.
+    @Published var githubNames: [String: String] = [:]
+    // Keys of repo paths whose repo is archived on GitHub.
+    @Published var archivedPaths: Set<String> = []
     // Set when state.json was there but its clone records couldn't be read; syncs list and pull but clone nothing until Choose repos finishes.
     @Published var cloneHold: CloneHold?
     // True when every configured folder is missing; one missing folder only stops what lives in it.
@@ -152,6 +165,7 @@ final class AppModel: ObservableObject {
     @Published var worktreeDetails: [WorktreeDetails] = []
     @Published var liveLoaded = false
     @Published var backToMainPlan: BackToMainPlan?
+    @Published var leftoverBranches: [LeftoverBranch] = []
     // Brings the menu panel up for an action started from another window; tests replace it.
     private(set) var revealPanel: () -> Void = { PanelControl.show() }
 
@@ -205,6 +219,12 @@ final class AppModel: ObservableObject {
     private var darkSince: Date?
     // Repos the last sync never got to judge, which go first in the next one.
     var unjudgedPaths: Set<String> = []
+    // GitHub's saved answers about leftover branches, by `BranchCheckCache.key`.
+    var branchChecks: [String: BranchCheck] = [:]
+    // The tip each failed pull request lookup was for, kept only until the next sync asks again.
+    var failedBranchTips: [String: String] = [:]
+    // Keys of repos whose worktrees couldn't be listed, so none of their leftovers is asked about.
+    var unlistedWorktreeRepos: Set<String> = []
     static let tickInterval: TimeInterval = 30
     static let sleepGap: TimeInterval = tickInterval * 3
     // A dark wake is over in a minute or two; awake longer than this with the display off, the Mac is being kept awake.
@@ -240,6 +260,7 @@ final class AppModel: ObservableObject {
     let stateURL: URL
     let historyURL: URL
     let actionHistoryStore: ActionHistoryStore
+    let branchCheckStore: BranchCheckStore
     let logURL: URL
     let mode: RunMode
     let onboardingHome: URL
@@ -254,7 +275,7 @@ final class AppModel: ObservableObject {
     let syncRepo: (RepoRef) async -> SyncResult
     // Asks GitHub about one repo, to tell a lost connection from repos that are unreachable on their own.
     let probeAccess: (RepoRef) async -> AccessState
-    let notifier: FailureNotifier
+    let notifier: Notifier
     // Where an app is installed, by bundle identifier. Preview finds none, so its renders don't depend on this Mac's apps.
     let locateApp: (String) -> URL?
     // Seconds the Mac has been awake, which stand still while it sleeps.
@@ -276,7 +297,7 @@ final class AppModel: ObservableObject {
         probeAccess: ((RepoRef) async -> AccessState)? = nil,
         awakeTime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         isDisplayAwake: (() -> Bool)? = nil,
-        notifier: FailureNotifier? = nil,
+        notifier: Notifier? = nil,
         locateApp: ((String) -> URL?)? = nil,
         watchesSystem: Bool = true
     ) {
@@ -334,6 +355,7 @@ final class AppModel: ObservableObject {
         stateURL = support.appendingPathComponent("state.json")
         historyURL = support.appendingPathComponent("history.json")
         actionHistoryStore = ActionHistoryStore(url: support.appendingPathComponent("actions.json"))
+        branchCheckStore = BranchCheckStore(url: support.appendingPathComponent(BranchCheckStore.fileName))
 
         if let repos = folders.repos {
             try? fileManager.createDirectory(at: repos, withIntermediateDirectories: true)
@@ -343,6 +365,7 @@ final class AppModel: ObservableObject {
             ?? SourcesStorage.legacy(in: defaults)
         whatsNewShown = defaults.bool(forKey: Key.whatsNewShown)
         notifiesFailures = defaults.bool(forKey: Key.notifiesFailures)
+        notifiesUpdates = defaults.object(forKey: Key.notifiesUpdates) as? Bool ?? true
         editorChoice = defaults.string(forKey: Key.editor)
         let storedInterval = defaults.integer(forKey: Key.intervalMinutes)
         intervalMinutes = Self.intervalChoices.contains(storedInterval) ? storedInterval : 60
@@ -363,6 +386,7 @@ final class AppModel: ObservableObject {
         // A saved state that couldn't reach GitHub gets a sync at launch, rather than a promise of one in a few minutes.
         if case .unreachable = access { schedule = schedule.attempted(at: .distantPast, outcome: .unreachable) }
         actionHistory = actionHistoryStore.load()
+        if !isPreview { branchChecks = branchCheckStore.load() }
         if sourcesRefused { log("Sandbox: refused the saved repo sources, which have a folder outside the sandbox folder") }
 
         openAtLogin = SMAppService.mainApp.status == .enabled
@@ -545,10 +569,11 @@ final class AppModel: ObservableObject {
         live.filter(\.isOffDefault)
     }
 
-    // The dot on the menu bar icon: red when something needs fixing, orange when repos need a look.
+    // The mark on the menu bar icon: red when something needs fixing, orange when repos need a look, an arrow when only an update is waiting.
     var menuBadge: MenuBadge? {
         if hasFailure { return .failure }
         if !needsAttention.isEmpty || hasPendingDeletions || setupProblem != nil { return .attention }
+        if availableUpdate != nil { return .update }
         return nil
     }
 

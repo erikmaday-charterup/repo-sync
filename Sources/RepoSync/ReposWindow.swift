@@ -17,6 +17,7 @@ struct RepoTableRow: Identifiable {
     let isOffDefault: Bool
     let defaultBranch: String
     let isExcluded: Bool
+    let change: GitHubChange?
 
     var id: String { path }
     var lastPulledSort: Date { lastPulled ?? .distantPast }
@@ -42,7 +43,7 @@ struct StatusSymbol: Equatable {
 
 // Rows, selection and exclusion go by path, since two folders can hold repos with one name.
 enum RepoTable {
-    static func rows(live: [RepoLive], statuses: [RepoStatus], exclusions: Set<String>) -> [RepoTableRow] {
+    static func rows(live: [RepoLive], statuses: [RepoStatus], exclusions: Set<String>, changes: [String: GitHubChange] = [:]) -> [RepoTableRow] {
         let byPath = RepoStatuses.byPath(statuses)
         let excludedKeys = Set(exclusions.map(RepoPaths.key))
         var seen = Set<String>()
@@ -51,7 +52,9 @@ enum RepoTable {
         return live.map { repo in
             let status = byPath[RepoPaths.key(repo.path)]
             let excluded = excludedKeys.contains(RepoPaths.key(repo.path))
-            let (text, rank, mark) = excluded ? ("Excluded", 0, nil) : describe(status?.outcome)
+            let (described, rank, mark) = excluded ? ("Excluded", 0, nil) : describe(status?.outcome)
+            let change = changes[RepoPaths.key(repo.path)]
+            let text = change.flatMap { !excluded && rank == 0 ? $0.status : nil } ?? described
             let symbol = excluded ? nil : statusSymbol(for: status?.outcome)
             return RepoTableRow(
                 name: repo.name,
@@ -67,9 +70,15 @@ enum RepoTable {
                 worktrees: repo.worktrees.map(\.branch).joined(separator: ", "),
                 isOffDefault: repo.isOffDefault,
                 defaultBranch: repo.defaultBranch,
-                isExcluded: excluded
+                isExcluded: excluded,
+                change: change
             )
         }
+    }
+
+    // Excluded repos are left out: the segment is for finding archived repos that still sync.
+    static func archived(_ rows: [RepoTableRow]) -> [RepoTableRow] {
+        rows.filter { $0.change?.archived == true && !$0.isExcluded }
     }
 
     // Repeated names always span folders, so the Folder column tells them apart and the repo column needs no hint.
@@ -96,13 +105,20 @@ enum RepoTable {
     static func emptyMessage(scope: RepoScope, query: String, shown: Int, loaded: Bool = true, hasSynced: Bool = true) -> String? {
         guard shown == 0, loaded else { return nil }
         let needle = query.trimmingCharacters(in: .whitespaces)
-        let noun = scope == .worktrees ? "worktrees" : "repos"
+        let noun: String
+        switch scope {
+        case .worktrees: noun = "worktrees"
+        case .branches: noun = "branches"
+        default: noun = "repos"
+        }
         if !needle.isEmpty { return "No \(noun) match \"\(needle)\"." }
         switch scope {
         case .all: return "No repos yet."
         case .notPulled: return hasSynced ? "Everything was pulled on the last sync." : "Nothing to show until the first sync."
         case .offMain: return "Every repo is on its default branch."
         case .worktrees: return "No worktrees."
+        case .branches: return BranchCopy.emptyTitle
+        case .archived: return "No archived repos."
         }
     }
 
@@ -163,8 +179,8 @@ struct ColumnWidths {
     }
 
     static let usual = ColumnWidths(
-        repo: Span(min: 160, ideal: 190), folder: nil, branch: Span(min: 90, ideal: 120),
-        status: Span(min: 120, ideal: 200), lastPulled: Span(min: 80, ideal: 95), worktrees: Span(min: 80, ideal: 130)
+        repo: Span(min: 160, ideal: 175), folder: nil, branch: Span(min: 90, ideal: 120),
+        status: Span(min: 120, ideal: 240), lastPulled: Span(min: 80, ideal: 95), worktrees: Span(min: 80, ideal: 105)
     )
     static let withFolder = ColumnWidths(
         repo: Span(min: 105, ideal: 130, max: 220), folder: Span(min: 80, ideal: 100, max: 100), branch: Span(min: 75, ideal: 80, max: 240),
@@ -195,7 +211,7 @@ extension View {
 }
 
 enum RepoScope: String, CaseIterable, Identifiable {
-    case all, notPulled, offMain, worktrees
+    case all, notPulled, offMain, worktrees, branches, archived
     var id: String { rawValue }
 }
 
@@ -223,6 +239,8 @@ struct ReposView: View {
                     Text("Not pulled \(all.filter { $0.statusRank > 0 }.count)").tag(RepoScope.notPulled)
                     Text("\(offTitle) \(all.filter(\.isOffDefault).count)").tag(RepoScope.offMain)
                     Text("Worktrees \(model.worktreeDetails.count)").tag(RepoScope.worktrees)
+                    Text(BranchCopy.scope(model.leftoverBranches.count)).tag(RepoScope.branches)
+                    if archivedCount > 0 { Text(GitHubChangeCopy.archivedScope(archivedCount)).tag(RepoScope.archived) }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -255,6 +273,8 @@ struct ReposView: View {
 
             if scope == .worktrees {
                 WorktreesTab(query: query)
+            } else if scope == .branches {
+                BranchesTab(query: query)
             } else {
                 reposTable(all: all, shown: shown)
             }
@@ -262,6 +282,10 @@ struct ReposView: View {
         .frame(minWidth: 620, minHeight: 320)
         .onChange(of: query) { _ in selection = RepoTable.pruned(selection, to: filtered(rows)) }
         .onChange(of: scope) { _ in selection = RepoTable.pruned(selection, to: filtered(rows)) }
+        .onChange(of: archivedCount) { count in if count == 0 && scope == .archived { scope = .all } }
+        .onReceive(NotificationCenter.default.publisher(for: ReposWindow.scopeRequested)) { note in
+            if let requested = note.object as? RepoScope { scope = requested }
+        }
         .onAppear { model.refreshLive() }
     }
 
@@ -309,6 +333,10 @@ struct ReposView: View {
                     Divider()
                     if RepoTable.offersBackToMain(row) {
                         Button(BackToMainLabel.row(defaultBranch: row.defaultBranch)) { model.backToMain(path: row.path, revealingPanel: true) }
+                            .disabled(model.isSyncing || model.isActing)
+                    }
+                    if row.change?.renamedTo != nil, row.change?.movedTo == nil {
+                        Button(GitHubChangeCopy.useNewAddress) { model.useNewAddress(path: row.path) }
                             .disabled(model.isSyncing || model.isActing)
                     }
                     if row.isExcluded {
@@ -412,15 +440,20 @@ struct ReposView: View {
     }
 
     private var rows: [RepoTableRow] {
-        RepoTable.rows(live: model.live, statuses: model.statuses, exclusions: model.exclusions)
+        RepoTable.rows(live: model.live, statuses: model.statuses, exclusions: model.exclusions, changes: model.githubChanges)
+    }
+
+    private var archivedCount: Int {
+        RepoTable.archived(rows).count
     }
 
     private func filtered(_ rows: [RepoTableRow]) -> [RepoTableRow] {
         let scoped: [RepoTableRow]
         switch scope {
-        case .all, .worktrees: scoped = rows
+        case .all, .worktrees, .branches: scoped = rows
         case .notPulled: scoped = rows.filter { $0.statusRank > 0 }
         case .offMain: scoped = rows.filter(\.isOffDefault)
+        case .archived: scoped = RepoTable.archived(rows)
         }
         return scoped.filter { RepoTable.matches($0, query: query) }
     }
@@ -429,11 +462,22 @@ struct ReposView: View {
 @MainActor
 enum ReposWindow {
     nonisolated static let title = "All repos"
+    nonisolated static let scopeRequested = Notification.Name("ReposWindowScopeRequested")
     private static var window: NSWindow?
 
+    // Only a row that asks for a tab moves an open window off the tab it shows.
+    nonisolated static func scopeToRequest(alreadyOpen: Bool, asked: RepoScope?) -> RepoScope? {
+        alreadyOpen ? asked : nil
+    }
+
     static func show(model: AppModel) {
+        show(model: model, scope: nil)
+    }
+
+    static func show(model: AppModel, scope: RepoScope?) {
+        let opened = window != nil
         if window == nil {
-            let hosting = NSHostingController(rootView: ReposView().environmentObject(model))
+            let hosting = NSHostingController(rootView: ReposView(scope: scope ?? .all).environmentObject(model))
             // Only the minimum size, so the resizable window never chases SwiftUI's preferred size (see OnboardingWindow).
             hosting.sizingOptions = [.minSize]
             let newWindow = NSWindow(contentViewController: hosting)
@@ -445,6 +489,7 @@ enum ReposWindow {
             newWindow.setFrameAutosaveName("ReposWindow")
             window = newWindow
         }
+        if let request = scopeToRequest(alreadyOpen: opened, asked: scope) { NotificationCenter.default.post(name: scopeRequested, object: request) }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }

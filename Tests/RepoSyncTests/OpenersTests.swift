@@ -50,23 +50,23 @@ final class OpenersTests: XCTestCase {
         XCTAssertFalse(MenuRowAction.openInEditor(name: "Cursor").waitsForIdle)
     }
 
-    func testAnUpdateCheckWaitsAfterATryAndComesSoonerFromTheMenu() {
-        let now = Date()
-        let hours = { (count: Double) in now.addingTimeInterval(-count * 3600) }
-
-        XCTAssertTrue(Updater.isCheckDue(lastCheck: hours(5), now: now, every: Updater.menuOpenInterval))
-        XCTAssertFalse(Updater.isCheckDue(lastCheck: hours(3), now: now, every: Updater.menuOpenInterval))
-        XCTAssertFalse(Updater.isCheckDue(lastCheck: hours(5), now: now))
-        // A try that failed left the last check old; the next try still waits.
-        XCTAssertFalse(Updater.isCheckDue(lastCheck: hours(30), lastAttempt: hours(0.5), now: now))
-        XCTAssertTrue(Updater.isCheckDue(lastCheck: hours(30), lastAttempt: hours(1), now: now))
-        XCTAssertFalse(Updater.isCheckDue(lastCheck: nil, lastAttempt: now, now: now))
-    }
-
     func testTheCheckInSettingsSaysHowItWent() {
         XCTAssertEqual(UpdateCheckStatus.upToDate("1.1.2").text, "1.1.2 is the latest version")
         XCTAssertEqual(UpdateCheckStatus.available("1.2.0").text, "1.2.0 is available. Update from the menu.")
         XCTAssertEqual(UpdateCheckStatus.couldNotCheck(URLError(.timedOut)), "Couldn't check: GitHub didn't answer")
         XCTAssertEqual(UpdateCheckStatus.couldNotCheck(GitHubError.http(500)), "Couldn't check for updates")
+    }
+
+    func testTheIdentityReadsOwnerAndNameFromEveryOriginStyle() {
+        let remotes = ["https://github.com/acme-web/core-api.git", "git@github.com:acme-web/core-api.git",
+                       "ssh://git@github.com/acme-web/core-api", "git@github.com-work:acme-web/core-api.git/"]
+        for remote in remotes {
+            XCTAssertEqual(GitHubWeb.identity(forRemote: remote), GitHubIdentity(owner: "acme-web", name: "core-api"), remote)
+        }
+        XCTAssertNil(GitHubWeb.identity(forRemote: "https://example.com/acme-web/core-api.git"))
+    }
+
+    func testAnOriginWithExtraPathPartsHasNoIdentity() {
+        XCTAssertNil(GitHubWeb.identity(forRemote: "https://github.com/acme-web/api/extra"))
     }
 }

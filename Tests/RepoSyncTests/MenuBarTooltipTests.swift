@@ -5,14 +5,22 @@ final class MenuBarTooltipTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_000_000)
 
     private func text(
-        syncing: Bool = false, cloning: Bool = false, progress: (done: Int, total: Int) = (0, 0), attention: Int = 0, needsFix: Bool = false, lastSync: Date?
+        syncing: Bool = false, cloning: Bool = false, progress: (done: Int, total: Int) = (0, 0), attention: Int = 0, needsFix: Bool = false, updateVersion: String? = nil,
+        lastSync: Date?
     ) -> String {
-        MenuBarTooltip.text(isSyncing: syncing, isCloning: cloning, progress: progress, attentionCount: attention, needsFix: needsFix, lastSync: lastSync, now: now)
+        MenuBarTooltip.text(isSyncing: syncing, isCloning: cloning, progress: progress, attentionCount: attention, needsFix: needsFix, updateVersion: updateVersion, lastSync: lastSync, now: now)
     }
 
     func testSaysWhenTheLastSyncWas() {
         XCTAssertEqual(text(lastSync: now.addingTimeInterval(-240)), "Repo Sync: synced 4 min ago")
         XCTAssertEqual(text(lastSync: now.addingTimeInterval(-10)), "Repo Sync: synced just now")
+    }
+
+    func testAnUpdateWaitingIsNamedWhenNothingElseNeedsSaying() {
+        XCTAssertEqual(text(updateVersion: "1.2.1", lastSync: now), "Repo Sync: 1.2.1 is available")
+        XCTAssertEqual(text(attention: 2, needsFix: true, updateVersion: "1.2.1", lastSync: now), "Repo Sync: 2 repos need attention")
+        XCTAssertEqual(text(needsFix: true, updateVersion: "1.2.1", lastSync: now), "Repo Sync: needs attention")
+        XCTAssertEqual(text(syncing: true, updateVersion: "1.2.1", lastSync: now), "Repo Sync: syncing")
     }
 
     func testNeverSyncedIsJustTheName() {

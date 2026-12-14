@@ -298,6 +298,7 @@ private struct RunRow: View {
                     .buttonStyle(.plain)
                 }
             }
+            if !run.notes.isEmpty { RunNotes(notes: run.notes) }
             if expanded && !issues.isEmpty {
                 IssueList(issues: issues, hints: FolderHints(paths: run.listedPaths + model.live.map(\.path)))
             }
@@ -320,6 +321,26 @@ private struct RunRow: View {
         } else {
             Color.clear.frame(width: 12, height: 16)
         }
+    }
+}
+
+private struct RunNotes: View {
+    let notes: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
+                Text(note)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.leading, 56)
+        .padding(.trailing, 16)
+        .padding(.top, 1)
+        .padding(.bottom, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -582,6 +603,18 @@ struct SettingsPane: View {
                 if model.notificationsRefused {
                     RowNotes { RowNote(text: AppSettingsCopy.notifyRefused, warning: true) }.padding(.horizontal, 10)
                 }
+                if model.mode.checksForUpdates {
+                    RowDivider()
+                    SettingsRow(AppSettingsCopy.notifyUpdates) {
+                        Toggle(AppSettingsCopy.notifyUpdates, isOn: Binding(get: { model.notifiesUpdates }, set: { model.setNotifiesUpdates($0) }))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.mini)
+                    }
+                    if model.updateNotificationsRefused {
+                        RowNotes { RowNote(text: AppSettingsCopy.notifyRefused, warning: true) }.padding(.horizontal, 10)
+                    }
+                }
                 if let editor = model.editor {
                     RowDivider()
                     SettingsRow(AppSettingsCopy.editor) {
@@ -717,6 +750,7 @@ struct SettingsPane: View {
 
 enum AppSettingsCopy {
     static let notify = "Notify when a repo stops syncing"
+    static let notifyUpdates = "Notify about new versions"
     static let notifyRefused = "macOS isn't letting Repo Sync notify you. Allow it in System Settings, under Notifications."
     static let editor = "Open repos in"
     static let updates = "Updates"

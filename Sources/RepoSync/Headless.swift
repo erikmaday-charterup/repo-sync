@@ -43,6 +43,8 @@ enum Headless {
             renderOrganizations(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderActions(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderRepeatedNames(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            renderGitHubChanges(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            renderBranches(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderOnboarding(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
         }
         // Last, so the renders above draw from the same state as before these were added.
@@ -123,6 +125,8 @@ enum Headless {
         renderSettings("settings-app")
         model.showPreviewAppSettings(editors: [], updateCheck: .failed(UpdateCheckStatus.couldNotCheck(URLError(.timedOut))), refused: true)
         renderSettings("settings-app-refused")
+        model.showPreviewAppSettings(editors: [], updateCheck: nil, notifiesUpdates: false, updatesRefused: true)
+        renderSettings("settings-update-notifications-refused")
         model.showPreviewAppSettings(editors: [], updateCheck: nil)
         let statuses = model.statuses
         let code = RepoPaths.normalized("~/Code")
@@ -421,6 +425,102 @@ enum Headless {
         model.loadPreviewHistory(previousHistory)
         showMenuSample(model)
         model.pane = .main
+    }
+
+    @MainActor
+    private static func renderGitHubChanges(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        func render<V: View>(_ name: String, _ view: V) {
+            snapshot(view.environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        let sample = GitHubChangesSample()
+        let previousStatuses = model.statuses
+        let previousDeleted = model.pendingDeletionPaths
+        let previousRepos = model.repos
+        let previousArchived = model.archivedPaths
+        model.showPreviewIdle()
+        model.showPreviewActions(
+            live: sample.live, repoCount: sample.live.count, lastSync: Date().addingTimeInterval(-240), stashes: [], restoreModes: [:],
+            worktrees: [], plan: nil, result: nil
+        )
+        model.showPreviewStatuses(sample.statuses, pendingDeletionPaths: [], repos: sample.repos)
+        model.showPreviewGitHubChanges(repos: sample.repos, archived: sample.archived)
+        render("repos-github-changes", ReposView().frame(width: 820, height: 400))
+        render("repos-github-changes-archived", ReposView(scope: .archived).frame(width: 820, height: 300))
+
+        model.showPreviewStatuses(previousStatuses, pendingDeletionPaths: previousDeleted, repos: previousRepos)
+        model.showPreviewGitHubChanges(repos: previousRepos, archived: previousArchived)
+        showMenuSample(model)
+        model.pane = .main
+    }
+
+    @MainActor
+    private static func renderBranches(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        func render<V: View>(_ name: String, _ view: V) {
+            snapshot(view.environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        let previous = model.leftoverBranches
+        let code = sampleHome.appendingPathComponent("Code")
+        func branch(_ repo: String, _ name: String, _ verdict: BranchVerdict) -> LeftoverBranch {
+            LeftoverBranch(
+                repoName: repo, repoPath: code.appendingPathComponent(repo).path, name: name, upstream: "origin/\(name)",
+                tip: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", verdict: verdict
+            )
+        }
+        let sample = [
+            branch("api", "fix/rate-limits", .mergedInPullRequest(412)),
+            branch("api", "old/experiment", .inWorktree),
+            branch("core-api", "spike/new-cache", .notMerged),
+            branch("docs-site", "feature/login-form", .mergedIntoDefault("main")),
+            branch("web-app", "chore/typos", .mergedInPullRequest(87))
+        ]
+        model.showPreviewIdle()
+        model.showPreviewBranches(sample)
+        render("branches-tab", ReposView(scope: .branches).frame(width: 820, height: 360))
+        render("branches-delete-confirm", ConfirmBranchDeletionSheet(branches: sample.filter(\.verdict.isDeletable)).background(Color(nsColor: .windowBackgroundColor)))
+        render("main-branch-cleanup", MenuPanel())
+
+        model.showPreviewBranches([
+            branch("core-api", "spike/new-cache", .notMerged),
+            branch("api", "old/experiment", .inWorktree),
+            branch("docs-site", "chore/typos", .couldNotCheck),
+            branch("web-app", "feature/login-form", .notChecked)
+        ])
+        render("branches-tab-kept-only", ReposView(scope: .branches).frame(width: 820, height: 360))
+        model.showPreviewBranches([])
+        render("branches-tab-empty", ReposView(scope: .branches).frame(width: 820, height: 360))
+        model.showPreviewBranches(previous)
+    }
+
+    // Generic names only. One repo is archived, one renamed and one moved, among ordinary ones.
+    private struct GitHubChangesSample {
+        private let now = Date()
+        private let folder = sampleHome.appendingPathComponent("Code").path
+
+        private func path(_ name: String) -> String { "\(folder)/\(name)" }
+
+        var live: [RepoLive] {
+            ["api", "docs-site", "legacy-tools", "web-app", "reports"].map {
+                RepoLive(name: $0, path: path($0), branch: "main", defaultBranch: "main", worktrees: [])
+            }
+        }
+
+        var statuses: [RepoStatus] {
+            live.enumerated().map { index, repo in
+                RepoStatus(name: repo.name, path: repo.path, outcome: index == 3 ? .pulled(commits: 2) : .current,
+                           lastPulled: now.addingTimeInterval(-240))
+            }
+        }
+
+        var repos: [RepoRef] {
+            live.map { repo in
+                RepoRef(
+                    name: repo.name, url: URL(fileURLWithPath: repo.path), owner: "acme-web", folder: folder,
+                    renamedTo: repo.name == "api" ? "core-api" : nil, movedTo: repo.name == "reports" ? "other-org" : nil
+                )
+            }
+        }
+
+        var archived: Set<String> { [path("legacy-tools")] }
     }
 
     // Generic names only. Two folders each hold a docs repo, and api appears in both too once one is deleted.
@@ -1423,7 +1523,9 @@ private struct MenuBarIconSheet: View {
         ("Attention", MenuBarIconState(badge: .attention, isSyncing: false), 1),
         ("Failure", MenuBarIconState(badge: .failure, isSyncing: false), 1),
         ("Attention, syncing", MenuBarIconState(badge: .attention, isSyncing: true), 1),
-        ("Failure, syncing", MenuBarIconState(badge: .failure, isSyncing: true), 1)
+        ("Failure, syncing", MenuBarIconState(badge: .failure, isSyncing: true), 1),
+        ("Update", MenuBarIconState(badge: .update, isSyncing: false), 1),
+        ("Update, syncing", MenuBarIconState(badge: .update, isSyncing: true), 1)
     ]
 
     var body: some View {

@@ -1,0 +1,167 @@
+import Foundation
+
+@MainActor
+extension AppModel {
+    static let pullRequestConcurrency = 4
+
+    var deletableBranches: [LeftoverBranch] {
+        leftoverBranches.filter(\.verdict.isDeletable)
+    }
+
+    // `live` holds each repo's entry at the same index, as `loadLive` reads them.
+    func readLeftoverBranches(_ repos: [RepoRef], live: [RepoLive], stashes: [RepoSyncStash], now: Date = Date()) async -> [LeftoverBranch] {
+        guard !isPreview else { return [] }
+        let stashed = Dictionary(
+            stashes.compactMap { stash in stash.branch.map { (RepoPaths.key(stash.repoPath), Set([$0])) } }, uniquingKeysWith: { $0.union($1) }
+        )
+        // An excluded repo isn't fetched, so whether its branches are gone on GitHub isn't known.
+        let pairs = zip(repos, live).filter { !$0.0.excluded }
+        let cache = branchChecks
+        let failed = failedBranchTips
+        let found = await concurrentMap(pairs, limit: Self.inspectionConcurrency) { repo, entry -> [LeftoverBranch] in
+            await Self.leftovers(in: repo, entry: entry, stashed: stashed[RepoPaths.key(repo.url.path)] ?? [], cache: cache, failedTips: failed, now: now)
+        }
+        unlistedWorktreeRepos = Set(pairs.filter { !$0.1.worktreesListed }.map { RepoPaths.key($0.0.url.path) })
+        return found.flatMap { $0 }.sorted { ($0.repoName, $0.name, $0.repoPath) < ($1.repoName, $1.name, $1.repoPath) }
+    }
+
+    private nonisolated static func leftovers(
+        in repo: RepoRef, entry: RepoLive, stashed: Set<String>, cache: [String: BranchCheck], failedTips: [String: String], now: Date
+    ) async -> [LeftoverBranch] {
+        let checkedOut = Worktree(path: entry.path, branch: entry.branch)
+        let read = await LeftoverBranches.read(
+            repoName: repo.name, repo: repo.url, defaultBranch: entry.defaultBranch, worktrees: [checkedOut] + entry.worktrees, stashedBranches: stashed
+        )
+        return BranchCheckCache.settled(read, worktreesListed: entry.worktreesListed, cache: cache, failedTips: failedTips, now: now)
+    }
+
+    @discardableResult
+    func deleteBranch(_ branch: LeftoverBranch) -> Task<Void, Never>? {
+        runAction(total: 1, recordsSummary: false) { [self] in
+            let outcome = await deleteRecordingEach([branch]).first ?? .changed
+            return (ActionSummary.branchLine(branch.name, repo: branch.repoName, commit: branch.tip, outcome: outcome), outcome != .deleted)
+        }
+    }
+
+    @discardableResult
+    func deleteMergedBranches(_ branches: [LeftoverBranch]) -> Task<Void, Never>? {
+        guard !branches.isEmpty else { return nil }
+        return runAction(total: branches.count, recordsSummary: false) { [self] in
+            let outcomes = await deleteRecordingEach(branches)
+            let deleted = outcomes.filter { $0 == .deleted }.count
+            return (ActionSummary.deletedBranches(deleted), deleted < branches.count)
+        }
+    }
+
+    private enum FreshLeftovers {
+        case listed([LeftoverBranch])
+        case unreadable(String)
+    }
+
+    // The branches handed in are only what was shown; each is deleted only if a fresh read still lists it, at the same tip, as deletable.
+    private func deleteRecordingEach(_ branches: [LeftoverBranch]) async -> [BranchDelete.Outcome] {
+        var fresh: [String: FreshLeftovers] = [:]
+        var outcomes: [BranchDelete.Outcome] = []
+        for branch in branches {
+            let key = RepoPaths.key(branch.repoPath)
+            let read: FreshLeftovers
+            if let known = fresh[key] {
+                read = known
+            } else {
+                read = await freshLeftovers(at: branch.repoPath)
+                fresh[key] = read
+            }
+            let outcome = await deleteIfStillDeletable(branch, fresh: read)
+            let line = ActionSummary.branchLine(branch.name, repo: branch.repoName, commit: branch.tip, outcome: outcome)
+            switch outcome {
+            case .deleted: log(ActionSummary.deletedBranchLog(branch.name, repo: branch.repoName, commit: branch.tip))
+            case .failed: log(line)
+            case .changed, .inUse: break
+            }
+            recordAction(ActionRun(started: Date(), summary: line, failed: outcome != .deleted))
+            outcomes.append(outcome)
+            advanceActionProgress(done: outcomes.count, total: branches.count)
+        }
+        return outcomes
+    }
+
+    private func deleteIfStillDeletable(_ branch: LeftoverBranch, fresh: FreshLeftovers) async -> BranchDelete.Outcome {
+        switch fresh {
+        case .unreadable(let reason):
+            return .failed(reason)
+        case .listed(let leftovers):
+            guard let current = leftovers.first(where: { $0.name == branch.name }), current.tip == branch.tip, current.verdict.isDeletable else {
+                return .changed
+            }
+            return await BranchDelete.delete(current, repo: URL(fileURLWithPath: current.repoPath))
+        }
+    }
+
+    // An excluded or unknown repo lists nothing, so its branches are kept as changed.
+    private func freshLeftovers(at path: String, now: Date = Date()) async -> FreshLeftovers {
+        let key = RepoPaths.key(path)
+        guard let repo = repos.first(where: { RepoPaths.key($0.url.path) == key }), !repo.excluded,
+              !exclusions.contains(where: { RepoPaths.key($0) == key }) else { return .listed([]) }
+        let entry = await SyncEngine.live(repo)
+        guard entry.worktreesListed else { return .unreadable(ActionSummary.worktreesNotListed) }
+        guard let stashed = await Stashes.stashedBranches(in: repo.url) else { return .unreadable(ActionSummary.stashesNotListed) }
+        return .listed(await Self.leftovers(in: repo, entry: entry, stashed: stashed, cache: branchChecks, failedTips: failedBranchTips, now: now))
+    }
+
+    // Runs on the leftovers read after this sync's fetch and publishes the answers; a failed request fails nothing in the sync.
+    func checkLeftoverBranches(now: Date = Date()) async {
+        guard !isPreview else { return }
+        let synced = Dictionary(repos.filter { !$0.excluded }.map { (RepoPaths.key($0.url.path), $0) }, uniquingKeysWith: { first, _ in first })
+        let asking = leftoverBranches.compactMap { branch -> (LeftoverBranch, RepoRef)? in
+            let key = RepoPaths.key(branch.repoPath)
+            guard branch.verdict == .notChecked || branch.verdict == .couldNotCheck, !unlistedWorktreeRepos.contains(key),
+                  let repo = synced[key] else { return nil }
+            return (branch, repo)
+        }
+        let answers = asking.isEmpty ? [] : await ask(about: asking)
+        var updated = branchChecks
+        for (branch, verdict) in answers {
+            guard let saved = SavedVerdict(verdict) else { continue }
+            updated[BranchCheckCache.key(branch)] = BranchCheck(tip: branch.tip, verdict: saved, checked: now)
+        }
+        let answered = Dictionary(answers.map { (BranchCheckCache.key($0.0), $0) }, uniquingKeysWith: { first, _ in first })
+        // A branch not asked about this sync keeps the failure it had.
+        let unasked = failedBranchTips.filter { answered[$0.key] == nil }
+        failedBranchTips = unasked.merging(
+            answers.filter { $0.1 == .couldNotCheck }.map { (BranchCheckCache.key($0.0), $0.0.tip) }, uniquingKeysWith: { _, new in new }
+        )
+        leftoverBranches = leftoverBranches.map { branch in
+            guard let answer = answered[BranchCheckCache.key(branch)], answer.0.tip == branch.tip else { return branch }
+            var settled = branch
+            settled.verdict = answer.1
+            return settled
+        }
+        let kept = BranchCheckCache.pruned(updated, keeping: leftoverBranches)
+        guard kept != branchChecks else { return }
+        branchChecks = kept
+        branchCheckStore.save(kept)
+    }
+
+    // With no token it asks nothing. Once GitHub can't be reached, no further lookup starts; the branches left are asked at the next sync.
+    private func ask(about asking: [(LeftoverBranch, RepoRef)]) async -> [(LeftoverBranch, BranchVerdict)] {
+        guard let client = await githubClient() else { return [] }
+        let reach = ReachLost()
+        let answers = await concurrentMap(asking, limit: Self.pullRequestConcurrency) { branch, repo -> (LeftoverBranch, BranchVerdict)? in
+            guard !reach.lost else { return nil }
+            do {
+                let pulls = try await client.closedPullRequests(owner: repo.movedTo ?? repo.owner, repo: repo.renamedTo ?? repo.githubName, head: branch.upstream)
+                return (branch, await BranchChecks.verdict(tip: branch.tip, pulls: pulls) { await BranchChecks.isBehind($0, $1, in: repo.url) })
+            } catch {
+                if error is URLError { reach.lost = true }
+                self.log("Couldn't check \(branch.name) in \(branch.repoName) with GitHub: \(Self.describe(error))")
+                return (branch, .couldNotCheck)
+            }
+        }
+        return answers.compactMap { $0 }
+    }
+}
+
+@MainActor
+private final class ReachLost {
+    var lost = false
+}

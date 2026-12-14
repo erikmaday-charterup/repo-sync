@@ -45,6 +45,26 @@ final class HistoryTests: XCTestCase {
         XCTAssertFalse(run().isNotable(after: nil))
     }
 
+    func testOldHistoryWithoutNotesDecodesWithNone() throws {
+        let json = """
+        [{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","started":720000000,"duration":8,"trigger":"schedule",
+          "repoCount":78,"pulled":[],"skipped":[],"failed":[],"cloned":[],"clonedPaths":[]}]
+        """
+
+        let runs = try JSONDecoder().decode([SyncRun].self, from: Data(json.utf8))
+
+        XCTAssertEqual(runs.first?.notes, [])
+    }
+
+    func testARunWithNotesIsNotableAndKeepsThem() throws {
+        var noted = run(cloned: [])
+        noted.notes = [GitHubChangeCopy.archivedNote("api")]
+
+        XCTAssertTrue(noted.isNotable(after: run(cloned: [])))
+        XCTAssertEqual(try JSONDecoder().decode(SyncRun.self, from: JSONEncoder().encode(noted)).notes, ["api was archived on GitHub."])
+        XCTAssertEqual(HistoryRunMark.symbol(for: noted), HistoryRunMark.symbol(for: run(cloned: [])))
+    }
+
     func testARunListsThePathsOfTheReposItNames() {
         let run = SyncRun(
             started: Date(timeIntervalSince1970: 1_700_000_000), duration: 5, trigger: .schedule, repoCount: 3,

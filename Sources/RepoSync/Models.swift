@@ -7,6 +7,11 @@ struct RepoRef: Hashable {
     let folder: String
     var excluded: Bool = false
     var usesHTTPS: Bool = true
+    var originName: String? = nil
+    var renamedTo: String? = nil
+    var movedTo: String? = nil
+
+    var githubName: String { originName ?? name }
 }
 
 enum RepoOutcome: Codable, Equatable {
@@ -81,6 +86,8 @@ struct RepoLive: Identifiable {
     let branch: String
     let defaultBranch: String
     let worktrees: [Worktree]
+    // False when git couldn't list the worktrees, which would otherwise read as having none.
+    var worktreesListed = true
 
     var id: String { path }
     var isOffDefault: Bool { branch != defaultBranch || !worktrees.isEmpty }
@@ -156,6 +163,8 @@ struct SyncRun: Codable, Identifiable {
     var clonedPaths: [String] = []
     // Stop was pressed while cloning, after `done` of `total` clones; unlike `stopped`, the run still pulled.
     var clonesStopped: ClonesStopped?
+    // Changes on GitHub worth a line in history, like a repo that was archived; they never make a run a problem.
+    var notes: [String] = []
     // 1.0.1 saved runs without folders or clonedPaths, and worded its reasons differently.
     private(set) var savedBy101 = false
 
@@ -186,7 +195,7 @@ struct SyncRun: Codable, Identifiable {
 
     // A run is worth listing when something happened that the previous run didn't already show, so a failure that lasts is listed once.
     func isNotable(after previous: SyncRun?) -> Bool {
-        if stopped != nil || stoppedCloning || !cloned.isEmpty || !pulled.isEmpty { return true }
+        if stopped != nil || stoppedCloning || !cloned.isEmpty || !pulled.isEmpty || !notes.isEmpty { return true }
         guard previous?.savedBy101 == true else {
             if Set(failed.map(\.id)) != Set(previous?.failed.map(\.id) ?? []) { return true }
             return Set(skipped.map(\.key)) != Set(previous?.skipped.map(\.key) ?? [])
@@ -199,7 +208,7 @@ struct SyncRun: Codable, Identifiable {
 
 extension SyncRun {
     private enum CodingKeys: String, CodingKey {
-        case id, started, duration, trigger, repoCount, stopped, pulled, skipped, failed, cloned, clonedPaths, clonesStopped
+        case id, started, duration, trigger, repoCount, stopped, pulled, skipped, failed, cloned, clonedPaths, clonesStopped, notes
     }
 
     init(from decoder: Decoder) throws {
@@ -216,6 +225,7 @@ extension SyncRun {
         cloned = try container.decodeIfPresent([String].self, forKey: .cloned) ?? []
         clonedPaths = try container.decodeIfPresent([String].self, forKey: .clonedPaths) ?? []
         clonesStopped = try container.decodeIfPresent(ClonesStopped.self, forKey: .clonesStopped)
+        notes = (try? container.decodeIfPresent([String].self, forKey: .notes)) ?? []
         savedBy101 = !container.contains(.clonedPaths)
     }
 
@@ -234,6 +244,7 @@ extension SyncRun {
         try container.encode(cloned, forKey: .cloned)
         if !savedBy101 { try container.encode(clonedPaths, forKey: .clonedPaths) }
         try container.encodeIfPresent(clonesStopped, forKey: .clonesStopped)
+        if !notes.isEmpty { try container.encode(notes, forKey: .notes) }
     }
 }
 
@@ -256,6 +267,10 @@ struct PersistedState: Codable {
     // Lowercased owners whose repo listing has worked, so a later 404 means the organization was renamed or deleted.
     var listedOwners: Set<String> = []
     var cloneHold: CloneHold?
+    // Path to GitHub name, for known repos whose folder has another name, so one that's deleted is asked about under its GitHub name.
+    var githubNames: [String: String] = [:]
+    // Keys of repo paths whose repo is archived on GitHub.
+    var archivedPaths: Set<String> = []
     // Read, never written: the file had clone records that couldn't be decoded.
     var cloneRecordsLost = false
 }
@@ -292,14 +307,15 @@ extension CloneHold {
 extension PersistedState {
     private enum CodingKeys: String, CodingKey {
         case lastSync, statuses, access, accessChecked, knownRepos, pendingDeletions, knownPaths, pendingDeletionPaths, resolvedOwners, lastSeen
-        case listedOwners, cloneHold
+        case listedOwners, cloneHold, githubNames, archivedPaths
     }
 
     // An older version decides what not to re-clone from the name fields, so they're always written.
     static func saving(
         lastSync: Date?, statuses: [RepoStatus], access: AccessState, accessChecked: Date?,
         knownPaths: Set<String>?, pendingDeletionPaths: [String], legacy: LegacyMirror, resolvedOwners: [String: ResolvedOwner],
-        lastSeen: Set<String> = [], listedOwners: Set<String> = [], cloneHold: CloneHold? = nil
+        lastSeen: Set<String> = [], listedOwners: Set<String> = [], cloneHold: CloneHold? = nil, githubNames: [String: String] = [:],
+        archivedPaths: Set<String> = []
     ) -> PersistedState {
         PersistedState(
             lastSync: lastSync, statuses: statuses, access: access, accessChecked: accessChecked,
@@ -310,7 +326,9 @@ extension PersistedState {
             resolvedOwners: resolvedOwners,
             lastSeen: lastSeen,
             listedOwners: listedOwners,
-            cloneHold: cloneHold
+            cloneHold: cloneHold,
+            githubNames: githubNames,
+            archivedPaths: archivedPaths
         )
     }
 
@@ -342,6 +360,8 @@ extension PersistedState {
             .compactMapValues(\.value)
         lastSeen = (try? container.decodeIfPresent(Set<String>.self, forKey: .lastSeen)) ?? []
         listedOwners = (try? container.decodeIfPresent(Set<String>.self, forKey: .listedOwners)) ?? []
+        githubNames = ((try? container.decodeIfPresent([String: Lossy<String>].self, forKey: .githubNames)) ?? [:]).compactMapValues(\.value)
+        archivedPaths = Set(((try? container.decodeIfPresent([Lossy<String>].self, forKey: .archivedPaths)) ?? []).compactMap(\.value))
         // A hold that can't be read still holds, since dropping it could clone what the person deleted.
         if container.contains(.cloneHold) { cloneHold = (try? container.decode(CloneHold.self, forKey: .cloneHold)) ?? CloneHold() }
     }

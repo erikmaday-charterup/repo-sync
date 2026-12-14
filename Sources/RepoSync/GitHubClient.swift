@@ -46,6 +46,12 @@ struct GitHubRepo: Codable, Hashable {
     let owner: String
 }
 
+struct PullRequestRef: Equatable {
+    let number: Int
+    let headSHA: String
+    let merged: Bool
+}
+
 struct Release: Equatable {
     let tag: String
     let htmlURL: URL
@@ -88,7 +94,9 @@ struct GitHubClient {
     private static let apiVersion = "2022-11-28"
     private static let reposPageSize = 100
     private static let membershipsPageSize = 100
+    private static let pullsPageSize = 100
     private static let zipSuffix = ".zip"
+    private static let headQueryAllowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~:/")
 
     private let token: String?
     private let transport: HTTPTransport
@@ -186,6 +194,15 @@ struct GitHubClient {
         request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
         let (data, _) = try await send(request)
         try data.write(to: destination, options: .atomic)
+    }
+
+    // GitHub reads a raw `+` in a query as a space, so only characters a branch name can keep unchanged go through as they are.
+    func closedPullRequests(owner: String, repo: String, head branch: String) async throws -> [PullRequestRef] {
+        guard let head = "\(owner):\(branch)".addingPercentEncoding(withAllowedCharacters: Self.headQueryAllowed) else { throw GitHubError.malformed }
+        let query = "state=closed&head=\(head)&per_page=\(Self.pullsPageSize)"
+        let (data, _) = try await send(apiRequest(path: "/repos/\(owner)/\(repo)/pulls?\(query)"))
+        let pulls: [PullRequestWire] = try Self.decode(data)
+        return pulls.map(\.ref)
     }
 
     private func apiRequest(path: String) throws -> URLRequest {
@@ -292,5 +309,25 @@ private struct ReleaseWire: Decodable {
         case tagName = "tag_name"
         case htmlURL = "html_url"
         case assets
+    }
+}
+
+private struct PullRequestWire: Decodable {
+    struct Head: Decodable {
+        let sha: String
+    }
+
+    let number: Int
+    let mergedAt: String?
+    let head: Head
+
+    enum CodingKeys: String, CodingKey {
+        case number
+        case mergedAt = "merged_at"
+        case head
+    }
+
+    var ref: PullRequestRef {
+        PullRequestRef(number: number, headSHA: head.sha, merged: mergedAt != nil)
     }
 }

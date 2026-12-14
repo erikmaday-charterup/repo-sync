@@ -63,6 +63,26 @@ final class MenuBarIconTests: XCTestCase {
         }
     }
 
+    func testAnUpdateWaitingAddsAMarkAndStaysATemplate() {
+        let image = MenuBarIcon.image(for: MenuBarIconState(badge: .update, isSyncing: false))
+        XCTAssertTrue(image.isTemplate)
+        XCTAssertEqual(image.accessibilityDescription, "Repo Sync, has an update")
+        XCTAssertEqual(image.size, MenuBarIcon.size)
+        XCTAssertGreaterThan(alpha(Pixels(image).updateMark), 0.9)
+        XCTAssertEqual(alpha(Pixels(MenuBarIcon.image(for: .idle)).updateMark), 0, accuracy: 0.01)
+    }
+
+    func testTheUpdateMarkSitsAtTheUpperRightClearOfTheSyncDisc() {
+        let bounds = NSRect(origin: .zero, size: MenuBarIcon.size)
+        let mark = MenuBarIcon.updateRect(in: bounds)
+        XCTAssertEqual(mark.maxX, bounds.maxX)
+        XCTAssertEqual(mark.maxY, bounds.maxY)
+        let image = MenuBarIcon.image(for: MenuBarIconState(badge: .update, isSyncing: true))
+        XCTAssertEqual(image.accessibilityDescription, "Repo Sync, syncing, has an update")
+        XCTAssertGreaterThan(alpha(Pixels(image).disc), 0.9)
+        XCTAssertGreaterThan(alpha(Pixels(image).updateMark), 0.9)
+    }
+
     func testVoiceOverTellsAFailureFromAttention() {
         let descriptions: [String] = [MenuBadge.failure, .attention].flatMap { badge -> [String] in
             [false, true].map { MenuBarIcon.description(of: MenuBarIconState(badge: badge, isSyncing: $0)) }
@@ -196,6 +216,12 @@ final class MenuBarIconTests: XCTestCase {
 
         // A point on the disc's solid rim, right of anything the stack draws.
         var disc: NSColor { color(at: NSPoint(x: MenuBarIcon.size.width - 2, y: 7)) }
+
+        // Solid disc beside the arrow's knocked-out shaft.
+        var updateMark: NSColor {
+            let mark = MenuBarIcon.updateRect(in: NSRect(origin: .zero, size: MenuBarIcon.size))
+            return color(at: NSPoint(x: mark.midX - 2.5, y: mark.midY))
+        }
 
         // Red beside the knocked-out mark, in the dot's left and right.
         var isFailureDot: Bool {
