@@ -8,31 +8,42 @@ extension AppModel {
         leftoverBranches.filter(\.verdict.isDeletable)
     }
 
-    // `live` holds each repo's entry at the same index, as `loadLive` reads them.
-    func readLeftoverBranches(_ repos: [RepoRef], live: [RepoLive], stashes: [RepoSyncStash], now: Date = Date()) async -> [LeftoverBranch] {
+    // `live` and `listings` hold each repo's entry at the same index, as `loadLive` reads them.
+    func readLeftoverBranches(
+        _ repos: [RepoRef], live: [RepoLive], listings: [LocalBranches.Listing], stashes: [RepoSyncStash], now: Date = Date()
+    ) async -> [LeftoverBranch] {
         guard !isPreview else { return [] }
         let stashed = Dictionary(
             stashes.compactMap { stash in stash.branch.map { (RepoPaths.key(stash.repoPath), Set([$0])) } }, uniquingKeysWith: { $0.union($1) }
         )
         // An excluded repo isn't fetched, so whether its branches are gone on GitHub isn't known.
-        let pairs = zip(repos, live).filter { !$0.0.excluded }
+        let reads = zip(zip(repos, live), listings).filter { !$0.0.0.excluded }.map { (repo: $0.0.0, entry: $0.0.1, listing: $0.1) }
         let cache = branchChecks
         let failed = failedBranchTips
-        let found = await concurrentMap(pairs, limit: Self.inspectionConcurrency) { repo, entry -> [LeftoverBranch] in
-            await Self.leftovers(in: repo, entry: entry, stashed: stashed[RepoPaths.key(repo.url.path)] ?? [], cache: cache, failedTips: failed, now: now)
+        let found = await concurrentMap(reads, limit: Self.inspectionConcurrency) { read -> [LeftoverBranch] in
+            guard case .listed(let branches) = read.listing else { return [] }
+            let stashedHere = stashed[RepoPaths.key(read.repo.url.path)] ?? []
+            let leftovers = await LeftoverBranches.leftovers(
+                from: branches, repoName: read.repo.name, repo: read.repo.url, defaultBranch: read.entry.defaultBranch,
+                worktrees: Self.checkouts(of: read.entry), stashedBranches: stashedHere
+            )
+            return BranchCheckCache.settled(leftovers, worktreesListed: read.entry.worktreesListed, cache: cache, failedTips: failed, now: now)
         }
-        unlistedWorktreeRepos = Set(pairs.filter { !$0.1.worktreesListed }.map { RepoPaths.key($0.0.url.path) })
+        unlistedWorktreeRepos = Set(reads.filter { !$0.entry.worktreesListed }.map { RepoPaths.key($0.repo.url.path) })
         return found.flatMap { $0 }.sorted { ($0.repoName, $0.name, $0.repoPath) < ($1.repoName, $1.name, $1.repoPath) }
     }
 
     private nonisolated static func leftovers(
         in repo: RepoRef, entry: RepoLive, stashed: Set<String>, cache: [String: BranchCheck], failedTips: [String: String], now: Date
     ) async -> [LeftoverBranch] {
-        let checkedOut = Worktree(path: entry.path, branch: entry.branch)
         let read = await LeftoverBranches.read(
-            repoName: repo.name, repo: repo.url, defaultBranch: entry.defaultBranch, worktrees: [checkedOut] + entry.worktrees, stashedBranches: stashed
+            repoName: repo.name, repo: repo.url, defaultBranch: entry.defaultBranch, worktrees: checkouts(of: entry), stashedBranches: stashed
         )
         return BranchCheckCache.settled(read, worktreesListed: entry.worktreesListed, cache: cache, failedTips: failedTips, now: now)
+    }
+
+    private nonisolated static func checkouts(of entry: RepoLive) -> [Worktree] {
+        [Worktree(path: entry.path, branch: entry.branch)] + entry.worktrees
     }
 
     @discardableResult

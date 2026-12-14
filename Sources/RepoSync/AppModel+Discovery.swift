@@ -68,7 +68,9 @@ extension AppModel {
             return (stash.hash, RestorePlanner.mode(for: stash, facts: read.0, commitsSinceStash: read.commitsSinceStash))
         }
         stashes = Stashes.newestFirst(loadedStashes)
-        leftoverBranches = await readLeftoverBranches(snapshot, live: results, stashes: loadedStashes)
+        let listings = await concurrentMap(snapshot, limit: Self.inspectionConcurrency) { await LocalBranches.list(in: $0.url) }
+        leftoverBranches = await readLeftoverBranches(snapshot, live: results, listings: listings, stashes: loadedStashes)
+        localWork = await readLocalWork(snapshot, live: results, listings: listings)
         restoreModes = Dictionary(modes, uniquingKeysWith: { first, _ in first })
 
         let names = Dictionary(snapshot.map { ($0.url.path, $0.name) }, uniquingKeysWith: { first, _ in first })
@@ -89,6 +91,7 @@ extension AppModel {
         worktreeDetails = []
         backToMainPlan = nil
         leftoverBranches = []
+        localWork = LocalWork()
     }
 
     func inspectedPlan(paths: Set<String>) async -> BackToMainPlan {

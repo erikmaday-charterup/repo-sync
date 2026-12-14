@@ -43,6 +43,10 @@ extension AppModel {
         leftoverBranches = branches
     }
 
+    func showPreviewLocalWork(_ work: LocalWork) {
+        localWork = work
+    }
+
     func showPreviewSettling(_ settling: SettlingStash?) {
         settlingStash = settling
     }

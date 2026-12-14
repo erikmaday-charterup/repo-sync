@@ -166,6 +166,7 @@ final class AppModel: ObservableObject {
     @Published var liveLoaded = false
     @Published var backToMainPlan: BackToMainPlan?
     @Published var leftoverBranches: [LeftoverBranch] = []
+    @Published var localWork = LocalWork()
     // Brings the menu panel up for an action started from another window; tests replace it.
     private(set) var revealPanel: () -> Void = { PanelControl.show() }
 
