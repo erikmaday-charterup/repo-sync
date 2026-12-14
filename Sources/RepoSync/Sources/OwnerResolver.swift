@@ -47,7 +47,7 @@ extension ResolvedOwner {
 
 // A transferred repo keeps its old owner in `origin`; GitHub's redirect tells us the current one.
 enum OwnerResolver {
-    // A repo is looked up when an owner listing its name isn't its known owner, unless it was already checked against every such owner.
+    // Looked up when a listing names it under an owner other than its known one (any owner, after a move to an unconfigured org), unless checked against them all.
     static func candidates(local: [RepoRef], listings: [String: [GitHubRepo]], cached: [String: ResolvedOwner]) -> [RepoRef] {
         let cachedByKey = RepoPaths.keyed(cached)
         let listedOwners = owners(in: listings)
@@ -55,7 +55,7 @@ enum OwnerResolver {
             guard let owners = listedOwners[repo.githubName.lowercased()] else { return false }
             let entry = cachedByKey[RepoPaths.key(repo.url.path)].flatMap { $0.applies(to: repo.owner) ? $0 : nil }
             let known = entry?.owner ?? repo.owner
-            guard !owners.contains(known.lowercased()) else { return false }
+            guard entry?.movedOwner != nil || !owners.contains(known.lowercased()) else { return false }
             return entry.map { !Set(owners).isSubset(of: $0.checked) } ?? true
         }
     }
@@ -119,11 +119,11 @@ enum OwnerResolver {
         return (resolved, unconfirmed)
     }
 
-    // The saved owner goes in `checked`, never an unconfigured one, so adding that org later asks again and saves a plain transfer.
+    // The saved owner goes in `checked` except after a move to an unconfigured org, so that org's listing or the origin's (a move back) asks again.
     private static func unchanged(_ repo: RepoRef, owner: String, configured: Set<String>, checked: [String], unlisted: Bool) -> ResolvedOwner {
         let saved = entry(repo, owner: owner, configured: configured, checked: checked, askedWhileUnlisted: unlisted)
         let key = saved.owner.lowercased()
-        guard !checked.contains(key) else { return saved }
+        guard saved.movedOwner == nil, !checked.contains(key) else { return saved }
         return entry(repo, owner: owner, configured: configured, checked: checked + [key], askedWhileUnlisted: unlisted)
     }
 

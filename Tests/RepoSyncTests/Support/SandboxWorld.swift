@@ -73,7 +73,9 @@ final class SandboxWorld {
         try JSONSerialization.data(withJSONObject: pulls, options: [.sortedKeys]).write(to: file)
     }
 
+    // A move back lands where the first move left a link.
     private func relink(_ old: URL, to new: URL) throws {
+        if (try? FileManager.default.destinationOfSymbolicLink(atPath: new.path)) != nil { try FileManager.default.removeItem(at: new) }
         try FileManager.default.moveItem(at: old, to: new)
         try FileManager.default.createSymbolicLink(at: old, withDestinationURL: new)
     }

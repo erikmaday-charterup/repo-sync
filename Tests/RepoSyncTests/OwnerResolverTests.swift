@@ -274,6 +274,96 @@ final class OwnerResolverTests: XCTestCase {
         XCTAssertEqual(OwnerResolver.candidates(local: [repo], listings: listings, cached: after), [])
     }
 
+    private func movedToOtherOrg(_ repo: RepoRef) async -> [String: ResolvedOwner] {
+        await OwnerResolver.resolve([repo], listings: [:], configured: ["acme-web"]) { _, _ in "other-org/api" }.resolved
+    }
+
+    func testAMovedRepoIsNotLookedUpWhileItStaysInAnOrgThatIsNotConfigured() async {
+        let repo = local("api", owner: "acme-web")
+        let moved = await movedToOtherOrg(repo)
+        let listings = ["acme-web": [listed("web-app", owner: "acme-web")]]
+        XCTAssertEqual(OwnerResolver.candidates(local: [repo], listings: listings, cached: moved), [])
+        XCTAssertEqual(OwnerResolver.renameCandidates(local: [repo], listings: listings, cached: moved), [])
+    }
+
+    func testAMovedRepoListedAgainUnderItsOriginOwnerIsLookedUpOnceAndSavedPlain() async {
+        let repo = local("api", owner: "acme-web")
+        let moved = await movedToOtherOrg(repo)
+        let listings = ["acme-web": [listed("api", owner: "acme-web")]]
+        XCTAssertEqual(OwnerResolver.candidates(local: [repo], listings: listings, cached: moved), [repo])
+
+        let back = await OwnerResolver.resolve([repo], listings: listings, cached: moved, configured: ["acme-web"]) { _, _ in "acme-web/api" }.resolved
+        let entry = back[RepoPaths.key(repo.url.path)]
+        XCTAssertEqual(entry?.owner, "acme-web")
+        XCTAssertNil(entry?.movedOwner)
+        XCTAssertEqual(SyncEngine.applying(back, to: [repo], configured: ["acme-web"]).map(\.movedTo), [nil])
+        XCTAssertEqual(OwnerResolver.candidates(local: [repo], listings: listings, cached: back), [])
+        XCTAssertEqual(OwnerResolver.renameCandidates(local: [repo], listings: listings, cached: back), [])
+    }
+
+    func testAMovedRepoMovedOnToAConfiguredOrgIsLookedUpAndSavedThere() async {
+        let repo = local("api", owner: "acme-web")
+        let moved = await movedToOtherOrg(repo)
+        let listings = ["acme-web": [listed("web-app", owner: "acme-web")], "acme-data": [listed("api", owner: "acme-data")]]
+        XCTAssertEqual(OwnerResolver.candidates(local: [repo], listings: listings, cached: moved), [repo])
+
+        let onward = await OwnerResolver.resolve(
+            [repo], listings: listings, cached: moved, configured: ["acme-web", "acme-data"]
+        ) { _, _ in "acme-data/api" }.resolved
+        XCTAssertEqual(onward[RepoPaths.key(repo.url.path)]?.owner, "acme-data")
+        XCTAssertNil(onward[RepoPaths.key(repo.url.path)]?.movedOwner)
+        XCTAssertEqual(OwnerResolver.candidates(local: [repo], listings: listings, cached: onward), [])
+    }
+
+    func testAMoveBackIsAskedAboutAgainAfterASyncThatCouldNotAsk() async {
+        let repo = local("api", owner: "acme-web")
+        let moved = await movedToOtherOrg(repo)
+        XCTAssertEqual(OwnerResolver.candidates(local: [repo], listings: [:], cached: moved), [])
+        let listings = ["acme-web": [listed("api", owner: "acme-web")]]
+        let failed = await OwnerResolver.resolve([repo], listings: listings, cached: moved, configured: ["acme-web"]) { _, _ in
+            throw URLError(.notConnectedToInternet)
+        }
+        XCTAssertEqual(failed.unconfirmed, [repo])
+        let kept = OwnerResolver.merge(cached: moved, resolved: failed.resolved)
+        XCTAssertEqual(kept, moved)
+        XCTAssertEqual(SyncEngine.applying(kept, to: [repo], configured: ["acme-web"]).map(\.movedTo), ["other-org"])
+        XCTAssertEqual(OwnerResolver.candidates(local: [repo], listings: listings, cached: kept), [repo])
+    }
+
+    func testAMovedRepoAskedAboutForAnotherOrgsListingIsStillAskedWhenItMovesBack() async {
+        let repo = local("api", owner: "acme-web")
+        let moved = await movedToOtherOrg(repo)
+        let otherAPI = ["acme-data": [listed("api", owner: "acme-data")]]
+        XCTAssertEqual(OwnerResolver.candidates(local: [repo], listings: otherAPI, cached: moved), [repo])
+        let stillMoved = await OwnerResolver.resolve(
+            [repo], listings: otherAPI, cached: moved, configured: ["acme-web", "acme-data"]
+        ) { _, _ in "other-org/api" }.resolved
+        XCTAssertEqual(stillMoved[RepoPaths.key(repo.url.path)]?.movedOwner, "other-org")
+        XCTAssertEqual(OwnerResolver.candidates(local: [repo], listings: otherAPI, cached: stillMoved), [])
+
+        let back = otherAPI.merging(["acme-web": [listed("api", owner: "acme-web")]]) { first, _ in first }
+        XCTAssertEqual(OwnerResolver.candidates(local: [repo], listings: back, cached: stillMoved), [repo])
+    }
+
+    func testAMovedRepoWhoseOldNameIsTakenInItsOriginOrgIsAskedOnceAndNeverClonedOver() async {
+        let repo = local("api", owner: "acme-web")
+        let moved = await movedToOtherOrg(repo)
+        let listings = ["acme-web": [listed("api", owner: "acme-web")]]
+        let stillMoved = await OwnerResolver.resolve(
+            [repo], listings: listings, cached: moved, configured: ["acme-web"]
+        ) { _, _ in "other-org/api" }.resolved
+        XCTAssertEqual(stillMoved[RepoPaths.key(repo.url.path)]?.owner, "acme-web")
+        XCTAssertEqual(stillMoved[RepoPaths.key(repo.url.path)]?.movedOwner, "other-org")
+        XCTAssertEqual(OwnerResolver.candidates(local: [repo], listings: listings, cached: stillMoved), [])
+        XCTAssertEqual(OwnerResolver.renameCandidates(local: [repo], listings: listings, cached: stillMoved), [])
+
+        let disk = CloneDisk(entries: [code: ["api"]], repos: [repo], resolvedOwners: stillMoved)
+        let target = OrgFolder(owner: "acme-web", folderPath: code, enabled: true)
+        let plan = ClonePlanner.plan(listings: [(target, listings["acme-web"] ?? [])], disk: disk, known: nil, excluded: [])
+        XCTAssertEqual(plan.jobs, [])
+        XCTAssertEqual(plan.clashes.map(\.name), ["api"])
+    }
+
     func testAnEntrySavedWithTheUnconfiguredOwnerInOwnerStillReadsAsMoved() throws {
         let saved = try JSONDecoder().decode(
             [String: ResolvedOwner].self, from: Data(#"{"/Code/api":{"owner":"other-org","origin":"acme-web","checked":[]}}"#.utf8)

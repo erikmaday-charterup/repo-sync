@@ -1064,6 +1064,70 @@ final class AppModelEndToEndTests: XCTestCase {
         XCTAssertEqual(model.resolvedOwners.values.map(\.movedOwner), ["other-org"])
     }
 
+    // acme-web/api cloned in Code and synced once, moved to other-org (not in the sources), then moved back to acme-web
+    func testARepoMovedToAnOrgThatIsNotConfiguredAndBackSyncsAsBeforeTheMove() async throws {
+        let model = try await launchWithAPICloned()
+        try world.moveOrigin("acme-web", "api", to: "other-org")
+        await model.syncNow()?.value
+        await world.settle(model)
+        XCTAssertEqual(model.repos.map(\.movedTo), ["other-org"])
+
+        try world.moveOrigin("other-org", "api", to: "acme-web")
+        await model.syncNow()?.value
+        await world.settle(model)
+        XCTAssertEqual(try XCTUnwrap(model.history.first).failed, [])
+        XCTAssertEqual(model.repos.map(\.owner), ["acme-web"])
+        XCTAssertEqual(model.repos.map(\.movedTo), [nil])
+        XCTAssertEqual(model.githubChanges, [:])
+        let rows = RepoTable.rows(live: model.live, statuses: model.statuses, exclusions: model.exclusions, changes: model.githubChanges)
+        XCTAssertFalse(rows.map(\.status).contains(GitHubChangeCopy.movedStatus(to: "other-org")))
+        XCTAssertNil(model.menuBadge)
+        XCTAssertEqual(model.resolvedOwners.values.map(\.owner), ["acme-web"])
+        XCTAssertEqual(model.resolvedOwners.values.map(\.movedOwner), [nil])
+        XCTAssertEqual(world.entries(in: "Code"), ["api"])
+
+        try world.advanceOrigin("acme-web", "api")
+        await model.syncNow()?.value
+        await world.settle(model)
+        XCTAssertEqual(model.history.first?.pulled.map(\.name), ["api"])
+        XCTAssertEqual(try XCTUnwrap(model.history.first).failed, [])
+        XCTAssertNil(model.menuBadge)
+        XCTAssertEqual(world.entries(in: "Code"), ["api"])
+    }
+
+    // acme-web/api cloned in Code and synced once, moved to other-org (not in the sources), then moved back while acme-web's listing and then the lookup fail
+    func testAMoveBackSeenWhileGitHubFailsClonesNothingAndIsFollowedOnceItAnswers() async throws {
+        let model = try await launchWithAPICloned()
+        try world.moveOrigin("acme-web", "api", to: "other-org")
+        await model.syncNow()?.value
+        await world.settle(model)
+        try world.moveOrigin("other-org", "api", to: "acme-web")
+
+        world.setListingDown("acme-web", true)
+        await model.syncNow()?.value
+        await world.settle(model)
+        world.setListingDown("acme-web", false)
+        XCTAssertEqual(world.entries(in: "Code"), ["api"])
+        XCTAssertEqual(model.repos.map(\.movedTo), ["other-org"])
+
+        world.setLookupDown(true)
+        await model.syncNow()?.value
+        await world.settle(model)
+        world.setLookupDown(false)
+        XCTAssertEqual(world.entries(in: "Code"), ["api"])
+        XCTAssertEqual(try XCTUnwrap(model.history.first).failed, [])
+        XCTAssertEqual(model.repos.map(\.movedTo), ["other-org"])
+
+        await model.syncNow()?.value
+        await world.settle(model)
+        XCTAssertEqual(world.entries(in: "Code"), ["api"])
+        XCTAssertEqual(try XCTUnwrap(model.history.first).failed, [])
+        XCTAssertEqual(model.repos.map(\.movedTo), [nil])
+        XCTAssertEqual(model.githubChanges, [:])
+        XCTAssertEqual(model.resolvedOwners.values.map(\.movedOwner), [nil])
+        XCTAssertNil(model.menuBadge)
+    }
+
     // acme-web/api cloned in Code and synced once, moved to other-org, then other-org is added cloning into Other
     func testAddingTheOrgARepoMovedToFollowsTheMoveWithoutASecondClone() async throws {
         let model = try await launchWithAPICloned()
