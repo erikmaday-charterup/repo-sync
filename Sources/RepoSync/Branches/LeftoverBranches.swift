@@ -1,20 +1,21 @@
 import Foundation
 
 enum LeftoverBranches {
-    // A ref name can't contain control characters, so the unit separator splits fields safely.
-    private static let fieldSeparator: Character = "\u{1F}"
-    // for-each-ref takes the separator as a hex escape.
-    private static let formatSeparator = String(format: "%%%02x", Int(fieldSeparator.asciiValue ?? 0))
-    private static let format = ["%(refname:lstrip=2)", "%(objectname)", "%(upstream)", "%(upstream:track)"].joined(separator: formatSeparator)
     private static let remotePrefix = "refs/remotes/origin/"
-    private static let goneTrack = "[gone]"
 
     static func read(
         repoName: String, repo: URL, defaultBranch: String, worktrees: [Worktree], stashedBranches: Set<String>
     ) async -> [LeftoverBranch] {
-        let listing = await Git.run(["for-each-ref", "--format=\(format)", "refs/heads"], in: repo, timeout: 10)
-        guard listing.ok else { return [] }
-        let candidates = listing.stdout.split(separator: "\n").compactMap { parse(String($0), defaultBranch: defaultBranch) }
+        guard case .listed(let branches) = await LocalBranches.list(in: repo) else { return [] }
+        return await leftovers(
+            from: branches, repoName: repoName, repo: repo, defaultBranch: defaultBranch, worktrees: worktrees, stashedBranches: stashedBranches
+        )
+    }
+
+    static func leftovers(
+        from branches: [LocalBranch], repoName: String, repo: URL, defaultBranch: String, worktrees: [Worktree], stashedBranches: Set<String>
+    ) async -> [LeftoverBranch] {
+        let candidates = branches.compactMap { candidate(from: $0, defaultBranch: defaultBranch) }
         guard !candidates.isEmpty else { return [] }
 
         let ownPath = repo.resolvingSymlinksInPath().path
@@ -43,12 +44,11 @@ enum LeftoverBranches {
         return found
     }
 
-    private static func parse(_ line: String, defaultBranch: String) -> (name: String, upstream: String, tip: String)? {
-        let fields = line.split(separator: fieldSeparator, omittingEmptySubsequences: false).map(String.init)
-        guard fields.count == 4, fields[3] == goneTrack, fields[2].hasPrefix(remotePrefix), fields[0] != defaultBranch else { return nil }
-        let upstream = String(fields[2].dropFirst(remotePrefix.count))
-        guard !fields[0].isEmpty, !fields[1].isEmpty, !upstream.isEmpty else { return nil }
-        return (fields[0], upstream, fields[1])
+    private static func candidate(from branch: LocalBranch, defaultBranch: String) -> (name: String, upstream: String, tip: String)? {
+        guard branch.state == .gone, branch.upstream.hasPrefix(remotePrefix), branch.name != defaultBranch else { return nil }
+        let upstream = String(branch.upstream.dropFirst(remotePrefix.count))
+        guard !upstream.isEmpty else { return nil }
+        return (branch.name, upstream, branch.tip)
     }
 
     private static func isAncestor(_ tip: String, of ref: String, in repo: URL) async -> Bool {

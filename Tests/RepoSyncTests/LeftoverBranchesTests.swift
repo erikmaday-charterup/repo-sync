@@ -23,6 +23,16 @@ final class LeftoverBranchesTests: XCTestCase {
         await LeftoverBranches.read(repoName: "api", repo: clone, defaultBranch: "main", worktrees: await SyncEngine.worktrees(in: clone), stashedBranches: [])
     }
 
+    func testLeftoversDerivedFromAListingMatchAFreshRead() async throws {
+        try world.makeLeftoverBranch("fix/rate-limits", in: clone, org: "acme-web", name: "api", merged: .none)
+        guard case .listed(let branches) = await LocalBranches.list(in: clone) else { return XCTFail("unreadable") }
+        let derived = await LeftoverBranches.leftovers(
+            from: branches, repoName: "api", repo: clone, defaultBranch: "main", worktrees: await SyncEngine.worktrees(in: clone), stashedBranches: []
+        )
+        let fresh = await read()
+        XCTAssertEqual(derived, fresh)
+    }
+
     func testABranchWhoseGitHubBranchIsGoneIsALeftover() async throws {
         let tip = try world.makeLeftoverBranch("fix/rate-limits", in: clone, org: "acme-web", name: "api", merged: .none)
         try world.git(["switch", "-c", "local-only"], in: clone)
