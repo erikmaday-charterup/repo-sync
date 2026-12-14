@@ -107,7 +107,9 @@ extension LocalWorkReader {
     private static let noRefs = ["--not", "--branches", "--tags", "--remotes"]
     private static let commitDate = ["log", "-1", "--format=%ct"]
     private static let stashDates = ["stash", "list", "--format=%ct"]
-    private static let gitDirPrefix = "gitdir:"
+    private static let commonDirRead = ["rev-parse", "--path-format=absolute", "--git-common-dir"]
+    private static let adminFolders = "worktrees"
+    private static let adminPointer = "gitdir"
     private static let dotGit = ".git"
     private static let readFailureReason = "Couldn't read the commits"
 
@@ -199,16 +201,20 @@ extension LocalWorkReader {
         return RepoInspector.operation(gitDir: gitDir) != nil
     }
 
-    // A linked worktree's folder may be outside the chosen folders, so its git directory comes from its .git file, not from running git there.
     private static func gitDirectory(of checkout: Checkout, in repo: URL) async -> URL? {
         if checkout.worktreeName == nil {
             let result = await Git.run(gitDirRead, in: repo, timeout: timeout)
             return result.ok ? URL(fileURLWithPath: result.trimmed) : nil
         }
-        let pointer = URL(fileURLWithPath: checkout.path).appendingPathComponent(dotGit)
-        guard let text = try? String(contentsOf: pointer, encoding: .utf8), text.hasPrefix(gitDirPrefix) else { return nil }
-        let path = text.dropFirst(gitDirPrefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
-        return URL(fileURLWithPath: path)
+        let common = await Git.run(commonDirRead, in: repo, timeout: timeout)
+        guard common.ok else { return nil }
+        let admin = URL(fileURLWithPath: common.trimmed).appendingPathComponent(adminFolders, isDirectory: true)
+        let folders = (try? FileManager.default.contentsOfDirectory(at: admin, includingPropertiesForKeys: nil)) ?? []
+        let target = checkout.path + "/" + dotGit
+        return folders.first { folder in
+            let text = try? String(contentsOf: folder.appendingPathComponent(adminPointer), encoding: .utf8)
+            return text?.trimmingCharacters(in: .whitespacesAndNewlines) == target
+        }
     }
 
     private static func stashWork(repoName: String, repo: URL) async -> LocalWork {

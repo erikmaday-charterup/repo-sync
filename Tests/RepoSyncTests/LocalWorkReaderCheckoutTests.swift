@@ -102,6 +102,30 @@ final class LocalWorkReaderCheckoutTests: XCTestCase {
         XCTAssertFalse(found.items.contains { if case .detached = $0.kind { return true } else { return false } })
     }
 
+    func testAMidRebaseLinkedWorktreeAddsNoDetachedRowEvenWhenItsFolderIsNotRead() async throws {
+        let tree = try world.folder("Elsewhere").appendingPathComponent("api-rebase")
+        try world.git(["worktree", "add", "-b", "feature/login-form", tree.path], in: clone)
+        try write("a", to: "a.txt", in: tree)
+        try world.git(["add", "a.txt"], in: tree); try world.git(["commit", "-m", "branch side"], in: tree)
+        try write("b", to: "a.txt", in: clone)
+        try world.git(["add", "a.txt"], in: clone); try world.git(["commit", "-m", "main side"], in: clone)
+        _ = try? world.git(["rebase", "main"], in: tree)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tree.path + "/.git"))
+        let found = await work(inspect: { _ in false })
+        XCTAssertEqual(found.items, [])
+        XCTAssertEqual(found.failures, [])
+    }
+
+    func testADetachedLinkedWorktreeIsListedWithoutReadingItsFolder() async throws {
+        let tree = try world.folder("Elsewhere").appendingPathComponent("api-detached")
+        try world.git(["worktree", "add", "--detach", tree.path], in: clone)
+        try world.git(["commit", "--allow-empty", "-m", "loose"], in: tree)
+        try write("x", to: "new.txt", in: tree)
+        let found = await work(inspect: { _ in false })
+        XCTAssertEqual(found.items.map(\.kind), [.detached(1)])
+        XCTAssertEqual(found.items.first?.worktreeName, "api-detached")
+    }
+
     func testEveryStashIsCountedAndDatedByTheOldest() async throws {
         try write("x", to: "one.txt", in: clone)
         try world.git(["stash", "push", "--include-untracked", "-m", "mine"], in: clone)
