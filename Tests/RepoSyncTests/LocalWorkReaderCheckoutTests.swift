@@ -1,0 +1,139 @@
+import XCTest
+@testable import RepoSync
+
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var value: Int { lock.withLock { count } }
+    func increment() { lock.withLock { count += 1 } }
+}
+
+@MainActor
+final class LocalWorkReaderCheckoutTests: XCTestCase {
+    private var world: SandboxWorld!
+    private var clone: URL!
+
+    override func setUp() async throws {
+        try await super.setUp()
+        world = try SandboxWorld()
+        try world.makeOrigin("acme-web", "api")
+        clone = try world.clone("acme-web", "api", into: "Code")
+    }
+
+    override func tearDown() async throws {
+        await world?.cleanup()
+        world = nil
+        try await super.tearDown()
+    }
+
+    private func work(
+        inspect: @escaping @Sendable (String) -> Bool = { _ in true },
+        modified: @escaping @Sendable (String) -> Date? = LocalWorkReader.modificationDate
+    ) async -> LocalWork {
+        let entry = await SyncEngine.live(RepoRef(name: "api", url: clone, owner: "acme-web", folder: clone.deletingLastPathComponent().path))
+        return await LocalWorkReader.checkoutWork(repoName: "api", repo: clone, entry: entry, inspect: inspect, modified: modified)
+    }
+
+    private func write(_ text: String, to name: String, in folder: URL) throws {
+        try text.write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8)
+    }
+
+    func testChangedAndUntrackedFilesAreCountedAndIgnoredFilesAreNot() async throws {
+        try write("build/\n", to: ".gitignore", in: clone)
+        try world.git(["add", ".gitignore"], in: clone); try world.git(["commit", "-m", "ignore"], in: clone)
+        try FileManager.default.createDirectory(at: clone.appendingPathComponent("build"), withIntermediateDirectories: true)
+        try write("x", to: "build/out.txt", in: clone)
+        try write("x", to: "new.txt", in: clone)
+        try write("build/\n# edited\n", to: ".gitignore", in: clone)
+        let found = await work()
+        XCTAssertEqual(found.items.map(\.kind), [.uncommitted(2)])
+        XCTAssertEqual(found.items[0].branch, "main")
+        XCTAssertEqual(found.items[0].folder, clone.path)
+        XCTAssertNil(found.items[0].worktreeName)
+        XCTAssertNotNil(found.items[0].lastTouched)
+    }
+
+    func testALinkedWorktreeIsReadOnlyInsideTheChosenFolders() async throws {
+        let inside = try world.folder("Code").appendingPathComponent("api-login")
+        let outside = try world.folder("Elsewhere").appendingPathComponent("api-cache")
+        try world.git(["worktree", "add", "-b", "feature/login-form", inside.path], in: clone)
+        try world.git(["worktree", "add", "-b", "spike/new-cache", outside.path], in: clone)
+        for folder in [inside, outside] { try write("x", to: "new.txt", in: folder) }
+        let code = try world.folder("Code").path
+        let found = await work(inspect: { FolderScope.contains(code, $0) })
+        XCTAssertEqual(found.items.map(\.worktreeName), ["api-login"])
+        XCTAssertEqual(found.items.map(\.branch), ["feature/login-form"])
+        XCTAssertEqual(found.failures, [])
+    }
+
+    func testTheAgeReadStopsAtTheFileLimit() async throws {
+        for index in 0..<250 { try write("x", to: "file-\(index).txt", in: clone) }
+        let asked = Counter()
+        let found = await work(modified: { _ in asked.increment(); return Date(timeIntervalSince1970: 1_797_000_000) })
+        XCTAssertEqual(found.items.map(\.kind), [.uncommitted(250)])
+        XCTAssertEqual(asked.value, LocalWorkReader.ageFileLimit)
+    }
+
+    func testDetachedCommitsNothingKeepsAreListedAndKeptOnesAreNot() async throws {
+        try world.git(["switch", "--detach"], in: clone)
+        let kept = await work()
+        XCTAssertEqual(kept.items, [])
+        try world.git(["commit", "--allow-empty", "-m", "one"], in: clone)
+        try world.git(["commit", "--allow-empty", "-m", "two"], in: clone)
+        let listed = await work()
+        XCTAssertEqual(listed.items.map(\.kind), [.detached(2)])
+        XCTAssertNil(listed.items[0].branch)
+        XCTAssertNotNil(listed.items[0].lastTouched)
+        try world.git(["tag", "keep"], in: clone)
+        let tagged = await work()
+        XCTAssertEqual(tagged.items, [])
+    }
+
+    func testARebaseInProgressAddsNoDetachedRow() async throws {
+        try world.git(["switch", "-c", "feature/login-form"], in: clone)
+        try write("a", to: "a.txt", in: clone)
+        try world.git(["add", "a.txt"], in: clone); try world.git(["commit", "-m", "branch side"], in: clone)
+        try world.git(["switch", "main"], in: clone)
+        try write("b", to: "a.txt", in: clone)
+        try world.git(["add", "a.txt"], in: clone); try world.git(["commit", "-m", "main side"], in: clone)
+        try world.git(["switch", "feature/login-form"], in: clone)
+        _ = try? world.git(["rebase", "main"], in: clone)
+        let found = await work()
+        XCTAssertFalse(found.items.contains { if case .detached = $0.kind { return true } else { return false } })
+    }
+
+    func testEveryStashIsCountedAndDatedByTheOldest() async throws {
+        try write("x", to: "one.txt", in: clone)
+        try world.git(["stash", "push", "--include-untracked", "-m", "mine"], in: clone)
+        try write("x", to: "two.txt", in: clone)
+        try world.git(["stash", "push", "--include-untracked", "-m", BackToMainRunner.stashMessage(branch: "main", head: "abc1234")], in: clone)
+        let found = await work()
+        XCTAssertEqual(found.items.map(\.kind), [.stashes(2)])
+        XCTAssertNil(found.items[0].branch)
+        XCTAssertNotNil(found.items[0].lastTouched)
+    }
+
+    func testARepoWithNoCommitsHasNoRowsAndNoFailures() async throws {
+        let empty = try world.folder("Code/fresh")
+        try world.git(["init", "-b", "main"], in: empty)
+        let entry = await SyncEngine.live(RepoRef(name: "fresh", url: empty, owner: "acme-web", folder: empty.deletingLastPathComponent().path))
+        let listing = await LocalBranches.list(in: empty)
+        let found = await LocalWorkReader.read(repoName: "fresh", repo: empty, entry: entry, listing: listing, proofs: [:], inspect: { _ in true })
+        XCTAssertEqual(found, LocalWork())
+    }
+
+    func testUnlistedWorktreesAreAFailureNeverADetachedCheckout() async throws {
+        let entry = RepoLive(name: "api", path: clone.path, branch: "detached", defaultBranch: "main", worktrees: [], worktreesListed: false)
+        let found = await LocalWorkReader.checkoutWork(repoName: "api", repo: clone, entry: entry, inspect: { _ in true })
+        XCTAssertEqual(found.items, [])
+        XCTAssertEqual(found.failures.map(\.part), [.worktrees])
+    }
+
+    func testAFolderThatIsGoneIsAFailureForEachPartThatCouldNotBeRead() async throws {
+        let gone = try world.folder("Code").appendingPathComponent("vanished")
+        let entry = RepoLive(name: "vanished", path: gone.path, branch: "main", defaultBranch: "main", worktrees: [], worktreesListed: true)
+        let found = await LocalWorkReader.checkoutWork(repoName: "vanished", repo: gone, entry: entry, inspect: { _ in true })
+        XCTAssertEqual(found.items, [])
+        XCTAssertEqual(Set(found.failures.map(\.part)), [.uncommittedFiles, .stashes])
+    }
+}

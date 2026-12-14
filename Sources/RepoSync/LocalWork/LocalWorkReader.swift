@@ -94,3 +94,151 @@ enum LocalWorkReader {
         LocalWorkFailure(name: name, path: repo.path, part: .branches, reason: reason)
     }
 }
+
+extension LocalWorkReader {
+    static let ageFileLimit = 200
+
+    private static let detachedBranch = BackToMainItem.detachedLabel
+    private static let gitDirRead = ["rev-parse", "--absolute-git-dir"]
+    private static let headRead = ["rev-parse", "--verify", "-q", "HEAD"]
+    private static let keepingRefs = ["for-each-ref", "--contains"]
+    private static let keepingRefsLimit = ["--count=1", "refs/heads", "refs/tags", "refs/remotes"]
+    private static let commitsOnNoRef = ["rev-list", "--count"]
+    private static let noRefs = ["--not", "--branches", "--tags", "--remotes"]
+    private static let commitDate = ["log", "-1", "--format=%ct"]
+    private static let stashDates = ["stash", "list", "--format=%ct"]
+    private static let gitDirPrefix = "gitdir:"
+    private static let dotGit = ".git"
+    private static let readFailureReason = "Couldn't read the commits"
+
+    private struct Checkout {
+        let path: String
+        let branch: String?
+        let head: String?
+        let worktreeName: String?
+        let isRead: Bool
+    }
+
+    static func modificationDate(_ path: String) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+    }
+
+    static func read(
+        repoName: String, repo: URL, entry: RepoLive, listing: LocalBranches.Listing, proofs: [String: MergedProof],
+        inspect: @Sendable (String) -> Bool
+    ) async -> LocalWork {
+        let branches = await branchWork(repoName: repoName, repo: repo, listing: listing, proofs: proofs)
+        let checkouts = await checkoutWork(repoName: repoName, repo: repo, entry: entry, inspect: inspect)
+        return LocalWork(items: branches.items + checkouts.items, failures: branches.failures + checkouts.failures)
+    }
+
+    static func checkoutWork(
+        repoName: String, repo: URL, entry: RepoLive, inspect: @Sendable (String) -> Bool,
+        modified: @Sendable (String) -> Date? = LocalWorkReader.modificationDate
+    ) async -> LocalWork {
+        guard entry.worktreesListed else {
+            return LocalWork(items: [], failures: [failure(repoName, repo, .worktrees, "Couldn't list the worktrees")])
+        }
+        var work = LocalWork()
+        let checkouts = await checkouts(repo: repo, entry: entry, inspect: inspect)
+        for checkout in checkouts where checkout.isRead {
+            work = merged(work, await uncommittedWork(repoName: repoName, repo: repo, checkout: checkout, modified: modified))
+        }
+        for checkout in checkouts where checkout.branch == nil {
+            work = merged(work, await detachedWork(repoName: repoName, repo: repo, checkout: checkout))
+        }
+        return merged(work, await stashWork(repoName: repoName, repo: repo))
+    }
+
+    private static func uncommittedWork(
+        repoName: String, repo: URL, checkout: Checkout, modified: @Sendable (String) -> Date?
+    ) async -> LocalWork {
+        let found = await RepoInspector.changedFilesResult(in: URL(fileURLWithPath: checkout.path), includeUntracked: true)
+        if let reason = found.failure { return LocalWork(items: [], failures: [failure(repoName, repo, .uncommittedFiles, reason)]) }
+        guard !found.files.isEmpty else { return LocalWork() }
+        let touched = found.files.prefix(ageFileLimit).compactMap { modified(checkout.path + "/" + $0.path) }.max()
+        return LocalWork(items: [item(repoName, repo, checkout, .uncommitted(found.files.count), touched)], failures: [])
+    }
+
+    private static func checkouts(repo: URL, entry: RepoLive, inspect: @Sendable (String) -> Bool) async -> [Checkout] {
+        let ownBranch = entry.branch == detachedBranch ? nil : entry.branch
+        let ownHead = ownBranch == nil ? await headSHA(in: repo) : nil
+        let own = Checkout(path: repo.path, branch: ownBranch, head: ownHead, worktreeName: nil, isRead: true)
+        let linked = entry.worktrees.map { tree in
+            Checkout(
+                path: tree.path, branch: tree.branch == detachedBranch ? nil : tree.branch, head: tree.head.isEmpty ? nil : tree.head,
+                worktreeName: tree.folderName, isRead: !tree.prunable && inspect(tree.path)
+            )
+        }
+        return [own] + linked
+    }
+
+    private static func headSHA(in repo: URL) async -> String? {
+        let result = await Git.run(headRead, in: repo, timeout: timeout)
+        return result.ok && !result.trimmed.isEmpty ? result.trimmed : nil
+    }
+
+    private static func detachedWork(repoName: String, repo: URL, checkout: Checkout) async -> LocalWork {
+        func failed(_ reason: String) -> LocalWork { LocalWork(items: [], failures: [failure(repoName, repo, .worktrees, reason)]) }
+        guard let head = checkout.head else { return checkout.worktreeName == nil ? failed(readFailureReason) : LocalWork() }
+        if await operationInProgress(checkout, in: repo) { return LocalWork() }
+        let kept = await Git.run(keepingRefs + [head] + keepingRefsLimit, in: repo, timeout: timeout)
+        guard kept.ok else { return failed(RepoInspector.failureMessage(kept)) }
+        guard kept.trimmed.isEmpty else { return LocalWork() }
+        let count = await Git.run(commitsOnNoRef + [head] + noRefs, in: repo, timeout: timeout)
+        guard count.ok else { return failed(RepoInspector.failureMessage(count)) }
+        guard let commits = Int(count.trimmed) else { return failed(readFailureReason) }
+        guard commits > 0 else { return LocalWork() }
+        let date = await Git.run(commitDate + [head], in: repo, timeout: timeout)
+        let touched = date.ok ? TimeInterval(date.trimmed).map { Date(timeIntervalSince1970: $0) } : nil
+        return LocalWork(items: [item(repoName, repo, checkout, .detached(commits), touched)], failures: [])
+    }
+
+    private static func operationInProgress(_ checkout: Checkout, in repo: URL) async -> Bool {
+        guard let gitDir = await gitDirectory(of: checkout, in: repo) else { return false }
+        return RepoInspector.operation(gitDir: gitDir) != nil
+    }
+
+    // A linked worktree's folder may be outside the chosen folders, so its git directory comes from its .git file, not from running git there.
+    private static func gitDirectory(of checkout: Checkout, in repo: URL) async -> URL? {
+        if checkout.worktreeName == nil {
+            let result = await Git.run(gitDirRead, in: repo, timeout: timeout)
+            return result.ok ? URL(fileURLWithPath: result.trimmed) : nil
+        }
+        let pointer = URL(fileURLWithPath: checkout.path).appendingPathComponent(dotGit)
+        guard let text = try? String(contentsOf: pointer, encoding: .utf8), text.hasPrefix(gitDirPrefix) else { return nil }
+        let path = text.dropFirst(gitDirPrefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
+        return URL(fileURLWithPath: path)
+    }
+
+    private static func stashWork(repoName: String, repo: URL) async -> LocalWork {
+        let result = await Git.run(stashDates, in: repo, timeout: timeout)
+        guard result.ok else {
+            return LocalWork(items: [], failures: [failure(repoName, repo, .stashes, RepoInspector.failureMessage(result))])
+        }
+        let dates = result.stdout.split(separator: "\n").map { TimeInterval($0).map { Date(timeIntervalSince1970: $0) } }
+        guard !dates.isEmpty else { return LocalWork() }
+        let stash = LocalWorkItem(
+            repoName: repoName, repoPath: repo.path, folder: repo.path, branch: nil, worktreeName: nil,
+            kind: .stashes(dates.count), lastTouched: dates.compactMap { $0 }.min()
+        )
+        return LocalWork(items: [stash], failures: [])
+    }
+
+    private static func item(_ repoName: String, _ repo: URL, _ checkout: Checkout, _ kind: LocalWorkKind, _ touched: Date?) -> LocalWorkItem {
+        LocalWorkItem(
+            repoName: repoName, repoPath: repo.path, folder: checkout.path, branch: checkout.branch,
+            worktreeName: checkout.worktreeName, kind: kind, lastTouched: touched
+        )
+    }
+
+    private static func failure(_ name: String, _ repo: URL, _ part: LocalWorkPart, _ reason: String) -> LocalWorkFailure {
+        LocalWorkFailure(name: name, path: repo.path, part: part, reason: reason)
+    }
+
+    // One failure per part keeps LocalWorkFailure.id unique for a repo.
+    private static func merged(_ first: LocalWork, _ second: LocalWork) -> LocalWork {
+        let extra = second.failures.filter { new in !first.failures.contains { $0.part == new.part } }
+        return LocalWork(items: first.items + second.items, failures: first.failures + extra)
+    }
+}

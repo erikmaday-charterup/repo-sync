@@ -78,7 +78,7 @@ enum RepoInspector {
         return (parseStatus(result.stdout), nil)
     }
 
-    private static func failureMessage(_ result: CommandResult) -> String {
+    static func failureMessage(_ result: CommandResult) -> String {
         let message = SyncEngine.firstLine(result.stderr)
         return result.timedOut || message.isEmpty ? "Timed out" : message
     }
