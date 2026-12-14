@@ -6,6 +6,8 @@ enum LocalWorkReader {
     private static let commitCheck = ["cat-file", "-e"]
     private static let commitSuffix = "^{commit}"
     private static let remoteBranchNames = ["for-each-ref", "--format=%(refname:lstrip=2)", LocalBranches.remoteRefsPrefix]
+    private static let remoteNames = ["remote"]
+    private static let remoteSeparator = "/"
     private static let timeout: TimeInterval = 20
     private static let countFailureReason = "Couldn't count the commits"
 
@@ -32,7 +34,7 @@ enum LocalWorkReader {
         repoName: String, repo: URL, branches: [LocalBranch], proofs: [String: MergedProof]
     ) async -> LocalWork {
         var work = LocalWork()
-        var remoteNames: [String]?
+        var remotes: RemoteBranches?
         for branch in branches where branch.mayHaveLocalCommits && proofs[branch.name]?.merged != true {
             let heads = branch.state == .gone ? proofs[branch.name]?.mergedHeads ?? [] : []
             guard let count = await commitsOffRemotes(tip: branch.tip, in: repo, excluding: heads) else {
@@ -40,10 +42,10 @@ enum LocalWorkReader {
                 continue
             }
             guard count > 0 else { continue }
-            if branch.state != .gone, branch.state != .ahead, remoteNames == nil {
-                remoteNames = await remoteBranches(in: repo)
+            if branch.state != .gone, branch.state != .ahead, remotes == nil {
+                remotes = await remoteBranches(in: repo)
             }
-            guard let kind = kind(for: branch, count: count, remoteNames: remoteNames) else {
+            guard let kind = kind(for: branch, count: count, remotes: remotes) else {
                 if work.failures.isEmpty { work.failures.append(failure(repoName, repo, countFailureReason)) }
                 continue
             }
@@ -55,20 +57,33 @@ enum LocalWorkReader {
         return work
     }
 
-    private static func kind(for branch: LocalBranch, count: Int, remoteNames: [String]?) -> LocalWorkKind? {
+    private static func kind(for branch: LocalBranch, count: Int, remotes: RemoteBranches?) -> LocalWorkKind? {
         switch branch.state {
         case .gone: return .goneOnGitHub(count)
         case .none, .local:
-            guard let remoteNames else { return nil }
-            return remoteNames.contains { $0.hasSuffix("/" + branch.name) } ? .commits(count) : .neverPushed(count)
+            guard let remotes else { return nil }
+            return remotes.hasBranch(named: branch.name) ? .commits(count) : .neverPushed(count)
         case .inStep, .behind, .ahead: return .commits(count)
         }
     }
 
-    private static func remoteBranches(in repo: URL) async -> [String]? {
-        let result = await Git.run(remoteBranchNames, in: repo, timeout: timeout)
-        guard result.ok else { return nil }
-        return result.stdout.split(separator: "\n").map(String.init)
+    private struct RemoteBranches {
+        let remotes: [String]
+        let refs: Set<String>
+
+        func hasBranch(named name: String) -> Bool {
+            remotes.contains { refs.contains($0 + remoteSeparator + name) }
+        }
+    }
+
+    private static func remoteBranches(in repo: URL) async -> RemoteBranches? {
+        let remotes = await Git.run(remoteNames, in: repo, timeout: timeout)
+        let refs = await Git.run(remoteBranchNames, in: repo, timeout: timeout)
+        guard remotes.ok, refs.ok else { return nil }
+        return RemoteBranches(
+            remotes: remotes.stdout.split(separator: "\n").map(String.init),
+            refs: Set(refs.stdout.split(separator: "\n").map(String.init))
+        )
     }
 
     private static func commitExists(_ sha: String, in repo: URL) async -> Bool {

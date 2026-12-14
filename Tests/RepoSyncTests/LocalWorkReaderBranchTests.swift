@@ -109,6 +109,16 @@ final class LocalWorkReaderBranchTests: XCTestCase {
         XCTAssertEqual(kinds(found), ["release": .neverPushed(1)])
     }
 
+    func testALocalBranchIsNotPushedJustBecauseAnotherNameEndsWithIt() async throws {
+        try world.git(["switch", "-c", "chore/typos"], in: clone)
+        try world.git(["commit", "--allow-empty", "-m", "typos"], in: clone)
+        try world.git(["push", "origin", "chore/typos"], in: clone)
+        try world.git(["switch", "-c", "typos", "main"], in: clone)
+        try world.git(["commit", "--allow-empty", "-m", "more typos"], in: clone)
+        let found = await work()
+        XCTAssertEqual(kinds(found), ["typos": .neverPushed(1)])
+    }
+
     func testAnUnreadableListingIsAFailureNotAnEmptyList() async throws {
         let found = await LocalWorkReader.branchWork(repoName: "api", repo: clone, listing: .unreadable("fatal: not a git repository"), proofs: [:])
         XCTAssertEqual(found, LocalWork(items: [], failures: [
