@@ -86,6 +86,8 @@ enum RepoTable {
         Set(rows.map { RepoPaths.key(RepoPaths.folder(of: $0.path)) }).count > 1
     }
 
+    static let filterPlaceholder = "Filter"
+
     static func filterPrompt(showsFolders: Bool) -> String {
         showsFolders ? "Filter repos, branches or folders" : "Filter repos or branches"
     }
@@ -218,7 +220,7 @@ enum RepoScope: String, CaseIterable, Identifiable {
 }
 
 struct ReposView: View {
-    static let minimumWidth: CGFloat = 910
+    static let minimumWidth: CGFloat = 840
     @EnvironmentObject private var model: AppModel
     @State private var scope: RepoScope
     @State private var query: String
@@ -234,30 +236,22 @@ struct ReposView: View {
     var body: some View {
         let all = rows
         let shown = filtered(all).sorted(using: sortOrder)
+        let filterPrompt = RepoTable.filterPrompt(showsFolders: scope == .worktrees || RepoTable.showsFolderColumn(all))
 
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Picker("Show", selection: $scope) {
-                    Text("All \(all.count)").tag(RepoScope.all)
-                    Text("Not pulled \(all.filter { $0.statusRank > 0 }.count)").tag(RepoScope.notPulled)
-                    Text("\(offTitle) \(all.filter(\.isOffDefault).count)").tag(RepoScope.offMain)
-                    Text("Worktrees \(model.worktreeDetails.count)").tag(RepoScope.worktrees)
-                    Text(BranchCopy.scope(model.leftoverBranches.count)).tag(RepoScope.branches)
-                    Text(LocalWorkCopy.scope(model.localWork.items.count)).tag(RepoScope.localWork)
-                    if archivedCount > 0 { Text(GitHubChangeCopy.archivedScope(archivedCount)).tag(RepoScope.archived) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
+            HStack(spacing: Toolbar.spacing) {
+                ScopeTabs(selection: $scope, tabs: ScopeTabCopy.tabs(counts(all), defaultBranches: offDefaultBranches))
 
-                Spacer()
+                Spacer(minLength: 0)
 
-                HStack(spacing: 5) {
+                HStack(spacing: Toolbar.filterIconSpacing) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                    TextField(RepoTable.filterPrompt(showsFolders: scope == .worktrees || RepoTable.showsFolderColumn(all)), text: $query)
+                    TextField(RepoTable.filterPlaceholder, text: $query)
                         .textFieldStyle(.plain)
                         .focused($filterFocused)
                         .onExitCommand { query = "" }
+                        .help(filterPrompt)
+                        .accessibilityLabel(filterPrompt)
                     if !query.isEmpty {
                         Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
                             .buttonStyle(.plain)
@@ -266,15 +260,16 @@ struct ReposView: View {
                     }
                 }
                 .font(.rs(.body))
-                .padding(.horizontal, 7)
-                .frame(minWidth: 120, idealWidth: 220, maxWidth: 220)
-                .frame(height: 24)
-                .background(RoundedRectangle(cornerRadius: Radius.m).fill(Color.primary.opacity(0.06)))
-                .background(Button("Filter") { filterFocused = true }.keyboardShortcut("f", modifiers: .command).opacity(0).accessibilityHidden(true))
+                .padding(.horizontal, Toolbar.filterPadding)
+                .frame(minWidth: Toolbar.filterMinWidth, idealWidth: Toolbar.filterIdealWidth, maxWidth: Toolbar.filterIdealWidth)
+                .frame(height: Toolbar.height)
+                .background(RoundedRectangle(cornerRadius: Radius.m).fill(Surface.subtle))
+                .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Surface.controlBorder, lineWidth: Surface.borderWidth))
+                .background(Button(RepoTable.filterPlaceholder) { filterFocused = true }.keyboardShortcut("f", modifiers: .command).opacity(0).accessibilityHidden(true))
                 .background(Button("Clear filter") { query = "" }.keyboardShortcut(.escape, modifiers: []).disabled(query.isEmpty).opacity(0).accessibilityHidden(true))
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.horizontal, Toolbar.horizontalInset)
+            .padding(.vertical, Toolbar.verticalInset)
 
             if scope == .worktrees {
                 WorktreesTab(query: query)
@@ -369,7 +364,7 @@ struct ReposView: View {
             }
 
             HStack {
-                Text(RepoTable.footer(shown: shown.count, total: all.count))
+                Text(RepoTable.footer(shown: shown.count, total: all.count)).monospacedDigit()
                 Spacer()
                 Text(RepoTable.hint)
             }
@@ -384,7 +379,7 @@ struct ReposView: View {
         TableColumn("Repo", value: \.name, comparator: .localizedStandard) { row in
             HStack(spacing: 7) {
                 Circle().fill(row.mark ?? .clear).frame(width: 6, height: 6)
-                Text(row.name)
+                Text(row.name).font(.rs(.callout))
             }
         }
         .width(min: widths.repo.min, ideal: widths.repo.ideal, max: widths.repo.max)
@@ -441,9 +436,9 @@ struct ReposView: View {
         .width(min: widths.worktrees.min, ideal: widths.worktrees.ideal, max: widths.worktrees.max)
     }
 
-    private var offTitle: String {
+    private var offDefaultBranches: [String] {
         let off = model.live.filter(\.isOffDefault)
-        return BackToMainLabel.offTitle(defaultBranches: (off.isEmpty ? model.live : off).map(\.defaultBranch))
+        return (off.isEmpty ? model.live : off).map(\.defaultBranch)
     }
 
     private var rows: [RepoTableRow] {
@@ -452,6 +447,14 @@ struct ReposView: View {
 
     private var archivedCount: Int {
         RepoTable.archived(rows).count
+    }
+
+    private func counts(_ all: [RepoTableRow]) -> ScopeCounts {
+        ScopeCounts(
+            all: all.count, notPulled: all.filter { $0.statusRank > 0 }.count, offMain: all.filter(\.isOffDefault).count,
+            worktrees: model.worktreeDetails.count, branches: model.leftoverBranches.count, localWork: model.localWork.items.count,
+            archived: RepoTable.archived(all).count
+        )
     }
 
     private func filtered(_ rows: [RepoTableRow]) -> [RepoTableRow] {

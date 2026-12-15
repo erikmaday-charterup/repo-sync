@@ -85,6 +85,7 @@ final class RepoTableTests: XCTestCase {
         XCTAssertEqual(several.filter { RepoTable.matches($0, query: "revops") }.map(\.id), ["\(revops)/docs"])
         XCTAssertEqual(one.filter { RepoTable.matches($0, query: "co") }.map(\.id), [])
         XCTAssertEqual(one.filter { RepoTable.matches($0, query: "do") }.map(\.id), ["\(eng)/docs"])
+        XCTAssertEqual(RepoTable.filterPlaceholder, "Filter")
         XCTAssertEqual(RepoTable.filterPrompt(showsFolders: true), "Filter repos, branches or folders")
         XCTAssertEqual(RepoTable.filterPrompt(showsFolders: false), "Filter repos or branches")
     }
@@ -229,6 +230,5 @@ final class RepoTableTests: XCTestCase {
     func testTheMostUsefulChangeIsTheOneShown() {
         XCTAssertEqual(GitHubChange(archived: true, renamedTo: "core-api").status, "Renamed to core-api on GitHub")
         XCTAssertEqual(GitHubChange(archived: true, renamedTo: "core-api", movedTo: "other-org").status, "Moved to other-org on GitHub")
-        XCTAssertEqual(GitHubChangeCopy.archivedScope(3), "Archived 3")
     }
 }

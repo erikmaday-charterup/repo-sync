@@ -3,7 +3,6 @@ import XCTest
 
 final class BranchCopyTests: XCTestCase {
     func testCountsReadNaturally() {
-        XCTAssertEqual(BranchCopy.scope(5), "Branches 5")
         XCTAssertEqual(BranchCopy.deleteAll(3), "Delete 3 merged branches")
         XCTAssertEqual(BranchCopy.deleteAll(1), "Delete 1 merged branch")
         XCTAssertEqual(BranchCopy.menuRow(3), "3 merged branches to clean up")

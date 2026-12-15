@@ -51,7 +51,7 @@ struct WorktreesTab: View {
                 TableColumn("Repo", value: \.repo, comparator: .localizedStandard) { row in
                     HStack(spacing: 7) {
                         Circle().fill(row.changes == .folderGone ? Palette.attention : .clear).frame(width: 6, height: 6)
-                        RepoLabel.text(row.repo, hint: row.repoHint)
+                        RepoLabel.text(row.repo, hint: row.repoHint).font(.rs(.callout))
                     }
                 }
                 .width(min: 100, ideal: 120)
@@ -75,7 +75,7 @@ struct WorktreesTab: View {
                 .width(min: 140, ideal: 190)
 
                 TableColumn("Changes", value: \.changes.sortRank) { row in
-                    changesCell(row.changes)
+                    changesCell(row.changes).monospacedDigit()
                 }
                 .width(min: 130, ideal: 130)
 
@@ -114,7 +114,7 @@ struct WorktreesTab: View {
             }
 
             HStack(spacing: 12) {
-                Text(WorktreeListing.footer(shown: shown.count, all: all))
+                Text(WorktreeListing.footer(shown: shown.count, all: all)).monospacedDigit()
                 Spacer()
                 if stale > 0 {
                     CleanUpButton(title: WorktreeListing.cleanUpTitle(stale: stale)) { model.cleanUpStaleWorktrees() }

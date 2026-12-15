@@ -458,7 +458,7 @@ enum Headless {
         model.showPreviewStatuses(sample.statuses, pendingDeletionPaths: [], repos: sample.repos)
         model.showPreviewGitHubChanges(repos: sample.repos, archived: sample.archived)
         render("repos-github-changes", ReposView().frame(width: ReposView.minimumWidth, height: 400))
-        render("repos-github-changes-archived", ReposView(scope: .archived).frame(width: ReposView.minimumWidth, height: 300))
+        render("repos-github-changes-archived", ReposView(scope: .archived).frame(width: ReposView.minimumWidth, height: 360))
 
         model.showPreviewStatuses(previousStatuses, pendingDeletionPaths: previousDeleted, repos: previousRepos)
         model.showPreviewGitHubChanges(repos: previousRepos, archived: previousArchived)
@@ -575,11 +575,16 @@ enum Headless {
         private let folder = sampleHome.appendingPathComponent("Code").path
         private let names = ["api", "web-app", "docs-site", "core-api", "reports"]
         private let branches = ["feature/login-form", "fix/rate-limits", "chore/typos", "spike/new-cache", "old/experiment"]
+        // Two default branches give the longest off-default tab title.
+        private let defaultBranches = ["main", "master"]
 
         var live: [RepoLive] {
             (0..<Self.size).map { index in
                 let name = "\(names[index % names.count])-\(index)"
-                return RepoLive(name: name, path: "\(folder)/\(name)", branch: branches[index % branches.count], defaultBranch: "main", worktrees: [])
+                return RepoLive(
+                    name: name, path: "\(folder)/\(name)", branch: branches[index % branches.count],
+                    defaultBranch: defaultBranches[index % defaultBranches.count], worktrees: []
+                )
             }
         }
 
