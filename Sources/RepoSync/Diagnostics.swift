@@ -2,10 +2,11 @@ import Foundation
 
 // Takes every name, path, link and address out of text that will be read in public.
 struct Redactor {
-    static let name = "<name>"
-    static let path = "<path>"
-    static let link = "<link>"
-    static let account = "<account>"
+    // Square brackets, since GitHub drops a word in angle brackets as an unknown tag.
+    static let name = "[name]"
+    static let path = "[path]"
+    static let link = "[link]"
+    static let account = "[account]"
     private static let plainBranches: Set<String> = ["main", "master"]
 
     private let repos: [String: String]
@@ -33,7 +34,9 @@ struct Redactor {
     // Git and GitHub's own words with everything else cleaned away; nil when none of them is left.
     // A repo called "access" doesn't change "unable to access", since a label there would say what the repo is called.
     func gitText(_ text: String) -> String? {
-        let masked = Self.replacing(pieces(text, keeping: GitWords.all), Pattern.word) { GitWords.all.contains($0.lowercased()) ? nil : Self.name }
+        // On one line, so no line of the report starts with a placeholder and a colon, which Markdown would hide.
+        let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let masked = Self.replacing(pieces(line, keeping: GitWords.all), Pattern.word) { GitWords.all.contains($0.lowercased()) ? nil : Self.name }
         let keepsAWord = masked.contains { piece in
             if case .text(let text) = piece { return Pattern.word.firstMatch(in: text, range: Self.range(of: text)) != nil }
             return false
@@ -156,12 +159,16 @@ struct Redactor {
         }
     }
 
+    // With a space between them, Markdown shows both brackets instead of making a link.
+    private static let markdownLink = "]("
+    private static let plainBrackets = "] ("
+
     private static func joined(_ pieces: [Piece]) -> String {
         pieces.map { piece in
             switch piece {
             case .text(let text), .label(let text): return text
             }
-        }.joined()
+        }.joined().replacingOccurrences(of: markdownLink, with: plainBrackets)
     }
 
     private static func range(of text: String) -> NSRange {
@@ -181,6 +188,7 @@ enum GitWords {
         "couldn't find remote ref does not point to a valid object needs merge key does not contain a section",
         "your local changes to the following files would be overwritten by merge checkout",
         "the following untracked working tree files would be overwritten by merge",
+        "rejected fetch first non-fast-forward",
         "not possible to fast-forward aborting refusing to merge unrelated histories",
         "you have not concluded your merge you have unmerged files",
         "detected dubious ownership in repository at unsafe repository",
@@ -429,7 +437,7 @@ enum Diagnostics {
     private static func problem(_ problem: (name: String, reason: String), _ redactor: Redactor) -> String {
         let isOtherRepos = problem.name == OrganizationRows.otherReposLabel
         let name = isOtherRepos ? problem.name : redactor.organization(problem.name)
-        return "\(name): \(DiagnosticsReason.text(problem.reason, redactor: redactor))"
+        return "\(name), failed: \(DiagnosticsReason.text(problem.reason, redactor: redactor))"
     }
 
     private static func onOff(_ on: Bool) -> String {
