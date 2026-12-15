@@ -1023,7 +1023,7 @@ private struct Warning: View {
     let text: String
 
     var body: some View {
-        WarningText(text: text, color: Palette.failure)
+        WarningText(text: text, tone: .failure)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 10)
             .padding(.vertical, 8)

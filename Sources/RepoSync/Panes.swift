@@ -683,7 +683,7 @@ struct SettingsPane: View {
                 if let note = AccessGuidance.settingsNote(access: model.access, setupProblem: model.setupProblem, overHTTPS: model.accessCheckedOverHTTPS),
                    !model.isCheckingAccess {
                     RowNotes {
-                        RowNote(text: note.message, warning: true, color: Palette.failure)
+                        RowNote(text: note.message, warning: true, tone: .failure)
                         if let command = note.command { CopyableCommand(command: command).padding(.top, 2) }
                     }
                     .padding(.horizontal, 10)
@@ -715,7 +715,7 @@ struct SettingsPane: View {
     private func setupProblemNote(_ problem: SetupItem) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             RowNotes {
-                RowNote(text: GitHubSettingsRows.note(problem), warning: true, color: Palette.failure)
+                RowNote(text: GitHubSettingsRows.note(problem), warning: true, tone: .failure)
             }
             HStack(spacing: 8) {
                 if let command = problem.command { CopyableCommand(command: command) }
@@ -1161,11 +1161,11 @@ struct RowNotes<Content: View>: View {
 private struct RowNote: View {
     let text: String
     var warning = false
-    var color: Color = Palette.attention
+    var tone = MarkTone.attention
 
     var body: some View {
         if warning {
-            WarningText(text: text, color: color, size: 11)
+            WarningText(text: text, tone: tone, size: 11)
         } else {
             Text(text).font(.rs(.caption)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }

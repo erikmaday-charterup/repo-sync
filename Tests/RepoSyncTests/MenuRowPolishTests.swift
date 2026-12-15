@@ -3,8 +3,8 @@ import XCTest
 
 final class MenuRowPolishTests: XCTestCase {
     func testRedProblemMarksKeepFullStrength() {
-        XCTAssertTrue(FailureMark.isProblem(.red))
-        XCTAssertFalse(FailureMark.isProblem(.orange))
+        XCTAssertTrue(MarkTone.failure.isProblem)
+        XCTAssertFalse(MarkTone.attention.isProblem)
         XCTAssertTrue(RepoTable.statusSymbol(for: .failed(reason: "timed out")).isProblem)
         XCTAssertFalse(RepoTable.statusSymbol(for: .skipped(reason: "local changes", behind: 0)).isProblem)
         XCTAssertFalse(RepoTable.statusSymbol(for: .current).isProblem)

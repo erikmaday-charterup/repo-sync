@@ -24,7 +24,7 @@ struct FolderStep: View {
             if let hint = onboarding.folderHint {
                 Text(hint).font(.rs(.body)).foregroundStyle(.secondary)
             } else if let error = onboarding.folderError {
-                WarningText(text: error, color: Palette.failure)
+                WarningText(text: error, tone: .failure)
             }
         }
     }

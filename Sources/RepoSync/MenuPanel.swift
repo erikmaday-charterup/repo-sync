@@ -322,7 +322,7 @@ private struct AccessBanner: View {
                 if guidance.command == nil && !guidance.offersSetup {
                     ProblemNote(text: guidance.message, warning: stopped, action: guidance.action)
                 } else if stopped {
-                    WarningText(text: guidance.message, color: Palette.failure)
+                    WarningText(text: guidance.message, tone: .failure)
                 } else {
                     Text(guidance.message).font(.rs(.body)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
                 }
@@ -353,7 +353,7 @@ private struct ProblemSummaryLine: View {
             Button(action: showProblems) {
                 // WarningText's look, held to one line so it never pushes the stats down.
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    FailureMark(color: Palette.failure)
+                    FailureMark(tone: .failure)
                     Text(summary).font(.rs(.body)).foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
                     Image(systemName: "chevron.down")
                         .font(.rs(.micro, weight: .semibold))
@@ -434,7 +434,7 @@ private struct ProblemNote: View {
 
     @ViewBuilder private var message: some View {
         if warning {
-            WarningText(text: text, color: Palette.failure)
+            WarningText(text: text, tone: .failure)
         } else {
             Text(text).font(.rs(.body)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
         }
@@ -1291,7 +1291,7 @@ private struct UpdateRow: View {
     var body: some View {
         HStack(spacing: 4) {
             if failed && !installing {
-                WarningText(text: title, color: Palette.failure)
+                WarningText(text: title, tone: .failure)
             } else {
                 Text(title).font(.rs(.body)).foregroundStyle(.secondary)
             }

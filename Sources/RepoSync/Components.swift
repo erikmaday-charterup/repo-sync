@@ -68,17 +68,28 @@ struct StatusAnimation<Value: Equatable>: ViewModifier {
     }
 }
 
-struct FailureMark: View {
-    var color: Color = Palette.attention
-    var size: CGFloat = 11
+enum MarkTone: Equatable {
+    case attention, failure
 
-    static func isProblem(_ color: Color) -> Bool { color == Palette.failure }
+    var color: Color {
+        switch self {
+        case .attention: return Palette.attention
+        case .failure: return Palette.failure
+        }
+    }
+
+    var isProblem: Bool { self == .failure }
+}
+
+struct FailureMark: View {
+    var tone = MarkTone.attention
+    var size: CGFloat = 11
 
     var body: some View {
         Image(systemName: "exclamationmark.triangle.fill")
-            .statusSymbolRendering(problem: Self.isProblem(color))
+            .statusSymbolRendering(problem: tone.isProblem)
             .font(.rs(size: size))
-            .foregroundStyle(color)
+            .foregroundStyle(tone.color)
             .accessibilityLabel("Warning")
     }
 }
@@ -86,12 +97,12 @@ struct FailureMark: View {
 // A warning reads in the normal text color; the mark beside it carries the color, so color is never the only sign.
 struct WarningText: View {
     let text: String
-    var color: Color = Palette.attention
+    var tone = MarkTone.attention
     var size: CGFloat = 12
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            FailureMark(color: color, size: size - 1)
+            FailureMark(tone: tone, size: size - 1)
             Text(text).font(.rs(size: size)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
         }
     }
