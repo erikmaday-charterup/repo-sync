@@ -38,6 +38,11 @@ enum NetworkCost: Equatable {
 enum SyncHold: Equatable {
     case paused(SyncPause), hotspot, lowData, lowPower
 
+    var pause: SyncPause? {
+        if case .paused(let pause) = self { return pause }
+        return nil
+    }
+
     static let lowPowerInterval: TimeInterval = 24 * 60 * 60
 
     struct Conditions {

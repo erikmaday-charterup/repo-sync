@@ -63,6 +63,7 @@ enum Headless {
             renderCloneHold(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderEveryBanner(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderAllGood(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            renderHolds(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             snapshot(MenuBarIconSheet(), appearance: appearance, to: outDir.appendingPathComponent("menu-bar-icon-\(suffix).png"))
         }
         exit(0)
@@ -1307,6 +1308,31 @@ enum Headless {
         showMenuSample(model)
     }
 
+    @MainActor
+    private static func renderHolds(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        func render<V: View>(_ name: String, _ view: V) {
+            snapshot(view.environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        let waits = (low: model.waitsInLowPower, hotspots: model.waitsOnHotspots)
+        model.pane = .main
+        showMenuSample(model)
+        model.showPreviewOnline(lastSync: Date().addingTimeInterval(-23 * 3600))
+        model.showPreviewHold(pause: .tomorrowMorning(from: Date(), calendar: .current))
+        render("main-paused", MenuPanel())
+        model.showPreviewHold(isLowPower: true)
+        render("main-low-power", MenuPanel())
+        model.showPreviewHold(networkCost: .hotspot)
+        model.showPreviewOnline(lastSync: Date().addingTimeInterval(-2 * 3600))
+        render("main-hotspot", MenuPanel())
+        model.waitsInLowPower = false
+        model.waitsOnHotspots = true
+        render("settings-schedule-waits", SettingsPage().pagePreview())
+        model.waitsInLowPower = waits.low
+        model.waitsOnHotspots = waits.hotspots
+        model.showPreviewHold()
+        showMenuSample(model)
+    }
+
     // Shorter than what a 13-inch screen leaves the panel with the Dock showing.
     static let shortScreenLimit: CGFloat = 600
 
@@ -1705,7 +1731,10 @@ private struct MenuBarIconSheet: View {
         ("Attention, syncing", MenuBarIconState(badge: .attention, isSyncing: true), 1),
         ("Failure, syncing", MenuBarIconState(badge: .failure, isSyncing: true), 1),
         ("Update", MenuBarIconState(badge: .update, isSyncing: false), 1),
-        ("Update, syncing", MenuBarIconState(badge: .update, isSyncing: true), 1)
+        ("Update, syncing", MenuBarIconState(badge: .update, isSyncing: true), 1),
+        ("Paused", MenuBarIconState(badge: nil, isSyncing: false, isPaused: true), 1),
+        ("Paused, failure", MenuBarIconState(badge: .failure, isSyncing: false, isPaused: true), 1),
+        ("Paused, syncing", MenuBarIconState(badge: nil, isSyncing: true, isPaused: true), 1)
     ]
 
     var body: some View {

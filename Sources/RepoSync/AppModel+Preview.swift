@@ -8,6 +8,12 @@ extension AppModel {
         progress = (done, total)
     }
 
+    func showPreviewHold(pause: SyncPause? = nil, networkCost: NetworkCost = .normal, isLowPower: Bool = false) {
+        self.pause = pause
+        self.networkCost = networkCost
+        self.isLowPower = isLowPower
+    }
+
     func showPreviewIdle() {
         isSyncing = false
         isCloning = false

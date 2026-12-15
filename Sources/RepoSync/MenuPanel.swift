@@ -111,7 +111,7 @@ extension AppModel {
             isSyncing: isSyncing, isCloning: isCloning, isStoppingClones: isCloning && cloneActivity.stopped,
             done: progress.done, total: progress.total, tally: repoTally,
             access: access, reachability: reachability, overHTTPS: accessCheckedOverHTTPS,
-            lastSync: lastSync, nextSync: nextSync
+            lastSync: lastSync, nextSync: nextSync, hold: hold(at: Date())
         )
     }
 
@@ -130,7 +130,11 @@ private struct StatusHeader: View {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(StatusLine.headline(state)).text(.title, .semibold)
-                        Text(StatusLine.detail(state, now: context.date)).text(.small, .regular, Palette.ink2)
+                        HStack(spacing: 6) {
+                            Text(StatusLine.detail(state, now: context.date)).text(.small, .regular, Palette.ink2)
+                            if state.isPaused { TextButton(title: SyncHoldCopy.resume) { model.resumeSyncing() } }
+                        }
+                        .frame(height: Metric.detailLine)
                     }
                     .lineLimit(1)
                     .monospacedDigit()
@@ -732,6 +736,15 @@ private struct MoreMenu: View {
                     ReposWindow.open(.settings, model: model)
                 }
                 .disabled(model.updateCheck == .checking || model.isInstallingUpdate)
+            }
+            if model.activePause(at: Date()) != nil {
+                Button(SyncHoldCopy.resumeMenu) { model.resumeSyncing() }
+            } else {
+                Menu(SyncHoldCopy.pauseMenu) {
+                    Button(SyncHoldCopy.oneHour) { model.pauseSyncing(.oneHour(from: Date())) }
+                    Button(SyncHoldCopy.tomorrow) { model.pauseSyncing(.tomorrowMorning(from: Date(), calendar: .current)) }
+                    Button(SyncHoldCopy.untilResumed) { model.pauseSyncing(.untilResumed) }
+                }
             }
             Button(HistoryCopy.openLog) { model.openLog() }
             Divider()

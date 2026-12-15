@@ -205,6 +205,44 @@ final class MenuBarIconTests: XCTestCase {
     }
 
     // The icon drawn at 2x unless told otherwise, on a clear background, read at points in its own coordinates (origin at the lower left).
+    func testPausedFadesOnlyTheStackedCards() {
+        let paused = Pixels(MenuBarIcon.image(for: MenuBarIconState(badge: nil, isSyncing: false, isPaused: true)))
+        let idle = Pixels(MenuBarIcon.image(for: .idle))
+        XCTAssertLessThan(alpha(paused.frontCard), alpha(idle.frontCard) - 0.3)
+        XCTAssertGreaterThan(alpha(paused.frontCard), 0.2)
+    }
+
+    func testPausedKeepsTheBadgeAtFullStrength() {
+        let failing = Pixels(MenuBarIcon.image(for: MenuBarIconState(badge: .failure, isSyncing: false, isPaused: true)))
+        XCTAssertTrue(failing.isFailureDot)
+        XCTAssertTrue(Pixels(MenuBarIcon.image(for: MenuBarIconState(badge: .attention, isSyncing: false, isPaused: true))).isDot(.systemOrange))
+        let plain = Pixels(MenuBarIcon.image(for: MenuBarIconState(badge: .failure, isSyncing: false)))
+        let mark = MenuBarIcon.badgeRect(.failure, in: NSRect(origin: .zero, size: MenuBarIcon.size))
+        for dx in stride(from: -4.0, through: 4.0, by: 1.0) {
+            let point = NSPoint(x: mark.midX + dx, y: mark.midY)
+            XCTAssertEqual(alpha(failing.color(at: point)), alpha(plain.color(at: point)), accuracy: 0.01)
+        }
+    }
+
+    func testPausedWhileSyncingLooksLikeSyncing() {
+        let paused = Pixels(MenuBarIcon.image(for: MenuBarIconState(badge: nil, isSyncing: true, isPaused: true)))
+        let plain = Pixels(MenuBarIcon.image(for: syncing))
+        XCTAssertEqual(alpha(paused.frontCard), alpha(plain.frontCard), accuracy: 0.01)
+        XCTAssertEqual(alpha(paused.disc), alpha(plain.disc), accuracy: 0.01)
+    }
+
+    func testPausedStaysATemplateWithoutABadge() {
+        XCTAssertTrue(MenuBarIcon.image(for: MenuBarIconState(badge: nil, isSyncing: false, isPaused: true)).isTemplate)
+    }
+
+    func testPausedIsDescribed() {
+        XCTAssertEqual(MenuBarIcon.image(for: MenuBarIconState(badge: nil, isSyncing: false, isPaused: true)).accessibilityDescription, "Repo Sync, paused")
+        XCTAssertEqual(
+            MenuBarIcon.image(for: MenuBarIconState(badge: .failure, isSyncing: false, isPaused: true)).accessibilityDescription,
+            "Repo Sync, paused, has a problem"
+        )
+    }
+
     private struct Pixels {
         let rep: NSBitmapImageRep
         let scale: CGFloat
@@ -226,6 +264,9 @@ final class MenuBarIconTests: XCTestCase {
         func color(at point: NSPoint) -> NSColor {
             rep.colorAt(x: Int(point.x * scale), y: rep.pixelsHigh - 1 - Int(point.y * scale)) ?? .clear
         }
+
+        // Inside the front card, clear of the sync disc and the badge.
+        var frontCard: NSColor { color(at: NSPoint(x: 10, y: 6)) }
 
         // A point on the disc's solid rim, right of anything the stack draws.
         var disc: NSColor { color(at: NSPoint(x: MenuBarIcon.size.width - 1.5, y: 5)) }

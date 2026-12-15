@@ -486,6 +486,16 @@ private struct ScheduleSettings: View {
             } notes: {
                 SettingsNote(LoginItemCopy.reason)
             }
+            SettingsRow(SyncHoldCopy.lowPowerSwitch) {
+                SettingsSwitch(title: SyncHoldCopy.lowPowerSwitch, isOn: $model.waitsInLowPower)
+            } notes: {
+                SettingsNote(SyncHoldCopy.lowPowerNote)
+            }
+            SettingsRow(SyncHoldCopy.hotspotSwitch) {
+                SettingsSwitch(title: SyncHoldCopy.hotspotSwitch, isOn: $model.waitsOnHotspots)
+            } notes: {
+                SettingsNote(SyncHoldCopy.hotspotNote)
+            }
         }
     }
 }

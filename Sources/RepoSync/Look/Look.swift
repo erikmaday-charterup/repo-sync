@@ -84,6 +84,8 @@ enum Metric {
     static let rowRadius: CGFloat = 7
     static let menuFooter: CGFloat = 38
     static let textAction: CGFloat = 22
+    // The status line's height with or without a Resume beside it, so pausing never moves the header.
+    static let detailLine: CGFloat = 14
     static let sheetWidth: CGFloat = 400
     static let sidebar: CGFloat = 184
     static let window = CGSize(width: 820, height: 464)

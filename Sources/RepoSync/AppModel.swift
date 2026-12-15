@@ -671,7 +671,8 @@ final class AppModel: ObservableObject {
     var accessGuidance: AccessGuidance? {
         AccessGuidance.make(
             folderMissing: folderMissing, folderCount: sources.distinctFolderCount, folder: sources.folders.first, unreadable: allUnreadableFolders,
-            access: access, problem: setupProblem, overHTTPS: accessCheckedOverHTTPS, reachability: reachability, isHeld: hold(at: Date()) != nil
+            access: access, problem: setupProblem, overHTTPS: accessCheckedOverHTTPS, reachability: reachability,
+            isHeld: hold(at: Date()) != nil, isPaused: activePause(at: Date()) != nil
         )
     }
 

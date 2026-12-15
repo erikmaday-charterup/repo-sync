@@ -49,6 +49,10 @@ enum StatusLine {
         var overHTTPS = true
         var lastSync: Date?
         var nextSync: Date?
+        var hold: SyncHold?
+
+        // Only the person's pause has a Resume; a sync running shows its progress instead.
+        var isPaused: Bool { !isSyncing && hold?.pause != nil }
     }
 
     static let checkingGitHub = "Checking GitHub"
@@ -71,14 +75,21 @@ enum StatusLine {
         return counts(state.tally)
     }
 
-    static func detail(_ state: State, now: Date) -> String {
+    static func detail(_ state: State, now: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
         if state.isSyncing {
             if state.isStoppingClones { return StoppedCloningCopy.stopping }
             if state.total == 0 { return checkingGitHub }
             return state.lastSync == nil ? firstSync : "Last synced \(ago(state, now: now))"
         }
+        if let pause = state.hold?.pause {
+            return SyncHoldCopy.paused(pause, now: now, calendar: calendar, locale: locale)
+        }
         if state.reachability == .offline {
             return state.lastSync == nil ? "Waiting for a connection" : "Synced \(ago(state, now: now)), waiting for a connection"
+        }
+        if let reason = state.hold.flatMap(SyncHoldCopy.reason) {
+            guard state.lastSync != nil else { return reason.prefix(1).uppercased() + reason.dropFirst() }
+            return "Synced \(ago(state, now: now)), \(reason)"
         }
         let next = NextSyncText.text(next: state.nextSync, now: now, reachability: state.reachability)
         let phrase = state.nextSync == nil ? lowercasingFirst(next) : "next \(lowercasingFirst(next))"
@@ -87,8 +98,8 @@ enum StatusLine {
     }
 
     // The sidebar has room for when it last synced, not for when it will again.
-    static func shortDetail(_ state: State, now: Date) -> String {
-        let whole = detail(state, now: now)
+    static func shortDetail(_ state: State, now: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
+        let whole = detail(state, now: now, calendar: calendar, locale: locale)
         return whole.range(of: ", ").map { String(whole[..<$0.lowerBound]) } ?? whole
     }
 

@@ -136,4 +136,71 @@ final class StatusLineTests: XCTestCase {
         XCTAssertEqual(tally, RepoTally(current: 2, offDefault: 1, notPulled: 1, failed: 1, waiting: 1))
         XCTAssertEqual(tally.total, names.count)
     }
+
+    // MARK: Holds
+
+    private func held(_ hold: SyncHold, _ change: (inout StatusLine.State) -> Void = { _ in }) -> StatusLine.State {
+        idle { $0.hold = hold; $0.nextSync = hold.earliest(lastSync: $0.lastSync); change(&$0) }
+    }
+
+    private func detail(_ state: StatusLine.State) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return StatusLine.detail(state, now: now, calendar: calendar, locale: Locale(identifier: "en_US"))
+    }
+
+    func testAHotspotSaysWhySyncingWaits() {
+        let state = held(.hotspot) { $0.lastSync = now.addingTimeInterval(-2 * 3600) }
+        XCTAssertEqual(detail(state), "Synced 2 hr ago, paused on a hotspot")
+        XCTAssertEqual(StatusLine.shortDetail(state, now: now), "Synced 2 hr ago")
+    }
+
+    func testLowDataAndLowPowerSayWhy() {
+        XCTAssertEqual(detail(held(.lowData)), "Synced 4 min ago, paused by Low Data Mode")
+        XCTAssertEqual(detail(held(.lowPower)), "Synced 4 min ago, paused by Low Power Mode")
+    }
+
+    func testAHoldBeforeTheFirstSyncStartsTheSentence() {
+        XCTAssertEqual(detail(held(.hotspot) { $0.lastSync = nil }), "Paused on a hotspot")
+    }
+
+    func testAPauseGivesOnlyThePauseText() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let until = held(.paused(.until(calendar.date(bySettingHour: 15, minute: 0, second: 0, of: now)!)))
+        XCTAssertEqual(detail(until), "Paused until 3:00 PM")
+        XCTAssertEqual(detail(held(.paused(.untilResumed))), "Paused until you resume")
+        XCTAssertEqual(StatusLine.shortDetail(until, now: now, calendar: calendar, locale: Locale(identifier: "en_US")), "Paused until 3:00 PM")
+    }
+
+    func testOfflineKeepsItsTextUnlessPaused() {
+        XCTAssertEqual(detail(held(.hotspot) { $0.reachability = .offline }), "Synced 4 min ago, waiting for a connection")
+        XCTAssertEqual(detail(held(.paused(.untilResumed)) { $0.reachability = .offline }), "Paused until you resume")
+    }
+
+    func testSyncingShowsProgressWhateverIsHeld() {
+        let state = held(.paused(.untilResumed)) { $0.isSyncing = true; $0.done = 3; $0.total = 10 }
+        XCTAssertEqual(detail(state), "Last synced 4 min ago")
+        XCTAssertEqual(StatusLine.headline(state), "Syncing 3 of 10")
+    }
+
+    func testHoldsLeaveTheHeadlineAlone() {
+        XCTAssertEqual(StatusLine.headline(held(.paused(.untilResumed))), StatusLine.headline(idle()))
+        XCTAssertEqual(StatusLine.headline(held(.lowPower)), "All 86 up to date")
+    }
+
+    func testOnlyAPausedStateOffersResume() {
+        XCTAssertTrue(held(.paused(.untilResumed)).isPaused)
+        XCTAssertFalse(held(.hotspot).isPaused)
+        XCTAssertFalse(idle().isPaused)
+        XCTAssertFalse(held(.paused(.untilResumed)) { $0.isSyncing = true }.isPaused)
+    }
+
+    func testAnOpenEndedHoldNeverCountsHours() {
+        for hold in [SyncHold.paused(.untilResumed), .hotspot, .lowData] {
+            let text = detail(held(hold))
+            XCTAssertFalse(text.contains("next"), text)
+            XCTAssertFalse(text.contains("hr"), text)
+        }
+    }
 }

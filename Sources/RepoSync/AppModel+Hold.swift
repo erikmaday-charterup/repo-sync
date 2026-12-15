@@ -9,6 +9,10 @@ extension AppModel {
         return SyncHold.current(conditions, lastSync: lastSync, now: now)
     }
 
+    func activePause(at now: Date) -> SyncPause? {
+        hold(at: now)?.pause
+    }
+
     func pauseSyncing(_ pause: SyncPause) {
         self.pause = pause
     }

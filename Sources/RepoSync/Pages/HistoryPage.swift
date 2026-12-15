@@ -20,9 +20,10 @@ enum DayLabel {
 }
 
 enum HistoryCopy {
-    static func empty(syncsSomething: Bool, isSyncing: Bool, next: Date?, now: Date, reachability: Reachability) -> String {
+    static func empty(syncsSomething: Bool, isSyncing: Bool, next: Date?, now: Date, reachability: Reachability, hold: SyncHold? = nil) -> String {
         guard syncsSomething else { return "The first sync runs once an organization is turned on." }
         if isSyncing { return "The first sync is running now." }
+        if hold != nil, reachability != .offline || hold?.pause != nil { return SyncHoldCopy.historyPaused }
         if reachability == .offline { return "The next sync runs when you're back online." }
         guard let next else { return "No sync is scheduled yet." }
         if next.timeIntervalSince(now) < 60 { return "The next sync runs in a moment." }
@@ -125,7 +126,7 @@ struct HistoryPage: View {
                 TimelineView(.periodic(from: .now, by: 15)) { context in
                     EmptyPage(title: HistoryCopy.emptyTitle, note: HistoryCopy.empty(
                         syncsSomething: !model.sources.folders.isEmpty, isSyncing: model.isSyncing, next: model.nextSync, now: context.date,
-                        reachability: model.reachability
+                        reachability: model.reachability, hold: model.hold(at: context.date)
                     ))
                 }
             } else {

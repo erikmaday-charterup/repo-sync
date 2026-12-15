@@ -4,11 +4,20 @@ import XCTest
 final class MenuBarTooltipTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_000_000)
 
+    private var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
+    }
+
     private func text(
         syncing: Bool = false, cloning: Bool = false, progress: (done: Int, total: Int) = (0, 0), attention: Int = 0, needsFix: Bool = false, updateVersion: String? = nil,
-        lastSync: Date?
+        pause: SyncPause? = nil, lastSync: Date?
     ) -> String {
-        MenuBarTooltip.text(isSyncing: syncing, isCloning: cloning, progress: progress, attentionCount: attention, needsFix: needsFix, updateVersion: updateVersion, lastSync: lastSync, now: now)
+        MenuBarTooltip.text(
+            isSyncing: syncing, isCloning: cloning, progress: progress, attentionCount: attention, needsFix: needsFix, updateVersion: updateVersion, lastSync: lastSync, now: now,
+            pause: pause, calendar: calendar, locale: Locale(identifier: "en_US")
+        )
     }
 
     func testSaysWhenTheLastSyncWas() {
@@ -57,5 +66,18 @@ final class MenuBarTooltipTests: XCTestCase {
             let date = now.addingTimeInterval(-seconds)
             XCTAssertEqual(text(lastSync: date), "Repo Sync: synced " + RelativeTime.ago(date, now: now).lowercased())
         }
+    }
+
+    func testAPauseIsNamedWithWhenItEnds() {
+        let end = calendar.date(bySettingHour: 15, minute: 0, second: 0, of: now)!
+        XCTAssertEqual(text(pause: .until(end), lastSync: now), "Repo Sync: paused until 3:00 PM")
+        XCTAssertEqual(text(pause: .untilResumed, lastSync: now), "Repo Sync: paused until you resume")
+    }
+
+    func testAPauseYieldsToWhatNeedsAttentionAndWinsOverAnUpdate() {
+        XCTAssertEqual(text(attention: 2, needsFix: true, pause: .untilResumed, lastSync: now), "Repo Sync: 2 repos need attention")
+        XCTAssertEqual(text(needsFix: true, pause: .untilResumed, lastSync: now), "Repo Sync: needs attention")
+        XCTAssertEqual(text(updateVersion: "1.2.1", pause: .untilResumed, lastSync: now), "Repo Sync: paused until you resume")
+        XCTAssertEqual(text(syncing: true, pause: .untilResumed, lastSync: now), "Repo Sync: syncing")
     }
 }

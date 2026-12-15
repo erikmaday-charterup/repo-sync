@@ -137,11 +137,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func updateIcon() {
-        icon?.update(MenuBarIconState(badge: model.menuBadge, isSyncing: model.isSyncing, isCloning: model.clonesInProgress))
+        let pause = model.activePause(at: Date())
+        icon?.update(MenuBarIconState(badge: model.menuBadge, isSyncing: model.isSyncing, isCloning: model.clonesInProgress, isPaused: pause != nil))
         let tooltip = MenuBarTooltip.text(
             isSyncing: model.isSyncing, isCloning: model.clonesInProgress, progress: model.progress, attentionCount: model.needsAttention.count,
             needsFix: model.menuBadge == .failure || model.menuBadge == .attention,
-            updateVersion: model.availableUpdate?.version.description, lastSync: model.lastSync, now: Date()
+            updateVersion: model.availableUpdate?.version.description, lastSync: model.lastSync, now: Date(), pause: pause
         )
         if let button = statusItem.button, let changed = MenuBarTooltip.change(current: button.toolTip, new: tooltip) {
             button.toolTip = changed

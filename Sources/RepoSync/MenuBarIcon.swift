@@ -3,17 +3,20 @@ import AppKit
 struct MenuBarIconState: Equatable {
     var badge: MenuBadge?
     var isSyncing: Bool
+    // Only the person's own pause; a hold the Mac puts on syncing doesn't change the icon.
+    var isPaused = false
 
     static let idle = MenuBarIconState(badge: nil, isSyncing: false)
 
-    init(badge: MenuBadge?, isSyncing: Bool) {
+    init(badge: MenuBadge?, isSyncing: Bool, isPaused: Bool = false) {
         self.badge = badge
         self.isSyncing = isSyncing
+        self.isPaused = isPaused
     }
 
     // Cloning runs inside a sync, but a clone that outlives a stopped sync still counts as working.
-    init(badge: MenuBadge?, isSyncing: Bool, isCloning: Bool) {
-        self.init(badge: badge, isSyncing: isSyncing || isCloning)
+    init(badge: MenuBadge?, isSyncing: Bool, isCloning: Bool, isPaused: Bool = false) {
+        self.init(badge: badge, isSyncing: isSyncing || isCloning, isPaused: isPaused)
     }
 }
 
@@ -25,6 +28,8 @@ enum MenuBarIcon {
     private static let discSize: CGFloat = 10
     private static let frontCard = NSRect(x: 7, y: 3, width: 10, height: 10)
     private static let cardRadius: CGFloat = 2
+    // The stacked cards' strength while paused; the badges and the sync disc keep full strength.
+    static let pausedStackOpacity: CGFloat = 0.4
     // Where each card behind starts its left edge; half points put a 1pt line on whole pixels.
     private static let cardEdges = [NSPoint(x: 1.5, y: 9.5), NSPoint(x: 4.5, y: 6.5)]
 
@@ -39,7 +44,7 @@ enum MenuBarIcon {
 
     // VoiceOver hears the difference sighted people see in the dot's shape.
     static func description(of state: MenuBarIconState) -> String {
-        let parts = [MenuBarTooltip.name, state.isSyncing ? "syncing" : nil, state.badge.map(badgeDescription)]
+        let parts = [MenuBarTooltip.name, state.isSyncing ? "syncing" : nil, state.isPaused ? "paused" : nil, state.badge.map(badgeDescription)]
         return parts.compactMap { $0 }.joined(separator: ", ")
     }
 
@@ -60,7 +65,7 @@ enum MenuBarIcon {
             let ink = badgeColor == nil ? NSColor.black : NSColor.labelColor.withAlphaComponent(1)
             // The gaps around the discs erase the stack only, inside a layer of its own, and never what's behind the icon.
             context.beginTransparencyLayer(auxiliaryInfo: nil)
-            ink.set()
+            ink.withAlphaComponent(ink.alphaComponent * (state.isPaused && !state.isSyncing ? pausedStackOpacity : 1)).set()
             drawStack()
             if state.isSyncing {
                 clear(ring(around: discRect(in: rect)))
