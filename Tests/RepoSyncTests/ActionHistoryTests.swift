@@ -136,6 +136,18 @@ final class ActionHistoryTests: XCTestCase {
         XCTAssertEqual(ActionSummary.clearedStale(count: 4), "Cleared 4 worktree entries whose folders were gone.")
         XCTAssertEqual(ActionSummary.deletedStash(branch: "fix/a", repo: "api"), "Deleted the stash from fix/a in api.")
         XCTAssertEqual(ActionSummary.worktreeChanged(folder: "api-fix"), "api-fix changed while this was open, so nothing was removed.")
+        XCTAssertEqual(
+            ActionSummary.worktreeNotRemoved(branch: "fix/a", repo: "api", reason: WorktreeRemoval.holdsRepo),
+            "Couldn't remove the fix/a worktree from api. Another repo is inside its folder."
+        )
+        XCTAssertEqual(
+            ActionSummary.worktreeNotRemoved(branch: "fix/a", repo: "api", reason: WorktreeRemoval.notSearched),
+            "Couldn't remove the fix/a worktree from api. Couldn't check its folder for other repos."
+        )
+        XCTAssertEqual(
+            ActionSummary.worktreeNotRemoved(branch: "fix/a", repo: "api", reason: "fatal: validation failed"),
+            "Couldn't remove the fix/a worktree from api", "git's own words go to the log"
+        )
     }
 
     func testRefusalSummaries() {

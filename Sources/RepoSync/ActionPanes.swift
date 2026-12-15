@@ -101,6 +101,17 @@ enum ActionPaneCopy {
         return Phrase(.text("\(why) Unlock it with "), .code("git worktree unlock"), .text(" followed by the folder above, then remove it."))
     }
 
+    static func blockedWorktree(reason: String) -> Phrase {
+        switch reason {
+        case WorktreeRemoval.holdsRepo:
+            return Phrase(.text("\(reason). Removing this folder would delete that one too, so move it out or remove it first."))
+        case WorktreeRemoval.rebasing:
+            return Phrase(.text("\(reason). Finish or stop it, then remove this folder."))
+        default:
+            return Phrase(.text(reason))
+        }
+    }
+
     static func restoreLeadFolderGone(branch: String) -> Phrase {
         Phrase(.text("This was stashed from "), .code(branch), .text(", which is checked out in a worktree folder that no longer exists."))
     }
@@ -831,7 +842,7 @@ struct RemoveWorktreeContent: View {
             }
         case .blocked(let reason):
             PathBox(path: path)
-            PaneHint(details.worktree.locked.map(ActionPaneCopy.lockedWorktree) ?? Phrase(.text(reason)))
+            PaneHint(details.worktree.locked.map(ActionPaneCopy.lockedWorktree) ?? ActionPaneCopy.blockedWorktree(reason: reason))
             PaneButtons {
                 Button("Cancel", action: cancel)
                     .keyboardShortcut(.defaultAction)

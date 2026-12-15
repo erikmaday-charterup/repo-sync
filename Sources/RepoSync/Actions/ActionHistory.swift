@@ -118,6 +118,15 @@ enum ActionSummary {
         "\(folder) changed while this was open, so nothing was removed."
     }
 
+    private static let worktreeReasonsShown: Set<String> = [
+        WorktreeRemoval.holdsRepo, WorktreeRemoval.notSearched, WorktreeRemoval.rebasing, WorktreeRemoval.rebaseUnknown
+    ]
+
+    static func worktreeNotRemoved(branch: String, repo: String, reason: String) -> String {
+        let summary = "Couldn't remove the \(branch) worktree from \(repo)"
+        return worktreeReasonsShown.contains(reason) ? "\(summary). \(reason)." : summary
+    }
+
     static func clearedEntry(branch: String, repo: String) -> String {
         branch == WorktreeActions.detached
             ? "Cleared a detached worktree entry from \(repo). Its commits stay in \(repo)."

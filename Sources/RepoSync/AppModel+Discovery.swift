@@ -78,7 +78,8 @@ extension AppModel {
         let pairs = results.flatMap { entry in entry.worktrees.map { (entry, $0) } }
         worktreeDetails = await concurrentMap(pairs, limit: Self.inspectionConcurrency) { pair in
             await WorktreeActions.details(
-                repoName: names[pair.0.path] ?? pair.0.name, repo: URL(fileURLWithPath: pair.0.path), worktree: pair.1, inspect: scope(pair.1.path)
+                repoName: names[pair.0.path] ?? pair.0.name, repo: URL(fileURLWithPath: pair.0.path), worktree: pair.1, others: pair.0.worktrees,
+                inspect: scope(pair.1.path)
             )
         }
 

@@ -58,6 +58,18 @@ final class MenuRowPolishTests: XCTestCase {
         XCTAssertEqual(ActionPaneCopy.lockedWorktree(reason: "").plain, "Locked. Unlock it with git worktree unlock followed by the folder above, then remove it.")
     }
 
+    func testAWorktreeThatIsKeptSaysWhatToDoFirst() {
+        XCTAssertEqual(
+            ActionPaneCopy.blockedWorktree(reason: WorktreeRemoval.holdsRepo).plain,
+            "Another repo is inside its folder. Removing this folder would delete that one too, so move it out or remove it first."
+        )
+        XCTAssertEqual(
+            ActionPaneCopy.blockedWorktree(reason: WorktreeRemoval.rebasing).plain,
+            "In the middle of a rebase. Finish or stop it, then remove this folder."
+        )
+        XCTAssertEqual(ActionPaneCopy.blockedWorktree(reason: WorktreeRemoval.checking).plain, WorktreeRemoval.checking)
+    }
+
     func testTheListingRowExplainsWhyItHasNotBeenChecked() {
         func note(_ problem: SetupItem?, checked: Bool = true, checking: Bool = false) -> String? {
             GitHubSettingsRows.listingNote(setupChecked: checked, isChecking: checking, problem: problem, login: nil)

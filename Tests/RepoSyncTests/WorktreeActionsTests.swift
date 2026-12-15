@@ -25,7 +25,9 @@ final class WorktreeActionsTests: XCTestCase {
         readError: String? = nil,
         driveConnected: Bool = true,
         repoPath: String = "/repo",
-        folderCheck: FolderCheck = .gone
+        folderCheck: FolderCheck = .gone,
+        holdsWorktree: Bool = false,
+        isRebasing: Bool = false
     ) -> WorktreeDetails {
         WorktreeDetails(
             repoName: "app",
@@ -39,7 +41,9 @@ final class WorktreeActionsTests: XCTestCase {
             lastCommit: nil,
             driveConnected: driveConnected,
             readError: readError,
-            folderCheck: prunable ? folderCheck : nil
+            folderCheck: prunable ? folderCheck : nil,
+            holdsWorktree: holdsWorktree,
+            isRebasing: isRebasing
         )
     }
 
@@ -70,6 +74,19 @@ final class WorktreeActionsTests: XCTestCase {
         let blocked = details(branch: "detached", headIsKept: false)
         XCTAssertEqual(WorktreeActions.removal(for: blocked), .blocked(reason: "Detached on commits no branch keeps"))
         XCTAssertEqual(WorktreeActions.removal(for: details(branch: "detached", headIsKept: true)), .clean)
+    }
+
+    func testARebaseOrAWorktreeInsideIsTheReasonGivenBeforeTheRest() {
+        let change = [ChangedFile(status: "M", path: "a.txt")]
+        XCTAssertEqual(
+            WorktreeActions.removal(for: details(branch: "detached", changes: change, headIsKept: false, isRebasing: true)),
+            .blocked(reason: "In the middle of a rebase")
+        )
+        XCTAssertEqual(
+            WorktreeActions.removal(for: details(changes: change, readError: "boom", holdsWorktree: true)),
+            .blocked(reason: "Another repo is inside its folder")
+        )
+        XCTAssertEqual(WorktreeActions.removal(for: details(locked: "", holdsWorktree: true, isRebasing: true)), .blocked(reason: "Locked"))
     }
 
     func testRemovalOfAnAbsentFolderSaysWhichKind() {
@@ -254,6 +271,182 @@ final class WorktreeActionsTests: XCTestCase {
         let result = await WorktreeActions.remove(confirmed: found)
 
         XCTAssertEqual(result, .changed)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    // MARK: Another repo inside the folder
+
+    private func ignore(_ pattern: String, in repo: URL) throws {
+        let exclude = repo.appendingPathComponent(".git/info/exclude")
+        try FileManager.default.createDirectory(at: exclude.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "\(pattern)\n".write(to: exclude, atomically: true, encoding: .utf8)
+    }
+
+    private func nestedClone(in folder: URL, at relative: String = ".claude/app") throws -> URL {
+        let url = folder.appendingPathComponent(relative)
+        try sandbox.git(["clone", "-q", "\(TestRepos.remoteURLPrefix)app.git", url.path], in: sandbox.root)
+        return url
+    }
+
+    func testAWorktreeInsideAnIgnoredFolderIsSeenBeforeAskingAndKeepsTheFolder() async throws {
+        let (repo, folder) = try makeWorktree()
+        try ignore(".claude/", in: repo)
+        let inner = folder.appendingPathComponent(".claude/worktrees/inner")
+        try sandbox.git(["worktree", "add", "-q", "-b", "inner", inner.path], in: repo)
+        let draft = inner.appendingPathComponent("draft.txt")
+        try "draft".write(to: draft, atomically: true, encoding: .utf8)
+
+        let found = try await confirmed(repo, folder)
+        XCTAssertEqual(found.changes, [])
+        XCTAssertTrue(found.holdsWorktree)
+        XCTAssertEqual(WorktreeActions.removal(for: found), .blocked(reason: WorktreeRemoval.holdsRepo))
+        let result = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(result, .failed(reason: WorktreeRemoval.holdsRepo))
+        XCTAssertEqual(try String(contentsOf: draft, encoding: .utf8), "draft")
+
+        let innerDetails = try await confirmed(repo, inner)
+        XCTAssertFalse(innerDetails.holdsWorktree)
+    }
+
+    func testAWorktreeInsideIsSeenWithoutReadingAFolderOutsideTheReposFolders() async throws {
+        let (repo, folder) = try makeWorktree()
+        let inner = folder.appendingPathComponent("trees/inner")
+        try sandbox.git(["worktree", "add", "-q", "-b", "inner", inner.path], in: repo)
+        let clone = try nestedClone(in: folder)
+        try "draft".write(to: clone.appendingPathComponent("draft.txt"), atomically: true, encoding: .utf8)
+        let tree = try await listed(repo, folder)
+
+        let alone = await WorktreeActions.details(repoName: "app", repo: repo, worktree: tree, others: [], inspect: false)
+        XCTAssertFalse(alone.inspected)
+        XCTAssertFalse(alone.holdsWorktree, "only listed paths are compared, so a repo inside isn't looked for")
+        let beside = await WorktreeActions.details(repoName: "app", repo: repo, worktree: tree, inspect: false)
+        XCTAssertTrue(beside.holdsWorktree)
+    }
+
+    func testAWorktreeInsideWhoseFolderIsGoneDoesNotKeepTheFolder() async throws {
+        let (repo, folder) = try makeWorktree()
+        let inner = folder.appendingPathComponent("inner")
+        try sandbox.git(["worktree", "add", "-q", "-b", "inner", inner.path], in: repo)
+        try FileManager.default.removeItem(at: inner)
+        let found = try await confirmed(repo, folder)
+        XCTAssertFalse(found.holdsWorktree)
+        let result = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(result, .removed)
+    }
+
+    func testASeparateRepoWithWorkInAnIgnoredFolderKeepsTheFolder() async throws {
+        let (repo, folder) = try makeWorktree()
+        try ignore("my tools/", in: repo)
+        let clone = try nestedClone(in: folder, at: "my tools/app")
+        let clean = try await confirmed(repo, folder)
+        XCTAssertEqual(clean.firstIgnored, "my tools/")
+        let draft = clone.appendingPathComponent("draft.txt")
+        try "draft".write(to: draft, atomically: true, encoding: .utf8)
+
+        let found = try await confirmed(repo, folder)
+        XCTAssertEqual(WorktreeActions.removal(for: found), .clean)
+        let result = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(result, .failed(reason: WorktreeRemoval.holdsRepo))
+        XCTAssertEqual(try String(contentsOf: draft, encoding: .utf8), "draft")
+
+        try FileManager.default.removeItem(at: draft)
+        let removed = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(removed, .removed)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    func testAHiddenRepoKeepsAFolderConfirmedWithItsChanges() async throws {
+        let (repo, folder) = try makeWorktree()
+        try ignore(".claude/", in: repo)
+        let clone = try nestedClone(in: folder)
+        try sandbox.git(["commit", "-q", "--allow-empty", "-m", "only here"], in: clone)
+        let tip = try sandbox.git(["rev-parse", "HEAD"], in: clone)
+        try "edit".write(to: folder.appendingPathComponent("new.txt"), atomically: true, encoding: .utf8)
+
+        let found = try await confirmed(repo, folder)
+        XCTAssertEqual(WorktreeActions.removal(for: found), .withChanges)
+        let result = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(result, .failed(reason: WorktreeRemoval.holdsRepo))
+        XCTAssertEqual(try sandbox.git(["rev-parse", "HEAD"], in: clone), tip)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("new.txt").path))
+    }
+
+    // git lists an untracked repo as one folder, so the list the person confirms never shows the work in it.
+    func testAnUntrackedRepoWithWorkKeepsTheFolderToo() async throws {
+        let (repo, folder) = try makeWorktree()
+        let clone = try nestedClone(in: folder, at: "tools/app")
+        let draft = clone.appendingPathComponent("draft.txt")
+        try "draft".write(to: draft, atomically: true, encoding: .utf8)
+
+        let found = try await confirmed(repo, folder)
+        XCTAssertEqual(found.changes.map(\.path), ["tools/app/"])
+        let result = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(result, .failed(reason: WorktreeRemoval.holdsRepo))
+        XCTAssertEqual(try String(contentsOf: draft, encoding: .utf8), "draft")
+    }
+
+    func testARepoThatCantBeReadKeepsTheFolderAndSaysSo() async throws {
+        let (repo, folder) = try makeWorktree()
+        try ignore(".claude/", in: repo)
+        let broken = folder.appendingPathComponent(".claude/broken/.git")
+        try FileManager.default.createDirectory(at: broken, withIntermediateDirectories: true)
+        let found = try await confirmed(repo, folder)
+        let result = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(result, .failed(reason: WorktreeRemoval.notSearched))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: broken.path))
+    }
+
+    func testRemovalThatWouldNeedForceIsRefusedWhenForceIsNotAllowed() async throws {
+        let (repo, folder) = try makeWorktree()
+        let clean = try await confirmed(repo, folder)
+        let file = folder.appendingPathComponent("new.txt")
+        try "edit".write(to: file, atomically: true, encoding: .utf8)
+        let withChanges = try await confirmed(repo, folder)
+        XCTAssertEqual(WorktreeActions.removal(for: withChanges), .withChanges)
+
+        let refused = await WorktreeActions.remove(confirmed: withChanges, allowsForce: false)
+        XCTAssertEqual(refused, .changed)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "edit")
+
+        try FileManager.default.removeItem(at: file)
+        let removed = await WorktreeActions.remove(confirmed: clean, allowsForce: false)
+        XCTAssertEqual(removed, .removed)
+    }
+
+    // MARK: A rebase in progress
+
+    func testAWorktreePausedInARebaseReadsAsCleanButIsKept() async throws {
+        let (repo, folder) = try makeWorktree()
+        try sandbox.pauseRebase(in: folder)
+
+        let found = try await confirmed(repo, folder)
+        XCTAssertEqual(found.worktree.branch, WorktreeActions.detached)
+        XCTAssertEqual(found.changes, [])
+        XCTAssertNil(found.readError)
+        XCTAssertTrue(found.isRebasing)
+        XCTAssertEqual(WorktreeActions.removal(for: found), .blocked(reason: WorktreeRemoval.rebasing))
+        let result = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(result, .failed(reason: WorktreeRemoval.rebasing))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
+
+        try sandbox.git(["rebase", "--abort"], in: folder)
+        let after = try await confirmed(repo, folder)
+        XCTAssertFalse(after.isRebasing)
+        XCTAssertEqual(WorktreeActions.removal(for: after), .clean)
+    }
+
+    func testAWorktreeWhoseRebaseRecordCantBeReadIsKept() async throws {
+        let (repo, folder) = try makeWorktree()
+        try sandbox.pauseRebase(in: folder)
+        let headName = repo.appendingPathComponent(".git/worktrees/wt-wip/rebase-merge/head-name")
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: headName.path)
+        unreadable.append(headName)
+
+        let found = try await confirmed(repo, folder)
+        XCTAssertFalse(found.isRebasing)
+        XCTAssertEqual(WorktreeActions.removal(for: found), .blocked(reason: "Couldn't tell if it's in the middle of a rebase"))
+        let refused = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(refused, .failed(reason: WorktreeRemoval.rebaseUnknown))
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
     }
 

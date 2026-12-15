@@ -111,7 +111,7 @@ extension AppModel {
                 return (ActionSummary.worktreeChanged(folder: confirmed.worktree.folderName), true)
             case .failed(let reason):
                 log("Couldn't remove the worktree at \(confirmed.worktree.path): \(reason)")
-                return ("Couldn't remove the \(branch) worktree from \(confirmed.repoName)", true)
+                return (ActionSummary.worktreeNotRemoved(branch: branch, repo: confirmed.repoName, reason: reason), true)
             }
         }
     }
