@@ -55,10 +55,10 @@ enum ActionPaneCopy {
         Phrase(.text("Stashing keeps them in the Stashed list. Restore puts them back on "), .code(branch), .text("."))
     }
 
-    static func backToMainUnpushed(branch: String, commits: Int) -> String {
-        commits == 1
-            ? "\(branch) has 1 commit that isn't on GitHub. It stays on that branch."
-            : "\(branch) has \(commits) commits that aren't on GitHub. They stay on that branch."
+    static func backToMainUnpushed(branch: String, commits: Int) -> Phrase {
+        Phrase(.code(branch), .text(commits == 1
+            ? " has 1 commit that isn't on GitHub. It stays on that branch."
+            : " has \(commits) commits that aren't on GitHub. They stay on that branch."))
     }
 
     static func restoreLead(_ mode: RestoreMode, stash: RepoSyncStash) -> Phrase {
@@ -507,7 +507,7 @@ struct BackToMainPane: View {
                 FileList(files: files)
                 PaneHint(ActionPaneCopy.backToMainHint(branch: item.branchLabel))
                 if item.unpushedCommits > 0 {
-                    PaneHint(Phrase(.text(ActionPaneCopy.backToMainUnpushed(branch: item.branchLabel, commits: item.unpushedCommits))))
+                    PaneHint(ActionPaneCopy.backToMainUnpushed(branch: item.branchLabel, commits: item.unpushedCommits))
                 }
                 PaneButtons {
                     Button(ActionPaneCopy.keepButton) { model.pane = .main }

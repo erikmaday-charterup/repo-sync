@@ -283,9 +283,10 @@ final class ActionPaneCopyTests: XCTestCase {
     }
 
     func testTheUnpushedHintSaysTheCommitsStayOnTheBranch() {
-        XCTAssertEqual(ActionPaneCopy.backToMainUnpushed(branch: "feature/login-form", commits: 1),
+        XCTAssertEqual(ActionPaneCopy.backToMainUnpushed(branch: "feature/login-form", commits: 1).plain,
                        "feature/login-form has 1 commit that isn't on GitHub. It stays on that branch.")
-        XCTAssertEqual(ActionPaneCopy.backToMainUnpushed(branch: "feature/login-form", commits: 3),
+        XCTAssertEqual(ActionPaneCopy.backToMainUnpushed(branch: "feature/login-form", commits: 3).plain,
                        "feature/login-form has 3 commits that aren't on GitHub. They stay on that branch.")
+        XCTAssertEqual(ActionPaneCopy.backToMainUnpushed(branch: "feature/login-form", commits: 3).parts.first, .code("feature/login-form"))
     }
 }
