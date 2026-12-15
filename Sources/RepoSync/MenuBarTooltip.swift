@@ -2,6 +2,7 @@ import Foundation
 
 enum MenuBarTooltip {
     static let name = "Repo Sync"
+    private static let alsoPaused = ", paused"
 
     // Nil when the button already shows `new`, so a tooltip that's open isn't reset by an unchanged value.
     static func change(current: String?, new: String) -> String? {
@@ -14,10 +15,11 @@ enum MenuBarTooltip {
     ) -> String {
         if isCloning && progress.total > 0 { return "\(name): cloning \(progress.done) of \(progress.total)" }
         if isSyncing { return "\(name): syncing" }
+        let ending = pause == nil ? "" : alsoPaused
         if attentionCount > 0 {
-            return "\(name): \(attentionCount) \(attentionCount == 1 ? "repo needs" : "repos need") attention"
+            return "\(name): \(attentionCount) \(attentionCount == 1 ? "repo needs" : "repos need") attention\(ending)"
         }
-        if needsFix { return "\(name): needs attention" }
+        if needsFix { return "\(name): needs attention\(ending)" }
         if let pause {
             let text = SyncHoldCopy.paused(pause, now: now, calendar: calendar, locale: locale)
             return "\(name): \(text.prefix(1).lowercased())\(text.dropFirst())"

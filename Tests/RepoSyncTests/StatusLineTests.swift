@@ -173,6 +173,21 @@ final class StatusLineTests: XCTestCase {
         XCTAssertEqual(StatusLine.shortDetail(until, now: now, calendar: calendar, locale: Locale(identifier: "en_US")), "Paused until 3:00 PM")
     }
 
+    // The sidebar has no room for the time as well; the menu says it.
+    func testTheSidebarSaysOnlyThatAPauseEndsTomorrow() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        for clock in ["en_US", "en_GB"] {
+            let short = { (pause: SyncPause) in
+                StatusLine.shortDetail(self.held(.paused(pause)), now: self.now, calendar: calendar, locale: Locale(identifier: clock))
+            }
+            XCTAssertEqual(short(.tomorrowMorning(from: now, calendar: calendar)), "Paused until tomorrow")
+            XCTAssertEqual(short(.untilResumed), "Paused until you resume")
+        }
+        let syncing = held(.paused(.tomorrowMorning(from: now, calendar: calendar))) { $0.isSyncing = true; $0.done = 1; $0.total = 2 }
+        XCTAssertEqual(StatusLine.shortDetail(syncing, now: now, calendar: calendar), "Last synced 4 min ago")
+    }
+
     func testOfflineKeepsItsTextUnlessPaused() {
         XCTAssertEqual(detail(held(.hotspot) { $0.reachability = .offline }), "Synced 4 min ago, waiting for a connection")
         XCTAssertEqual(detail(held(.paused(.untilResumed)) { $0.reachability = .offline }), "Paused until you resume")

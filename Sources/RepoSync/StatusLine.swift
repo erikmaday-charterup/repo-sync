@@ -99,6 +99,9 @@ enum StatusLine {
 
     // The sidebar has room for when it last synced, not for when it will again.
     static func shortDetail(_ state: State, now: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
+        if state.isPaused, let pause = state.hold?.pause {
+            return SyncHoldCopy.pausedShort(pause, now: now, calendar: calendar, locale: locale)
+        }
         let whole = detail(state, now: now, calendar: calendar, locale: locale)
         return whole.range(of: ", ").map { String(whole[..<$0.lowerBound]) } ?? whole
     }

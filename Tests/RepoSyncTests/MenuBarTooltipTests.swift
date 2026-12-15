@@ -74,9 +74,10 @@ final class MenuBarTooltipTests: XCTestCase {
         XCTAssertEqual(text(pause: .untilResumed, lastSync: now), "Repo Sync: paused until you resume")
     }
 
-    func testAPauseYieldsToWhatNeedsAttentionAndWinsOverAnUpdate() {
-        XCTAssertEqual(text(attention: 2, needsFix: true, pause: .untilResumed, lastSync: now), "Repo Sync: 2 repos need attention")
-        XCTAssertEqual(text(needsFix: true, pause: .untilResumed, lastSync: now), "Repo Sync: needs attention")
+    func testAPauseFollowsWhatNeedsAttentionAndWinsOverAnUpdate() {
+        XCTAssertEqual(text(attention: 2, needsFix: true, pause: .untilResumed, lastSync: now), "Repo Sync: 2 repos need attention, paused")
+        XCTAssertEqual(text(attention: 1, pause: .oneHour(from: now), lastSync: now), "Repo Sync: 1 repo needs attention, paused")
+        XCTAssertEqual(text(needsFix: true, pause: .untilResumed, lastSync: now), "Repo Sync: needs attention, paused")
         XCTAssertEqual(text(updateVersion: "1.2.1", pause: .untilResumed, lastSync: now), "Repo Sync: paused until you resume")
         XCTAssertEqual(text(syncing: true, pause: .untilResumed, lastSync: now), "Repo Sync: syncing")
     }

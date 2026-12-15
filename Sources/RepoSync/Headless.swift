@@ -1324,6 +1324,7 @@ enum Headless {
         model.showPreviewOnline(lastSync: Date().addingTimeInterval(-23 * 3600))
         model.showPreviewHold(pause: .tomorrowMorning(from: Date(), calendar: .current))
         render("main-paused", MenuPanel())
+        render("repos-paused", ReposView().windowPreview())
         model.showPreviewHold(isLowPower: true)
         render("main-low-power", MenuPanel())
         model.showPreviewHold(networkCost: .hotspot)

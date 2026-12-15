@@ -13,6 +13,7 @@ enum SyncHoldCopy {
     static let hotspotNote = "Also on networks in Low Data Mode."
     static let historyPaused = "Scheduled syncs are paused."
     private static let pausedPrefix = "Paused until"
+    private static let nextDay = "tomorrow"
     private static let hotspotReason = "paused on a hotspot"
     private static let lowDataReason = "paused on low data"
     private static let lowPowerReason = "paused on low power"
@@ -24,8 +25,16 @@ enum SyncHoldCopy {
             return "\(pausedPrefix) you resume"
         case .until(let end):
             let time = clockTime(end, calendar: calendar, locale: locale)
-            return calendar.isDate(end, inSameDayAs: now) ? "\(pausedPrefix) \(time)" : "\(pausedPrefix) \(time) tomorrow"
+            return calendar.isDate(end, inSameDayAs: now) ? "\(pausedPrefix) \(time)" : "\(pausedPrefix) \(time) \(nextDay)"
         }
+    }
+
+    // Leaves out the time of a pause that ends tomorrow.
+    static func pausedShort(_ pause: SyncPause, now: Date, calendar: Calendar, locale: Locale) -> String {
+        guard case .until(let end) = pause, !calendar.isDate(end, inSameDayAs: now) else {
+            return paused(pause, now: now, calendar: calendar, locale: locale)
+        }
+        return "\(pausedPrefix) \(nextDay)"
     }
 
     private static func clockTime(_ date: Date, calendar: Calendar, locale: Locale) -> String {

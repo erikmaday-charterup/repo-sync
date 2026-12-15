@@ -74,6 +74,9 @@ enum SidebarCopy {
 
 struct Sidebar: View {
     static let compactWidth: CGFloat = 70
+    static let statusWidth = Metric.sidebar - 2 * (inset + statusInset)
+    private static let inset: CGFloat = 10
+    private static let statusInset: CGFloat = 8
     // The window's close, minimize and zoom buttons sit above the first item.
     private static let topInset: CGFloat = 36
 
@@ -90,9 +93,9 @@ struct Sidebar: View {
                 }
             }
             Spacer(minLength: 12)
-            if !isCompact { SidebarStatus().padding(.horizontal, 8) }
+            if !isCompact { SidebarStatus().padding(.horizontal, Self.statusInset) }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, Self.inset)
         .padding(.top, Self.topInset)
         .padding(.bottom, 14)
         .frame(width: isCompact ? Self.compactWidth : Metric.sidebar)
