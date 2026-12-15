@@ -176,7 +176,7 @@ private struct SyncHeader: View {
     }
 
     private var githubTint: Color {
-        model.accessRefused || model.reachability == .failing ? .red : .primary
+        model.accessRefused || model.reachability == .failing ? Palette.failure : .primary
     }
 }
 
@@ -214,8 +214,8 @@ private struct RestingLineView: View {
     var body: some View {
         if let text = RestingLine.text(model.restingLineState) {
             HStack(spacing: 6) {
-                Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.hierarchical).font(.system(size: 11)).foregroundStyle(.green).accessibilityHidden(true)
-                Text(text).font(.system(size: 12)).foregroundStyle(.secondary)
+                Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.hierarchical).font(.rs(.caption)).foregroundStyle(Palette.success).accessibilityHidden(true)
+                Text(text).font(.rs(.body)).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 16)
             .padding(.top, 6)
@@ -244,7 +244,7 @@ private struct SyncButton: View {
                 } else {
                     Image(systemName: model.isSyncing ? "arrow.triangle.2.circlepath" : "arrow.clockwise")
                         .symbolRenderingMode(.hierarchical)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.rs(.body, weight: .medium))
                         .foregroundStyle(hovering && !model.isSyncing ? .primary : .secondary)
                         .symbolReplace()
                         .pulsing(model.isSyncing && pulses)
@@ -286,7 +286,7 @@ private struct SyncProgress: View {
                     .padding(.trailing, -6)
             }
         }
-        .font(.system(size: 11))
+        .font(.rs(.caption))
         .foregroundStyle(.secondary)
         .monospacedDigit()
         .controlSize(.small)
@@ -305,8 +305,8 @@ private struct Stat: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(label).font(.system(size: 11)).foregroundStyle(.secondary)
-            Text(value).font(.system(size: 13)).foregroundStyle(tint).monospacedDigit()
+            Text(label).font(.rs(.caption)).foregroundStyle(.secondary)
+            Text(value).font(.rs(.callout)).foregroundStyle(tint).monospacedDigit()
         }
     }
 }
@@ -322,9 +322,9 @@ private struct AccessBanner: View {
                 if guidance.command == nil && !guidance.offersSetup {
                     ProblemNote(text: guidance.message, warning: stopped, action: guidance.action)
                 } else if stopped {
-                    WarningText(text: guidance.message, color: .red)
+                    WarningText(text: guidance.message, color: Palette.failure)
                 } else {
-                    Text(guidance.message).font(.system(size: 12)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+                    Text(guidance.message).font(.rs(.body)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
                 }
                 if guidance.command != nil || guidance.offersSetup {
                     HStack(spacing: 8) {
@@ -353,17 +353,17 @@ private struct ProblemSummaryLine: View {
             Button(action: showProblems) {
                 // WarningText's look, held to one line so it never pushes the stats down.
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    FailureMark(color: .red)
-                    Text(summary).font(.system(size: 12)).foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
+                    FailureMark(color: Palette.failure)
+                    Text(summary).font(.rs(.body)).foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.rs(.micro, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(hovering ? 0.06 : 0)))
+                .background(RoundedRectangle(cornerRadius: Radius.m).fill(Color.primary.opacity(hovering ? 0.06 : 0)))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -392,12 +392,12 @@ private struct MenuNotices: View {
         }
         if let gone = AccessGuidance.goneNotice(model.goneOrganizations) {
             BannerBox(stopped: false) {
-                Text(gone).font(.system(size: 12)).foregroundStyle(Color.primary).fixedSize(horizontal: false, vertical: true)
+                Text(gone).font(.rs(.body)).foregroundStyle(Color.primary).fixedSize(horizontal: false, vertical: true)
             }
         }
         if model.showsCloneHoldNote {
             BannerBox(stopped: false) {
-                Text(CloneHoldCopy.note(owners: model.heldCloneOwners)).font(.system(size: 12)).foregroundStyle(Color.primary).fixedSize(horizontal: false, vertical: true)
+                Text(CloneHoldCopy.note(owners: model.heldCloneOwners)).font(.rs(.body)).foregroundStyle(Color.primary).fixedSize(horizontal: false, vertical: true)
                 TextButton(title: CloneHoldCopy.chooseRepos) {
                     PanelControl.close()
                     OnboardingWindow.show(model: model, start: .repos, choosing: model.heldCloneOwners)
@@ -434,9 +434,9 @@ private struct ProblemNote: View {
 
     @ViewBuilder private var message: some View {
         if warning {
-            WarningText(text: text, color: .red)
+            WarningText(text: text, color: Palette.failure)
         } else {
-            Text(text).font(.system(size: 12)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+            Text(text).font(.rs(.body)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -466,8 +466,8 @@ private struct BannerBox<Content: View>: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .background(
-                RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.045))
-                    .overlay(RoundedRectangle(cornerRadius: 8).fill(Color.red.opacity(stopped ? 0.03 : 0)))
+                RoundedRectangle(cornerRadius: Radius.l).fill(Color.primary.opacity(0.045))
+                    .overlay(RoundedRectangle(cornerRadius: Radius.l).fill(Palette.failure.opacity(stopped ? 0.03 : 0)))
             )
             .padding(.horizontal, 10)
             .padding(.bottom, 8)
@@ -800,7 +800,7 @@ private struct RepoLists: View {
 
         if attention.isEmpty && offDefault.isEmpty && deleted.isEmpty && model.repoCount > 0 && RestingLine.text(model.restingLineState) == nil {
             Text(MenuListCopy.allCurrent(defaultBranches: model.live.map(\.defaultBranch)))
-                .font(.system(size: 12))
+                .font(.rs(.body))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 16)
                 .padding(.top, 14)
@@ -809,7 +809,7 @@ private struct RepoLists: View {
 
         if model.repoCount == 0 && !model.isSyncing && !model.folderMissing {
             Text(MenuListCopy.noRepos(folders: model.sources.folders))
-                .font(.system(size: 12))
+                .font(.rs(.body))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 16)
                 .padding(.top, 14)
@@ -847,7 +847,7 @@ struct SectionLabel<Trailing: View>: View {
 
 extension SectionLabel {
     private var title: some View {
-        Text(text).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).accessibilityAddTraits(.isHeader)
+        Text(text).font(.rs(.body)).foregroundStyle(.secondary).lineLimit(1).accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -867,7 +867,7 @@ private struct StashRow: View {
         HoverRow(verticalPadding: 4) { _ in
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 8) {
-                    RepoLabel.text(stash.repoName, hint: folderHint).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
+                    RepoLabel.text(stash.repoName, hint: folderHint).font(.rs(.callout)).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 8)
                     // The button stays in layout, hidden, so the check leaves the row exactly as tall and wide.
                     TextButton(title: "Restore", quiet: true) { model.pane = .restore(hash: stash.hash) }
@@ -879,13 +879,13 @@ private struct StashRow: View {
                         .overlay(alignment: .trailing) {
                             if restored {
                                 Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.hierarchical)
-                                    .font(.system(size: 13)).foregroundStyle(.green).padding(.trailing, 6)
+                                    .font(.rs(.callout)).foregroundStyle(Palette.success).padding(.trailing, 6)
                                     .accessibilityLabel("Restored")
                             }
                         }
                 }
                 detail
-                    .font(.system(size: 12))
+                    .font(.rs(.body))
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
                     .truncationMode(.tail)
@@ -897,7 +897,7 @@ private struct StashRow: View {
         if case .waiting(let folder) = model.restoreModes[stash.hash] { return Text(ActionPaneCopy.waitingRow(folder: folder)) }
         let count = stash.files.count
         let rest = " · \(count) \(count == 1 ? "file" : "files") · \(RelativeTime.ago(stash.created, now: Date()).lowercased())"
-        return Text(stash.branch ?? "detached").font(.system(size: 12, design: .monospaced)) + Text(rest)
+        return Text(stash.branch ?? "detached").font(.rsMono(.body)) + Text(rest)
     }
 }
 
@@ -910,14 +910,14 @@ private struct ResultLine: View {
                 if model.actionResultFailed {
                     FailureMark()
                 } else {
-                    Image(systemName: "checkmark").symbolRenderingMode(.hierarchical).font(.system(size: 11, weight: .semibold)).foregroundStyle(.green)
+                    Image(systemName: "checkmark").symbolRenderingMode(.hierarchical).font(.rs(.caption, weight: .semibold)).foregroundStyle(Palette.success)
                 }
                 Text(LineBreaks.keepingNamesWhole(result))
-                    .font(.system(size: 12))
+                    .font(.rs(.body))
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 Button { model.dismissActionResult() } label: {
-                    Image(systemName: "xmark").font(.system(size: 10)).foregroundStyle(.tertiary)
+                    Image(systemName: "xmark").font(.rs(.caption2)).foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
                 .help("Dismiss")
@@ -925,7 +925,7 @@ private struct ResultLine: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.045)))
+            .background(RoundedRectangle(cornerRadius: Radius.l).fill(Color.primary.opacity(0.045)))
             .padding(.horizontal, 10)
             .padding(.top, 2)
             .padding(.bottom, 6)
@@ -942,10 +942,10 @@ private struct BlockedOrgRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 8) {
-                Circle().fill(Color.red).frame(width: 6, height: 6)
-                RepoLabel.text(owner, hint: NotPulled.count(count)).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                Circle().fill(Palette.failure).frame(width: 6, height: 6)
+                RepoLabel.text(owner, hint: NotPulled.count(count)).font(.rs(.callout, weight: .medium)).lineLimit(1).truncationMode(.middle)
             }
-            Text(reason).font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, 14).lineLimit(2)
+            Text(reason).font(.rs(.body)).foregroundStyle(.secondary).padding(.leading, 14).lineLimit(2)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 5)
@@ -963,22 +963,22 @@ private struct AttentionRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 8) {
                     Circle().fill(dotColor).frame(width: 6, height: 6)
-                    RepoLabel.text(status.name, hint: folderHint).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                    RepoLabel.text(status.name, hint: folderHint).font(.rs(.callout, weight: .medium)).lineLimit(1)
                     Spacer(minLength: 8)
                     if hovering {
                         RowActions(path: status.path)
                     } else if let behind {
-                        Text(behind).font(.system(size: 12)).foregroundStyle(.secondary)
+                        Text(behind).font(.rs(.body)).foregroundStyle(.secondary)
                     }
                 }
                 .frame(minHeight: MenuRowMetrics.actionHeight)
                 Text(reason)
-                    .font(.system(size: 12))
+                    .font(.rs(.body))
                     .foregroundStyle(.secondary)
                     .padding(.leading, 14)
                     .lineLimit(3)
                 if let since = FailingSince.text(status, now: Date()) {
-                    Text(since).font(.system(size: 12)).foregroundStyle(.tertiary).padding(.leading, 14)
+                    Text(since).font(.rs(.body)).foregroundStyle(.tertiary).padding(.leading, 14)
                 }
             }
         }
@@ -986,8 +986,8 @@ private struct AttentionRow: View {
     }
 
     private var dotColor: Color {
-        if case .failed = status.outcome { return .red }
-        return .orange
+        if case .failed = status.outcome { return Palette.failure }
+        return Palette.attention
     }
 
     private var behind: String? {
@@ -1012,9 +1012,9 @@ private struct DeletedRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Circle().fill(Color.orange).frame(width: 6, height: 6)
+                Circle().fill(Palette.attention).frame(width: 6, height: 6)
                 Text("\(Text(name).fontWeight(.medium).foregroundColor(.primary)) \(MenuListCopy.removed(from: path))")
-                    .font(.system(size: 13))
+                    .font(.rs(.callout))
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1042,7 +1042,7 @@ private struct RepoRow: View {
         let moving = model.movingPaths.contains(path)
         HoverRow(verticalPadding: 3) { hovering in
             HStack(spacing: 8) {
-                RepoLabel.text(name, hint: folderHint).font(.system(size: 13)).lineLimit(1).truncationMode(.middle).layoutPriority(1)
+                RepoLabel.text(name, hint: folderHint).font(.rs(.callout)).lineLimit(1).truncationMode(.middle).layoutPriority(1)
                 Spacer(minLength: 8)
                 if moving {
                     ProgressView().controlSize(.mini)
@@ -1051,7 +1051,7 @@ private struct RepoRow: View {
                     hoverActions
                 } else {
                     Text(branch)
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(.rsMono(.body))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -1071,7 +1071,7 @@ private struct RepoRow: View {
                     .help(MenuListCopy.disabledHelp(syncing: model.isSyncing, acting: model.isActing))
             case .blocked(let reason):
                 Text(reason)
-                    .font(.system(size: 12))
+                    .font(.rs(.body))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -1094,9 +1094,9 @@ private struct WorktreeRow: View {
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(tree.branch).font(.system(size: 12, design: .monospaced))
+                Text(tree.branch).font(.rsMono(.body))
                 if tree.showsFolder {
-                    Text(tree.folderName).font(.system(size: 12)).foregroundStyle(.tertiary)
+                    Text(tree.folderName).font(.rs(.body)).foregroundStyle(.tertiary)
                 }
             }
             .lineLimit(1)
@@ -1115,7 +1115,7 @@ private struct WorktreeRow: View {
         .padding(.trailing, 16)
         .padding(.vertical, 1)
         .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 6).fill(hovering ? Color.primary.opacity(0.05) : .clear).padding(.horizontal, 6))
+        .background(RoundedRectangle(cornerRadius: Radius.m).fill(hovering ? Color.primary.opacity(0.05) : .clear).padding(.horizontal, 6))
         .background(alignment: .leading) {
             Rail(isLast: isLast)
                 .stroke(Color.primary.opacity(0.22), lineWidth: 1)
@@ -1164,10 +1164,10 @@ private struct IconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 12))
+                .font(.rs(.body))
                 .foregroundStyle(hovering ? .primary : .secondary)
                 .frame(width: 22, height: MenuRowMetrics.actionHeight)
-                .background(RoundedRectangle(cornerRadius: 4).fill(hovering ? Color.primary.opacity(0.08) : .clear))
+                .background(RoundedRectangle(cornerRadius: Radius.xs).fill(hovering ? Color.primary.opacity(0.08) : .clear))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1194,7 +1194,7 @@ enum TextButtonTint: Equatable {
 
     var style: AnyShapeStyle {
         switch self {
-        case .accent: return AnyShapeStyle(Color.accentColor)
+        case .accent: return AnyShapeStyle(Palette.accent)
         case .secondary: return AnyShapeStyle(.secondary)
         case .tertiary: return AnyShapeStyle(.tertiary)
         }
@@ -1221,7 +1221,7 @@ struct TextButton: View {
         let tint = TextButtonTint.resolve(quiet: quiet, enabled: isEnabled, active: hovering || isFocused)
         Button(action: action) {
             Text(title)
-                .font(.system(size: 12))
+                .font(.rs(.body))
                 // Disabled reads like the app's other unavailable text, which stays legible in dark mode.
                 .foregroundStyle(tint.style)
                 .lineLimit(1)
@@ -1229,7 +1229,7 @@ struct TextButton: View {
                 .fixedSize(horizontal: !truncates, vertical: false)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 1)
-                .background(RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity((hovering || isFocused) && isEnabled ? 0.10 : 0)))
+                .background(RoundedRectangle(cornerRadius: Radius.s).fill(Palette.accent.opacity((hovering || isFocused) && isEnabled ? 0.10 : 0)))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1291,9 +1291,9 @@ private struct UpdateRow: View {
     var body: some View {
         HStack(spacing: 4) {
             if failed && !installing {
-                WarningText(text: title, color: .red)
+                WarningText(text: title, color: Palette.failure)
             } else {
-                Text(title).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(title).font(.rs(.body)).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
             if !failed && !installing {
@@ -1335,9 +1335,9 @@ struct FooterItem: View {
         Button(action: action) {
             HoverRow(verticalPadding: 2) { _ in
                 HStack {
-                    Text(title).font(.system(size: 12)).foregroundStyle(.primary)
+                    Text(title).font(.rs(.body)).foregroundStyle(.primary)
                     Spacer()
-                    Text(shortcut).font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text(shortcut).font(.rs(.body)).foregroundStyle(.secondary)
                 }
             }
         }
@@ -1351,9 +1351,9 @@ struct FinishSetupPrompt: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Finish setting up").font(.system(size: 13, weight: .medium))
+            Text("Finish setting up").font(.rs(.callout, weight: .medium))
             Text("Pick the organizations to sync and where their repos go.")
-                .font(.system(size: 12))
+                .font(.rs(.body))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Button("Open setup") {
@@ -1389,7 +1389,7 @@ struct CopyableCommand: View {
     var body: some View {
         HStack(spacing: 6) {
             Text(command)
-                .font(.system(size: 11, design: .monospaced))
+                .font(.rsMono(.caption))
                 .lineLimit(1)
                 .fixedSize()
                 .textSelection(.enabled)
@@ -1399,7 +1399,7 @@ struct CopyableCommand: View {
         .padding(.leading, 8)
         .padding(.trailing, 2)
         .padding(.vertical, 2)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
+        .background(RoundedRectangle(cornerRadius: Radius.m).fill(Color.primary.opacity(0.06)))
         .fixedSize()
     }
 
@@ -1424,7 +1424,7 @@ struct HoverRow<Content: View>: View {
             .padding(.horizontal, 10)
             .padding(.vertical, verticalPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 6).fill(hovering ? Color.primary.opacity(0.05) : .clear))
+            .background(RoundedRectangle(cornerRadius: Radius.m).fill(hovering ? Color.primary.opacity(0.05) : .clear))
             .contentShape(Rectangle())
             .padding(.horizontal, 6)
             .onHover { hovering = $0 }

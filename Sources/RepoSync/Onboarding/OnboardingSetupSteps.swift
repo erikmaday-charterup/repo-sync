@@ -4,7 +4,7 @@ struct WelcomeStep: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Image(systemName: "square.stack.3d.down.right")
-                .font(.system(size: 34))
+                .font(.rs(.display))
                 .foregroundStyle(.secondary)
                 .padding(.bottom, 6)
             StepTitle("Every repo, always current")
@@ -47,15 +47,15 @@ private struct ChecklistRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(title)
-                        .font(.system(size: 13, weight: state == .failed ? .medium : .regular))
+                        .font(.rs(.callout, weight: state == .failed ? .medium : .regular))
                         .foregroundStyle(state == .passed || state == .failed ? .primary : .secondary)
                     Spacer(minLength: 8)
                     if state == .passed, item == .git, let version = onboarding.setup?.gitVersion {
-                        Text("Version \(version)").font(.system(size: 12)).foregroundStyle(.secondary)
+                        Text("Version \(version)").font(.rs(.body)).foregroundStyle(.secondary)
                     }
                 }
                 if state == .failed {
-                    Text(detail).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(detail).font(.rs(.body)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     action.padding(.top, 2)
                 }
             }
@@ -94,8 +94,8 @@ private struct ChecklistRow: View {
 
     private static func color(for state: SetupItemState) -> Color {
         switch state {
-        case .passed: return .green
-        case .failed: return .orange
+        case .passed: return Palette.success
+        case .failed: return Palette.attention
         case .waiting: return Color(nsColor: .tertiaryLabelColor)
         }
     }
@@ -121,7 +121,7 @@ private struct ChecklistRow: View {
         case .gh:
             HStack(spacing: 10) {
                 if let command = item.command { CopyableCommand(command: command) }
-                Link("cli.github.com", destination: Self.ghSite).font(.system(size: 12))
+                Link("cli.github.com", destination: Self.ghSite).font(.rs(.body))
             }
         case .ghLogin, .gitLogin:
             if let command = item.command { CopyableCommand(command: command) }

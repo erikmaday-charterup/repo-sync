@@ -69,15 +69,15 @@ struct StatusAnimation<Value: Equatable>: ViewModifier {
 }
 
 struct FailureMark: View {
-    var color: Color = .orange
+    var color: Color = Palette.attention
     var size: CGFloat = 11
 
-    static func isProblem(_ color: Color) -> Bool { color == .red }
+    static func isProblem(_ color: Color) -> Bool { color == Palette.failure }
 
     var body: some View {
         Image(systemName: "exclamationmark.triangle.fill")
             .statusSymbolRendering(problem: Self.isProblem(color))
-            .font(.system(size: size))
+            .font(.rs(size: size))
             .foregroundStyle(color)
             .accessibilityLabel("Warning")
     }
@@ -86,13 +86,13 @@ struct FailureMark: View {
 // A warning reads in the normal text color; the mark beside it carries the color, so color is never the only sign.
 struct WarningText: View {
     let text: String
-    var color: Color = .orange
+    var color: Color = Palette.attention
     var size: CGFloat = 12
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             FailureMark(color: color, size: size - 1)
-            Text(text).font(.system(size: size)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+            Text(text).font(.rs(size: size)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -118,7 +118,7 @@ struct MoveRow: View {
     private var row: some View {
         HStack(spacing: 8) {
             Text(name)
-                .font(.system(size: 13))
+                .font(.rs(.callout))
                 .foregroundStyle(quiet ? .secondary : .primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -126,7 +126,7 @@ struct MoveRow: View {
             Spacer(minLength: 8)
             if let detail {
                 Text(detail)
-                    .font(.system(size: 12))
+                    .font(.rs(.body))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -155,7 +155,7 @@ struct SingleSignOnSteps: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(OrganizationRows.ssoSteps, id: \.self) { step in
-                Text(step).font(.system(size: size)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(step).font(.rs(size: size)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if step == OrganizationRows.ssoSteps[2] { CopyableCommand(command: OrganizationRows.ssoCommand).padding(.vertical, 2) }
             }
         }

@@ -41,7 +41,7 @@ struct CloningStep: View {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         if fix.showsMark { FailureMark(size: 15) }
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(LineBreaks.keepingNamesWhole(fix.headline)).font(.system(size: 13, weight: .medium)).fixedSize(horizontal: false, vertical: true)
+                            Text(LineBreaks.keepingNamesWhole(fix.headline)).font(.rs(.callout, weight: .medium)).fixedSize(horizontal: false, vertical: true)
                             if let command = fix.command { CopyableCommand(command: command) }
                         }
                         Spacer(minLength: 8)
@@ -75,7 +75,7 @@ struct CloningStep: View {
                         .padding(.trailing, -6)
                 }
             }
-            .font(.system(size: 12))
+            .font(.rs(.body))
             .foregroundStyle(.secondary)
             progressBar(activity)
         }
@@ -122,17 +122,17 @@ private struct CloneRow: View {
                 } else {
                     Image(systemName: item.state == .cloned ? "checkmark.circle.fill" : "xmark.circle.fill")
                         .statusSymbolRendering(problem: item.state != .cloned)
-                        .foregroundStyle(item.state == .cloned ? Color.green : Color.red)
+                        .foregroundStyle(item.state == .cloned ? Palette.success : Palette.failure)
                         .symbolReplace()
                         .statusCrossfade()
                 }
             }
             .animatingStatus(on: item.state)
-            .font(.system(size: 13))
+            .font(.rs(.callout))
             .frame(width: 16)
-            Text(item.name).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
+            Text(item.name).font(.rs(.callout)).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 8)
-            Text(label).font(.system(size: 12)).foregroundStyle(.secondary)
+            Text(label).font(.rs(.body)).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 4)
@@ -173,7 +173,7 @@ struct DoneStep: View {
             StepTitle("You're set")
             HStack(spacing: 12) {
                 Text(DoneResult.line(repoCount: model.repoCount, folders: model.sources.folders))
-                    .font(.system(size: 15, weight: .medium))
+                    .font(.rs(.title, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 8)
@@ -185,19 +185,19 @@ struct DoneStep: View {
             }
             ForEach([ChooseRepos.notCloningNote(onboarding.notCloning), ChooseRepos.stillHeldNote(onboarding.stillHeld)].compactMap { $0 }, id: \.self) { note in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Circle().fill(Color.orange).frame(width: 6, height: 6).alignmentGuide(.firstTextBaseline) { $0[.bottom] }
-                    Text(note).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Circle().fill(Palette.attention).frame(width: 6, height: 6).alignmentGuide(.firstTextBaseline) { $0[.bottom] }
+                    Text(note).font(.rs(.body)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
             HStack(spacing: 8) {
-                Text(DoneResult.lookForIcon).font(.system(size: 13)).foregroundStyle(.secondary)
+                Text(DoneResult.lookForIcon).font(.rs(.callout)).foregroundStyle(.secondary)
                 Image(nsImage: MenuBarIcon.image(for: .idle))
             }
             StepBox(padding: 0) {
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Open at login").font(.system(size: 13))
-                        Text(LoginItemCopy.reason).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Text("Open at login").font(.rs(.callout))
+                        Text(LoginItemCopy.reason).font(.rs(.caption)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
                     Toggle("Open at login", isOn: Binding(get: { model.openAtLogin }, set: { model.setOpenAtLogin($0) }))

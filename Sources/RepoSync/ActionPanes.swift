@@ -392,10 +392,10 @@ private struct ReadyRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            RepoLabel.text(item.name, hint: folderHint).font(.system(size: 13)).lineLimit(1).truncationMode(.middle).layoutPriority(1)
+            RepoLabel.text(item.name, hint: folderHint).font(.rs(.callout)).lineLimit(1).truncationMode(.middle).layoutPriority(1)
             Spacer(minLength: 8)
             (Text(item.branchLabel) + Text(" → ").foregroundColor(Color(nsColor: .tertiaryLabelColor)) + Text(item.defaultBranch))
-                .font(.system(size: 12, design: .monospaced))
+                .font(.rsMono(.body))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.head)
@@ -418,9 +418,9 @@ private struct ChoiceRow: View {
                 HStack(spacing: 8) {
                     Button { expanded.toggle() } label: {
                         HStack(spacing: 8) {
-                            RepoLabel.text(item.name, hint: folderHint).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
+                            RepoLabel.text(item.name, hint: folderHint).font(.rs(.callout)).lineLimit(1).truncationMode(.middle)
                             Spacer(minLength: 8)
-                            Text(ActionPaneCopy.fileCount(files.count)).font(.system(size: 12)).foregroundStyle(.secondary)
+                            Text(ActionPaneCopy.fileCount(files.count)).font(.rs(.body)).foregroundStyle(.secondary)
                         }
                         .contentShape(Rectangle())
                     }
@@ -454,10 +454,10 @@ private struct BlockedRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            RepoLabel.text(item.name, hint: folderHint).font(.system(size: 13)).lineLimit(1).truncationMode(.middle).layoutPriority(1)
+            RepoLabel.text(item.name, hint: folderHint).font(.rs(.callout)).lineLimit(1).truncationMode(.middle).layoutPriority(1)
             Spacer(minLength: 8)
             Text(reason)
-                .font(.system(size: 12))
+                .font(.rs(.body))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -483,7 +483,7 @@ private struct MoveProgress: View {
             ProgressView(value: Double(done), total: Double(max(total, 1))).progressViewStyle(.linear)
             Text(ActionPaneCopy.moving(done: done, total: total))
         }
-        .font(.system(size: 11))
+        .font(.rs(.caption))
         .foregroundStyle(.secondary)
         .monospacedDigit()
         .controlSize(.small)
@@ -605,7 +605,7 @@ struct RestorePane: View {
                 PaneButtons {
                     Button("Delete stash…") { model.pane = .deleteStash(hash: hash) }
                         .buttonStyle(.plain)
-                        .font(.system(size: 12))
+                        .font(.rs(.body))
                         .foregroundStyle(.secondary)
                         .fixedSize()
                         .disabled(busy)
@@ -631,7 +631,7 @@ struct RestorePane: View {
             FileList(files: stash.files)
         case .waiting:
             Text(ActionPaneCopy.inThisStash)
-                .font(.system(size: 12))
+                .font(.rs(.body))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
@@ -649,14 +649,14 @@ struct RestorePane: View {
             }
         case .newBranch(let suggested, _):
             Text("New branch")
-                .font(.system(size: 12))
+                .font(.rs(.body))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
             TextField("New branch", text: Binding(get: { editedBranch ?? suggested }, set: { editedBranch = $0 }))
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12, design: .monospaced))
+                .font(.rsMono(.body))
                 .padding(.horizontal, 16)
                 .padding(.top, 4)
         }
@@ -732,7 +732,7 @@ struct RemoveWorktreeSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Remove worktree")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.rs(.title, weight: .semibold))
                 .padding(.horizontal, 16)
                 .padding(.top, 16)
                 .padding(.bottom, 8)
@@ -862,11 +862,11 @@ struct FileList: View {
                     Text(file.status).foregroundStyle(.tertiary).frame(width: 16, alignment: .leading)
                     Text(file.path).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
-                .font(.system(size: 11, design: .monospaced))
+                .font(.rsMono(.caption))
             }
             if files.count > Self.limit {
                 Text(ActionPaneCopy.moreFiles(files.count - Self.limit))
-                    .font(.system(size: 11))
+                    .font(.rs(.caption))
                     .foregroundStyle(.tertiary)
                     .padding(.leading, 16)
             }
@@ -881,7 +881,7 @@ private struct PaneLead: View {
 
     var body: some View {
         PhraseText(phrase: phrase)
-            .font(.system(size: 12))
+            .font(.rs(.body))
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -931,7 +931,7 @@ private struct PaneCommand: View {
         .padding(.top, 4)
         if showing {
             Text(command)
-                .font(.system(size: 11, design: .monospaced))
+                .font(.rsMono(.caption))
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
                 .modifier(PaneBox())
@@ -977,7 +977,7 @@ struct PhraseText: View {
         phrase.parts.reduce(Text("")) { text, part in
             switch part {
             case .text(let value): return text + Text(value)
-            case .code(let value): return text + Text(LineBreaks.keepingNamesWhole(value)).font(.system(size: 12, design: .monospaced))
+            case .code(let value): return text + Text(LineBreaks.keepingNamesWhole(value)).font(.rsMono(.body))
             }
         }
     }
@@ -1000,7 +1000,7 @@ private struct PathBox: View {
 
     var body: some View {
         Text(path.abbreviatingHome)
-            .font(.system(size: 12, design: .monospaced))
+            .font(.rsMono(.body))
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
             .modifier(PaneBox())
@@ -1013,7 +1013,7 @@ private struct PaneBox: ViewModifier {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
+            .background(RoundedRectangle(cornerRadius: Radius.xl).fill(Color.primary.opacity(0.045)))
             .padding(.horizontal, 12)
             .padding(.top, 8)
     }
@@ -1023,11 +1023,11 @@ private struct Warning: View {
     let text: String
 
     var body: some View {
-        WarningText(text: text, color: .red)
+        WarningText(text: text, color: Palette.failure)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.red.opacity(0.08)))
+            .background(RoundedRectangle(cornerRadius: Radius.l).fill(Palette.failure.opacity(0.08)))
             .padding(.horizontal, 12)
             .padding(.top, 8)
     }
@@ -1053,6 +1053,6 @@ private struct DestructiveButton: View {
     var body: some View {
         Button(title, action: action)
             .buttonStyle(.borderedProminent)
-            .tint(.red)
+            .tint(Palette.failure)
     }
 }

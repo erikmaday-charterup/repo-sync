@@ -35,8 +35,8 @@ struct StatusSymbol: Equatable {
         switch tone {
         case .secondary: return .secondary
         case .tertiary: return Color(nsColor: .tertiaryLabelColor)
-        case .orange: return .orange
-        case .red: return .red
+        case .orange: return Palette.attention
+        case .red: return Palette.failure
         }
     }
 }
@@ -165,8 +165,8 @@ enum RepoTable {
         case .current: return ("Current", 0, nil)
         case .pulled(let commits): return ("Pulled \(commits) \(commits == 1 ? "commit" : "commits")", 0, nil)
         case .skipped(let reason, let behind):
-            return (behind > 0 ? "\(reason), \(behind) behind" : reason, 1, .orange)
-        case .failed(let reason): return (reason, 2, .red)
+            return (behind > 0 ? "\(reason), \(behind) behind" : reason, 1, Palette.attention)
+        case .failed(let reason): return (reason, 2, Palette.failure)
         }
     }
 }
@@ -265,11 +265,11 @@ struct ReposView: View {
                             .accessibilityLabel("Clear filter")
                     }
                 }
-                .font(.system(size: 12))
+                .font(.rs(.body))
                 .padding(.horizontal, 7)
                 .frame(minWidth: 120, idealWidth: 220, maxWidth: 220)
                 .frame(height: 24)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
+                .background(RoundedRectangle(cornerRadius: Radius.m).fill(Color.primary.opacity(0.06)))
                 .background(Button("Filter") { filterFocused = true }.keyboardShortcut("f", modifiers: .command).opacity(0).accessibilityHidden(true))
                 .background(Button("Clear filter") { query = "" }.keyboardShortcut(.escape, modifiers: []).disabled(query.isEmpty).opacity(0).accessibilityHidden(true))
             }
@@ -373,7 +373,7 @@ struct ReposView: View {
                 Spacer()
                 Text(RepoTable.hint)
             }
-            .font(.system(size: 11))
+            .font(.rs(.caption))
             .foregroundStyle(.secondary)
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
@@ -392,7 +392,7 @@ struct ReposView: View {
 
     private func folderColumn(_ widths: ColumnWidths) -> some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
         TableColumn("Folder", value: \.folder, comparator: .localizedStandard) { row in
-            Text(row.folder).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
+            Text(row.folder).font(.rsMono(.body)).foregroundStyle(.secondary)
                 .lineLimit(1).truncationMode(.middle).help(row.folder)
         }
         .width(min: widths.folder?.min ?? 80, ideal: widths.folder?.ideal ?? 100, max: widths.folder?.max)
@@ -400,7 +400,7 @@ struct ReposView: View {
 
     private func branchColumn(_ widths: ColumnWidths) -> some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
         TableColumn("Branch", value: \.branch, comparator: .localizedStandard) { row in
-            Text(row.branch).font(.system(size: 12, design: .monospaced))
+            Text(row.branch).font(.rsMono(.body))
                 .foregroundStyle(RepoTable.showsAsDefaultBranch(row) ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
         }
         .width(min: widths.branch.min, ideal: widths.branch.ideal, max: widths.branch.max)
@@ -417,7 +417,7 @@ struct ReposView: View {
                             .accessibilityHidden(true)
                     }
                 }
-                .font(.system(size: 12))
+                .font(.rs(.body))
                 .frame(width: 14)
                 Text(row.status).foregroundStyle(row.statusRank > 0 ? .primary : .secondary).help(row.status)
             }
@@ -436,7 +436,7 @@ struct ReposView: View {
 
     private func worktreesColumn(_ widths: ColumnWidths) -> some TableColumnContent<RepoTableRow, KeyPathComparator<RepoTableRow>> {
         TableColumn("Worktrees", value: \.worktrees, comparator: .localizedStandard) { row in
-            Text(row.worktrees).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary).help(row.worktrees)
+            Text(row.worktrees).font(.rsMono(.body)).foregroundStyle(.secondary).help(row.worktrees)
         }
         .width(min: widths.worktrees.min, ideal: widths.worktrees.ideal, max: widths.worktrees.max)
     }

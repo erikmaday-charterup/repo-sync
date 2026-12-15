@@ -24,7 +24,7 @@ struct BranchesTab: View {
                 .width(min: 100, ideal: 140)
 
                 TableColumn("Branch") { branch in
-                    Text(branch.name).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
+                    Text(branch.name).font(.rsMono(.body)).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle).help(branch.name)
                 }
                 .width(min: 130, ideal: 200)
@@ -57,7 +57,7 @@ struct BranchesTab: View {
                         .disabled(busy)
                 }
             }
-            .font(.system(size: 11))
+            .font(.rs(.caption))
             .foregroundStyle(.secondary)
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
@@ -71,7 +71,7 @@ struct BranchesTab: View {
         if model.liveLoaded && all.isEmpty {
             VStack(spacing: 4) {
                 Text(BranchCopy.emptyTitle)
-                Text(BranchCopy.emptyNote).font(.system(size: 12)).foregroundStyle(.tertiary)
+                Text(BranchCopy.emptyNote).font(.rs(.body)).foregroundStyle(.tertiary)
             }
             .foregroundStyle(.secondary)
         } else if !all.isEmpty, let message = RepoTable.emptyMessage(scope: .branches, query: query, shown: shown.count, loaded: model.liveLoaded) {
@@ -94,7 +94,7 @@ struct ConfirmBranchDeletionSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(BranchCopy.confirmTitle)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.rs(.title, weight: .semibold))
                 .padding(.horizontal, 16)
                 .padding(.top, 16)
                 .padding(.bottom, 8)
@@ -103,19 +103,19 @@ struct ConfirmBranchDeletionSheet: View {
                     ForEach(branches) { branch in
                         HStack(spacing: 10) {
                             Text(branch.repoName)
-                            Text(branch.name).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
+                            Text(branch.name).font(.rsMono(.body)).foregroundStyle(.secondary)
                         }
                         .lineLimit(1)
                         .truncationMode(.middle)
                     }
                 }
-                .font(.system(size: 12))
+                .font(.rs(.body))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
             }
             .frame(maxHeight: 180)
             Text(BranchCopy.confirmNote)
-                .font(.system(size: 12))
+                .font(.rs(.body))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)

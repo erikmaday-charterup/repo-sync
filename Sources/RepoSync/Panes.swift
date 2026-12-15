@@ -10,16 +10,16 @@ struct PaneHeader: View {
 
     var body: some View {
         ZStack {
-            Text(title).font(.system(size: 13, weight: .medium)).lineLimit(1).padding(.horizontal, 70)
+            Text(title).font(.rs(.callout, weight: .medium)).lineLimit(1).padding(.horizontal, 70)
             HStack {
                 Button {
                     model.pane = back
                 } label: {
                     HStack(spacing: 2) {
-                        Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold))
-                        Text(backTitle).font(.system(size: 13))
+                        Image(systemName: "chevron.left").font(.rs(.caption, weight: .semibold))
+                        Text(backTitle).font(.rs(.callout))
                     }
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(Palette.accent)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
                     .contentShape(Rectangle())
@@ -64,7 +64,7 @@ private struct PaneSectionLabel: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 12))
+            .font(.rs(.body))
             .foregroundStyle(.secondary)
             .accessibilityAddTraits(.isHeader)
             .padding(.horizontal, 16)
@@ -164,7 +164,7 @@ struct HistoryPane: View {
                             }
                             if day.quiet > 0 {
                                 Text(day.quiet == 1 ? "1 run with no changes" : "\(day.quiet) runs with no changes")
-                                    .font(.system(size: 11))
+                                    .font(.rs(.caption))
                                     .foregroundStyle(.tertiary)
                                     .padding(.horizontal, 16)
                                     .padding(.top, 2)
@@ -185,15 +185,15 @@ struct HistoryPane: View {
         let syncsSomething = !model.sources.folders.isEmpty
         return VStack(spacing: 6) {
             Image(systemName: "clock.arrow.circlepath")
-                .font(.system(size: 34, weight: .light))
+                .font(.rs(.display, weight: .light))
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
                 .padding(.bottom, 4)
-            Text(HistoryCopy.emptyTitle).font(.system(size: 13, weight: .medium))
+            Text(HistoryCopy.emptyTitle).font(.rs(.callout, weight: .medium))
             TimelineView(.periodic(from: .now, by: 15)) { context in
                 Text(HistoryCopy.empty(syncsSomething: syncsSomething, isSyncing: model.isSyncing, next: model.nextSync, now: context.date, reachability: model.reachability))
-                    .font(.system(size: 12))
+                    .font(.rs(.body))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -229,7 +229,7 @@ private struct RawLogLink: View {
     var body: some View {
         Button(action: action) {
             Text("Open raw log")
-                .font(.system(size: 11))
+                .font(.rs(.caption))
                 .foregroundStyle(hovering ? .primary : .secondary)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
@@ -247,12 +247,12 @@ private struct ActionRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             if run.failed { FailureMark() }
             Text(run.summary)
-                .font(.system(size: 12))
+                .font(.rs(.body))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             Text(DayLabel.time(run.started))
-                .font(.system(size: 12))
+                .font(.rs(.body))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
         }
@@ -280,18 +280,18 @@ private struct RunRow: View {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Image(systemName: symbol.name)
                                 .statusSymbolRendering(problem: symbol.isProblem)
-                                .font(.system(size: 12))
+                                .font(.rs(.body))
                                 .foregroundStyle(symbol.color)
                                 .accessibilityHidden(true)
                             Text(run.summary)
-                                .font(.system(size: 12))
+                                .font(.rs(.body))
                                 .foregroundStyle(.primary)
                             Spacer(minLength: 8)
                             Text(DayLabel.time(run.started))
-                                .font(.system(size: 12))
+                                .font(.rs(.body))
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
-                            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
+                            Image(systemName: "chevron.right").font(.rs(.caption2, weight: .semibold)).foregroundStyle(.tertiary)
                         }
                         .contentShape(Rectangle())
                     }
@@ -309,7 +309,7 @@ private struct RunRow: View {
         if hasIssues {
             Button(action: toggle) {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.rs(.micro, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .rotationEffect(.degrees(expanded ? 90 : 0))
                     .frame(width: 12, height: 16)
@@ -331,7 +331,7 @@ private struct RunNotes: View {
         VStack(alignment: .leading, spacing: 3) {
             ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
                 Text(note)
-                    .font(.system(size: 12))
+                    .font(.rs(.body))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -354,16 +354,16 @@ private struct IssueList: View {
             ForEach(Array(issues.prefix(Self.limit).enumerated()), id: \.offset) { _, issue in
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     RepoLabel.text(issue.name, hint: issue.path.flatMap(hints.hint(for:)))
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.rs(.body, weight: .medium))
                     Text(issue.reason)
-                        .font(.system(size: 12))
+                        .font(.rs(.body))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             if issues.count > Self.limit {
                 Text("and \(issues.count - Self.limit) more, in the run's details")
-                    .font(.system(size: 12))
+                    .font(.rs(.body))
                     .foregroundStyle(.tertiary)
             }
         }
@@ -388,7 +388,7 @@ struct RunDetailPane: View {
                     back: .history
                 )
                 Text(subtitle(run))
-                    .font(.system(size: 12))
+                    .font(.rs(.body))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 16)
@@ -398,7 +398,7 @@ struct RunDetailPane: View {
             } else {
                 PaneHeader(title: "Sync history", backTitle: "Sync history", back: .history)
                 Text("This run is no longer in the history.")
-                    .font(.system(size: 12))
+                    .font(.rs(.body))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
@@ -425,7 +425,7 @@ private struct RunDetails: View {
         VStack(alignment: .leading, spacing: 0) {
             if run.stopped == nil && !run.stoppedCloning && run.cloned.isEmpty && run.pulled.isEmpty && run.skipped.isEmpty && run.failed.isEmpty {
                 Text("Nothing changed. Every repo was already current.")
-                    .font(.system(size: 12))
+                    .font(.rs(.body))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 16)
                     .padding(.top, 12)
@@ -434,7 +434,7 @@ private struct RunDetails: View {
                 PaneSectionLabel("Cloned")
                 ForEach(run.clonedRepos, id: \.self) { repo in
                     RepoLabel.text(repo.name, hint: hint(repo.path))
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.rs(.callout, weight: .medium))
                         .padding(.horizontal, 16)
                         .padding(.vertical, 4)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -445,22 +445,22 @@ private struct RunDetails: View {
                 ForEach(run.pulled, id: \.self) { repo in
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .firstTextBaseline) {
-                            RepoLabel.text(repo.name, hint: hint(repo.path)).font(.system(size: 13, weight: .medium))
+                            RepoLabel.text(repo.name, hint: hint(repo.path)).font(.rs(.callout, weight: .medium))
                             Spacer()
                             Text(repo.count == 1 ? "1 commit" : "\(repo.count) commits")
-                                .font(.system(size: 12))
+                                .font(.rs(.body))
                                 .foregroundStyle(.secondary)
                         }
                         ForEach(repo.commits, id: \.sha) { commit in
                             HStack(alignment: .firstTextBaseline, spacing: 7) {
-                                Text(commit.sha).font(.system(size: 11, design: .monospaced)).foregroundStyle(.tertiary)
-                                Text(commit.subject).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                                Text(commit.sha).font(.rsMono(.caption)).foregroundStyle(.tertiary)
+                                Text(commit.subject).font(.rs(.body)).foregroundStyle(.secondary).lineLimit(1)
                             }
                             .padding(.leading, 10)
                         }
                         if !repo.commits.isEmpty, repo.count > repo.commits.count {
                             Text("and \(repo.count - repo.commits.count) more")
-                                .font(.system(size: 12))
+                                .font(.rs(.body))
                                 .foregroundStyle(.tertiary)
                                 .padding(.leading, 10)
                         }
@@ -472,13 +472,13 @@ private struct RunDetails: View {
             if !run.skipped.isEmpty {
                 PaneSectionLabel("Skipped")
                 ForEach(run.skipped, id: \.self) { repo in
-                    IssueRow(name: repo.name, folderHint: hint(repo.path), detail: repo.reason, trailing: repo.behind > 0 ? "\(repo.behind) behind" : nil, color: .orange)
+                    IssueRow(name: repo.name, folderHint: hint(repo.path), detail: repo.reason, trailing: repo.behind > 0 ? "\(repo.behind) behind" : nil, color: Palette.attention)
                 }
             }
             if !run.failed.isEmpty {
                 PaneSectionLabel("Failed")
                 ForEach(run.failed) { repo in
-                    IssueRow(name: repo.name, folderHint: hint(repo.path), detail: repo.reason, trailing: nil, color: .red)
+                    IssueRow(name: repo.name, folderHint: hint(repo.path), detail: repo.reason, trailing: nil, color: Palette.failure)
                 }
             }
         }
@@ -500,11 +500,11 @@ private struct IssueRow: View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 8) {
                 Circle().fill(color).frame(width: 6, height: 6)
-                RepoLabel.text(name, hint: folderHint).font(.system(size: 13, weight: .medium))
+                RepoLabel.text(name, hint: folderHint).font(.rs(.callout, weight: .medium))
                 Spacer()
-                if let trailing { Text(trailing).font(.system(size: 12)).foregroundStyle(.secondary) }
+                if let trailing { Text(trailing).font(.rs(.body)).foregroundStyle(.secondary) }
             }
-            Text(detail).font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, 14)
+            Text(detail).font(.rs(.body)).foregroundStyle(.secondary).padding(.leading, 14)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 4)
@@ -649,7 +649,7 @@ struct SettingsPane: View {
                         if index > 0 { RowDivider() }
                         HStack(spacing: 10) {
                             RepoLabel.text(repo.name, hint: repo.folderHint)
-                                .font(.system(size: 12))
+                                .font(.rs(.body))
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                             Spacer(minLength: 8)
@@ -683,7 +683,7 @@ struct SettingsPane: View {
                 if let note = AccessGuidance.settingsNote(access: model.access, setupProblem: model.setupProblem, overHTTPS: model.accessCheckedOverHTTPS),
                    !model.isCheckingAccess {
                     RowNotes {
-                        RowNote(text: note.message, warning: true, color: .red)
+                        RowNote(text: note.message, warning: true, color: Palette.failure)
                         if let command = note.command { CopyableCommand(command: command).padding(.top, 2) }
                     }
                     .padding(.horizontal, 10)
@@ -715,7 +715,7 @@ struct SettingsPane: View {
     private func setupProblemNote(_ problem: SetupItem) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             RowNotes {
-                RowNote(text: GitHubSettingsRows.note(problem), warning: true, color: .red)
+                RowNote(text: GitHubSettingsRows.note(problem), warning: true, color: Palette.failure)
             }
             HStack(spacing: 8) {
                 if let command = problem.command { CopyableCommand(command: command) }
@@ -768,15 +768,15 @@ private struct OrganizationsCallout: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill").symbolRenderingMode(.hierarchical).foregroundStyle(.orange).font(.system(size: 11))
-            Text(message).font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
+            Image(systemName: "exclamationmark.triangle.fill").symbolRenderingMode(.hierarchical).foregroundStyle(Palette.attention).font(.rs(.caption))
+            Text(message).font(.rs(.caption)).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             Button(OrganizationRows.tryAgain, action: retry).controlSize(.small).disabled(retrying)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.08)))
+        .background(RoundedRectangle(cornerRadius: Radius.l).fill(Palette.attention.opacity(0.08)))
     }
 }
 
@@ -811,7 +811,7 @@ private struct GitHubStatusRow: View {
                 ForEach(pair.indices, id: \.self) { Text(pair[$0].label).hidden().accessibilityHidden(true) }
                 Text(shown.label)
             }
-            .font(.system(size: 12))
+            .font(.rs(.body))
             .fixedSize()
             status(shown).lineLimit(1)
             Spacer(minLength: 8)
@@ -824,7 +824,7 @@ private struct GitHubStatusRow: View {
     private var twoLines: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 10) {
-                Text(line.label).font(.system(size: 12)).fixedSize()
+                Text(line.label).font(.rs(.body)).fixedSize()
                 Spacer(minLength: 8)
                 checkAgain(line)
             }
@@ -839,12 +839,12 @@ private struct GitHubStatusRow: View {
     private func status(_ shown: GitHubStatusLine) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             GitHubStatusMark(mark: shown.mark)
-            Text(shown.text).font(.system(size: 12)).foregroundStyle(GitHubSettingsRows.emphasizesText(shown.mark) ? .primary : .secondary)
+            Text(shown.text).font(.rs(.body)).foregroundStyle(GitHubSettingsRows.emphasizesText(shown.mark) ? .primary : .secondary)
         }
     }
 
     private func checked(_ shown: GitHubStatusLine) -> some View {
-        Text(shown.checked).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+        Text(shown.checked).font(.rs(.caption)).foregroundStyle(.secondary).lineLimit(1).fixedSize()
     }
 
     private func checkAgain(_ shown: GitHubStatusLine) -> some View {
@@ -868,15 +868,15 @@ private struct GitHubStatusMark: View {
             }
         }
         .animatingStatus(on: mark?.symbol)
-        .font(.system(size: 12))
+        .font(.rs(.body))
         .frame(width: 14)
         .accessibilityHidden(true)
     }
 
     private func color(_ tone: GitHubSettingsRows.Mark.Tone) -> Color {
         switch tone {
-        case .good: return .green
-        case .problem: return .red
+        case .good: return Palette.success
+        case .problem: return Palette.failure
         case .unknown: return .secondary
         }
     }
@@ -908,21 +908,21 @@ private struct SettingsGroup<Content: View, Callout: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(title)
-                .font(.system(size: 12, weight: .medium))
+                .font(.rs(.body, weight: .medium))
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
                 .padding(.bottom, 5)
             VStack(spacing: 0) {
                 content
             }
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.045)))
+            .background(RoundedRectangle(cornerRadius: Radius.xl).fill(Color.primary.opacity(0.045)))
             .padding(.horizontal, 12)
             if let callout {
                 callout.padding(.horizontal, 12).padding(.top, 6)
             }
             if let footer {
                 Text(footer)
-                    .font(.system(size: 11))
+                    .font(.rs(.caption))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 16)
@@ -952,9 +952,9 @@ private struct SettingsRow<Control: View>: View {
     var body: some View {
         HStack(spacing: 10) {
             if truncatesLabel {
-                Text(label).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
+                Text(label).font(.rs(.body)).lineLimit(1).truncationMode(.middle)
             } else {
-                Text(label).font(.system(size: 12)).fixedSize()
+                Text(label).font(.rs(.body)).fixedSize()
             }
             Spacer(minLength: 8)
             control
@@ -1129,7 +1129,7 @@ private struct SourceRowHeader: View {
                 .toggleStyle(.checkbox)
                 .labelsHidden()
             Text(label)
-                .font(.system(size: 12))
+                .font(.rs(.body))
                 .foregroundStyle(enabled ? .primary : .secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -1161,13 +1161,13 @@ struct RowNotes<Content: View>: View {
 private struct RowNote: View {
     let text: String
     var warning = false
-    var color: Color = .orange
+    var color: Color = Palette.attention
 
     var body: some View {
         if warning {
             WarningText(text: text, color: color, size: 11)
         } else {
-            Text(text).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(text).font(.rs(.caption)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -1193,7 +1193,7 @@ struct FolderMenu: View {
             Button(OrganizationRows.chooseFolder) { choose() }
         } label: {
             Text(current.abbreviatingHome)
-                .font(.system(size: 11, design: .monospaced))
+                .font(.rsMono(.caption))
                 .lineLimit(1)
                 .truncationMode(.head)
                 .frame(maxWidth: 140)

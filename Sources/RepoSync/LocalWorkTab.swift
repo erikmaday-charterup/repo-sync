@@ -19,7 +19,7 @@ struct LocalWorkTab: View {
                 .width(min: 100, ideal: 140)
 
                 TableColumn("Where") { row in
-                    Text(row.place).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
+                    Text(row.place).font(.rsMono(.body)).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle).help(row.place)
                 }
                 .width(min: 130, ideal: 190)
@@ -71,7 +71,7 @@ struct LocalWorkTab: View {
             Spacer()
             if let failures = LocalWorkCopy.failureFooter(repos: counts.failedRepos, folders: counts.failedFolders) { Text(failures) }
         }
-        .font(.system(size: 11))
+        .font(.rs(.caption))
         .foregroundStyle(.secondary)
         .padding(.horizontal, 14)
         .padding(.vertical, 7)
@@ -81,7 +81,7 @@ struct LocalWorkTab: View {
         if model.liveLoaded && work.isAllClear {
             VStack(spacing: 4) {
                 Text(LocalWorkCopy.emptyTitle)
-                Text(LocalWorkCopy.emptyNote).font(.system(size: 12)).foregroundStyle(.tertiary)
+                Text(LocalWorkCopy.emptyNote).font(.rs(.body)).foregroundStyle(.tertiary)
             }
             .foregroundStyle(.secondary)
         } else if !work.isAllClear, let message = RepoTable.emptyMessage(scope: .localWork, query: query, shown: shownRows, loaded: model.liveLoaded) {

@@ -13,7 +13,7 @@ struct ReposStep: View {
                         noOrganizations: onboarding.memberships?.all.isEmpty == true, leftOut: onboarding.leftOut,
                         inSettings: onboarding.flow != .newInstall
                     ))
-                        .font(.system(size: 12))
+                        .font(.rs(.body))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                 }
@@ -21,7 +21,7 @@ struct ReposStep: View {
                 StepBody(ChooseRepos.introText(newInstall: onboarding.flow == .newInstall, orgs: onboarding.orgRepos))
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 14) {
-                        Text(ChooseRepos.summary(onboarding.orgRepos) ?? "").font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
+                        Text(ChooseRepos.summary(onboarding.orgRepos) ?? "").font(.rs(.body)).foregroundStyle(.secondary).monospacedDigit()
                         Spacer()
                         if ChooseRepos.offersBulkTicking(onboarding.orgRepos) {
                             Button(ChooseRepos.tickAll) { onboarding.selectAll() }.buttonStyle(LinkButtonStyle())
@@ -33,7 +33,7 @@ struct ReposStep: View {
                 .padding(.top, 2)
                 OrgReposList()
                 if onboarding.startsUnticked {
-                    Text(ChooseRepos.nothingTickedYet).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    Text(ChooseRepos.nothingTickedYet).font(.rs(.footnote)).foregroundStyle(.secondary)
                 }
             }
         }
@@ -81,7 +81,7 @@ private struct OrgReposRow: View {
                     .disabled(!canTick)
                 // Clicking the rest of the row opens it too; the two controls keep their own clicks.
                 HStack(spacing: 8) {
-                    Text(org.org).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                    Text(org.org).font(.rs(.callout, weight: .medium)).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 8)
                     trailing
                 }
@@ -93,14 +93,14 @@ private struct OrgReposRow: View {
             }
             if org.state == .loaded && org.choices.contains(where: \.inDoubt) {
                 Text(ChooseRepos.heldNote)
-                    .font(.system(size: 11.5))
+                    .font(.rs(.footnote))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, 48)
             }
             if showsNotCloning {
                 Text(ChooseRepos.notCloningYet)
-                    .font(.system(size: 11.5))
+                    .font(.rs(.footnote))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, 48)
@@ -127,12 +127,12 @@ private struct OrgReposRow: View {
         case .loading:
             HStack(spacing: 5) {
                 ProgressView().controlSize(.mini)
-                Text(ChooseRepos.loading).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                Text(ChooseRepos.loading).font(.rs(.footnote)).foregroundStyle(.secondary)
             }
         case .loaded:
             // With one org the line above already says this.
             if onboarding.orgRepos.count > 1 {
-                Text(ChooseRepos.meta(org) ?? "").font(.system(size: 11.5)).foregroundStyle(.secondary).monospacedDigit()
+                Text(ChooseRepos.meta(org) ?? "").font(.rs(.footnote)).foregroundStyle(.secondary).monospacedDigit()
             }
         case .failed:
             HStack(spacing: 0) {
@@ -158,13 +158,13 @@ private struct RepoChoiceRow: View {
                 .labelsHidden()
                 .disabled(!choice.isSelectable)
             Text(choice.repo.name)
-                .font(.system(size: 12.5))
+                .font(.rs(.bodyLarge))
                 .foregroundStyle(choice.isSelectable ? .primary : .tertiary)
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 8)
             Text(ChooseRepos.trailing(choice))
-                .font(.system(size: 11.5))
+                .font(.rs(.footnote))
                 .foregroundStyle(choice.isSelectable && !choice.alreadyHere ? .secondary : .tertiary)
                 .monospacedDigit()
                 .lineLimit(1)
@@ -269,8 +269,8 @@ private final class ReturnPressingButton: NSButton {
 private struct LinkButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 12))
-            .foregroundStyle(Color.accentColor)
+            .font(.rs(.body))
+            .foregroundStyle(Palette.accent)
             .opacity(configuration.isPressed ? 0.6 : 1)
             .contentShape(Rectangle())
     }

@@ -40,7 +40,7 @@ struct WorktreesTab: View {
 
         VStack(spacing: 0) {
             Text("A worktree is a second folder for the same repo, checked out on its own branch. You don't switch to it: open its folder to work on that branch.")
-                .font(.system(size: 12))
+                .font(.rs(.body))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -50,7 +50,7 @@ struct WorktreesTab: View {
             Table(shown, selection: $selection, sortOrder: $sortOrder) {
                 TableColumn("Repo", value: \.repo, comparator: .localizedStandard) { row in
                     HStack(spacing: 7) {
-                        Circle().fill(row.changes == .folderGone ? Color.orange : .clear).frame(width: 6, height: 6)
+                        Circle().fill(row.changes == .folderGone ? Palette.attention : .clear).frame(width: 6, height: 6)
                         RepoLabel.text(row.repo, hint: row.repoHint)
                     }
                 }
@@ -58,9 +58,9 @@ struct WorktreesTab: View {
 
                 TableColumn("Branch", value: \.branch, comparator: .localizedStandard) { row in
                     HStack(spacing: 4) {
-                        Text(row.branch).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
+                        Text(row.branch).font(.rsMono(.body)).foregroundStyle(.secondary)
                         if let lock = row.details.worktree.locked {
-                            Image(systemName: "lock.fill").font(.system(size: 9)).foregroundStyle(.tertiary)
+                            Image(systemName: "lock.fill").font(.rs(.micro)).foregroundStyle(.tertiary)
                                 .help(lock.isEmpty ? "Locked" : "Locked: \(lock)")
                                 .accessibilityLabel(lock.isEmpty ? "Locked" : "Locked: \(lock)")
                         }
@@ -69,7 +69,7 @@ struct WorktreesTab: View {
                 .width(min: 110, ideal: 150)
 
                 TableColumn("Folder", value: \.folder, comparator: .localizedStandard) { row in
-                    Text(row.folder).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
+                    Text(row.folder).font(.rsMono(.body)).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle).help(row.folder)
                 }
                 .width(min: 140, ideal: 190)
@@ -122,7 +122,7 @@ struct WorktreesTab: View {
                 }
                 Text(stale > 0 ? RepoTable.shortHint : RepoTable.hint)
             }
-            .font(.system(size: 11))
+            .font(.rs(.caption))
             .foregroundStyle(.secondary)
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
@@ -136,7 +136,7 @@ struct WorktreesTab: View {
     @ViewBuilder private func changesCell(_ changes: WorktreeChanges) -> some View {
         switch changes {
         case .folderGone:
-            Text(changes.text).foregroundStyle(Color.orange)
+            Text(changes.text).foregroundStyle(Palette.attention)
         case .unreadable(let error):
             Text(changes.text).foregroundStyle(.secondary).help(error)
         case .notChecked:
@@ -160,11 +160,11 @@ private struct CleanUpButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 12))
-                .foregroundStyle(Color.accentColor.opacity(enabled ? 1 : 0.4))
+                .font(.rs(.body))
+                .foregroundStyle(Palette.accent.opacity(enabled ? 1 : 0.4))
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
-                .background(RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity(hovering && enabled ? 0.1 : 0)))
+                .background(RoundedRectangle(cornerRadius: Radius.s).fill(Palette.accent.opacity(hovering && enabled ? 0.1 : 0)))
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }

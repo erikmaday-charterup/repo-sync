@@ -22,9 +22,9 @@ struct FolderStep: View {
                 }
             }
             if let hint = onboarding.folderHint {
-                Text(hint).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(hint).font(.rs(.body)).foregroundStyle(.secondary)
             } else if let error = onboarding.folderError {
-                WarningText(text: error, color: .red)
+                WarningText(text: error, color: Palette.failure)
             }
         }
     }
@@ -59,7 +59,7 @@ struct WhatsNewStep: View {
                     }
                 }
                 // Once Continue is pressed it's no longer true, and the space is kept so nothing jumps.
-                Text(WhatsNew.smallPrint).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(WhatsNew.smallPrint).font(.rs(.body)).foregroundStyle(.secondary)
                     .opacity(onboarding.isPlanningMoves ? 0 : 1)
                     .accessibilityHidden(onboarding.isPlanningMoves)
             }
@@ -78,11 +78,11 @@ private struct OrgsContent<Content: View>: View {
         case .loading:
             Placeholder {
                 ProgressView().controlSize(.small)
-                Text(ChooseRepos.loading).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(ChooseRepos.loading).font(.rs(.body)).foregroundStyle(.secondary)
             }
         case .failed(let message):
             Placeholder {
-                Text(message).font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Text(message).font(.rs(.body)).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 Button(ChooseRepos.tryAgain) { onboarding.reloadOrgs() }.controlSize(.small)
             }
         case .ssoRequired:
@@ -121,7 +121,7 @@ private struct OrgChoiceRow: View {
                 Toggle(label, isOn: Binding(get: { enabled }, set: toggle))
                     .toggleStyle(.checkbox)
                     .labelsHidden()
-                Text(label).font(.system(size: 13)).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+                Text(label).font(.rs(.callout)).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
                 FolderMenu(
                     current: folder, choices: OrganizationRows.folderChoices(in: onboarding.draft, current: folder), dimmed: false, owner: label,
                     reopensPanel: false, select: choose
@@ -132,7 +132,7 @@ private struct OrgChoiceRow: View {
             if subtitle != nil || ssoHidden {
                 VStack(alignment: .leading, spacing: 2) {
                     if let subtitle {
-                        Text(subtitle).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Text(subtitle).font(.rs(.footnote)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     if ssoHidden { SingleSignOnHelp(url: nil) }
                 }
@@ -174,11 +174,11 @@ struct MoveStep: View {
                 list(plan)
                 if onboarding.isMoving {
                     Text(ActionPaneCopy.moving(done: model.actionProgress.done, total: model.actionProgress.total))
-                        .font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
+                        .font(.rs(.body)).foregroundStyle(.secondary).monospacedDigit()
                 } else {
                     let editors = plan.moving.isEmpty ? Text("") : Text(MovePaneCopy.hint(isSyncing: model.isSyncing) + " ")
                     (editors + PhraseText(phrase: MovePaneCopy.leaveNote(plan)).text)
-                        .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .font(.rs(.body)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -215,7 +215,7 @@ private struct MoveSection<Trailing: View>: View {
 
     var body: some View {
         HStack {
-            Text(title).font(.system(size: 12)).foregroundStyle(.secondary)
+            Text(title).font(.rs(.body)).foregroundStyle(.secondary)
             Spacer(minLength: 8)
             trailing
         }

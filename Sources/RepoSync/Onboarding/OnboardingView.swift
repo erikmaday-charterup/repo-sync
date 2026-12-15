@@ -5,7 +5,7 @@ enum OnboardingLayout {
     static let width: CGFloat = 540
     static let contentHeight: CGFloat = 300
     static let horizontalPadding: CGFloat = 40
-    static let boxCornerRadius: CGFloat = 10
+    static let boxCornerRadius: CGFloat = Radius.xl
     static let visibleCloneRows = 5
     static let orgListHeight: CGFloat = 180
     // Leaves room for the notes under the list.
@@ -65,7 +65,7 @@ private struct StepDots: View {
             HStack(spacing: 7) {
                 ForEach(Array(steps.enumerated()), id: \.offset) { offset, _ in
                     Circle()
-                        .fill(OnboardingDots.fillOpacity(position: offset, current: index, dark: colorScheme == .dark).map { Color.accentColor.opacity($0) } ?? Color.primary.opacity(0.15))
+                        .fill(OnboardingDots.fillOpacity(position: offset, current: index, dark: colorScheme == .dark).map { Palette.accent.opacity($0) } ?? Color.primary.opacity(0.15))
                         .frame(width: 6, height: 6)
                 }
             }
@@ -82,7 +82,7 @@ struct StepTitle: View {
     init(_ text: String) { self.text = text }
 
     var body: some View {
-        Text(text).font(.system(size: 20, weight: .semibold)).padding(.bottom, 2)
+        Text(text).font(.rs(.headline, weight: .semibold)).padding(.bottom, 2)
     }
 }
 
@@ -101,7 +101,7 @@ struct StepBody: View {
 
     var body: some View {
         text
-            .font(.system(size: size))
+            .font(.rs(size: size))
             .foregroundStyle(.secondary)
             .lineSpacing(2)
             .fixedSize(horizontal: false, vertical: true)
@@ -143,7 +143,7 @@ private struct ActionBar: View {
             Spacer()
             if let folder = onboarding.planningFolder {
                 Text(OrganizationRows.checking(folder))
-                    .font(.system(size: 12))
+                    .font(.rs(.body))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -242,7 +242,7 @@ private struct QuietButton: View {
         Button(title, action: action)
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
-            .font(.system(size: 13))
+            .font(.rs(.callout))
     }
 }
 
