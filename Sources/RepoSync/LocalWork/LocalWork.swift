@@ -61,3 +61,36 @@ private enum LocalWorkID {
     // A path can't contain a NUL, so it can't appear inside a field.
     static let separator = "\u{0}"
 }
+
+enum LocalWorkRules {
+    static let staleAfter: TimeInterval = 7 * 24 * 60 * 60
+
+    // Oldest first, items with no date last; ties by repo name, then branch.
+    static func ordered(_ items: [LocalWorkItem]) -> [LocalWorkItem] {
+        items.sorted { lhs, rhs in
+            switch (lhs.lastTouched, rhs.lastTouched) {
+            case let (left?, right?) where left != right: return left < right
+            case (nil, .some): return false
+            case (.some, nil): return true
+            default: break
+            }
+            let byRepo = lhs.repoName.localizedStandardCompare(rhs.repoName)
+            if byRepo != .orderedSame { return byRepo == .orderedAscending }
+            return (lhs.branch ?? "").localizedStandardCompare(rhs.branch ?? "") == .orderedAscending
+        }
+    }
+
+    static func matches(_ item: LocalWorkItem, query: String) -> Bool {
+        matches([item.repoName, item.branch ?? ""], query: query)
+    }
+
+    static func matches(_ failure: LocalWorkFailure, query: String) -> Bool {
+        matches([failure.name], query: query)
+    }
+
+    private static func matches(_ fields: [String], query: String) -> Bool {
+        let needle = query.trimmingCharacters(in: .whitespaces)
+        guard !needle.isEmpty else { return true }
+        return fields.contains { $0.localizedCaseInsensitiveContains(needle) }
+    }
+}

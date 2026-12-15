@@ -1,0 +1,50 @@
+import XCTest
+@testable import RepoSync
+
+func sample(kind: LocalWorkKind, lastTouched: Date?, repoName: String = "api", branch: String? = "feature/login-form") -> LocalWorkItem {
+    LocalWorkItem(
+        repoName: repoName, repoPath: "/code/\(repoName)", folder: "/code/\(repoName)", branch: branch,
+        worktreeName: nil, kind: kind, lastTouched: lastTouched
+    )
+}
+
+final class LocalWorkRulesTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_797_000_000)
+    private let day: TimeInterval = 86_400
+
+    func testItemsAreOrderedOldestFirstWithUndatedOnesLast() {
+        let threeWeeks = sample(kind: .commits(1), lastTouched: now.addingTimeInterval(-21 * day), repoName: "core-api")
+        let sameDayApi = sample(kind: .commits(1), lastTouched: now.addingTimeInterval(-10 * day), repoName: "api")
+        let sameDayWeb = sample(kind: .commits(1), lastTouched: now.addingTimeInterval(-10 * day), repoName: "web-app")
+        let twoDays = sample(kind: .commits(1), lastTouched: now.addingTimeInterval(-2 * day), repoName: "docs-site")
+        let undated = sample(kind: .stashes(1), lastTouched: nil, repoName: "acme-web", branch: nil)
+        let shuffled = [undated, sameDayWeb, twoDays, threeWeeks, sameDayApi]
+        XCTAssertEqual(LocalWorkRules.ordered(shuffled).map(\.id), [threeWeeks, sameDayApi, sameDayWeb, twoDays, undated].map(\.id))
+    }
+
+    func testTiesBreakByBranchWhenTheRepoIsTheSame() {
+        let date = now.addingTimeInterval(-day)
+        let b = sample(kind: .commits(1), lastTouched: date, branch: "spike/new-cache")
+        let a = sample(kind: .commits(1), lastTouched: date, branch: "fix/rate-limits")
+        XCTAssertEqual(LocalWorkRules.ordered([b, a]).map(\.id), [a, b].map(\.id))
+    }
+
+    func testTheFilterMatchesRepoAndBranch() {
+        let login = sample(kind: .commits(1), lastTouched: nil, repoName: "api", branch: "feature/login-form")
+        let web = sample(kind: .commits(1), lastTouched: nil, repoName: "web-app", branch: "chore/typos")
+        XCTAssertTrue(LocalWorkRules.matches(login, query: "login"))
+        XCTAssertFalse(LocalWorkRules.matches(web, query: "login"))
+        XCTAssertTrue(LocalWorkRules.matches(web, query: "WEB"))
+        XCTAssertFalse(LocalWorkRules.matches(login, query: "zzz"))
+        XCTAssertTrue(LocalWorkRules.matches(login, query: "  "))
+        let failure = LocalWorkFailure(name: "web-app", path: "/code/web-app", part: .stashes, reason: "Timed out")
+        XCTAssertTrue(LocalWorkRules.matches(failure, query: "web"))
+        XCTAssertFalse(LocalWorkRules.matches(failure, query: "login"))
+    }
+
+    func testOneFailureIsEnoughToWithholdTheAllClear() {
+        XCTAssertTrue(LocalWork().isAllClear)
+        XCTAssertFalse(LocalWork(items: [], failures: [LocalWorkFailure(name: "api", path: "/code/api", part: .stashes, reason: "Timed out")]).isAllClear)
+        XCTAssertFalse(LocalWork(items: [sample(kind: .stashes(1), lastTouched: nil)], failures: []).isAllClear)
+    }
+}

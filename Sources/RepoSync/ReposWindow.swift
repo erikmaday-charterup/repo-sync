@@ -109,6 +109,7 @@ enum RepoTable {
         switch scope {
         case .worktrees: noun = "worktrees"
         case .branches: noun = "branches"
+        case .localWork: noun = "items"
         default: noun = "repos"
         }
         if !needle.isEmpty { return "No \(noun) match \"\(needle)\"." }
@@ -118,6 +119,7 @@ enum RepoTable {
         case .offMain: return "Every repo is on its default branch."
         case .worktrees: return "No worktrees."
         case .branches: return BranchCopy.emptyTitle
+        case .localWork: return LocalWorkCopy.emptyTitle
         case .archived: return "No archived repos."
         }
     }
@@ -211,11 +213,12 @@ extension View {
 }
 
 enum RepoScope: String, CaseIterable, Identifiable {
-    case all, notPulled, offMain, worktrees, branches, archived
+    case all, notPulled, offMain, worktrees, branches, localWork, archived
     var id: String { rawValue }
 }
 
 struct ReposView: View {
+    static let minimumWidth: CGFloat = 820
     @EnvironmentObject private var model: AppModel
     @State private var scope: RepoScope
     @State private var query: String
@@ -240,6 +243,7 @@ struct ReposView: View {
                     Text("\(offTitle) \(all.filter(\.isOffDefault).count)").tag(RepoScope.offMain)
                     Text("Worktrees \(model.worktreeDetails.count)").tag(RepoScope.worktrees)
                     Text(BranchCopy.scope(model.leftoverBranches.count)).tag(RepoScope.branches)
+                    Text(LocalWorkCopy.scope(model.localWork.items.count)).tag(RepoScope.localWork)
                     if archivedCount > 0 { Text(GitHubChangeCopy.archivedScope(archivedCount)).tag(RepoScope.archived) }
                 }
                 .pickerStyle(.segmented)
@@ -263,7 +267,8 @@ struct ReposView: View {
                 }
                 .font(.system(size: 12))
                 .padding(.horizontal, 7)
-                .frame(width: 220, height: 24)
+                .frame(minWidth: 120, idealWidth: 220, maxWidth: 220)
+                .frame(height: 24)
                 .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
                 .background(Button("Filter") { filterFocused = true }.keyboardShortcut("f", modifiers: .command).opacity(0).accessibilityHidden(true))
                 .background(Button("Clear filter") { query = "" }.keyboardShortcut(.escape, modifiers: []).disabled(query.isEmpty).opacity(0).accessibilityHidden(true))
@@ -275,11 +280,13 @@ struct ReposView: View {
                 WorktreesTab(query: query)
             } else if scope == .branches {
                 BranchesTab(query: query)
+            } else if scope == .localWork {
+                LocalWorkTab(query: query)
             } else {
                 reposTable(all: all, shown: shown)
             }
         }
-        .frame(minWidth: 620, minHeight: 320)
+        .frame(minWidth: Self.minimumWidth, minHeight: 320)
         .onChange(of: query) { _ in selection = RepoTable.pruned(selection, to: filtered(rows)) }
         .onChange(of: scope) { _ in selection = RepoTable.pruned(selection, to: filtered(rows)) }
         .onChange(of: archivedCount) { count in if count == 0 && scope == .archived { scope = .all } }
@@ -450,7 +457,7 @@ struct ReposView: View {
     private func filtered(_ rows: [RepoTableRow]) -> [RepoTableRow] {
         let scoped: [RepoTableRow]
         switch scope {
-        case .all, .worktrees, .branches: scoped = rows
+        case .all, .worktrees, .branches, .localWork: scoped = rows
         case .notPulled: scoped = rows.filter { $0.statusRank > 0 }
         case .offMain: scoped = rows.filter(\.isOffDefault)
         case .archived: scoped = RepoTable.archived(rows)

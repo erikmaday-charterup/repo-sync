@@ -45,6 +45,7 @@ enum Headless {
             renderRepeatedNames(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderGitHubChanges(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderBranches(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            renderLocalWork(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderOnboarding(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
         }
         // Last, so the renders above draw from the same state as before these were added.
@@ -489,6 +490,59 @@ enum Headless {
         model.showPreviewBranches([])
         render("branches-tab-empty", ReposView(scope: .branches).frame(width: 820, height: 360))
         model.showPreviewBranches(previous)
+    }
+
+    @MainActor
+    private static func renderLocalWork(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        func render<V: View>(_ name: String, _ view: V) {
+            snapshot(view.environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        let previous = model.localWork
+        let now = Date()
+        let code = sampleHome.appendingPathComponent("Code")
+        func item(_ repo: String, _ branch: String?, _ kind: LocalWorkKind, days: Double?, worktree: String? = nil) -> LocalWorkItem {
+            let path = code.appendingPathComponent(repo).path
+            return LocalWorkItem(
+                repoName: repo, repoPath: path, folder: path, branch: branch, worktreeName: worktree, kind: kind,
+                lastTouched: days.map { now.addingTimeInterval(-$0 * 86_400) }
+            )
+        }
+        let items = [
+            item("web-app", "spike/new-cache", .neverPushed(5), days: 21),
+            item("core-api", nil, .stashes(2), days: 60),
+            item("api", "feature/login-form", .commits(3), days: 12),
+            item("docs-site", "main", .commits(1), days: 2),
+            item("api", "feature/login-form", .uncommitted(2), days: nil, worktree: "api-login")
+        ]
+        model.showPreviewIdle()
+        model.showPreviewLocalWork(LocalWork(items: items, failures: []))
+        render("local-work-tab", ReposView(scope: .localWork).frame(width: 820, height: 360))
+        model.showPreviewLocalWork(LocalWork())
+        render("local-work-tab-empty", ReposView(scope: .localWork).frame(width: 820, height: 360))
+        let failures = [
+            LocalWorkFailure(name: "reports", path: code.appendingPathComponent("reports").path, part: .stashes, reason: "Timed out"),
+            LocalWorkFailure(name: "archive", path: code.appendingPathComponent("archive").path, part: .folder, reason: LocalWorkCopy.folderMissing)
+        ]
+        model.showPreviewLocalWork(LocalWork(items: Array(items.prefix(2)), failures: failures))
+        render("local-work-tab-could-not-check", ReposView(scope: .localWork).frame(width: 820, height: 360))
+
+        let sample = GitHubChangesSample()
+        let previousStatuses = model.statuses
+        let previousDeleted = model.pendingDeletionPaths
+        let previousRepos = model.repos
+        let previousArchived = model.archivedPaths
+        model.showPreviewActions(
+            live: sample.live, repoCount: sample.live.count, lastSync: now.addingTimeInterval(-240), stashes: [], restoreModes: [:],
+            worktrees: [], plan: nil, result: nil
+        )
+        model.showPreviewStatuses(sample.statuses, pendingDeletionPaths: [], repos: sample.repos)
+        model.showPreviewGitHubChanges(repos: sample.repos, archived: sample.archived)
+        model.showPreviewLocalWork(LocalWork(items: items, failures: []))
+        render("local-work-tab-narrow", ReposView(scope: .localWork).frame(width: ReposView.minimumWidth, height: 360))
+        model.showPreviewStatuses(previousStatuses, pendingDeletionPaths: previousDeleted, repos: previousRepos)
+        model.showPreviewGitHubChanges(repos: previousRepos, archived: previousArchived)
+        model.showPreviewLocalWork(previous)
+        showMenuSample(model)
     }
 
     // Generic names only. One repo is archived, one renamed and one moved, among ordinary ones.

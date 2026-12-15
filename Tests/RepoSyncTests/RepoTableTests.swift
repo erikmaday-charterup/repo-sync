@@ -120,6 +120,11 @@ final class RepoTableTests: XCTestCase {
         XCTAssertEqual(RepoTable.emptyMessage(scope: .worktrees, query: "zzz", shown: 0), "No worktrees match \"zzz\".")
     }
 
+    func testTheLocalWorkTabSaysWhyItIsEmpty() {
+        XCTAssertEqual(RepoTable.emptyMessage(scope: .localWork, query: "zzz", shown: 0), "No items match \"zzz\".")
+        XCTAssertEqual(RepoTable.emptyMessage(scope: .localWork, query: "", shown: 0), LocalWorkCopy.emptyTitle)
+    }
+
     func testBackToMainShowsOnlyForIncludedRowsOffTheirDefaultBranch() {
         let rows = RepoTable.rows(
             live: [live("acme-web", in: eng), live("acme-api", in: eng, branch: "feature/x"), live("acme-docs", in: eng, branch: "feature/y")],

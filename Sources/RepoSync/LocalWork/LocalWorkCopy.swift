@@ -3,4 +3,74 @@ import Foundation
 enum LocalWorkCopy {
     static let folderMissing = "The folder isn't there"
     static let folderUnreadable = "macOS isn't letting Repo Sync read this folder"
+    static let emptyTitle = "Nothing only on this Mac"
+    static let emptyNote = "Every commit is on GitHub, and there are no uncommitted files or stashes."
+    static let stashesPlace = "Stashes"
+
+    private static let day: TimeInterval = 86_400
+    private static let weekDays = 7, monthDays = 30, yearDays = 365
+    private static let weeksFrom = 14, monthsFrom = 60, yearsFrom = 730
+
+    static func scope(_ count: Int) -> String {
+        "Local work \(count)"
+    }
+
+    static func what(_ kind: LocalWorkKind) -> String {
+        switch kind {
+        case .commits(let count): return "\(plural(count, "commit")) not on GitHub"
+        case .neverPushed(let count): return "Never pushed, \(plural(count, "commit"))"
+        case .goneOnGitHub(let count): return "\(plural(count, "commit")) not on GitHub. Its GitHub branch is gone."
+        case .detached(let count): return "Detached, \(plural(count, "commit")) no branch or tag keeps"
+        case .uncommitted(let count): return plural(count, "uncommitted file")
+        case .stashes(let count): return count == 1 ? "1 stash" : "\(count) stashes"
+        }
+    }
+
+    static func place(_ item: LocalWorkItem) -> String {
+        switch item.kind {
+        case .stashes: return stashesPlace
+        case .detached: return BackToMainItem.detachedLabel
+        case .commits, .neverPushed, .goneOnGitHub, .uncommitted:
+            let branch = item.branch ?? BackToMainItem.detachedLabel
+            return item.worktreeName.map { "\(branch) (\($0))" } ?? branch
+        }
+    }
+
+    static func couldNotCheck(_ failure: LocalWorkFailure) -> String {
+        switch failure.part {
+        case .folder: return "Couldn't check: \(failure.reason)"
+        case .branches: return "Couldn't check branches: \(failure.reason)"
+        case .uncommittedFiles: return "Couldn't check uncommitted files: \(failure.reason)"
+        case .stashes: return "Couldn't check stashes: \(failure.reason)"
+        case .worktrees: return "Couldn't check worktrees: \(failure.reason)"
+        }
+    }
+
+    static func age(_ date: Date?, now: Date) -> String {
+        guard let date else { return "" }
+        let days = Int(now.timeIntervalSince(date) / day)
+        switch days {
+        case ..<1: return "today"
+        case 1: return "1 day"
+        case 2..<weeksFrom: return "\(days) days"
+        case weeksFrom..<monthsFrom: return "\(days / weekDays) weeks"
+        case monthsFrom..<yearsFrom: return "\(days / monthDays) months"
+        default: return "\(days / yearDays) years"
+        }
+    }
+
+    static func footer(shown: Int, items: Int, repos: Int) -> String {
+        shown == items ? "\(plural(items, "item")) in \(RepoCount.text(repos))" : "Showing \(shown) of \(plural(items, "item"))"
+    }
+
+    static func failureFooter(repos: Int, folders: Int) -> String? {
+        var parts: [String] = []
+        if repos > 0 { parts.append(RepoCount.text(repos)) }
+        if folders > 0 { parts.append(plural(folders, "folder")) }
+        return parts.isEmpty ? nil : "Couldn't check " + parts.joined(separator: " and ")
+    }
+
+    private static func plural(_ count: Int, _ noun: String) -> String {
+        "\(count) \(noun)\(count == 1 ? "" : "s")"
+    }
 }
