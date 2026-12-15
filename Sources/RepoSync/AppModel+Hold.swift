@@ -29,13 +29,12 @@ extension AppModel {
     }
 
     func noteNetworkPath(up: Bool, cost: NetworkCost = .normal) {
-        let cameBack = up && !networkPathUp
         let leftHold = up && cost == .normal && networkCost != .normal
         if networkPathUp != up { networkPathUp = up }
-        if networkCost != cost { networkCost = cost }
+        // With no network the last cost stands, so a hotspot that drops for a moment still holds.
+        if up, networkCost != cost { networkCost = cost }
         if up { networkBecameAvailable() }
-        // Leaving a hotspot often passes through no network at all, so coming back counts too.
-        if cameBack || leftHold { checkSyncDue(after: SyncSchedule.networkSettleDelay) }
+        if leftHold { checkSyncDue(after: SyncSchedule.networkSettleDelay) }
     }
 
     static func savedPause(in defaults: UserDefaults) -> SyncPause? {

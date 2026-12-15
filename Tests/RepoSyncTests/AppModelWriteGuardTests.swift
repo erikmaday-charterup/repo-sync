@@ -3,8 +3,10 @@ import XCTest
 
 // AppModel's setters are internal so its extensions can live in files of their own; this keeps every other file to its methods.
 final class AppModelWriteGuardTests: XCTestCase {
-    // Views bind the pane and interval and set onboardingDismissed; onboarding saves sources and What's new through OnboardingSettings.
-    private static let writable: Set<String> = ["pane", "intervalMinutes", "onboardingDismissed", "whatsNewShown", "sources"]
+    // Views bind the pane, the interval and what syncs wait for, and set onboardingDismissed; onboarding saves sources and What's new through OnboardingSettings.
+    private static let writable: Set<String> = [
+        "pane", "intervalMinutes", "waitsInLowPower", "waitsOnHotspots", "onboardingDismissed", "whatsNewShown", "sources"
+    ]
     // In tests, `settings` is a stand-in for OnboardingSettings, not AppModel.
     private static let sourceReceivers = ["model", "appModel", "settings"]
     private static let testReceivers = ["model", "appModel"]

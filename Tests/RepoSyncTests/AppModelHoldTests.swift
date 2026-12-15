@@ -152,7 +152,7 @@ final class AppModelHoldTests: XCTestCase {
         XCTAssertNil(model.hold(at: Date()))
     }
 
-    // Changing networks usually drops the connection for a moment, and a down network costs nothing.
+    // Changing networks usually drops the connection for a moment.
     func testLeavingAHotspotThroughAGapStartsADueSync() async throws {
         let model = try await launchedOverdueAndPaused()
         model.noteNetworkPath(up: true, cost: .hotspot)
@@ -164,6 +164,70 @@ final class AppModelHoldTests: XCTestCase {
 
         await waitUntil("a sync on the new network") { self.script.calls == 1 }
         await world.settle(model)
+    }
+
+    // A phone's hotspot drops now and then, and a sync started in the gap would only fail.
+    func testAHotspotThatDropsForAMomentStillHolds() async throws {
+        let model = try await launchedOverdueAndPaused()
+        model.noteNetworkPath(up: true, cost: .hotspot)
+        model.resumeSyncing()
+
+        world.setOffline(true)
+        model.noteNetworkPath(up: false)
+        model.timerTicked()
+        XCTAssertFalse(model.isSyncing)
+        await world.settle(model)
+        world.setOffline(false)
+        model.noteNetworkPath(up: true, cost: .hotspot)
+        model.timerTicked()
+        XCTAssertFalse(model.isSyncing)
+
+        XCTAssertEqual(model.hold(at: Date()), .hotspot)
+        XCTAssertNil(model.schedule.lastAttempt)
+        XCTAssertNil(model.accessGuidance)
+        XCTAssertEqual(script.calls, 0)
+    }
+
+    func testLowPowerLetsASyncStartADayAfterTheLastOne() async throws {
+        let model = try await launchedOverdueAndPaused()
+        model.noteLowPower(true)
+        model.resumeSyncing()
+        let dayLater = try XCTUnwrap(model.lastSync).addingTimeInterval(24 * hour)
+
+        model.syncIfDue(now: dayLater.addingTimeInterval(-1))
+        XCTAssertFalse(model.isSyncing)
+        model.syncIfDue(now: dayLater)
+        XCTAssertTrue(model.isSyncing)
+        await world.settle(model)
+        XCTAssertEqual(script.calls, 1)
+    }
+
+    func testWaitingInLowPowerCanBeTurnedOff() async throws {
+        let model = try await launched()
+        XCTAssertTrue(model.waitsInLowPower)
+        model.noteLowPower(true)
+        XCTAssertEqual(model.hold(at: Date()), .lowPower)
+
+        model.waitsInLowPower = false
+        XCTAssertNil(model.hold(at: Date()))
+
+        let relaunched = try await launch()
+        XCTAssertFalse(relaunched.waitsInLowPower)
+        XCTAssertTrue(relaunched.waitsOnHotspots)
+    }
+
+    func testWaitingOnHotspotsCanBeTurnedOff() async throws {
+        let model = try await launched()
+        XCTAssertTrue(model.waitsOnHotspots)
+        model.noteNetworkPath(up: true, cost: .hotspot)
+        XCTAssertEqual(model.hold(at: Date()), .hotspot)
+
+        model.waitsOnHotspots = false
+        XCTAssertNil(model.hold(at: Date()))
+
+        let relaunched = try await launch()
+        XCTAssertFalse(relaunched.waitsOnHotspots)
+        XCTAssertTrue(relaunched.waitsInLowPower)
     }
 
     func testLeavingLowPowerStartsADueSync() async throws {
