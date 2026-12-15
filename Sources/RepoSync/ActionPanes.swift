@@ -232,6 +232,7 @@ enum ActionPaneCopy {
 enum MovePaneCopy {
     static let title = "Move repos"
     static let leave = "Leave them"
+    static let cancel = "Cancel"
     static let showAll = "Show all"
     static let note = "Close editors, terminals and coding agents open in these repos first. They'll lose track of the folder."
     static let waitingForSync = "A sync is running. You can move these when it finishes."
@@ -569,6 +570,7 @@ struct MoveReposPane: View {
         if !plan.moving.isEmpty { PaneHint(Phrase(.text(MovePaneCopy.hint(isSyncing: model.isSyncing)))) }
         PaneHint(MovePaneCopy.leaveNote(plan, changesFolder: model.pendingMove?.changesFolder ?? true))
         PaneButtons {
+            Button(MovePaneCopy.cancel) { model.pane = .main }.keyboardShortcut(.cancelAction)
             Button(MovePaneCopy.leave) { model.leaveRepos() }
                 .keyboardShortcut(plan.moving.isEmpty ? .defaultAction : nil)
             if !plan.moving.isEmpty {
@@ -965,10 +967,7 @@ private struct PaneLead: View {
 struct TextPasteboard {
     let write: (String) -> Void
 
-    static let general = TextPasteboard { text in
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-    }
+    static let general = TextPasteboard(write: Clipboard.copy)
 }
 
 enum PaneCommandCopy {

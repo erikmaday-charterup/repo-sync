@@ -4,8 +4,8 @@ import SwiftUI
 
 // The main pane fits the screen it opens on: the lists scroll, and the header and footer stay in view.
 enum PanelHeight {
-    // The popover's arrow and a gap above the bottom of the screen.
-    static let screenMargin: CGFloat = 24
+    // The gap under the menu bar and one above the bottom of the screen.
+    static let screenMargin = MenuPlacement.gap + 15
     static let minimumList: CGFloat = 120
 
     // From the bottom of the menu bar button down to the bottom of the usable screen, so a hidden menu bar or the Dock don't count.

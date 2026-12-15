@@ -208,7 +208,7 @@ enum Headless {
         model.pane = .main
         render("main-moved", MenuPanel())
         showMenuSample(model)
-        render("main-finish-setup", FinishSetupPrompt())
+        render("main-finish-setup", FinishSetupPane().frame(width: Metric.menuWidth).menuSurface())
         model.showPreviewOrganizations(sample.plain, memberships: nil, problems: [:], repoCount: 86)
         model.pane = .main
     }
@@ -1324,7 +1324,7 @@ enum Headless {
         model.pane = .main
     }
 
-    // One organization waiting for single sign-on and nothing else; one notice shows no summary above the stats.
+    // One organization waiting for single sign-on and nothing else.
     @MainActor
     static func showOneProblem(_ model: AppModel) {
         showEveryBanner(model)

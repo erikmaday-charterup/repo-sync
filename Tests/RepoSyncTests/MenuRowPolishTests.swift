@@ -2,13 +2,6 @@ import XCTest
 @testable import RepoSync
 
 final class MenuRowPolishTests: XCTestCase {
-    func testOnlyABrokenGitHubMarkPutsItsStatusInThePrimaryColor() {
-        XCTAssertTrue(GitHubSettingsRows.emphasizesText(.broken))
-        XCTAssertFalse(GitHubSettingsRows.emphasizesText(.works))
-        XCTAssertFalse(GitHubSettingsRows.emphasizesText(.unknown))
-        XCTAssertFalse(GitHubSettingsRows.emphasizesText(nil))
-    }
-
     func testTheRestoreRowAndPaneSayWhatIsWaiting() {
         XCTAssertEqual(ActionPaneCopy.waitingRow(folder: "admin-portal"), "Can't restore yet: admin-portal has uncommitted changes")
         XCTAssertEqual(ActionPaneCopy.inThisStash, "In this stash")

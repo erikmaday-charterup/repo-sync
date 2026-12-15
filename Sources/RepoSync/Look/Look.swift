@@ -96,13 +96,16 @@ enum Metric {
 // macOS 26 draws surfaces in Liquid Glass and buttons as capsules; earlier versions get the same layout drawn flat.
 enum Glass {
     static var isAvailable: Bool {
+        #if compiler(>=6.2)
         if #available(macOS 26, *) { return true }
+        #endif
         return false
     }
 
     static var controlHeight: CGFloat { isAvailable ? 26 : 24 }
     static var controlPadding: CGFloat { isAvailable ? 12 : 10 }
     static var controlRadius: CGFloat { isAvailable ? controlHeight / 2 : 6 }
+    static var menuRadius: CGFloat { isAvailable ? 18 : 10 }
 
     // How much of the surface colour covers the glass, which is what keeps small text readable over any wallpaper.
     static let menuTint = 0.62
@@ -113,7 +116,7 @@ enum Glass {
     }
 }
 
-// The menu: its popover already draws the glass, so the panel only tints it.
+// The menu's window draws the glass, so the panel only tints it.
 struct MenuSurface: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -130,14 +133,16 @@ struct WindowSurface: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background(Palette.solid.opacity(Glass.tint(tint, reduceTransparency: reduceTransparency)).ignoresSafeArea())
-            .background { if !reduceTransparency { GlassSheet().ignoresSafeArea() } }
+            .background { if !reduceTransparency { GlassSheet(shape: Rectangle()).ignoresSafeArea() } }
     }
 }
 
-private struct GlassSheet: View {
+struct GlassSheet<S: Shape>: View {
+    let shape: S
+
     var body: some View {
         #if compiler(>=6.2)
-        if #available(macOS 26, *) { Color.clear.glassEffect(.regular, in: Rectangle()) }
+        if #available(macOS 26, *) { Color.clear.glassEffect(.regular, in: shape) }
         #else
         EmptyView()
         #endif

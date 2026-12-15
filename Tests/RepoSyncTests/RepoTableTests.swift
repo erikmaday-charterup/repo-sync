@@ -23,7 +23,6 @@ final class RepoTableTests: XCTestCase {
 
         XCTAssertEqual(rows.map(\.id), ["\(eng)/docs", "\(revops)/docs", "\(eng)/api"])
         XCTAssertEqual(rows.map(\.status), ["Up to date", "Timed out", "Not synced yet"])
-        XCTAssertEqual(rows.map(\.folder), [eng, revops, eng])
     }
 
     func testOnlyWhatWasNotPulledIsMarkedAndOnlyNewsStandsOut() {

@@ -14,7 +14,7 @@ struct LocalWorkPage: View {
         let empty = RepoTable.emptyMessage(scope: .localWork, query: query, shown: rows.count, loaded: model.liveLoaded)
 
         VStack(spacing: 0) {
-            PageHeader(title: LocalWorkCopy.scopeTitle) { FilterField(query: $query) }
+            PageHeader(title: LocalWorkCopy.scopeTitle) { FilterField(query: $query, help: "Filter work, repos or branches") }
             if let empty {
                 EmptyPage(title: empty.title, note: empty.note)
             } else {
@@ -25,6 +25,7 @@ struct LocalWorkPage: View {
                 }
             }
         }
+        .onChange(of: rows.map(\.id)) { ids in selection = selection.intersection(ids) }
     }
 
     private var columns: [ListColumn<LocalWorkRow>] {

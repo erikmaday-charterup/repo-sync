@@ -3,15 +3,11 @@ import Foundation
 enum RepoScope: String, CaseIterable, Identifiable {
     case all, notPulled, offMain, worktrees, localWork, branches, archived, history, settings
     var id: String { rawValue }
-
-    // Pages that list something the filter can narrow.
-    var isList: Bool { self != .history && self != .settings }
 }
 
 struct RepoTableRow: Identifiable {
     let name: String
     let path: String
-    let folder: String
     // The end of the folder's path that tells it from the others, matched by the filter; nil with one folder.
     let folderLabel: String?
     let branch: String
@@ -22,7 +18,6 @@ struct RepoTableRow: Identifiable {
     let isNews: Bool
     let lastPulled: Date?
     let lastCommit: Date?
-    let worktrees: String
     let isOffDefault: Bool
     let defaultBranch: String
     let isExcluded: Bool
@@ -49,7 +44,6 @@ enum RepoTable {
             return RepoTableRow(
                 name: repo.name,
                 path: repo.path,
-                folder: RepoPaths.folder(of: repo.path).abbreviatingHome,
                 folderLabel: labels[RepoPaths.key(RepoPaths.folder(of: repo.path))],
                 branch: repo.branch,
                 status: text,
@@ -58,7 +52,6 @@ enum RepoTable {
                 isNews: isNews(excluded ? nil : status?.outcome) || (change != nil && !excluded),
                 lastPulled: status?.lastPulled,
                 lastCommit: repo.lastCommit,
-                worktrees: repo.worktrees.map(\.branch).joined(separator: ", "),
                 isOffDefault: repo.isOffDefault,
                 defaultBranch: repo.defaultBranch,
                 isExcluded: excluded,
@@ -130,7 +123,7 @@ enum RepoTable {
     static func matches(_ row: RepoTableRow, query: String) -> Bool {
         let needle = query.trimmingCharacters(in: .whitespaces)
         guard !needle.isEmpty else { return true }
-        return [row.name, row.branch, row.worktrees, row.folderLabel ?? ""].contains { $0.localizedCaseInsensitiveContains(needle) }
+        return [row.name, row.branch, row.folderLabel ?? ""].contains { $0.localizedCaseInsensitiveContains(needle) }
     }
 
     static func target(of selection: Set<String>, in rows: [RepoTableRow]) -> RepoTableRow? {

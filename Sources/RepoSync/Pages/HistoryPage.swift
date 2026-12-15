@@ -64,7 +64,9 @@ enum HistoryCopy {
         }
         add(run.pulled.count, "pulled") { listed(run.pulled.map { "\($0.name) \(commits($0.count))" }) }
         add(run.skipped.count, "skipped") { reasons(run.skipped.map { ($0.name, $0.reason) }) }
-        return parts.isEmpty ? run.notes.joined(separator: " ") : parts.joined(separator: ", ")
+        guard !parts.isEmpty else { return run.notes.joined(separator: " ") }
+        if !run.notes.isEmpty { parts.append(run.notes.count == 1 ? "1 change on GitHub" : "\(run.notes.count) changes on GitHub") }
+        return parts.joined(separator: ", ")
     }
 
     static func duration(_ seconds: TimeInterval) -> String {
@@ -74,7 +76,8 @@ enum HistoryCopy {
 
     static func checked(_ run: SyncRun) -> String {
         let started = run.trigger == .manual ? "Started with Sync." : "Ran on schedule."
-        return run.stopped == nil ? "Checked \(RepoCount.text(run.repoCount)). \(started)" : started
+        guard let stopped = run.stopped else { return "Checked \(RepoCount.text(run.repoCount)). \(started)" }
+        return stopped.hasSuffix(".") ? "\(stopped) \(started)" : "\(stopped). \(started)"
     }
 
     static func quiet(_ count: Int) -> String {
@@ -97,7 +100,8 @@ enum HistoryCopy {
 
 enum HistoryMark {
     static func mark(for run: SyncRun) -> RowMark? {
-        if let stopped = run.stopped { return stopped == AppModel.StopReason.unreachable ? .attention : .failure }
+        // Being offline is nothing to fix, so it stays unmarked.
+        if let stopped = run.stopped { return stopped == AppModel.StopReason.unreachable ? nil : .failure }
         if !run.failed.isEmpty { return .failure }
         return run.skipped.isEmpty && !run.stoppedCloning ? nil : .attention
     }

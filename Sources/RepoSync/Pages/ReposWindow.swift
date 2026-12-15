@@ -128,12 +128,14 @@ struct FilterField: View {
 }
 
 private struct ReposPage: View {
+    private static let byName = [KeyPathComparator(\RepoTableRow.name, comparator: .localizedStandard)]
+
     @EnvironmentObject private var model: AppModel
     let scope: RepoScope
     let title: String
     @Binding var query: String
     @State private var selection = Set<String>()
-    @State private var sortOrder = [KeyPathComparator(\RepoTableRow.name, comparator: .localizedStandard)]
+    @State private var sortOrder = Self.byName
 
     var body: some View {
         let all = RepoTable.rows(live: model.live, statuses: model.statuses, exclusions: model.exclusions, changes: model.githubChanges)
@@ -158,6 +160,8 @@ private struct ReposPage: View {
             }
         }
         .onChange(of: shown.map(\.id)) { _ in selection = RepoTable.pruned(selection, to: shown) }
+        // Not pulled has no Last commit column, so it can't stay sorted by one.
+        .onChange(of: scope) { scope in if scope == .notPulled && sortOrder.first?.keyPath == \.lastCommitSort { sortOrder = Self.byName } }
     }
 
     private func columns(hints: FolderHints) -> [ListColumn<RepoTableRow>] {
@@ -248,13 +252,16 @@ enum ReposWindow {
 
     static func open(_ scope: RepoScope, model: AppModel) {
         PanelControl.close()
-        if window == nil {
+        let isNew = window == nil
+        if isNew {
             window = makeWindow(model: model, scope: scope)
         } else {
             NotificationCenter.default.post(name: scopeRequested, object: scope)
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        // AppKit gives a new window's first field the focus, which would open it with the filter lit.
+        if isNew { window?.makeFirstResponder(nil) }
     }
 
     private static func makeWindow(model: AppModel, scope: RepoScope) -> NSWindow {

@@ -74,10 +74,14 @@ private struct MainPane: View {
                 }
                 .readingHeight { headerHeight = $0 }
                 lists
-                Footer().readingHeight { footerHeight = $0 }
+                VStack(spacing: 0) {
+                    UpdateOffer()
+                    Footer()
+                }
+                .readingHeight { footerHeight = $0 }
             }
         } else {
-            FinishSetupPrompt()
+            FinishSetupPane()
         }
     }
 
@@ -301,7 +305,7 @@ private struct MenuList<Trailing: View, Rows: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 if let key { KeySquare(color: key) }
-                Text(title).text(.small, .medium, Palette.ink2)
+                Text(title).text(.small, .medium, Palette.ink2).accessibilityAddTraits(.isHeader)
                 Text("\(count)").text(.small, .regular, Palette.ink3).monospacedDigit()
                 Spacer(minLength: 8)
                 trailing
@@ -623,12 +627,6 @@ private struct Tips: View {
     var body: some View {
         let branches = BranchCopy.menuRow(model.deletableBranches.count)
         let localWork = LocalWorkCopy.menuRow(model.staleLocalBranches())
-        if let update = model.availableUpdate {
-            UpdateRow(
-                version: update.version, installing: model.isInstallingUpdate, failed: model.updateFailed,
-                install: { model.installUpdate() }, showNotes: { model.openReleaseNotes() }
-            )
-        }
         if branches != nil || localWork != nil {
             VStack(spacing: 0) {
                 if let branches { tip(branches, scope: .branches) }
@@ -648,6 +646,19 @@ private struct Tips: View {
         .padding(.vertical, 4)
         .frame(minHeight: 30)
         .padding(.horizontal, Metric.menuInset)
+    }
+}
+
+private struct UpdateOffer: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        if let update = model.availableUpdate {
+            UpdateRow(
+                version: update.version, installing: model.isInstallingUpdate, failed: model.updateFailed,
+                install: { model.installUpdate() }, showNotes: { model.openReleaseNotes() }
+            )
+        }
     }
 }
 
@@ -759,25 +770,31 @@ private extension View {
 }
 
 // Setup was closed before it saved anything, so the menu sends the person back to it.
-struct FinishSetupPrompt: View {
+struct FinishSetupPane: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            FinishSetupPrompt()
+            UpdateOffer()
+            Footer()
+        }
+    }
+}
+
+private struct FinishSetupPrompt: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Finish setting up").text(.title, .semibold).padding(.bottom, 2)
             Text("Pick the organizations to sync and where they go.").text(.small, .regular, Palette.ink2).padding(.bottom, 12)
-            HStack(spacing: 12) {
-                Button("Open setup") {
-                    PanelControl.close()
-                    OnboardingWindow.show(model: model, start: .welcome)
-                }
-                .buttonStyle(.pill(.primary))
-                Spacer(minLength: 0)
-                TextButton(title: "Quit") { NSApp.terminate(nil) }
+            Button("Open setup") {
+                PanelControl.close()
+                OnboardingWindow.show(model: model, start: .welcome)
             }
+            .buttonStyle(.pill(.primary))
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Metric.menuInset)
-        .background(QuitShortcut())
     }
 }
 
@@ -802,8 +819,7 @@ struct CopyableCommand: View {
     }
 
     private func copy() {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(command, forType: .string)
+        Clipboard.copy(command)
         copied = true
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: Self.copiedSeconds * 1_000_000_000)

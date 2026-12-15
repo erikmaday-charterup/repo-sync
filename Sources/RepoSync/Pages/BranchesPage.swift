@@ -19,7 +19,7 @@ struct BranchesPage: View {
 
         VStack(spacing: 0) {
             PageHeader(title: BranchCopy.scopeTitle) {
-                FilterField(query: $query)
+                FilterField(query: $query, help: "Filter branches or repos")
                 if !deletable.isEmpty {
                     Button(BranchCopy.deleteAll(deletable.count)) { confirming = DeletionBatch(branches: deletable) }.buttonStyle(.pill).disabled(isBusy)
                 }
@@ -39,6 +39,7 @@ struct BranchesPage: View {
                 }
             }
         }
+        .onChange(of: shown.map(\.id)) { ids in selection = selection.intersection(ids) }
         .sheet(item: $confirming) { ConfirmBranchDeletionSheet(branches: $0.branches) }
     }
 

@@ -17,12 +17,12 @@ struct RepoSyncApp: App {
     }
 }
 
-// A popover rather than MenuBarExtra: MenuBarExtra's window doesn't resize when the panel switches panes.
+// Its own window rather than MenuBarExtra: MenuBarExtra's doesn't resize when the panel switches panes.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var model: AppModel!
     private var statusItem: NSStatusItem!
-    private let popover = NSPopover()
+    private var menu: MenuWindow!
     private let panelScreen = PanelScreen()
     private var iconUpdates: AnyCancellable?
     private var tooltipTimer: Timer?
@@ -48,28 +48,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.action = #selector(togglePanel)
         if case .sandbox(let root) = mode { statusItem.button?.toolTip = "Repo Sync sandbox: \(root.path)" }
 
-        let hosting = NSHostingController(rootView: MenuPanelHost(screen: panelScreen, model: model))
-        hosting.sizingOptions = .preferredContentSize
-        popover.contentViewController = hosting
-        popover.behavior = .transient
-        popover.animates = true
-
-        NotificationCenter.default.addObserver(forName: NSPopover.didCloseNotification, object: popover, queue: .main) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.panelScreen.closings += 1
-                self?.model.panelClosed()
-            }
+        menu = MenuWindow { [weak self] in
+            self?.panelScreen.closings += 1
+            self?.model.panelClosed()
         }
+        menu.setContent(MenuPanelHost(screen: panelScreen, model: model))
+
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.popover.isShown, let button = self.statusItem.button else { return }
+                guard let self, self.menu.isShown, let button = self.statusItem.button else { return }
                 self.fitPanel(to: button)
             }
         }
 
-        PanelControl.close = { [weak self] in self?.popover.performClose(nil) }
+        PanelControl.close = { [weak self] in self?.menu.close() }
         PanelControl.show = { [weak self] in self?.showPanel() }
 
         icon = MenuBarIconAnimator { [weak self] image in self?.statusItem.button?.image = image }
@@ -111,16 +105,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showPanel() {
-        guard let button = statusItem.button, !popover.isShown else { return }
+        guard let button = statusItem.button, !menu.isShown else { return }
         fitPanel(to: button)
         NSApp.activate(ignoringOtherApps: true)
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        menu.show(below: button)
     }
 
     @objc private func togglePanel() {
-        guard let button = statusItem.button else { return }
-        if popover.isShown {
-            popover.performClose(nil)
+        guard let button = statusItem.button, !menu.wasJustDismissed else { return }
+        if menu.isShown {
+            menu.close()
             return
         }
         // A move still waiting for an answer keeps its sheet in the window.
@@ -129,8 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.refreshLive()
         fitPanel(to: button)
         NSApp.activate(ignoringOtherApps: true)
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        popover.contentViewController?.view.window?.makeKey()
+        menu.show(below: button)
     }
 
     // The screen whose menu bar was clicked limits how tall the panel can grow; a button hidden off any screen falls back to the main one.

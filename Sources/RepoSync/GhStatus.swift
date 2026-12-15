@@ -260,11 +260,6 @@ enum GitHubSettingsRows {
         static let unknown = Mark(symbol: "questionmark.circle", tone: .unknown)
     }
 
-    // The status reads in the secondary color unless its mark says it is broken.
-    static func emphasizesText(_ mark: Mark?) -> Bool {
-        mark?.isProblem ?? false
-    }
-
     // gh lists the repos, git pulls them; each problem shows on the row whose tool it is about.
     static func row(of problem: SetupItem) -> Row {
         switch problem {
@@ -361,19 +356,6 @@ enum ProblemAction: Equatable {
 struct MenuNotice: Equatable, Hashable {
     let message: String
     let action: ProblemAction
-}
-
-// The line above the stats that leads to the red notices further down, which may have scrolled out of view.
-// One notice is already in view as its own red box, so the summary appears only for two or more.
-enum ProblemSummary {
-    static let help = "Show the problems below"
-
-    static func text(notices: [MenuNotice], guidance: AccessGuidance?) -> String? {
-        // A red box above the stats already leads with the one thing to fix.
-        if let guidance, guidance.syncStopped, !guidance.isQuiet { return nil }
-        guard notices.count >= 2 else { return nil }
-        return "\(notices.count) problems need your attention"
-    }
 }
 
 // What the panel says above the repo list when something keeps Repo Sync from syncing or cloning.

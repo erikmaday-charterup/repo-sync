@@ -49,9 +49,9 @@ final class HistoryDisplayTests: XCTestCase {
 
     private func run(
         stopped: String? = nil, pulled: [PulledRepo] = [], skipped: [SkippedRepo] = [], failed: [FailedRepo] = [], cloned: [String] = [],
-        trigger: SyncTrigger = .schedule
+        notes: [String] = [], trigger: SyncTrigger = .schedule
     ) -> SyncRun {
-        SyncRun(started: Date(), duration: 5, trigger: trigger, repoCount: 4, stopped: stopped, pulled: pulled, skipped: skipped, failed: failed, cloned: cloned)
+        SyncRun(started: Date(), duration: 5, trigger: trigger, repoCount: 4, stopped: stopped, pulled: pulled, skipped: skipped, failed: failed, cloned: cloned, notes: notes)
     }
 
     private let skipped = [SkippedRepo(name: "web-app", reason: "Uncommitted changes", behind: 2)]
@@ -63,7 +63,7 @@ final class HistoryDisplayTests: XCTestCase {
         XCTAssertEqual(HistoryMark.mark(for: run(skipped: skipped)), .attention)
         XCTAssertEqual(HistoryMark.mark(for: run(skipped: skipped, failed: failed)), .failure)
         XCTAssertEqual(HistoryMark.mark(for: run(stopped: "Token expired")), .failure)
-        XCTAssertEqual(HistoryMark.mark(for: run(stopped: AppModel.StopReason.unreachable)), .attention)
+        XCTAssertNil(HistoryMark.mark(for: run(stopped: AppModel.StopReason.unreachable)))
     }
 
     func testARunIsNamedForTheMostPressingThingThatHappened() {
@@ -82,12 +82,15 @@ final class HistoryDisplayTests: XCTestCase {
         XCTAssertEqual(HistoryCopy.detail(run(pulled: pulled, skipped: skipped, failed: failed)), "acme: Couldn't list repos, 2 pulled, 1 skipped")
         XCTAssertEqual(HistoryCopy.detail(run(cloned: ["a", "b", "c", "d"])), "a, b and 2 more")
         XCTAssertEqual(HistoryCopy.detail(run()), "")
+        XCTAssertEqual(HistoryCopy.detail(run(notes: ["web-app is archived on GitHub."])), "web-app is archived on GitHub.")
+        XCTAssertEqual(HistoryCopy.detail(run(pulled: pulled, notes: ["web-app is archived on GitHub."])), "api 1 commit, docs 3 commits, 1 change on GitHub")
     }
 
     func testARunSaysWhatItCheckedAndHowItStarted() {
         XCTAssertEqual(HistoryCopy.checked(run()), "Checked 4 repos. Ran on schedule.")
         XCTAssertEqual(HistoryCopy.checked(run(trigger: .manual)), "Checked 4 repos. Started with Sync.")
-        XCTAssertEqual(HistoryCopy.checked(run(stopped: "Token expired")), "Ran on schedule.")
+        XCTAssertEqual(HistoryCopy.checked(run(stopped: "Token expired")), "Token expired. Ran on schedule.")
+        XCTAssertEqual(HistoryCopy.checked(run(stopped: "Couldn't read /code.")), "Couldn't read /code. Ran on schedule.")
     }
 
     func testDurationsAndQuietRunsReadNaturally() {

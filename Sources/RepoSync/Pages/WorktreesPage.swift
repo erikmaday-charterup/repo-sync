@@ -38,7 +38,7 @@ struct WorktreesPage: View {
 
         VStack(spacing: 0) {
             PageHeader(title: SidebarCopy.worktrees, note: empty == nil ? WorktreeListing.note : nil) {
-                FilterField(query: $query)
+                FilterField(query: $query, help: "Filter worktrees, repos or folders")
                 if missing > 0 {
                     Button(WorktreeListing.clearTitle(missing)) { model.cleanUpStaleWorktrees() }
                         .buttonStyle(.pill)
