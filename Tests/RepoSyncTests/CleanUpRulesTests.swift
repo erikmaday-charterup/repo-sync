@@ -72,6 +72,12 @@ final class CleanUpRulesTests: XCTestCase {
         XCTAssertEqual(reason(folder(prunable: true)), .folderUnreadable)
     }
 
+    func testCheckedOutInSeveralFolders() {
+        XCTAssertEqual(reason { $0.folder = self.folder(); $0.folderCount = 2; $0.isMergedIntoDefault = true }, .inSeveralFolders(2))
+        XCTAssertEqual(reason { $0.folder = self.folder(inspected: false); $0.folderCount = 2; $0.isMergedIntoDefault = true }, .inSeveralFolders(2))
+        XCTAssertEqual(reason { $0.folder = self.folder(changed: 1); $0.folderCount = 2; $0.isMergedIntoDefault = true }, .changedFiles(1))
+    }
+
     func testStashedChanges() {
         XCTAssertEqual(reason { $0.isStashed = true; $0.isMergedIntoDefault = true }, .stashed)
     }
@@ -165,6 +171,7 @@ final class CleanUpRulesTests: XCTestCase {
         all.isCheckedOut = true
         all.isRebasing = true
         all.isRebaseUnknown = true
+        all.folderCount = 2
         all.isStashed = true
         all.isMergedIntoDefault = true
         all.hasSameChanges = true
@@ -192,6 +199,7 @@ final class CleanUpRulesTests: XCTestCase {
             (.folderUnreadable, { $0.folder = inFolder(readError: nil) }),
             (.hasSubmodules, { $0.folder = inFolder(readError: nil, hasSubmodules: false) }),
             (.holdsRepo, { $0.folder = inFolder(readError: nil, hasSubmodules: false, worktreeInside: nil) }),
+            (.inSeveralFolders(2), { $0.folderCount = 1 }),
             (.stashed, { $0.isStashed = false }),
             (.openPullRequest(420), { $0.pulls?.removeFirst() }),
             (.folderNotChecked, { $0.folder = nil }),
@@ -214,7 +222,7 @@ final class CleanUpRulesTests: XCTestCase {
     func testEveryReasonIsInItsGroup() {
         let inUse: [CleanUpReason] = [
             .checkedOut, .rebasing, .rebaseUnknown, .changedFiles(1), .locked, .driveNotConnected, .folderUnreadable, .hasSubmodules, .holdsRepo,
-            .stashed, .openPullRequest(1),
+            .inSeveralFolders(2), .stashed, .openPullRequest(1),
         ]
         XCTAssertEqual(Set(inUse.map(\.group)), [.inUse])
         XCTAssertEqual(Set(ready.map(\.group)), [.ready])
@@ -260,10 +268,15 @@ final class CleanUpRulesTests: XCTestCase {
         let level = finished { $0.pulls = []; $0.isGoneFromGitHub = false }
         XCTAssertEqual(CleanUpRules.reason(level), .mergedInto("main"))
         XCTAssertFalse(startsTicked(level))
-        XCTAssertTrue(startsTicked(finished { $0.isGoneFromGitHub = false }))
         XCTAssertTrue(startsTicked(finished { $0.pulls = [] }))
         XCTAssertTrue(startsTicked(finished { $0.pulls = []; $0.isGoneFromGitHub = false; $0.isNeverPushed = true }))
-        XCTAssertFalse(startsTicked(finished { $0.pulls = [self.pull(71, .merged, into: "release/2.4")]; $0.isGoneFromGitHub = false }))
+    }
+
+    func testAMergedPullRequestAloneDoesNotTickABranchStillOnGitHub() {
+        let promoted = finished { $0.isGoneFromGitHub = false }
+        XCTAssertEqual(CleanUpRules.reason(promoted), .mergedInPullRequest(98))
+        XCTAssertFalse(startsTicked(promoted))
+        XCTAssertFalse(startsTicked(promoted, .sameChanges("main")))
     }
 
     func testSameChangesAloneDoesNotStartTicked() {

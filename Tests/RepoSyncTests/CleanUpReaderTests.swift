@@ -87,21 +87,45 @@ final class CleanUpReaderTests: XCTestCase {
 
     // MARK: Reading
 
+    private func details(_ entry: RepoLive, inspect: (String) -> Bool = { _ in true }, probe: FolderProbe = .live) async -> [WorktreeDetails] {
+        var details: [WorktreeDetails] = []
+        for tree in entry.worktrees {
+            details.append(await WorktreeActions.details(
+                repoName: "api", repo: repo, worktree: tree, others: entry.worktrees, inspect: inspect(tree.path), probe: probe
+            ))
+        }
+        return details
+    }
+
+    private func items(_ entry: RepoLive, inspect: (String) -> Bool) async -> [CleanUpItem] {
+        await items(entry, details: await details(entry, inspect: inspect))
+    }
+
+    private func items(
+        _ entry: RepoLive, branches: [LocalBranch]? = nil, details: [WorktreeDetails], stashed: Set<String> = [], checks: [String: BranchCheck] = [:],
+        failed: [String: String] = [:], same: SameChangesCache = SameChangesCache(), now: Date? = nil
+    ) async -> [CleanUpItem] {
+        var found = branches ?? []
+        if branches == nil, case .listed(let listed) = await LocalBranches.list(in: repo) { found = listed }
+        return await CleanUpReader.items(
+            repo: RepoRef(name: "api", url: repo, owner: "test-org", folder: sandbox.folder.path), entry: entry, branches: found, worktrees: details,
+            stashed: stashed, checks: checks, failedTips: failed, same: same, now: now ?? later
+        )
+    }
+
+    private func live(worktreesListed: Bool = true) async -> RepoLive {
+        var entry = await SyncEngine.live(RepoRef(name: "api", url: repo, owner: "test-org", folder: sandbox.folder.path))
+        entry.worktreesListed = entry.worktreesListed && worktreesListed
+        return entry
+    }
+
     private func items(
         stashed: Set<String> = [], checks: [String: BranchCheck] = [:], failed: [String: String] = [:], same: SameChangesCache = SameChangesCache(),
         inspect: Bool = true, probe: FolderProbe = .live, now: Date? = nil, worktreesListed: Bool = true
     ) async throws -> [CleanUpItem] {
-        let ref = RepoRef(name: "api", url: repo, owner: "test-org", folder: sandbox.folder.path)
-        var entry = await SyncEngine.live(ref)
-        entry.worktreesListed = entry.worktreesListed && worktreesListed
-        guard case .listed(let branches) = await LocalBranches.list(in: repo) else { throw CocoaError(.fileReadUnknown) }
-        var details: [WorktreeDetails] = []
-        for tree in entry.worktrees {
-            details.append(await WorktreeActions.details(repoName: "api", repo: repo, worktree: tree, others: entry.worktrees, inspect: inspect, probe: probe))
-        }
-        return await CleanUpReader.items(
-            repo: ref, entry: entry, branches: branches, worktrees: details, stashed: stashed, checks: checks, failedTips: failed, same: same, now: now ?? later
-        )
+        let entry = await live(worktreesListed: worktreesListed)
+        let details = await details(entry, inspect: { _ in inspect }, probe: probe)
+        return await items(entry, details: details, stashed: stashed, checks: checks, failed: failed, same: same, now: now)
     }
 
     private func only(_ items: [CleanUpItem], file: StaticString = #filePath, line: UInt = #line) throws -> CleanUpItem {
@@ -222,6 +246,20 @@ final class CleanUpReaderTests: XCTestCase {
         XCTAssertFalse(untracked.startsTicked, "origin still has a branch of its name")
     }
 
+    func testABranchPromotedByAPullRequestIsTickedOnlyOnceGitHubNoLongerHasIt() async throws {
+        try makeBranch("staging", files: ["a.txt"])
+        try push("staging")
+        try mergeIntoMain("staging")
+        let answered = try checks("staging", [(412, .merged, "main", true)])
+        let kept = try only(await items(checks: answered))
+        XCTAssertEqual(kept.reason, .mergedInPullRequest(412))
+        XCTAssertFalse(kept.startsTicked)
+        try deleteOnOrigin("staging")
+        let gone = try only(await items(checks: answered))
+        XCTAssertEqual(gone.reason, .mergedInPullRequest(412))
+        XCTAssertTrue(gone.startsTicked)
+    }
+
     func testABranchTrackingMainCountsAsNeverPushed() async throws {
         try git("branch", "-q", "--track", "fix/nav-focus", "origin/main")
         let item = try only(await items(checks: try checks("fix/nav-focus", [])))
@@ -308,14 +346,11 @@ final class CleanUpReaderTests: XCTestCase {
 
     func testABranchThatMovedAfterItWasListedIsJudgedByTheListedCommit() async throws {
         let tip = try makeBranch("spike/new-cache", files: ["a.txt"])
-        let ref = RepoRef(name: "api", url: repo, owner: "test-org", folder: sandbox.folder.path)
-        let entry = await SyncEngine.live(ref)
+        let entry = await live()
         guard case .listed(let branches) = await LocalBranches.list(in: repo) else { return XCTFail("not listed") }
         let answered = try checks("spike/new-cache", [])
         try git("update-ref", "refs/heads/spike/new-cache", defaultRef)
-        let found = await CleanUpReader.items(
-            repo: ref, entry: entry, branches: branches, worktrees: [], stashed: [], checks: answered, failedTips: [:], same: SameChangesCache(), now: later
-        )
+        let found = await items(entry, branches: branches, details: [], checks: answered)
         let item = try only(found)
         XCTAssertEqual(item.tip, tip)
         XCTAssertEqual(item.reason, .onlyHere(1))
@@ -324,15 +359,12 @@ final class CleanUpReaderTests: XCTestCase {
     func testACommitCountThatCantBeReadStillWarns() async throws {
         try makeBranch("fix/rate-limits")
         let missing = String(repeating: "f", count: 40)
-        let ref = RepoRef(name: "api", url: repo, owner: "test-org", folder: sandbox.folder.path)
-        let entry = await SyncEngine.live(ref)
+        let entry = await live()
         let lost = LocalBranch(name: "spike/lost", tip: missing, upstream: "", state: .none, tipDate: nil)
         let other = LocalBranch(name: "main", tip: missing, upstream: "", state: .none, tipDate: nil)
         let key = BranchCheckCache.key(repoPath: repo.path, branch: "spike/lost")
         let answered = [key: BranchCheck(tip: missing, askedAs: "spike/lost", checked: Date(), pulls: [])]
-        let found = await CleanUpReader.items(
-            repo: ref, entry: entry, branches: [lost, other], worktrees: [], stashed: [], checks: answered, failedTips: [:], same: SameChangesCache(), now: later
-        )
+        let found = await items(entry, branches: [lost, other], details: [], checks: answered)
         let item = try only(found)
         XCTAssertEqual(item.reason, .notMerged)
         XCTAssertEqual([item.unmergedCommits, item.onlyHereCommits], [1, 1])
@@ -380,6 +412,11 @@ final class CleanUpReaderTests: XCTestCase {
     }
 
     // MARK: Folders
+
+    // The temporary folder isn't proof enough on every Mac, so the probe stands in for one that is.
+    private let gone = FolderProbe(
+        leafError: { _ in ENOENT }, parentEntries: { _ in ["other"] }, mount: { _ in .init(isLocal: true, type: "apfs", mountedOn: "/") }
+    )
 
     private func mergedWorktree() throws -> URL {
         let folder = try addWorktree("fix/rate-limits", files: ["a.txt"])
@@ -435,8 +472,6 @@ final class CleanUpReaderTests: XCTestCase {
     func testAWorktreeWhoseFolderIsGoneCountsAsHavingNone() async throws {
         let folder = try mergedWorktree()
         try FileManager.default.removeItem(at: folder)
-        // The temporary folder isn't proof enough on every Mac, so the probe stands in for one that is.
-        let gone = FolderProbe(leafError: { _ in ENOENT }, parentEntries: { _ in ["other"] }, mount: { _ in .init(isLocal: true, type: "apfs", mountedOn: "/") })
         let item = try only(await items(checks: try checks("fix/rate-limits", []), probe: gone))
         XCTAssertEqual(item.reason, .mergedInto("main"))
         XCTAssertNil(item.folder)
@@ -460,7 +495,6 @@ final class CleanUpReaderTests: XCTestCase {
         try "\(away)/.git\n".write(
             to: repo.appendingPathComponent(".git/worktrees/\(folder.lastPathComponent)/gitdir"), atomically: true, encoding: .utf8
         )
-        let gone = FolderProbe(leafError: { _ in ENOENT }, parentEntries: { _ in ["other"] }, mount: { _ in .init(isLocal: true, type: "apfs", mountedOn: "/") })
         let item = try only(await items(probe: gone))
         XCTAssertEqual(item.reason, .driveNotConnected)
         XCTAssertEqual(item.folder?.worktree.path, away)
@@ -478,6 +512,26 @@ final class CleanUpReaderTests: XCTestCase {
             XCTAssertEqual(item.reason, .changedFiles(1))
             XCTAssertEqual(item.folder?.worktree.folderName, dirty.lastPathComponent)
             try FileManager.default.removeItem(at: file)
+        }
+        for inspect in [true, false] {
+            let item = try only(await items(inspect: inspect))
+            XCTAssertEqual(item.reason, .inSeveralFolders(2))
+        }
+        try FileManager.default.removeItem(at: second)
+        let alone = try only(await items(probe: gone))
+        XCTAssertEqual(alone.reason, .mergedInto("main"))
+    }
+
+    func testAnUncheckedFolderDoesNotHideWhatKeepsTheOther() async throws {
+        _ = try mergedWorktree()
+        let second = sandbox.root.appendingPathComponent("api-second")
+        try git("worktree", "add", "-q", "--force", second.path, "fix/rate-limits")
+        let entry = await live()
+        for changed in entry.worktrees {
+            try "edit\n".write(to: URL(fileURLWithPath: changed.path).appendingPathComponent("new.txt"), atomically: true, encoding: .utf8)
+            let item = try only(await items(entry, inspect: { $0 == changed.path }))
+            XCTAssertEqual(item.reason, .changedFiles(1))
+            XCTAssertEqual(item.folder?.worktree, changed)
         }
     }
 
@@ -502,20 +556,25 @@ final class CleanUpReaderTests: XCTestCase {
         let folder = sandbox.root.appendingPathComponent("api-look")
         try git("worktree", "add", "-q", "--detach", folder.path, "origin/main")
         try FileManager.default.removeItem(at: folder)
-        let gone = FolderProbe(leafError: { _ in ENOENT }, parentEntries: { _ in ["other"] }, mount: { _ in .init(isLocal: true, type: "apfs", mountedOn: "/") })
         let found = try await items(probe: gone)
         XCTAssertEqual(found, [])
     }
 
     func testAWorktreeNobodyReadHidesItsBranch() async throws {
         _ = try mergedWorktree()
-        let ref = RepoRef(name: "api", url: repo, owner: "test-org", folder: sandbox.folder.path)
-        let entry = await SyncEngine.live(ref)
-        guard case .listed(let branches) = await LocalBranches.list(in: repo) else { return XCTFail("not listed") }
-        let found = await CleanUpReader.items(
-            repo: ref, entry: entry, branches: branches, worktrees: [], stashed: [], checks: [:], failedTips: [:], same: SameChangesCache(), now: later
-        )
+        let found = await items(await live(), details: [])
         XCTAssertEqual(found, [])
+    }
+
+    func testDetailsReadWhileTheFolderWasOnAnotherBranchCountAsUnread() async throws {
+        let folder = try mergedWorktree()
+        try makeBranch("fix/nav-focus")
+        let before = await live()
+        let details = await self.details(before)
+        try git("switch", "-q", "fix/nav-focus", in: folder)
+        let found = await items(await live(), details: details)
+        XCTAssertEqual(found.map(\.branch), ["fix/rate-limits"])
+        XCTAssertEqual(found.map(\.folder), [nil], "the folder is on the other branch now")
     }
 
     // MARK: What's listed
@@ -605,6 +664,15 @@ final class CleanUpReaderTests: XCTestCase {
         XCTAssertEqual(item.unmergedCommits, 6)
     }
 
+    func testSubjectsThatCantBeReadAreNotAnEmptyList() async throws {
+        try makeBranch("spike/new-cache", files: ["1.txt"])
+        let item = try only(await items())
+        try git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+        try git("update-ref", "-d", defaultRef)
+        let subjects = await CleanUpReader.subjects(of: item)
+        XCTAssertNil(subjects)
+    }
+
     func testAMergedBranchAndAFolderOnNoBranchHaveNoSubjects() async throws {
         _ = try mergedWorktree()
         try git("worktree", "add", "-q", "--detach", sandbox.root.appendingPathComponent("api-look").path, "fix/rate-limits")
@@ -632,7 +700,7 @@ final class CleanUpReaderTests: XCTestCase {
 
     func testChangesAreComparedOnlyWhenNothingElseSettledTheBranch() async throws {
         let open = try makeBranch("feature/login-form", files: ["a.txt"])
-        let merged = try makeBranch("fix/rate-limits", files: ["b.txt"])
+        try makeBranch("fix/rate-limits", files: ["b.txt"])
         try mergeIntoMain("fix/rate-limits")
         let asked = Comparisons([])
         let same = SameChangesCache { tip, _, _ in await asked.next(tip) }
@@ -643,7 +711,6 @@ final class CleanUpReaderTests: XCTestCase {
         _ = try await items(same: same)
         let once = await asked.tips
         XCTAssertEqual(once, [open])
-        XCTAssertNotEqual(open, merged)
     }
 
     func testAnAnswerIsKeptUntilEitherBranchMovesAndATimeoutNever() async throws {

@@ -31,14 +31,14 @@ enum CleanUpReader {
         checks: [String: BranchCheck], failedTips: [String: String], same: SameChangesCache, now: Date
     ) async -> [CleanUpItem] {
         guard entry.worktreesListed else { return [] }
-        let onNoBranch = worktrees.filter { $0.worktree.branch == WorktreeActions.detached && $0.headIsKept && !WorktreeListing.canClear($0) }
+        // Details read before a folder changed branch, commit or lock say nothing about it now, so its branch is left out.
+        let current = worktrees.filter { entry.worktrees.contains($0.worktree) }
+        let unread = Set(entry.worktrees).subtracting(current.map(\.worktree)).map(\.branch)
+        let onNoBranch = current.filter { $0.worktree.branch == WorktreeActions.detached && $0.headIsKept && !WorktreeListing.canClear($0) }
         var items = onNoBranch.map { Self.folderItem($0, repo: repo, entry: entry) }
 
-        // A worktree listed but not read says nothing about its folder, so its branch is left out.
-        let read = Set(worktrees.map(\.worktree.path))
-        let unread = Set(entry.worktrees.filter { !read.contains($0.path) }.map(\.branch))
         // A branch that is really named "detached" can't be told from a folder on no branch.
-        let leftOut = unread.union([WorktreeActions.detached])
+        let leftOut = Set(unread + [WorktreeActions.detached])
         let listed = branches.count == 1 ? [] : branches.filter {
             !CleanUpRules.isLongLived($0.name, defaultBranch: entry.defaultBranch) && !leftOut.contains($0.name)
         }
@@ -49,11 +49,12 @@ enum CleanUpReader {
             rebases: await RebaseState.read(in: repo.url)
         )
         for branch in listed {
-            let own = worktrees.filter { $0.worktree.branch == branch.name }
+            let own = current.filter { $0.worktree.branch == branch.name }
             let present = own.filter { !WorktreeListing.canClear($0) }
             var facts = CleanUpFacts(branch: branch.name, defaultBranch: entry.defaultBranch)
-            // With two folders, the one that keeps the branch is the one to show.
-            facts.folder = present.first { WorktreeActions.removal(for: $0) != .clean } ?? present.first
+            // With several folders, one that keeps the branch by itself is the one to show.
+            facts.folder = present.first { Self.ownReason($0, defaultBranch: entry.defaultBranch).group == .inUse } ?? present.first
+            facts.folderCount = present.count
             facts.isCheckedOut = entry.branch == branch.name
             facts.isRebasing = shared.rebases?.branches.contains(branch.name) ?? false
             facts.isRebaseUnknown = shared.rebases == nil
@@ -83,20 +84,25 @@ enum CleanUpReader {
     private static func folderItem(_ details: WorktreeDetails, repo: RepoRef, entry: RepoLive) -> CleanUpItem {
         CleanUpItem(
             repoName: repo.name, repoPath: repo.url.path, branch: nil, tip: details.worktree.head, tracking: nil, folder: details, missingEntry: nil,
-            reason: CleanUpRules.reason(CleanUpFacts(branch: nil, defaultBranch: entry.defaultBranch, folder: details)), startsTicked: false,
+            reason: ownReason(details, defaultBranch: entry.defaultBranch), startsTicked: false,
             unmergedCommits: 0, onlyHereCommits: 0, lastMoved: details.lastCommit
         )
     }
 
-    // The newest commits that aren't on the default branch.
-    static func subjects(of item: CleanUpItem, limit: Int = 5) async -> [String] {
+    // What the folder says by itself, whatever branch it's on.
+    private static func ownReason(_ folder: WorktreeDetails, defaultBranch: String) -> CleanUpReason {
+        CleanUpRules.reason(CleanUpFacts(branch: nil, defaultBranch: defaultBranch, folder: folder))
+    }
+
+    // The newest commits that aren't on the default branch. Nil when git couldn't say.
+    static func subjects(of item: CleanUpItem, limit: Int = 5) async -> [String]? {
         guard item.branch != nil else { return [] }
         let repo = URL(fileURLWithPath: item.repoPath)
         let base = BranchAskName.originPrefix + (await SyncEngine.defaultBranch(of: repo))
         let log = await Git.run(
             ["log", "--no-show-signature", "--max-count=\(limit)", "--format=%s", item.tip, "^" + base, "--"], in: repo, timeout: timeout
         )
-        guard log.ok else { return [] }
+        guard log.ok else { return nil }
         return log.stdout.split(separator: "\n", omittingEmptySubsequences: false).dropLast().map(String.init)
     }
 

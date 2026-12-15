@@ -6,6 +6,8 @@ struct CleanUpFacts {
     let defaultBranch: String
     // Nil when it has none, or the folder is gone for good.
     var folder: WorktreeDetails?
+    // How many folders have the branch checked out; `folder` is the one shown.
+    var folderCount = 0
     var isCheckedOut = false
     var isRebasing = false
     var isRebaseUnknown = false
@@ -65,6 +67,7 @@ enum CleanUpRules {
         if facts.isRebasing || facts.folder?.isRebasing == true { return .rebasing }
         if facts.isRebaseUnknown || facts.folder?.isRebaseUnknown == true { return .rebaseUnknown }
         if let reason = facts.folder.flatMap(folderReason) { return reason }
+        if facts.folderCount > 1 { return .inSeveralFolders(facts.folderCount) }
         if facts.isStashed { return .stashed }
         return facts.openPull.map { .openPullRequest($0.number) }
     }
@@ -95,9 +98,9 @@ enum CleanUpRules {
     static func startsTicked(_ facts: CleanUpFacts, reason: CleanUpReason, now: Date) -> Bool {
         guard reason.group == .ready, facts.pulls != nil, facts.openPull == nil else { return false }
         guard let lastMoved = facts.lastMoved, now.timeIntervalSince(lastMoved) > recentWithin else { return false }
-        if facts.mergedPull != nil { return true }
-        if case .sameChanges = reason { return false }
-        return facts.isGoneFromGitHub || facts.isNeverPushed
+        guard facts.isGoneFromGitHub || facts.isNeverPushed else { return false }
+        if case .sameChanges = reason { return facts.mergedPull != nil }
+        return true
     }
 
     // By repo, then branch, with folders on no branch last.

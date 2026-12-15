@@ -3,8 +3,8 @@ import Foundation
 enum CleanUpGroup: CaseIterable { case ready, lookFirst, inUse }
 
 enum CleanUpReason: Equatable {
-    case checkedOut, rebasing, rebaseUnknown, changedFiles(Int), locked, driveNotConnected, folderUnreadable, hasSubmodules, holdsRepo, stashed
-    case openPullRequest(Int)
+    case checkedOut, rebasing, rebaseUnknown, changedFiles(Int), locked, driveNotConnected, folderUnreadable, hasSubmodules, holdsRepo
+    case inSeveralFolders(Int), stashed, openPullRequest(Int)
     case folderNotChecked
     case mergedInto(String), mergedInPullRequest(Int), sameChanges(String)
     case onlyHere(Int), notAskedYet, couldNotAsk
@@ -15,7 +15,7 @@ enum CleanUpReason: Equatable {
     var group: CleanUpGroup {
         switch self {
         case .checkedOut, .rebasing, .rebaseUnknown, .changedFiles, .locked, .driveNotConnected, .folderUnreadable, .hasSubmodules, .holdsRepo,
-             .stashed, .openPullRequest:
+             .inSeveralFolders, .stashed, .openPullRequest:
             return .inUse
         case .mergedInto, .mergedInPullRequest, .sameChanges:
             return .ready

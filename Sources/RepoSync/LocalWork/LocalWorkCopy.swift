@@ -68,7 +68,7 @@ enum LocalWorkCopy {
         return "\(count) \(count == 1 ? "branch has" : "branches have") had work off GitHub for over a week"
     }
 
-    private static func plural(_ count: Int, _ noun: String) -> String {
+    static func plural(_ count: Int, _ noun: String) -> String {
         "\(count) \(noun)\(count == 1 ? "" : "s")"
     }
 }
