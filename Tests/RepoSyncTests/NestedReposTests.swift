@@ -253,6 +253,21 @@ final class NestedReposTests: XCTestCase {
         XCTAssertEqual(unpushed, .work(".claude/api.git"))
     }
 
+    func testARemoteThatIsOnlyPushedToAsAMirrorDoesNotExcuseUnpushedCommits() async throws {
+        let bare = try bareClone(".claude/api.git", "--bare")
+        try sandbox.git(["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"], in: bare)
+        try sandbox.git(["fetch", "-q"], in: bare)
+        try sandbox.git(["remote", "add", "--mirror=push", "backup", "\(TestRepos.remoteURLPrefix)backup.git"], in: bare)
+        XCTAssertEqual(try sandbox.git(["config", "remote.backup.mirror"], in: bare), "true")
+        let pushed = await check()
+        XCTAssertEqual(pushed, .none)
+
+        let commit = try sandbox.git(["commit-tree", "-p", "main", "-m", "only here", "main^{tree}"], in: bare)
+        try sandbox.git(["update-ref", "refs/heads/spike", commit], in: bare)
+        let unpushed = await check()
+        XCTAssertEqual(unpushed, .work(".claude/api.git"))
+    }
+
     // MARK: Folders git tracks
 
     private func trackFolder(_ name: String) throws -> URL {
@@ -285,10 +300,56 @@ final class NestedReposTests: XCTestCase {
         XCTAssertEqual(found, .work("lib"))
     }
 
+    private func addSubmodule(_ name: String, in parent: URL) throws -> URL {
+        try sandbox.git(["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", "\(TestRepos.remoteURLPrefix)api.git", name], in: parent)
+        try sandbox.git(["commit", "-q", "-m", "Add \(name)"], in: parent)
+        return parent.appendingPathComponent(name)
+    }
+
+    func testASubmoduleLeftBehindByABranchSwitchIsASeparateRepo() async throws {
+        try sandbox.git(["switch", "-q", "-c", "with-lib"], in: folder)
+        let lib = try addSubmodule("lib", in: folder)
+        try sandbox.git(["switch", "-q", "fix/rate-limits"], in: folder)
+        XCTAssertEqual(try sandbox.git(["status", "--porcelain"], in: folder), "?? lib/")
+        let clean = await check()
+        XCTAssertEqual(clean, .none)
+
+        try sandbox.git(["commit", "-q", "--allow-empty", "-m", "only here"], in: lib)
+        let leftBehind = await check()
+        XCTAssertEqual(leftBehind, .work("lib"))
+
+        try sandbox.git(["switch", "-q", "with-lib"], in: folder)
+        let registered = await check()
+        XCTAssertEqual(registered, .none)
+    }
+
+    func testASubmoduleInsideTheFoldersOwnSubmoduleIsSkippedToo() async throws {
+        let lib = try addSubmodule("lib", in: folder)
+        let deep = try addSubmodule("deep", in: lib)
+        try write("draft", to: deep.appendingPathComponent("notes.txt"))
+        let found = await check()
+        XCTAssertEqual(found, .none)
+    }
+
+    // The removal warning only knows about submodules from .gitmodules, so without it nothing would mention them.
+    func testASubmoduleIsNotSkippedWithoutGitmodules() async throws {
+        let lib = try addSubmodule("lib", in: folder)
+        try write("draft", to: lib.appendingPathComponent("notes.txt"))
+        try FileManager.default.removeItem(at: inside(".gitmodules"))
+        let found = await check()
+        XCTAssertEqual(found, .work("lib"))
+    }
+
+    func testAnIndexThatCantBeReadSkipsNoSubmodule() async throws {
+        let lib = try addSubmodule("lib", in: folder)
+        try write("draft", to: lib.appendingPathComponent("notes.txt"))
+        try write("broken", to: repo.appendingPathComponent(".git/worktrees/api-fix/index"))
+        let found = await check()
+        XCTAssertEqual(found, .work("lib"))
+    }
+
     func testTheFoldersOwnSubmodulesAreSkippedButAWorktreeInsideOneIsNot() async throws {
-        try sandbox.git(["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", "\(TestRepos.remoteURLPrefix)api.git", "lib"], in: folder)
-        try sandbox.git(["commit", "-q", "-m", "Add lib"], in: folder)
-        let lib = inside("lib")
+        let lib = try addSubmodule("lib", in: folder)
         try write("draft", to: lib.appendingPathComponent("notes.txt"))
         let own = await check()
         XCTAssertEqual(own, .none)

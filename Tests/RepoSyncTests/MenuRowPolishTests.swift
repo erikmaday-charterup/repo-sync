@@ -58,6 +58,22 @@ final class MenuRowPolishTests: XCTestCase {
         XCTAssertEqual(ActionPaneCopy.lockedWorktree(reason: "").plain, "Locked. Unlock it with git worktree unlock followed by the folder above, then remove it.")
     }
 
+    func testTheRemovalWarningNamesSubmodulesBesideWhateverElseWouldGo() {
+        func warning(changes: Int = 0, hasSubmodules: Bool = false, readError: String? = nil) -> String {
+            ActionPaneCopy.removalWarning(WorktreeDetails(
+                repoName: "api", repoPath: "/repo", worktree: Worktree(path: "/repo-fix", branch: "fix/rate-limits"),
+                changes: (0..<changes).map { ChangedFile(status: "M", path: "\($0).txt") }, ignoredCount: 0, firstIgnored: nil,
+                hasSubmodules: hasSubmodules, headIsKept: true, lastCommit: nil, driveConnected: true, readError: readError
+            ))
+        }
+        let both = "It also has submodules, which are deleted along with any changes in them."
+        XCTAssertEqual(warning(changes: 2), "This folder has 2 uncommitted files. Removing it deletes them for good.")
+        XCTAssertEqual(warning(changes: 2, hasSubmodules: true), "This folder has 2 uncommitted files. Removing it deletes them for good. \(both)")
+        XCTAssertEqual(warning(readError: "boom"), ActionPaneCopy.unreadableWarning)
+        XCTAssertEqual(warning(hasSubmodules: true, readError: "boom"), "\(ActionPaneCopy.unreadableWarning) \(both)")
+        XCTAssertEqual(warning(hasSubmodules: true), "This folder has submodules. Removing it deletes them and any changes in them for good.")
+    }
+
     func testAWorktreeThatIsKeptSaysWhatToDoFirst() {
         XCTAssertEqual(
             ActionPaneCopy.blockedWorktree(reason: WorktreeRemoval.holdsRepo, worktreeInside: ".claude/worktrees/fix").plain,

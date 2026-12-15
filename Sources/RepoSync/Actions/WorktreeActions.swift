@@ -72,6 +72,7 @@ enum WorktreeRemoval: Equatable {
 
 enum WorktreeActions {
     static let detached = "detached"
+    static let submoduleList = ".gitmodules"
 
     private static let ignoredStatus = "!"
 
@@ -118,7 +119,7 @@ enum WorktreeActions {
         }
 
         var hasSubmodules = false
-        if FileManager.default.fileExists(atPath: folder.appendingPathComponent(".gitmodules").path) {
+        if FileManager.default.fileExists(atPath: folder.appendingPathComponent(submoduleList).path) {
             let submodules = await Git.run(["submodule", "status"], in: folder, timeout: 30)
             if submodules.ok {
                 hasSubmodules = !submodules.trimmed.isEmpty

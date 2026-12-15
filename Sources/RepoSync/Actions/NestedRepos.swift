@@ -31,6 +31,9 @@ enum NestedRepos {
     private static let dotGit = ".git"
     private static let bareRepoFolders: Set<String> = ["objects", "refs"]
     private static let submoduleFolder = "modules"
+    private static let submoduleMode = "160000 "
+    // The fetch setting `git clone --mirror` makes; a remote that is only pushed to as a mirror has none.
+    private static let mirrorFetch = "+refs/*:refs/*"
     private static let dotFolders: Set<String> = [".", ".."]
     private static let pointerPrefix = "gitdir: "
     // Only a linked worktree's git folder has this file; a submodule's is a whole git folder of its own.
@@ -49,7 +52,8 @@ enum NestedRepos {
         let present = otherWorktrees.filter { FileManager.default.fileExists(atPath: $0) }.map(resolved)
         if let listed = worktree(among: present, inside: root) { return .worktree(listed) }
 
-        let found = await search(root, until: deadline)
+        let submodules = await registeredSubmodules(in: root, until: deadline)
+        let found = await search(root, submodules: submodules, until: deadline)
         if let worktree = found.worktree { return .worktree(worktree) }
         let findings = await concurrentMap(found.repos, limit: checksAtOnce) { repo in
             await Self.finding(for: repo, in: root, until: deadline)
@@ -70,15 +74,28 @@ enum NestedRepos {
 
     // MARK: Searching
 
-    private static func search(_ root: String, until deadline: Date) async -> SearchResult {
+    // The paths the index lists as submodules. One left behind by a switch to a branch without it isn't among them, and with no answer none are.
+    private static func registeredSubmodules(in root: String, until deadline: Date) async -> [String] {
+        let left = deadline.timeIntervalSinceNow
+        // Without this file the removal warning doesn't mention submodules, so they're checked like any other repo.
+        let isWarnedAbout = FileManager.default.fileExists(atPath: root + separator + WorktreeActions.submoduleList)
+        guard left > 0, isWarnedAbout else { return [] }
+        let result = await Git.run(repoHere + ["ls-files", "--stage", "-z"], in: URL(fileURLWithPath: root, isDirectory: true), timeout: left)
+        guard result.ok else { return [] }
+        return result.stdout.split(separator: "\0").filter { $0.hasPrefix(submoduleMode) }.compactMap { entry in
+            entry.firstIndex(of: "\t").map { String(entry[entry.index(after: $0)...]) }
+        }
+    }
+
+    private static func search(_ root: String, submodules: [String], until deadline: Date) async -> SearchResult {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: Self.searchNow(root, until: deadline))
+                continuation.resume(returning: Self.searchNow(root, submodules: submodules, until: deadline))
             }
         }
     }
 
-    private static func searchNow(_ root: String, until deadline: Date) -> SearchResult {
+    private static func searchNow(_ root: String, submodules: [String], until deadline: Date) -> SearchResult {
         var result = SearchResult()
         guard let top = entries(of: root) else {
             result.isComplete = false
@@ -103,7 +120,9 @@ enum NestedRepos {
                     result.worktree = path
                     return result
                 }
-                if pointed?.hasPrefix(ownSubmodules) != true { result.repos.append(FoundRepo(path: path, isBare: false)) }
+                let isOwnSubmodule = pointed?.hasPrefix(ownSubmodules) == true
+                    && submodules.contains { path == $0 || path.hasPrefix($0 + separator) }
+                if !isOwnSubmodule { result.repos.append(FoundRepo(path: path, isBare: false)) }
             } else if entries.isBareRepo {
                 result.repos.append(FoundRepo(path: path, isBare: true))
                 skipped.formUnion(bareRepoFolders)
@@ -180,9 +199,9 @@ enum NestedRepos {
         if !stash.isEmpty { return .work(repo.path) }
 
         if repo.isBare {
-            guard let mirrors = await read(["config", "--local", "--type=bool", "--get-regexp", #"^remote\..*\.mirror$"#], mayBeNothing: true) else { return .unsure }
+            guard let fetches = await read(["config", "--local", "--get-regexp", #"^remote\..*\.fetch$"#], mayBeNothing: true) else { return .unsure }
             // A mirror keeps the remote's branches as its own, so none of them can be told apart as unpushed.
-            if mirrors.split(separator: "\n").contains(where: { $0.hasSuffix(" true") }) { return .none }
+            if fetches.split(separator: "\n").contains(where: { $0.hasSuffix(" " + mirrorFetch) }) { return .none }
         }
         guard let branchesAhead = await countsCommits(["--branches", "--not", "--remotes"]) else { return .unsure }
         if branchesAhead { return .work(repo.path) }

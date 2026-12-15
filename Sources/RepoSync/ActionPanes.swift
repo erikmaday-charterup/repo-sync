@@ -233,6 +233,13 @@ enum ActionPaneCopy {
 
     static let unreadableWarning = "Couldn't check this folder for changes. Removing it deletes anything uncommitted for good."
     static let submodulesWarning = "This folder has submodules. Removing it deletes them and any changes in them for good."
+    private static let submodulesToo = "It also has submodules, which are deleted along with any changes in them."
+
+    static func removalWarning(_ details: WorktreeDetails) -> String {
+        guard !details.changes.isEmpty || details.readError != nil else { return submodulesWarning }
+        let warning = details.changes.isEmpty ? unreadableWarning : uncommittedWarning(details.changes.count)
+        return details.hasSubmodules ? "\(warning) \(submodulesToo)" : warning
+    }
 
     static func ignoredLine(count: Int, first: String?) -> String {
         let items = count == 1 ? "1 ignored item" : "\(count) ignored items"
@@ -804,7 +811,7 @@ struct RemoveWorktreeContent: View {
         case .withChanges:
             PaneLead(lead)
             PathBox(path: path)
-            Warning(text: warning(details))
+            Warning(text: ActionPaneCopy.removalWarning(details))
             if !details.changes.isEmpty { FileList(files: details.changes) }
             ignoredLine(details)
             PaneButtons {
@@ -855,12 +862,6 @@ struct RemoveWorktreeContent: View {
         if details.ignoredCount > 0 {
             PaneHint(Phrase(.text(ActionPaneCopy.ignoredLine(count: details.ignoredCount, first: details.firstIgnored))))
         }
-    }
-
-    private func warning(_ details: WorktreeDetails) -> String {
-        if !details.changes.isEmpty { return ActionPaneCopy.uncommittedWarning(details.changes.count) }
-        if details.readError != nil { return ActionPaneCopy.unreadableWarning }
-        return ActionPaneCopy.submodulesWarning
     }
 }
 

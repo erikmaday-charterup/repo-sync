@@ -413,6 +413,40 @@ final class WorktreeActionsTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
     }
 
+    private func addSubmodule(to folder: URL) throws -> URL {
+        try sandbox.git(["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", "\(TestRepos.remoteURLPrefix)app.git", "lib"], in: folder)
+        try sandbox.git(["commit", "-q", "-m", "Add lib"], in: folder)
+        return folder.appendingPathComponent("lib")
+    }
+
+    func testASubmoduleLeftBehindByABranchSwitchKeepsTheFolderWhileItHasWork() async throws {
+        let (repo, folder) = try makeWorktree()
+        try sandbox.git(["switch", "-q", "-c", "with-lib"], in: folder)
+        let lib = try addSubmodule(to: folder)
+        try sandbox.git(["commit", "-q", "--allow-empty", "-m", "only here"], in: lib)
+        let tip = try sandbox.git(["rev-parse", "HEAD"], in: lib)
+        try sandbox.git(["switch", "-q", "wip"], in: folder)
+
+        let found = try await confirmed(repo, folder)
+        XCTAssertFalse(found.hasSubmodules)
+        XCTAssertEqual(WorktreeActions.removal(for: found), .withChanges)
+        let result = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(result, .failed(reason: "Another repo is inside its folder, at lib"))
+        XCTAssertEqual(try sandbox.git(["rev-parse", "HEAD"], in: lib), tip)
+    }
+
+    func testARegisteredSubmoduleKeepsItsWarningAndCanStillBeRemoved() async throws {
+        let (repo, folder) = try makeWorktree()
+        let lib = try addSubmodule(to: folder)
+        try "draft".write(to: lib.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        let found = try await confirmed(repo, folder)
+        XCTAssertTrue(found.hasSubmodules)
+        XCTAssertEqual(WorktreeActions.removal(for: found), .withChanges)
+        let result = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(result, .removed)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
+
     func testARepoThatCantBeReadKeepsTheFolderAndSaysSo() async throws {
         let (repo, folder) = try makeWorktree()
         try ignore(".claude/", in: repo)
