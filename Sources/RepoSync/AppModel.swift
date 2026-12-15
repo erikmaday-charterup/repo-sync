@@ -167,8 +167,21 @@ final class AppModel: ObservableObject {
     @Published var backToMainPlan: BackToMainPlan?
     @Published var leftoverBranches: [LeftoverBranch] = []
     @Published var localWork = LocalWork()
+    private(set) var localWorkReadsBegun = 0
+    private(set) var localWorkShownFromRead = 0
     // Brings the menu panel up for an action started from another window; tests replace it.
     private(set) var revealPanel: () -> Void = { PanelControl.show() }
+
+    func beginLocalWorkRead() -> Int {
+        localWorkReadsBegun += 1
+        return localWorkReadsBegun
+    }
+
+    // A branch refresh begun before `read` began drops its rows, which are older.
+    func publishLocalWork(_ work: LocalWork, from read: Int) {
+        localWork = work
+        localWorkShownFromRead = read
+    }
 
     func onRevealPanel(_ reveal: @escaping () -> Void) {
         revealPanel = reveal

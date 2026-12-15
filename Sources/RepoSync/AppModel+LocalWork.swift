@@ -3,16 +3,16 @@ import Foundation
 @MainActor
 extension AppModel {
     // `live` and `listings` hold each repo's entry at the same index, as `loadLive` reads them.
-    func readLocalWork(_ repos: [RepoRef], live: [RepoLive], listings: [LocalBranches.Listing]) async -> LocalWork {
+    func readLocalWork(
+        _ repos: [RepoRef], live: [RepoLive], listings: [LocalBranches.Listing], folders: [String], inspect: @escaping @Sendable (String) -> Bool
+    ) async -> LocalWork {
         guard !isPreview else { return LocalWork() }
-        let folders = sources.folders
-        let scope: @Sendable (String) -> Bool = { path in FolderScope.contains(anyOf: folders, path) }
         let reads = zip(zip(repos, live), listings).map { pair, listing in
             (repo: pair.0, entry: pair.1, listing: listing, proofs: mergedProofs(repoPath: pair.0.url.path, branches: Self.branches(in: listing)))
         }
         let found = await concurrentMap(reads, limit: Self.inspectionConcurrency) { read in
             await LocalWorkReader.read(
-                repoName: read.repo.name, repo: read.repo.url, entry: read.entry, listing: read.listing, proofs: read.proofs, inspect: scope
+                repoName: read.repo.name, repo: read.repo.url, entry: read.entry, listing: read.listing, proofs: read.proofs, inspect: inspect
             )
         }
         return LocalWork(items: found.flatMap(\.items), failures: found.flatMap(\.failures) + folderFailures(folders))
@@ -37,6 +37,7 @@ extension AppModel {
     // Detached rows and the other kinds don't come from the branch listing, so they stay as they were read.
     func refreshBranchWork(repoKeys: Set<String>) async {
         guard !isPreview, !repoKeys.isEmpty else { return }
+        let begun = localWorkReadsBegun
         let targets = repos.filter { repoKeys.contains(RepoPaths.key($0.url.path)) }
         let listings = await concurrentMap(targets, limit: Self.inspectionConcurrency) { await LocalBranches.list(in: $0.url) }
         let reads = zip(targets, listings).map { repo, listing in
@@ -45,6 +46,7 @@ extension AppModel {
         let found = await concurrentMap(reads, limit: Self.inspectionConcurrency) { read in
             await LocalWorkReader.branchWork(repoName: read.repo.name, repo: read.repo.url, listing: read.listing, proofs: read.proofs)
         }
+        guard localWorkShownFromRead <= begun else { return }
         let refreshed = Set(targets.map { RepoPaths.key($0.url.path) })
         let keptItems = localWork.items.filter { !(refreshed.contains(RepoPaths.key($0.repoPath)) && Self.isBranchRow($0.kind)) }
         let keptFailures = localWork.failures.filter { !(refreshed.contains(RepoPaths.key($0.path)) && $0.part == .branches) }

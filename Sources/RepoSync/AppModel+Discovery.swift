@@ -54,6 +54,7 @@ extension AppModel {
     }
 
     func loadLive() async {
+        let read = beginLocalWorkRead()
         let snapshot = repos
         let folders = sources.folders
         let scope: @Sendable (String) -> Bool = { path in FolderScope.contains(anyOf: folders, path) }
@@ -70,7 +71,7 @@ extension AppModel {
         stashes = Stashes.newestFirst(loadedStashes)
         let listings = await concurrentMap(snapshot, limit: Self.inspectionConcurrency) { await LocalBranches.list(in: $0.url) }
         leftoverBranches = await readLeftoverBranches(snapshot, live: results, listings: listings, stashes: loadedStashes)
-        localWork = await readLocalWork(snapshot, live: results, listings: listings)
+        publishLocalWork(await readLocalWork(snapshot, live: results, listings: listings, folders: folders, inspect: scope), from: read)
         restoreModes = Dictionary(modes, uniquingKeysWith: { first, _ in first })
 
         let names = Dictionary(snapshot.map { ($0.url.path, $0.name) }, uniquingKeysWith: { first, _ in first })
@@ -91,7 +92,7 @@ extension AppModel {
         worktreeDetails = []
         backToMainPlan = nil
         leftoverBranches = []
-        localWork = LocalWork()
+        publishLocalWork(LocalWork(), from: beginLocalWorkRead())
     }
 
     func inspectedPlan(paths: Set<String>) async -> BackToMainPlan {
