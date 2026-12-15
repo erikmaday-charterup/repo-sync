@@ -22,23 +22,47 @@ final class RepoTableTests: XCTestCase {
         let rows = RepoTable.rows(live: sameNamed, statuses: statuses, exclusions: [])
 
         XCTAssertEqual(rows.map(\.id), ["\(eng)/docs", "\(revops)/docs", "\(eng)/api"])
-        XCTAssertEqual(rows.map(\.status), ["Current", "Timed out", "Not synced yet"])
-        XCTAssertTrue(RepoTable.showsFolderColumn(rows))
+        XCTAssertEqual(rows.map(\.status), ["Up to date", "Timed out", "Not synced yet"])
         XCTAssertEqual(rows.map(\.folder), [eng, revops, eng])
     }
 
-    func testEachOutcomeGetsItsOwnSymbol() {
-        XCTAssertEqual(RepoTable.statusSymbol(for: .current), StatusSymbol(name: "checkmark.circle", tone: .secondary))
-        XCTAssertEqual(RepoTable.statusSymbol(for: .pulled(commits: 3)), StatusSymbol(name: "checkmark.circle", tone: .secondary))
-        XCTAssertEqual(RepoTable.statusSymbol(for: .skipped(reason: "Dirty", behind: 1)), StatusSymbol(name: "exclamationmark.triangle.fill", tone: .orange))
-        XCTAssertEqual(RepoTable.statusSymbol(for: .failed(reason: "Timed out")), StatusSymbol(name: "xmark.circle.fill", tone: .red))
-        XCTAssertEqual(RepoTable.statusSymbol(for: nil), StatusSymbol(name: "circle.dashed", tone: .tertiary))
+    func testOnlyWhatWasNotPulledIsMarkedAndOnlyNewsStandsOut() {
+        let names = ["api", "web-app", "docs-site", "infra", "storefront"]
+        let outcomes: [RepoOutcome] = [.current, .pulled(commits: 3), .skipped(reason: "Dirty", behind: 1), .failed(reason: "Timed out")]
+        let statuses = zip(names, outcomes).map { RepoStatus(name: $0, path: "\(eng)/\($0)", outcome: $1) }
+
+        let rows = RepoTable.rows(live: names.map { live($0, in: eng) }, statuses: statuses, exclusions: [])
+        XCTAssertEqual(rows.map(\.mark), [nil, nil, .attention, .failure, nil])
+        XCTAssertEqual(rows.map(\.isNews), [false, true, false, false, false])
+        XCTAssertEqual(rows.map(\.status), ["Up to date", "Pulled 3 commits", "Dirty, 1 behind", "Timed out", "Not synced yet"])
+
+        let excluded = RepoTable.rows(live: names.map { live($0, in: eng) }, statuses: statuses, exclusions: Set(names.map { "\(eng)/\($0)" }))
+        XCTAssertEqual(excluded.map(\.mark), [nil, nil, nil, nil, nil])
+        XCTAssertFalse(excluded.contains(where: \.isNews))
     }
 
-    func testAnExcludedRowHasNoSymbolAndOthersDo() {
-        let rows = RepoTable.rows(live: sameNamed, statuses: [], exclusions: ["\(revops)/docs"])
+    func testARowCarriesTheDateOfItsLastCommitForSorting() {
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        var dated = live("api", in: eng)
+        dated.lastCommit = date
+        let rows = RepoTable.rows(live: [dated, live("docs", in: eng)], statuses: [], exclusions: [])
+        XCTAssertEqual(rows.map(\.lastCommit), [date, nil])
+        XCTAssertEqual(rows.map(\.lastCommitSort), [date, .distantPast])
+    }
 
-        XCTAssertEqual(rows.map { $0.symbol?.name }, ["circle.dashed", nil, "circle.dashed"])
+    func testEachPageShowsItsOwnRows() {
+        let rows = RepoTable.rows(
+            live: [live("api", in: eng), live("web-app", in: eng, branch: "feature/login"), live("docs", in: eng)],
+            statuses: [RepoStatus(name: "docs", path: "\(eng)/docs", outcome: .failed(reason: "Timed out"))], exclusions: [],
+            changes: [RepoPaths.key("\(eng)/api"): GitHubChange(archived: true)]
+        )
+        func names(_ scope: RepoScope, _ query: String = "") -> [String] { RepoTable.shown(rows, scope: scope, query: query).map(\.name) }
+        XCTAssertEqual(names(.all), ["api", "web-app", "docs"])
+        XCTAssertEqual(names(.notPulled), ["docs"])
+        XCTAssertEqual(names(.offMain), ["web-app"])
+        XCTAssertEqual(names(.archived), ["api"])
+        XCTAssertEqual(names(.all, "login"), ["web-app"])
+        XCTAssertEqual(names(.notPulled, "login"), [])
     }
 
     func testOnlyTheDefaultBranchReadsAsQuiet() {
@@ -52,15 +76,6 @@ final class RepoTableTests: XCTestCase {
 
         XCTAssertEqual(rows.map(\.status), ["Not synced yet", "Excluded", "Not synced yet"])
         XCTAssertEqual(rows.map(\.isExcluded), [false, true, false])
-    }
-
-    func testTheFolderColumnShowsOnlyWhenReposSpanFolders() {
-        let oneFolder = RepoTable.rows(live: [live("docs", in: eng), live("api", in: eng + "/")], statuses: [], exclusions: [])
-        let twoFolders = RepoTable.rows(live: sameNamed, statuses: [], exclusions: [])
-
-        XCTAssertFalse(RepoTable.showsFolderColumn(oneFolder))
-        XCTAssertTrue(RepoTable.showsFolderColumn(twoFolders))
-        XCTAssertFalse(RepoTable.showsFolderColumn([]))
     }
 
     func testActionsTargetTheSelectedPathNotTheFirstSameNamedRepo() {
@@ -99,31 +114,26 @@ final class RepoTableTests: XCTestCase {
         XCTAssertEqual(rows.filter { RepoTable.matches($0, query: "  ") }.count, 3)
     }
 
-    func testTheFooterCountsReposInTheSingularAndPlural() {
-        XCTAssertEqual(RepoTable.footer(shown: 1, total: 1), "1 repo")
-        XCTAssertEqual(RepoTable.footer(shown: 12, total: 12), "12 repos")
-        XCTAssertEqual(RepoTable.footer(shown: 0, total: 1), "Showing 0 of 1 repo")
-        XCTAssertEqual(RepoTable.footer(shown: 2, total: 12), "Showing 2 of 12 repos")
+    private func emptyTitle(_ scope: RepoScope, _ query: String = "", loaded: Bool = true, hasSynced: Bool = true) -> String? {
+        RepoTable.emptyMessage(scope: scope, query: query, shown: 0, loaded: loaded, hasSynced: hasSynced)?.title
     }
 
-    func testAnEmptyTableSaysWhyPerTabAndFilter() {
+    func testAnEmptyPageSaysWhy() {
         XCTAssertNil(RepoTable.emptyMessage(scope: .all, query: "", shown: 3))
         XCTAssertNil(RepoTable.emptyMessage(scope: .notPulled, query: "api", shown: 1))
-        XCTAssertEqual(RepoTable.emptyMessage(scope: .notPulled, query: "", shown: 0), "Everything was pulled on the last sync.")
-        XCTAssertEqual(RepoTable.emptyMessage(scope: .offMain, query: "  ", shown: 0), "Every repo is on its default branch.")
-        XCTAssertEqual(RepoTable.emptyMessage(scope: .worktrees, query: "", shown: 0), "No worktrees.")
-        XCTAssertEqual(RepoTable.emptyMessage(scope: .all, query: "", shown: 0), "No repos yet.")
+        XCTAssertEqual(emptyTitle(.notPulled), "Everything was pulled")
+        XCTAssertEqual(emptyTitle(.offMain, "  "), "Every repo is on its default branch")
+        XCTAssertEqual(emptyTitle(.worktrees), "No worktrees")
+        XCTAssertEqual(emptyTitle(.all), "No repos yet")
+        XCTAssertEqual(emptyTitle(.localWork), LocalWorkCopy.emptyTitle)
+        XCTAssertEqual(RepoTable.emptyMessage(scope: .branches, query: "", shown: 0)?.note, BranchCopy.emptyNote)
     }
 
-    func testAFilterWithNoMatchNamesTheQueryOnEveryTab() {
-        XCTAssertEqual(RepoTable.emptyMessage(scope: .all, query: " acme ", shown: 0), "No repos match \"acme\".")
-        XCTAssertEqual(RepoTable.emptyMessage(scope: .offMain, query: "zzz", shown: 0), "No repos match \"zzz\".")
-        XCTAssertEqual(RepoTable.emptyMessage(scope: .worktrees, query: "zzz", shown: 0), "No worktrees match \"zzz\".")
-    }
-
-    func testTheLocalWorkTabSaysWhyItIsEmpty() {
-        XCTAssertEqual(RepoTable.emptyMessage(scope: .localWork, query: "zzz", shown: 0), "No items match \"zzz\".")
-        XCTAssertEqual(RepoTable.emptyMessage(scope: .localWork, query: "", shown: 0), LocalWorkCopy.emptyTitle)
+    func testAFilterWithNoMatchNamesTheQueryOnEveryPage() {
+        XCTAssertEqual(emptyTitle(.all, " acme "), "No repos match \"acme\"")
+        XCTAssertEqual(emptyTitle(.offMain, "zzz"), "No repos match \"zzz\"")
+        XCTAssertEqual(emptyTitle(.worktrees, "zzz"), "No worktrees match \"zzz\"")
+        XCTAssertEqual(emptyTitle(.localWork, "zzz"), "No items match \"zzz\"")
     }
 
     func testBackToMainShowsOnlyForIncludedRowsOffTheirDefaultBranch() {
@@ -135,31 +145,10 @@ final class RepoTableTests: XCTestCase {
         XCTAssertEqual(rows.map { RepoTable.offersBackToMain($0) }, [false, true, false])
     }
 
-    func testEveryColumnLayoutFitsTheDefaultAndMinimumWindowAndStatusTakesTheRest() {
-        // Each column adds about 16 pt of cell padding to its width (measured in the render).
-        let padding: CGFloat = 16
-        for widths in [ColumnWidths.usual, .withFolder] {
-            for span in widths.spans {
-                XCTAssertGreaterThanOrEqual(span.ideal, span.min)
-                if let max = span.max { XCTAssertGreaterThanOrEqual(max, span.ideal) }
-            }
-            XCTAssertLessThanOrEqual(widths.totalIdeal + padding * CGFloat(widths.spans.count), ReposView.minimumWidth)
-            XCTAssertLessThanOrEqual(widths.totalMin + padding * CGFloat(widths.spans.count), ReposView.minimumWidth)
-        }
-        let withFolder = ColumnWidths.withFolder
-        XCTAssertGreaterThanOrEqual(withFolder.status.ideal, 240)
-        XCTAssertNil(withFolder.status.max)
-        XCTAssertGreaterThan(withFolder.branch.max ?? .infinity, withFolder.branch.ideal)
-        XCTAssertGreaterThan(withFolder.repo.max ?? .infinity, withFolder.repo.ideal)
-        for fixed in [withFolder.lastPulled, withFolder.worktrees] {
-            XCTAssertEqual(fixed.max, fixed.ideal)
-        }
-    }
-
     func testNoEmptyLineWhileLoadingAndNoPulledClaimBeforeTheFirstSync() {
-        XCTAssertNil(RepoTable.emptyMessage(scope: .all, query: "", shown: 0, loaded: false))
-        XCTAssertNil(RepoTable.emptyMessage(scope: .worktrees, query: "x", shown: 0, loaded: false))
-        XCTAssertEqual(RepoTable.emptyMessage(scope: .notPulled, query: "", shown: 0, hasSynced: false), "Nothing to show until the first sync.")
+        XCTAssertNil(emptyTitle(.all, loaded: false))
+        XCTAssertNil(emptyTitle(.worktrees, "x", loaded: false))
+        XCTAssertEqual(emptyTitle(.notPulled, hasSynced: false), "Nothing to show yet")
     }
 
     func testSeveralSelectedRowsAreAllTargets() {
@@ -169,8 +158,8 @@ final class RepoTableTests: XCTestCase {
         XCTAssertEqual(RepoTable.targets(of: [], in: rows).count, 0)
     }
 
-    func testTheWindowIsTitledLikeTheMenuRow() {
-        XCTAssertEqual(ReposWindow.title, "All repos")
+    func testTheWindowIsNamedAfterTheApp() {
+        XCTAssertEqual(ReposWindow.title, "Repo Sync")
     }
 
     func testAMenuNamesOnlyTheVisibleRowWhenAFilterHidesAnotherSelectedOne() {
@@ -182,7 +171,7 @@ final class RepoTableTests: XCTestCase {
         XCTAssertEqual(RepoTable.targets(of: selection, in: shown).map(\.path), ["\(eng)/api"])
     }
 
-    func testASelectionIsPrunedToTheRowsOfTheTabShown() {
+    func testASelectionIsPrunedToTheRowsOfThePageShown() {
         let rows = RepoTable.rows(
             live: [live("acme-web", in: eng), live("acme-api", in: eng, branch: "feature/x")],
             statuses: [], exclusions: []
@@ -219,12 +208,6 @@ final class RepoTableTests: XCTestCase {
         let rows = RepoTable.rows(live: [live("api", in: eng), live("web-app", in: eng), live("docs-site", in: eng)], statuses: [], exclusions: [webApp], changes: changes)
         XCTAssertEqual(RepoTable.archived(rows).map(\.name), ["api"])
         XCTAssertEqual(rows.first { $0.name == "web-app" }?.status, "Excluded")
-    }
-
-    func testOnlyTheBranchCleanupRowMovesAnOpenWindowToAnotherTab() {
-        XCTAssertNil(ReposWindow.scopeToRequest(alreadyOpen: true, asked: nil))
-        XCTAssertEqual(ReposWindow.scopeToRequest(alreadyOpen: true, asked: .branches), .branches)
-        XCTAssertNil(ReposWindow.scopeToRequest(alreadyOpen: false, asked: .branches))
     }
 
     func testTheMostUsefulChangeIsTheOneShown() {

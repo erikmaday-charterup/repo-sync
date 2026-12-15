@@ -50,7 +50,7 @@ struct BackToMainRunList {
 }
 
 enum BackToMainPlanner {
-    static let worktreesNextStep = "See the Worktrees tab in \(ReposWindow.title)."
+    static let worktreesNextStep = "See Worktrees in the \(ReposWindow.title) window."
 
     static func status(
         of checkout: RepoCheckout,

@@ -62,7 +62,7 @@ final class HistoryTests: XCTestCase {
 
         XCTAssertTrue(noted.isNotable(after: run(cloned: [])))
         XCTAssertEqual(try JSONDecoder().decode(SyncRun.self, from: JSONEncoder().encode(noted)).notes, ["api was archived on GitHub."])
-        XCTAssertEqual(HistoryRunMark.symbol(for: noted), HistoryRunMark.symbol(for: run(cloned: [])))
+        XCTAssertEqual(HistoryMark.mark(for: noted), HistoryMark.mark(for: run(cloned: [])))
     }
 
     func testARunListsThePathsOfTheReposItNames() {

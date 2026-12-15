@@ -129,23 +129,12 @@ enum WorktreeListing {
         singlePath(paths.intersection(shown))
     }
 
-    static func footer(shown: Int, all: [WorktreeDetails]) -> String {
-        let repos = Set(all.map(\.repoPath)).count
-        let total = all.count
-        let noun = total == 1 ? "worktree" : "worktrees"
-        var text = shown == total
-            ? "\(total) \(noun) in \(repos) \(repos == 1 ? "repo" : "repos")"
-            : "Showing \(shown) of \(total) \(noun)"
-        let gone = all.filter { WorktreeAbsence($0) == .folderGone && $0.worktree.locked == nil }.count
-        if gone > 0 { text += " · \(gone == 1 ? "1 folder is" : "\(gone) folders are") gone" }
-        return text
-    }
-
     static func notCheckedHelp(folderCount: Int) -> String {
         "Outside your repos \(folderCount > 1 ? "folders" : "folder"), so Repo Sync only looks inside when you remove it"
     }
 
-    static func cleanUpTitle(stale: Int) -> String {
-        stale == 1 ? "Clear 1 entry whose folder is gone" : "Clear \(stale) entries whose folders are gone"
-    }
+    static let note = "Extra folders for the same repo, each on its own branch. Open the folder to work on that branch."
+    static let clearHelp = "Removes git's entry for each worktree whose folder is gone"
+
+    static func clearTitle(_ missing: Int) -> String { "Clear \(missing) missing" }
 }

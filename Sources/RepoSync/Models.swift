@@ -88,6 +88,7 @@ struct RepoLive: Identifiable {
     let worktrees: [Worktree]
     // False when git couldn't list the worktrees, which would otherwise read as having none.
     var worktreesListed = true
+    var lastCommit: Date?
 
     var id: String { path }
     var isOffDefault: Bool { branch != defaultBranch || !worktrees.isEmpty }
@@ -249,7 +250,7 @@ extension SyncRun {
 }
 
 enum Pane: Equatable {
-    case main, history, run(UUID), settings, moveRepos(org: String)
+    case main, moveRepos(org: String)
     case backToMainAll, backToMainOne(path: String), restore(hash: String), deleteStash(hash: String), removeWorktree(WorktreeKey)
 }
 

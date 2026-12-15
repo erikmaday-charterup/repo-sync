@@ -10,6 +10,7 @@ enum Headless {
         guard let flag = args.firstIndex(of: "--render-preview"), args.indices.contains(flag + 1) else { return }
         let outDir = URL(fileURLWithPath: args[flag + 1])
         let model = AppModel(mode: .preview)
+        NSApplication.shared.applicationIconImage = NSImage(contentsOfFile: "Resources/AppIcon.icns")
         DisplayHome.path = sampleHome.path
         model.showPreviewSetup(readySetup, login: "jdoe")
         if args.indices.contains(flag + 2) {
@@ -20,8 +21,7 @@ enum Headless {
         showMenuSample(model)
         model.showPreviewOrganizations(OrganizationSample().plain, memberships: nil, problems: [:], repoCount: 86)
 
-        var panes: [(String, Pane)] = [("main", .main), ("history", .history), ("settings", .settings)]
-        if let notable = model.history.first(where: { !$0.pulled.isEmpty }) { panes.append(("run", .run(notable.id))) }
+        let panes: [(String, Pane)] = [("main", .main)]
 
         for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             for (name, pane) in panes {
@@ -29,6 +29,13 @@ enum Headless {
                 snapshot(MenuPanel().environmentObject(model), appearance: appearance,
                          to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
             }
+            let history = model.history
+            model.loadPreviewHistory(sampleHistory())
+            for (name, scope) in [("history", RepoScope.history), ("settings", .settings)] {
+                snapshot(ReposView(scope: scope).windowPreview().environmentObject(model), appearance: appearance,
+                         to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+            }
+            model.loadPreviewHistory(history)
             model.pane = .main
             model.showPreviewProgress(done: 39, total: 78)
             snapshot(MenuPanel().environmentObject(model), appearance: appearance,
@@ -37,7 +44,7 @@ enum Headless {
             snapshot(MenuPanel().environmentObject(model), appearance: appearance,
                      to: outDir.appendingPathComponent("cloning-\(suffix).png"))
             model.showPreviewProgress(done: 39, total: 78)
-            snapshot(ReposView().environmentObject(model).frame(width: ReposView.minimumWidth, height: 560), appearance: appearance,
+            snapshot(ReposView().windowPreview().environmentObject(model), appearance: appearance,
                      to: outDir.appendingPathComponent("repos-\(suffix).png"))
             renderProblems(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderOrganizations(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
@@ -68,25 +75,29 @@ enum Headless {
             snapshot(MenuPanel().environmentObject(model), appearance: appearance,
                      to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
         }
+        func renderSettings(_ name: String) {
+            snapshot(SettingsPage().pagePreview().environmentObject(model), appearance: appearance,
+                     to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
         let access = model.access
         model.showPreviewIdle()
         model.showPreviewAccess(.refused(detail: "Authentication failed"))
         render("main-refused")
-        render("settings-refused", .settings)
+        renderSettings("settings-refused")
         model.showPreviewAccess(.refused(detail: "Authentication failed"), checked: Date().addingTimeInterval(-240))
-        render("settings-refused-checked", .settings)
+        renderSettings("settings-refused-checked")
         model.showPreviewUnreachable(lastSync: Date().addingTimeInterval(-3600), attempt: Date().addingTimeInterval(-240), networkUp: true, tries: 3)
         model.showPreviewAccess(model.access, checked: Date().addingTimeInterval(-240))
-        render("settings-unreachable-checked", .settings)
+        renderSettings("settings-unreachable-checked")
         model.showPreviewOnline(lastSync: Date().addingTimeInterval(-240))
         model.showPreviewAccess(.refused(detail: "Authentication failed"))
         model.showPreviewSetup(SetupReport(gitVersion: "2.54", gitInstalled: true, ghInstalled: true, ghSignedIn: true), login: nil)
         render("main-git-login-refused")
-        render("settings-git-login-missing", .settings)
+        renderSettings("settings-git-login-missing")
         model.showPreviewAccess(access)
         model.showPreviewSetup(SetupReport(gitVersion: "2.54", gitInstalled: true, ghInstalled: true), login: nil)
         render("main-gh-signed-out")
-        render("settings-gh-signed-out", .settings)
+        renderSettings("settings-gh-signed-out")
         model.showPreviewAccess(.unreachable(detail: "Could not resolve host: github.com"))
         model.showPreviewNetworkPath(up: false)
         render("main-offline-gh-signed-out")
@@ -94,13 +105,13 @@ enum Headless {
         model.showPreviewAccess(access)
         model.showPreviewSetup(SetupReport(gitVersion: "2.54", gitInstalled: true), login: nil)
         render("main-gh-missing")
-        render("settings-gh-missing", .settings)
+        renderSettings("settings-gh-missing")
         model.showPreviewSetup(readySetup, login: "jo")
-        render("settings-short-login", .settings)
+        renderSettings("settings-short-login")
         // GitHub logins run to 39 characters.
         model.showPreviewSetup(readySetup, login: "jdoe-acme-engineering-platform-tooling1")
         model.showPreviewAccess(access, checked: Date().addingTimeInterval(-240))
-        render("settings-long-login", .settings)
+        renderSettings("settings-long-login")
         model.showPreviewSetup(readySetup, login: "jdoe")
         model.showPreviewAccess(access, folderMissing: true)
         render("main-folder-missing")
@@ -116,13 +127,6 @@ enum Headless {
         render("main-update-failed")
         model.showPreviewUpdate(nil, failed: false)
         model.showPreviewAppSettings(editors: Array(Editor.known.prefix(2)), updateCheck: .upToDate("1.1.2"), notifies: true)
-        func renderSettings(_ name: String) {
-            model.pane = .settings
-            snapshot(
-                SettingsPane(maxHeight: 1400).frame(width: 360).environmentObject(model), appearance: appearance,
-                to: outDir.appendingPathComponent("\(name)-\(suffix).png")
-            )
-        }
         renderSettings("settings-app")
         model.showPreviewAppSettings(editors: [], updateCheck: .failed(UpdateCheckStatus.couldNotCheck(URLError(.timedOut))), refused: true)
         renderSettings("settings-app-refused")
@@ -147,14 +151,13 @@ enum Headless {
     @MainActor
     private static func renderOrganizations(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
         func render<V: View>(_ name: String, _ view: V) {
-            snapshot(view.modifier(MenuPanelFrame()).environmentObject(model), appearance: appearance,
+            snapshot(view.environmentObject(model), appearance: appearance,
                      to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
         }
         let sample = OrganizationSample()
         model.showPreviewIdle()
         model.showPreviewOrganizations(sample.sources, memberships: sample.memberships, problems: sample.problems, repoCount: 117)
-        model.pane = .settings
-        render("settings-organizations", SettingsPane(maxHeight: 1400))
+        render("settings-organizations", SettingsPage().pagePreview())
         model.showPreviewOrganizations(
             sample.withALeftFolder, memberships: sample.memberships,
             problems: ["acme-infrastructure": .ssoRequired(nil), "acme-sales": .accessRefused("Authentication failed")],
@@ -162,7 +165,7 @@ enum Headless {
             exclusions: [sample.folder("Code/docs"), sample.folder("Code/infra/docs"), sample.folder("Code/legacy-api")],
             unreadableFolders: [sample.folder("Desktop/Code")], goneOrganizations: ["acme-sales"]
         )
-        render("settings-organizations-problems", SettingsPane(maxHeight: 1400))
+        render("settings-organizations-problems", SettingsPage().pagePreview())
         model.pane = .main
         render("main-folder-unreadable", MenuPanel())
         model.showPreviewOrganizations(
@@ -170,36 +173,34 @@ enum Headless {
             missingFolders: [sample.folder("Work")]
         )
         render("main-org-notice", MenuPanel())
-        model.pane = .settings
         model.showPreviewOrganizations(
             sample.withReposLeft, memberships: sample.memberships, problems: [:], repoCount: 117, repos: sample.reposLeftInWork,
             planning: MovePlanning(owner: "acme-infrastructure", folder: sample.folder("Work/infra"))
         )
-        render("settings-organizations-planning-left", SettingsPane(maxHeight: 1400))
+        render("settings-organizations-planning-left", SettingsPage().pagePreview())
         model.showPreviewOrganizations(sample.sources, memberships: nil, problems: [:], repoCount: 117, repos: [], loadingMemberships: true)
-        render("settings-organizations-loading", SettingsPane(maxHeight: 1400))
+        render("settings-organizations-loading", SettingsPage().pagePreview())
         model.showPreviewOrganizations(sample.withReposLeft, memberships: nil, problems: [:], repoCount: 117, repos: sample.reposLeftInWork)
-        render("settings-organizations-incomplete", SettingsPane(maxHeight: 1400))
+        render("settings-organizations-incomplete", SettingsPage().pagePreview())
         let statuses = model.statuses
         model.showPreviewStatuses(sample.blockedStatuses, repos: sample.blockedRepos)
         model.pane = .main
         render("main-organizations-problems", MenuPanel())
         model.showPreviewStatuses(statuses)
         model.showPreviewOrganizations(sample.sources, memberships: sample.memberships, problems: [:], repoCount: 117)
-        model.pane = .settings
 
         model.showPreviewMove(sample.move)
-        render("move-repos", MoveReposPane(org: sample.move.plan.org))
-        render("move-repos-all", MoveReposPane(org: sample.move.plan.org, showsAll: true))
+        render("move-repos", MoveReposPane(org: sample.move.plan.org).sheetPreview())
+        render("move-repos-all", MoveReposPane(org: sample.move.plan.org, showsAll: true).sheetPreview())
         model.showPreviewMove(sample.smallMove)
-        render("move-repos-few", MoveReposPane(org: sample.smallMove.plan.org))
+        render("move-repos-few", MoveReposPane(org: sample.smallMove.plan.org).sheetPreview())
         model.showPreviewMove(sample.nothingMoves)
-        render("move-repos-none", MoveReposPane(org: sample.nothingMoves.plan.org))
+        render("move-repos-none", MoveReposPane(org: sample.nothingMoves.plan.org).sheetPreview())
         model.showPreviewMove(sample.leftBehind)
-        render("move-repos-left-behind", MoveReposPane(org: sample.leftBehind.plan.org))
+        render("move-repos-left-behind", MoveReposPane(org: sample.leftBehind.plan.org).sheetPreview())
         model.showPreviewMove(sample.smallMove)
         model.showPreviewProgress(done: 39, total: 78)
-        render("move-repos-syncing", MoveReposPane(org: sample.smallMove.plan.org))
+        render("move-repos-syncing", MoveReposPane(org: sample.smallMove.plan.org).sheetPreview())
         model.showPreviewIdle()
 
         let results = sample.move.plan.moving.map { MoveResult(item: $0, outcome: .moved(newPath: sample.folder("Code/infra/\($0.repo.name)"))) }
@@ -333,7 +334,7 @@ enum Headless {
     @MainActor
     private static func renderActions(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
         func render<V: View>(_ name: String, _ view: V) {
-            snapshot(view.modifier(MenuPanelFrame()).environmentObject(model), appearance: appearance,
+            snapshot(view.sheetPreview().environmentObject(model), appearance: appearance,
                      to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
         }
         func render(_ name: String, _ pane: Pane) {
@@ -424,15 +425,14 @@ enum Headless {
 
         model.pane = .main
         render("main-repeated-names", MenuPanel())
-        model.pane = .run(run.id)
-        render("run-repeated-names", MenuPanel())
+        render("history-repeated-names", HistoryPage(expanded: [run.id]).pagePreview())
         model.pane = .backToMainAll
         render("back-to-main-all-repeated-names", MenuPanel())
-        render("repos-folders", ReposView().frame(width: ReposView.minimumWidth, height: 400))
-        render("worktrees-tab-repeated-names", ReposView(scope: .worktrees).frame(width: ReposView.minimumWidth, height: 360))
+        render("repos-folders", ReposView().windowPreview())
+        render("worktrees-repeated-names", ReposView(scope: .worktrees).windowPreview())
         model.showPreviewStatuses(sample.live.map { RepoStatus(name: $0.name, path: $0.path, outcome: .current) }, pendingDeletionPaths: [])
-        render("repos-not-pulled-empty", ReposView(scope: .notPulled).frame(width: ReposView.minimumWidth, height: 360))
-        render("repos-filter-no-match", ReposView(query: "acme-zzz").frame(width: ReposView.minimumWidth, height: 360))
+        render("repos-not-pulled-empty", ReposView(scope: .notPulled).windowPreview())
+        render("repos-filter-no-match", ReposView(query: "acme-zzz").windowPreview())
 
         model.showPreviewStatuses(previousStatuses, pendingDeletionPaths: previousDeleted)
         model.loadPreviewHistory(previousHistory)
@@ -457,8 +457,8 @@ enum Headless {
         )
         model.showPreviewStatuses(sample.statuses, pendingDeletionPaths: [], repos: sample.repos)
         model.showPreviewGitHubChanges(repos: sample.repos, archived: sample.archived)
-        render("repos-github-changes", ReposView().frame(width: ReposView.minimumWidth, height: 400))
-        render("repos-github-changes-archived", ReposView(scope: .archived).frame(width: ReposView.minimumWidth, height: 360))
+        render("repos-github-changes", ReposView().windowPreview())
+        render("repos-github-changes-archived", ReposView(scope: .archived).windowPreview())
 
         model.showPreviewStatuses(previousStatuses, pendingDeletionPaths: previousDeleted, repos: previousRepos)
         model.showPreviewGitHubChanges(repos: previousRepos, archived: previousArchived)
@@ -488,7 +488,7 @@ enum Headless {
         ]
         model.showPreviewIdle()
         model.showPreviewBranches(sample)
-        render("branches-tab", ReposView(scope: .branches).frame(width: ReposView.minimumWidth, height: 360))
+        render("branches", ReposView(scope: .branches).windowPreview())
         render("branches-delete-confirm", ConfirmBranchDeletionSheet(branches: sample.filter(\.verdict.isDeletable)).background(Color(nsColor: .windowBackgroundColor)))
         render("main-branch-cleanup", MenuPanel())
 
@@ -498,9 +498,9 @@ enum Headless {
             branch("docs-site", "chore/typos", .couldNotCheck),
             branch("web-app", "feature/login-form", .notChecked)
         ])
-        render("branches-tab-kept-only", ReposView(scope: .branches).frame(width: ReposView.minimumWidth, height: 360))
+        render("branches-kept-only", ReposView(scope: .branches).windowPreview())
         model.showPreviewBranches([])
-        render("branches-tab-empty", ReposView(scope: .branches).frame(width: ReposView.minimumWidth, height: 360))
+        render("branches-empty", ReposView(scope: .branches).windowPreview())
         model.showPreviewBranches(previous)
     }
 
@@ -528,7 +528,7 @@ enum Headless {
         ]
         model.showPreviewIdle()
         model.showPreviewLocalWork(LocalWork(items: items, failures: []))
-        render("local-work-tab", ReposView(scope: .localWork).frame(width: ReposView.minimumWidth, height: 360))
+        render("local-work", ReposView(scope: .localWork).windowPreview())
         let branchesBefore = model.leftoverBranches
         model.showPreviewBranches([
             LeftoverBranch(
@@ -539,13 +539,13 @@ enum Headless {
         render("main-local-work", MenuPanel())
         model.showPreviewBranches(branchesBefore)
         model.showPreviewLocalWork(LocalWork())
-        render("local-work-tab-empty", ReposView(scope: .localWork).frame(width: ReposView.minimumWidth, height: 360))
+        render("local-work-empty", ReposView(scope: .localWork).windowPreview())
         let failures = [
             LocalWorkFailure(name: "reports", path: code.appendingPathComponent("reports").path, part: .stashes, reason: "Timed out"),
             LocalWorkFailure(name: "archive", path: code.appendingPathComponent("archive").path, part: .folder, reason: LocalWorkCopy.folderMissing)
         ]
         model.showPreviewLocalWork(LocalWork(items: Array(items.prefix(2)), failures: failures))
-        render("local-work-tab-could-not-check", ReposView(scope: .localWork).frame(width: ReposView.minimumWidth, height: 360))
+        render("local-work-could-not-check", ReposView(scope: .localWork).windowPreview())
 
         let sample = WideCountsSample()
         let previousStatuses = model.statuses
@@ -560,7 +560,7 @@ enum Headless {
         model.showPreviewGitHubChanges(repos: sample.repos, archived: sample.archived)
         model.showPreviewBranches(sample.leftovers)
         model.showPreviewLocalWork(sample.localWork)
-        render("local-work-tab-narrow", ReposView(scope: .localWork).frame(width: ReposView.minimumWidth, height: 360))
+        render("local-work-narrow", ReposView(scope: .localWork).frame(width: Metric.narrowWindow.width, height: Metric.narrowWindow.height))
         model.showPreviewBranches(branchesBefore)
         model.showPreviewStatuses(previousStatuses, pendingDeletionPaths: previousDeleted, repos: previousRepos)
         model.showPreviewGitHubChanges(repos: previousRepos, archived: previousArchived)
@@ -745,7 +745,7 @@ enum Headless {
         func render<V: View>(_ name: String, _ view: V) {
             snapshot(view.environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
         }
-        render("worktrees-tab", ReposView(scope: .worktrees).frame(width: ReposView.minimumWidth, height: 560))
+        render("worktrees", ReposView(scope: .worktrees).windowPreview())
         for name in ["clean", "changes"] {
             guard let entry = sample.worktrees.first(where: { $0.name == name }) else { continue }
             render("worktrees-remove-\(name)", RemoveWorktreeSheet(key: entry.details.key).background(Color(nsColor: .windowBackgroundColor)))
@@ -762,14 +762,13 @@ enum Headless {
             ActionRun(started: now.addingTimeInterval(-26 * 3600), summary: ActionSummary.clearedStale(count: 2))
         ]
         model.loadPreviewHistory(sampleHistory(), actions: actions)
-        model.pane = .history
-        snapshot(MenuPanel().environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("history-actions-\(suffix).png"))
+        snapshot(HistoryPage().pagePreview(height: 464).environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("history-actions-\(suffix).png"))
         model.loadPreviewHistory(sampleHistory())
         let withIssues = Set(model.history.filter { !$0.skipped.isEmpty || !$0.failed.isEmpty }.map(\.id))
-        snapshot(HistoryPane(expanded: withIssues).environmentObject(model).frame(width: 360),
+        snapshot(HistoryPage(expanded: withIssues).pagePreview().environmentObject(model),
                  appearance: appearance, to: outDir.appendingPathComponent("history-expanded-\(suffix).png"))
         model.loadPreviewHistory([])
-        snapshot(MenuPanel().environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("history-empty-\(suffix).png"))
+        snapshot(HistoryPage().pagePreview(height: 400).environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("history-empty-\(suffix).png"))
         model.loadPreviewHistory(previousHistory)
         model.pane = .main
     }
@@ -780,7 +779,7 @@ enum Headless {
         let stashes = sample.menuStashes
         model.showPreviewAccess(.working)
         model.showPreviewActions(
-            live: sample.liveAfterRun, repoCount: 86, lastSync: sample.lastSync, stashes: stashes.map(\.stash),
+            live: sample.liveAfterRun, repoCount: sample.liveAfterRun.count, lastSync: sample.lastSync, stashes: stashes.map(\.stash),
             restoreModes: Dictionary(uniqueKeysWithValues: stashes.map { ($0.stash.hash, $0.mode) }),
             worktrees: sample.worktrees.map(\.details), plan: sample.planAfterRun,
             result: result ?? ActionSummary.backToMain(
@@ -789,6 +788,7 @@ enum Headless {
             ),
             resultFailed: failed
         )
+        model.showPreviewStatuses(sample.statusesAfterRun)
     }
 
     // Generic names only: the app is public, so previews never show real repos.
@@ -836,7 +836,7 @@ enum Headless {
         // The menu as it looks after the run its result line describes: web-app was skipped, so it stays off main.
         var liveAfterRun: [RepoLive] {
             let movedBack: Set<String> = ["api", "docs-site", "mobile-app"]
-            let onMain = ["admin-portal", "storefront"].map {
+            let onMain = sampleRepoNames.filter { name in !live.contains { $0.name == name } }.map {
                 RepoLive(name: $0, path: path($0), branch: "main", defaultBranch: "main", worktrees: [])
             }
             let updated = live.map { repo in
@@ -844,7 +844,19 @@ enum Headless {
                     ? RepoLive(name: repo.name, path: repo.path, branch: "main", defaultBranch: "main", worktrees: repo.worktrees)
                     : repo
             }
-            return (updated + onMain).sorted { $0.name < $1.name }
+            let hoursAgo: [Double] = [2, 26, 5, 74, 0.5, 190, 30, 900, 12]
+            return (updated + onMain).sorted { $0.name < $1.name }.enumerated().map { index, repo in
+                var dated = repo
+                dated.lastCommit = now.addingTimeInterval(-3600 * hoursAgo[index % hoursAgo.count])
+                return dated
+            }
+        }
+
+        var statusesAfterRun: [RepoStatus] {
+            let outcomes: [String: RepoOutcome] = [
+                "pricing": .skipped(reason: "Uncommitted changes on main", behind: 3), "build-cache": .pulled(commits: 2), "docs-site": .pulled(commits: 1)
+            ]
+            return liveAfterRun.map { RepoStatus(name: $0.name, path: $0.path, outcome: outcomes[$0.name] ?? .current, lastPulled: lastSync) }
         }
 
         var liveMixedDefaults: [RepoLive] {
@@ -1116,9 +1128,8 @@ enum Headless {
     // States that only a click, a move in progress or an unusual setting shows.
     @MainActor
     private static func renderHiddenStates(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
-        func render<V: View>(_ name: String, _ view: V, width: CGFloat? = nil, stepsOpen: Bool = false) {
-            let framed = width.map { AnyView(view.padding(.top, 14).padding(.bottom, 8).frame(width: $0)) } ?? AnyView(view.modifier(MenuPanelFrame()))
-            snapshot(framed.environmentObject(model).environment(\.singleSignOnStepsOpen, stepsOpen), appearance: appearance,
+        func render<V: View>(_ name: String, _ view: V, stepsOpen: Bool = false) {
+            snapshot(view.environmentObject(model).environment(\.singleSignOnStepsOpen, stepsOpen), appearance: appearance,
                      to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
         }
         func render(_ name: String, _ onboarding: OnboardingModel, _ step: OnboardingStep, flow: OnboardingFlow, stepsOpen: Bool = false) {
@@ -1134,18 +1145,17 @@ enum Headless {
         let organizations = OrganizationSample()
         let sources = organizations.sources
         model.showPreviewIdle()
-        model.pane = .settings
         model.showPreviewOrganizations(sources, memberships: organizations.memberships, problems: organizations.problems, repoCount: 117)
-        render("settings-organizations-sso-steps", SettingsPane(maxHeight: 1400), stepsOpen: true)
+        render("settings-organizations-sso-steps", SettingsPage().pagePreview(), stepsOpen: true)
         // Narrower than the panel, so the Other repos name is longer than its room, as a longer name would be.
-        render("settings-organizations-narrow", SettingsPane(maxHeight: 1400), width: 250)
+        render("settings-organizations-narrow", SettingsPage().pagePreview(width: Metric.narrowWindow.width - Sidebar.compactWidth))
         let otherOff = RepoSources(orgs: sources.orgs, other: OtherRepos(enabled: false, folderPath: organizations.folder("Desktop/Code")))
         model.showPreviewOrganizations(otherOff, memberships: organizations.memberships, problems: [:], repoCount: 117)
-        render("settings-organizations-other-off", SettingsPane(maxHeight: 1400))
+        render("settings-organizations-other-off", SettingsPage().pagePreview())
         model.showPreviewOrganizations(
             sources, memberships: organizations.memberships, problems: [:], repoCount: 117, missingFolders: [organizations.folder("Desktop/Code")]
         )
-        render("settings-organizations-other-missing", SettingsPane(maxHeight: 1400))
+        render("settings-organizations-other-missing", SettingsPage().pagePreview())
 
         let sample = OnboardingSample()
         let onboarding = onboardingModel(.welcome)
@@ -1200,8 +1210,8 @@ enum Headless {
         model.loadPreviewHistory([run] + history, actions: actions)
         model.showPreviewResult(run.summary)
         render("main-clone-stopped")
-        render("history-clone-stopped", .history)
-        render("run-clone-stopped", .run(run.id))
+        snapshot(HistoryPage(expanded: [run.id]).pagePreview().environmentObject(model), appearance: appearance,
+                 to: outDir.appendingPathComponent("history-clone-stopped-\(suffix).png"))
 
         model.loadPreviewHistory(history, actions: actions)
         model.showPreviewResult(nil)
@@ -1240,8 +1250,7 @@ enum Headless {
                                        repoCount: 86)
         model.showPreviewCloneHold(true, owners: ["acme-research"])
         render("main-clone-held-partly")
-        model.pane = .settings
-        snapshot(SettingsPane(maxHeight: 1400).modifier(MenuPanelFrame()).environmentObject(model), appearance: appearance,
+        snapshot(SettingsPage().pagePreview().environmentObject(model), appearance: appearance,
                  to: outDir.appendingPathComponent("settings-clone-held-partly-\(suffix).png"))
         model.pane = .main
         onboarding.showPreview(memberships: sample.memberships, stillHeld: ["acme-research"])
@@ -1335,8 +1344,7 @@ enum Headless {
             snapshot(MenuPanel().environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
         }
         func renderSettings(_ name: String) {
-            model.pane = .settings
-            snapshot(SettingsPane(maxHeight: 1400).modifier(MenuPanelFrame()).environmentObject(model), appearance: appearance,
+            snapshot(SettingsPage().pagePreview().environmentObject(model), appearance: appearance,
                      to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
         }
         let lastSync = ActionSample().lastSync
@@ -1669,6 +1677,20 @@ enum Headless {
             let pulledCommits = result.commits.map { "\($0.sha) \($0.subject)" }.joined(separator: "; ")
             print("\(repo.name): \(outcome)\(pulledCommits.isEmpty ? "" : " [\(pulledCommits)]") | on \(live.branch) (default \(live.defaultBranch))\(trees.isEmpty ? "" : " | worktrees: \(trees)")")
         }
+    }
+}
+
+private extension View {
+    func windowPreview() -> some View {
+        frame(width: Metric.window.width, height: Metric.window.height)
+    }
+
+    func pagePreview(width: CGFloat = Metric.window.width - Metric.sidebar, height: CGFloat = 960) -> some View {
+        frame(width: width - Metric.sheetInset, height: height).background(Palette.solid)
+    }
+
+    func sheetPreview() -> some View {
+        frame(width: Metric.sheetWidth).background(Palette.solid)
     }
 }
 

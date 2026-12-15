@@ -201,7 +201,7 @@ extension AppModel {
         guard let move = pendingMove else { return }
         pendingMove = nil
         leave(move.plan)
-        pane = .settings
+        pane = .main
     }
 
     @discardableResult

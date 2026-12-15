@@ -49,7 +49,6 @@ enum BranchCopy {
     static func deleteLabel(_ branch: String, repo: String) -> String {
         "Delete \(branch) in \(repo)"
     }
-    static let confirmTitle = "Delete these merged branches?"
     static let confirmNote = "Only the local branches are deleted. Each one's last commit is recorded in History."
     static let emptyTitle = "No leftover branches"
     static let emptyNote = "A branch shows up here after its branch on GitHub is deleted."
@@ -57,15 +56,19 @@ enum BranchCopy {
     static let scopeTitle = "Branches"
 
     static func deleteAll(_ count: Int) -> String {
-        "Delete \(mergedBranches(count))"
+        "Delete \(count) merged"
+    }
+
+    static func confirmTitle(_ count: Int) -> String {
+        "Delete \(mergedBranches(count))?"
+    }
+
+    static func confirmDelete(_ count: Int) -> String {
+        "Delete \(branches(count))"
     }
 
     static func menuRow(_ count: Int) -> String? {
         count > 0 ? "\(mergedBranches(count)) to clean up" : nil
-    }
-
-    static func footer(shown: Int, total: Int) -> String {
-        shown == total ? branches(total) : "Showing \(shown) of \(branches(total))"
     }
 
     private static func mergedBranches(_ count: Int) -> String {

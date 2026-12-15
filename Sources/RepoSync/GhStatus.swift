@@ -496,8 +496,8 @@ struct AccessGuidance: Equatable {
     static func goneNotice(_ owners: [String]) -> String? {
         guard let owner = owners.first else { return nil }
         return owners.count == 1
-            ? "GitHub can't find \(owner) anymore. If it was renamed, tick its new name in Settings."
-            : "GitHub can't find \(owners.count) organizations anymore. If they were renamed, tick their new names in Settings."
+            ? "GitHub can't find \(owner) anymore. If it was renamed, turn on its new name in Settings."
+            : "GitHub can't find \(owners.count) organizations anymore. If they were renamed, turn on their new names in Settings."
     }
 
     // The short reason an organization isn't syncing, in the owner's name; `problem` nil when it isn't known.

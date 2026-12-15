@@ -49,20 +49,6 @@ final class LocalWorkCopyTests: XCTestCase {
         XCTAssertEqual(LocalWorkCopy.age(nil, now: now), "")
     }
 
-    func testTheFooterCountsItemsAndReposAndShowsTheFilter() {
-        XCTAssertEqual(LocalWorkCopy.footer(shown: 5, items: 5, repos: 4), "5 items in 4 repos")
-        XCTAssertEqual(LocalWorkCopy.footer(shown: 1, items: 1, repos: 1), "1 item in 1 repo")
-        XCTAssertEqual(LocalWorkCopy.footer(shown: 2, items: 5, repos: 4), "Showing 2 of 5 items")
-    }
-
-    func testTheFailureFooterCountsReposAndFolders() {
-        XCTAssertEqual(LocalWorkCopy.failureFooter(repos: 1, folders: 0), "Couldn't check 1 repo")
-        XCTAssertEqual(LocalWorkCopy.failureFooter(repos: 2, folders: 0), "Couldn't check 2 repos")
-        XCTAssertEqual(LocalWorkCopy.failureFooter(repos: 0, folders: 1), "Couldn't check 1 folder")
-        XCTAssertEqual(LocalWorkCopy.failureFooter(repos: 2, folders: 1), "Couldn't check 2 repos and 1 folder")
-        XCTAssertNil(LocalWorkCopy.failureFooter(repos: 0, folders: 0))
-    }
-
     func testTheMenuRowReadsInSingularAndPlural() {
         XCTAssertNil(LocalWorkCopy.menuRow(0))
         XCTAssertEqual(LocalWorkCopy.menuRow(1), "1 branch has had work off GitHub for over a week")

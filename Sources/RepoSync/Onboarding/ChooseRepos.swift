@@ -134,8 +134,8 @@ enum ChooseRepos {
 
     static func nothingTicked(inSettings: Bool) -> String {
         inSettings
-            ? "No organizations are ticked in Settings, so there's nothing to clone."
-            : "No organizations are ticked, so there's nothing to clone."
+            ? "No organizations are turned on in Settings, so there's nothing to clone."
+            : "No organizations are turned on, so there's nothing to clone."
     }
 
     // With several orgs every row starts collapsed, so each org and its count shows without scrolling.
@@ -163,7 +163,7 @@ enum ChooseRepos {
         var parts = ["\(ticked) of \(cloneable) ticked"]
         if size > 0 { parts.append("about \(RepoSize.text(kilobytes: size))") }
         if here > 0 { parts.append(noting("\(here) already here", wontSync: dropped)) }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: ", ")
     }
 
     // nil when the row says something else instead, like why it couldn't load.
@@ -182,7 +182,7 @@ enum ChooseRepos {
             var parts = ["\(org.cloneCount) of \(cloneable) ticked"]
             if org.cloneSize > 0 { parts.append(RepoSize.text(kilobytes: org.cloneSize)) }
             if here > 0 { parts.append(noting("\(here) already here", wontSync: org.wontSyncCount)) }
-            return parts.joined(separator: " · ")
+            return parts.joined(separator: ", ")
         }
     }
 

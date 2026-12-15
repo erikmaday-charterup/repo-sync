@@ -51,10 +51,13 @@ extension AppModel {
         settlingStash = settling
     }
 
-    func showPreviewStatuses(_ statuses: [RepoStatus], pendingDeletionPaths: [String] = [], repos: [RepoRef] = []) {
+    func showPreviewStatuses(_ statuses: [RepoStatus], pendingDeletionPaths: [String] = [], repos: [RepoRef]? = nil) {
         self.statuses = statuses
         self.pendingDeletionPaths = pendingDeletionPaths
-        self.repos = repos
+        self.repos = repos ?? statuses.map {
+            let url = URL(fileURLWithPath: $0.path)
+            return RepoRef(name: $0.name, url: url, owner: "acme-engineering", folder: url.deletingLastPathComponent().path)
+        }
     }
 
     func showPreviewGitHubChanges(repos: [RepoRef], archived: Set<String>) {

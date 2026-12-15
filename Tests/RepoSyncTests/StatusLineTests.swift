@@ -5,150 +5,135 @@ final class StatusLineTests: XCTestCase {
     private let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
     private func idle(_ change: (inout StatusLine.State) -> Void = { _ in }) -> StatusLine.State {
-        var state = StatusLine.State(lastSync: now.addingTimeInterval(-240), nextSync: now.addingTimeInterval(56 * 60))
+        var state = StatusLine.State(
+            tally: RepoTally(current: 86), lastSync: now.addingTimeInterval(-240), nextSync: now.addingTimeInterval(56 * 60)
+        )
         change(&state)
         return state
     }
 
+    private func part(_ kind: StatusLine.Part.Kind, _ count: Int) -> StatusLine.Part {
+        StatusLine.Part(kind: kind, count: count)
+    }
+
     func testASyncSaysHowFarItHasGot() {
         let state = idle { $0.isSyncing = true; $0.done = 39; $0.total = 78 }
-        XCTAssertEqual(StatusLine.headline(state, now: now), "Syncing")
-        XCTAssertEqual(StatusLine.detail(state, now: now), "39 of 78 repos")
-        XCTAssertEqual(StatusLine.tone(state), .active)
+        XCTAssertEqual(StatusLine.headline(state), "Syncing 39 of 78")
+        XCTAssertEqual(StatusLine.detail(state, now: now), "Last synced 4 min ago")
+        XCTAssertEqual(StatusLine.parts(state), [part(.upToDate, 39), part(.waiting, 39)])
     }
 
     func testCloningSaysHowFarItHasGot() {
         let state = idle { $0.isSyncing = true; $0.isCloning = true; $0.done = 21; $0.total = 74 }
-        XCTAssertEqual(StatusLine.headline(state, now: now), "Cloning")
-        XCTAssertEqual(StatusLine.detail(state, now: now), "21 of 74 repos")
-        XCTAssertEqual(StatusLine.tone(state), .active)
+        XCTAssertEqual(StatusLine.headline(state), "Cloning 21 of 74")
+    }
+
+    func testTheFirstSyncSaysSo() {
+        let state = idle { $0.isSyncing = true; $0.done = 1; $0.total = 74; $0.lastSync = nil }
+        XCTAssertEqual(StatusLine.detail(state, now: now), "First sync")
     }
 
     func testStoppingClonesSaysSo() {
         let state = idle { $0.isSyncing = true; $0.isCloning = true; $0.isStoppingClones = true; $0.done = 21; $0.total = 74 }
-        XCTAssertEqual(StatusLine.detail(state, now: now), "Stopping…")
+        XCTAssertEqual(StatusLine.detail(state, now: now), StoppedCloningCopy.stopping)
     }
 
     func testASyncWithNoTotalYetIsCheckingGitHub() {
         let state = idle { $0.isSyncing = true }
-        XCTAssertEqual(StatusLine.headline(state, now: now), "Syncing")
+        XCTAssertEqual(StatusLine.headline(state), "Syncing")
         XCTAssertEqual(StatusLine.detail(state, now: now), "Checking GitHub")
+        XCTAssertEqual(StatusLine.parts(state), [part(.upToDate, 15), part(.waiting, 85)])
     }
 
-    func testEverythingUpToDateLeadsWithTheRestingLine() {
-        let state = idle { $0.resting = RestingLine.text(RestingLine.State(repoCount: 86, outcomes: [.current])) }
-        XCTAssertEqual(StatusLine.headline(state, now: now), "All 86 repos are up to date")
-        XCTAssertEqual(StatusLine.detail(state, now: now), "Synced 4 min ago. Next sync in 56 min.")
-        XCTAssertEqual(StatusLine.tone(state), .success)
+    func testEverythingPulledLeadsWithHowManyAreUpToDate() {
+        XCTAssertEqual(StatusLine.headline(idle()), "All 86 up to date")
+        XCTAssertEqual(StatusLine.headline(idle { $0.tally = RepoTally(current: 1) }), "Up to date")
+        XCTAssertEqual(StatusLine.headline(idle { $0.tally = RepoTally(current: 80, offDefault: 6) }), "All 86 up to date")
+        XCTAssertEqual(StatusLine.detail(idle(), now: now), "Synced 4 min ago, next in 56 min")
     }
 
-    func testWithThingsListedBelowItSaysWhenItSynced() {
-        let state = idle()
-        XCTAssertEqual(StatusLine.headline(state, now: now), "Synced 4 min ago")
-        XCTAssertEqual(StatusLine.detail(state, now: now), "Next sync in 56 min")
-        XCTAssertEqual(StatusLine.tone(state), .neutral)
+    func testWhatWasNotPulledComesOffTheCountAndColoursTheBar() {
+        let state = idle { $0.tally = RepoTally(current: 80, offDefault: 3, notPulled: 2, failed: 1) }
+        XCTAssertEqual(StatusLine.headline(state), "83 of 86 up to date")
+        XCTAssertEqual(StatusLine.parts(state), [part(.upToDate, 80), part(.offDefault, 3), part(.notPulled, 2), part(.failed, 1)])
     }
 
-    func testARefusedLoginNamesGitHubsState() {
+    func testNothingToSyncAndNothingSyncedYetReadDifferently() {
+        XCTAssertEqual(StatusLine.headline(idle { $0.tally = RepoTally() }), "No repos yet")
+        XCTAssertEqual(StatusLine.headline(idle { $0.tally = RepoTally(waiting: 4) }), "Not synced yet")
+        XCTAssertEqual(StatusLine.headline(idle { $0.lastSync = nil }), "Not synced yet")
+        XCTAssertEqual(StatusLine.parts(idle { $0.tally = RepoTally() }), [part(.waiting, 1)])
+    }
+
+    func testARefusedLoginNamesGitHubsStateAndEmptiesTheBar() {
         let state = idle { $0.access = .refused(detail: "Permission denied (publickey)") }
-        XCTAssertEqual(StatusLine.headline(state, now: now), "GitHub login refused")
-        XCTAssertEqual(StatusLine.detail(state, now: now), "Synced 4 min ago. Next sync in 56 min.")
-        XCTAssertEqual(StatusLine.tone(state), .failure)
+        XCTAssertEqual(StatusLine.headline(state), "GitHub login refused")
+        XCTAssertEqual(StatusLine.detail(state, now: now), "Synced 4 min ago, next in 56 min")
+        XCTAssertEqual(StatusLine.parts(state), [part(.unknown, 1)])
     }
 
     func testARefusedRequestNamesGitHubsState() {
         let state = idle { $0.access = .refused(detail: "ERROR: Repository not found."); $0.overHTTPS = false }
-        XCTAssertEqual(StatusLine.headline(state, now: now), "GitHub refused")
-        XCTAssertEqual(StatusLine.tone(state), .failure)
+        XCTAssertEqual(StatusLine.headline(state), "GitHub refused")
     }
 
     func testOfflineWaitsForTheNetwork() {
         let state = idle { $0.access = .unreachable(detail: "Could not resolve host"); $0.reachability = .offline }
-        XCTAssertEqual(StatusLine.headline(state, now: now), "GitHub offline")
-        XCTAssertEqual(StatusLine.detail(state, now: now), "Synced 4 min ago. Next sync when online.")
-        XCTAssertEqual(StatusLine.tone(state), .failure)
+        XCTAssertEqual(StatusLine.headline(state), "Offline")
+        XCTAssertEqual(StatusLine.detail(state, now: now), "Synced 4 min ago, waiting for a connection")
+        XCTAssertEqual(StatusLine.detail(idle { $0.reachability = .offline; $0.lastSync = nil }, now: now), "Waiting for a connection")
+        XCTAssertEqual(StatusLine.parts(state), [part(.unknown, 1)])
     }
 
     func testAnUnansweredGitHubSaysWhenItTriesAgain() {
         let retrying = idle {
             $0.access = .unreachable(detail: "Connection timed out"); $0.reachability = .retrying; $0.nextSync = self.now.addingTimeInterval(50)
         }
-        XCTAssertEqual(StatusLine.headline(retrying, now: now), "GitHub not reachable")
-        XCTAssertEqual(StatusLine.detail(retrying, now: now), "Synced 4 min ago. Next sync in 1 min.")
-        let failing = idle { $0.access = .unreachable(detail: "Connection timed out"); $0.reachability = .failing; $0.nextSync = self.now.addingTimeInterval(-5) }
-        XCTAssertEqual(StatusLine.detail(failing, now: now), "Synced 4 min ago. Next sync in 1 min.")
-        XCTAssertEqual(StatusLine.tone(failing), .failure)
+        XCTAssertEqual(StatusLine.headline(retrying), "GitHub not reachable")
+        XCTAssertEqual(StatusLine.detail(retrying, now: now), "Synced 4 min ago, next in 1 min")
     }
 
     func testADueOrUnscheduledSyncStillReadsAsASentence() {
-        XCTAssertEqual(StatusLine.detail(idle { $0.nextSync = self.now.addingTimeInterval(30) }, now: now), "Next sync due now")
-        XCTAssertEqual(StatusLine.detail(idle { $0.nextSync = nil }, now: now), "Next sync not scheduled")
-        XCTAssertEqual(StatusLine.detail(idle { $0.nextSync = self.now.addingTimeInterval(3 * 3600) }, now: now), "Next sync in 3 hr")
+        func detail(nextIn seconds: TimeInterval?) -> String {
+            StatusLine.detail(idle { $0.nextSync = seconds.map(self.now.addingTimeInterval) }, now: now)
+        }
+        XCTAssertEqual(detail(nextIn: 30), "Synced 4 min ago, next due now")
+        XCTAssertEqual(detail(nextIn: nil), "Synced 4 min ago, not scheduled")
+        XCTAssertEqual(detail(nextIn: 3 * 3600), "Synced 4 min ago, next in 3 hr")
+        XCTAssertEqual(StatusLine.detail(idle { $0.lastSync = nil }, now: now), "Next in 56 min")
     }
 
-    func testTheLastSyncReadsAsASentenceAtEveryAge() {
-        XCTAssertEqual(StatusLine.headline(idle { $0.lastSync = self.now.addingTimeInterval(-10) }, now: now), "Synced just now")
-        XCTAssertEqual(StatusLine.headline(idle { $0.lastSync = self.now.addingTimeInterval(-2 * 86_400) }, now: now), "Synced 2 days ago")
-        XCTAssertEqual(StatusLine.headline(idle { $0.lastSync = nil }, now: now), "Not synced yet")
+    func testTheSidebarOnlySaysWhenItLastSynced() {
+        XCTAssertEqual(StatusLine.shortDetail(idle(), now: now), "Synced 4 min ago")
+        XCTAssertEqual(StatusLine.shortDetail(idle { $0.lastSync = self.now.addingTimeInterval(-10) }, now: now), "Synced just now")
+        XCTAssertEqual(StatusLine.shortDetail(idle { $0.isSyncing = true; $0.done = 1; $0.total = 2 }, now: now), "Last synced 4 min ago")
     }
 
     func testAGitHubCheckThatHasNotRunIsNotAProblem() {
-        let state = idle { $0.access = .unknown }
-        XCTAssertEqual(StatusLine.headline(state, now: now), "Synced 4 min ago")
-        XCTAssertEqual(StatusLine.tone(state), .neutral)
+        XCTAssertEqual(StatusLine.headline(idle { $0.access = .unknown }), "All 86 up to date")
     }
 
-    func testTheDotShowsTheMostPressingStateFirst() {
-        var state = idle {
-            $0.isSyncing = true
-            $0.access = .refused(detail: "Permission denied (publickey)")
-            $0.hasProblem = true
-            $0.resting = "All 86 repos are up to date."
+    func testProgressNeverRunsPastItsTotal() {
+        XCTAssertEqual(StatusLine.progress(done: 9, total: 4), [part(.upToDate, 4)])
+        XCTAssertEqual(StatusLine.progress(done: 0, total: 4), [part(.waiting, 4)])
+        XCTAssertEqual(StatusLine.progress(done: 0, total: nil), [part(.upToDate, 1)])
+    }
+
+    func testEachRepoCountsOnceUnderItsMostPressingState() {
+        func live(_ name: String, on branch: String = "main") -> RepoLive {
+            RepoLive(name: name, path: "/code/\(name)", branch: branch, defaultBranch: "main", worktrees: [])
         }
-        XCTAssertEqual(StatusLine.tone(state), .active)
-        state.isSyncing = false
-        XCTAssertEqual(StatusLine.tone(state), .failure)
-        state.access = .working
-        XCTAssertEqual(StatusLine.tone(state), .attention)
-        state.hasProblem = false
-        XCTAssertEqual(StatusLine.tone(state), .success)
-        state.resting = nil
-        XCTAssertEqual(StatusLine.tone(state), .neutral)
-    }
-
-    func testAProblemBelowLeavesTheWordsAlone() {
-        let state = idle { $0.hasProblem = true }
-        XCTAssertEqual(StatusLine.headline(state, now: now), "Synced 4 min ago")
-        XCTAssertEqual(StatusLine.detail(state, now: now), "Next sync in 56 min")
-    }
-
-    @MainActor
-    func testOnlyWhatThePersonHasToFixCountsAsAProblem() {
-        func shows(_ outcome: RepoOutcome, result: String? = nil, failed: Bool = false) -> Bool {
-            let model = AppModel(mode: .preview)
-            model.showPreviewAccess(.working)
-            model.showPreviewActions(
-                live: [RepoLive(name: "web-app", path: "/code/web-app", branch: "feature/login", defaultBranch: "main", worktrees: [])],
-                repoCount: 1, lastSync: now, stashes: [], restoreModes: [:], worktrees: [], plan: nil, result: result, resultFailed: failed
-            )
-            model.showPreviewStatuses([RepoStatus(name: "api", path: "/code/api", outcome: outcome)])
-            return model.showsProblem
-        }
-        XCTAssertFalse(shows(.current))
-        XCTAssertFalse(shows(.skipped(reason: "local changes", behind: 2)))
-        XCTAssertFalse(shows(.current, result: "Moved web-app back to main."))
-        XCTAssertTrue(shows(.failed(reason: "timed out")))
-        XCTAssertTrue(shows(.current, result: "Couldn't move web-app back.", failed: true))
-
-        let notices = AppModel(mode: .preview)
-        Headless.showOneProblem(notices)
-        XCTAssertTrue(notices.showsProblem)
-    }
-
-    func testTheProgressBarFillsItsShareAndShowsASegmentWithoutATotal() {
-        XCTAssertEqual(ProgressBar.width(fraction: 0.5, in: 200), 100)
-        XCTAssertEqual(ProgressBar.width(fraction: nil, in: 200), 30)
-        XCTAssertEqual(ProgressBar.width(fraction: 1.4, in: 200), 200)
-        XCTAssertEqual(ProgressBar.width(fraction: 0, in: 200), 0)
+        func status(_ name: String, _ outcome: RepoOutcome) -> RepoStatus { RepoStatus(name: name, path: "/code/\(name)", outcome: outcome) }
+        let names = ["api", "web-app", "docs-site", "infra", "storefront", "new-repo"]
+        let tally = RepoTally.count(
+            paths: names.map { "/code/\($0)" },
+            statuses: [
+                status("api", .current), status("web-app", .pulled(commits: 2)), status("docs-site", .skipped(reason: "local changes", behind: 2)),
+                status("infra", .failed(reason: "timed out")), status("storefront", .current), status("removed", .failed(reason: "gone"))
+            ],
+            live: [live("api"), live("web-app", on: "feature/login"), live("docs-site", on: "fix/links"), live("infra", on: "fix/links"), live("storefront")]
+        )
+        XCTAssertEqual(tally, RepoTally(current: 2, offDefault: 1, notPulled: 1, failed: 1, waiting: 1))
+        XCTAssertEqual(tally.total, names.count)
     }
 }

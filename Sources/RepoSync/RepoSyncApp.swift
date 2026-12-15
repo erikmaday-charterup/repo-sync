@@ -123,7 +123,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             popover.performClose(nil)
             return
         }
-        model.pane = .main
+        // A move still waiting for an answer keeps its sheet in the window.
+        if model.pendingMove == nil { model.pane = .main }
         model.menuOpened()
         model.refreshLive()
         fitPanel(to: button)

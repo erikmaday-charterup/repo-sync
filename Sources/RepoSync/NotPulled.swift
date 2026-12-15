@@ -11,6 +11,13 @@ enum NotPulledRow: Equatable, Identifiable {
         case .org(let owner, _, _): return "org:" + owner.lowercased()
         }
     }
+
+    var isFailed: Bool {
+        switch self {
+        case .repo(let status): return status.outcome.isFailed
+        case .org: return true
+        }
+    }
 }
 
 enum NotPulled {

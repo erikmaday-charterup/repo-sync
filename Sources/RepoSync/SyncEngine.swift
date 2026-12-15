@@ -314,8 +314,16 @@ enum SyncEngine {
             branch: main?.branch ?? "detached",
             defaultBranch: defaultBranch,
             worktrees: extras,
-            worktreesListed: main != nil
+            worktreesListed: main != nil,
+            lastCommit: await lastCommit(main?.head, in: repo.url)
         )
+    }
+
+    static func lastCommit(_ head: String?, in repo: URL) async -> Date? {
+        guard let head, !head.isEmpty else { return nil }
+        let log = await Git.run(["log", "-1", "--format=%ct", head], in: repo, timeout: 10)
+        guard log.ok, let seconds = TimeInterval(log.trimmed) else { return nil }
+        return Date(timeIntervalSince1970: seconds)
     }
 }
 

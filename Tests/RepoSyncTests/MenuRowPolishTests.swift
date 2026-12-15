@@ -2,23 +2,6 @@ import XCTest
 @testable import RepoSync
 
 final class MenuRowPolishTests: XCTestCase {
-    func testRedProblemMarksKeepFullStrength() {
-        XCTAssertTrue(MarkTone.failure.isProblem)
-        XCTAssertFalse(MarkTone.attention.isProblem)
-        XCTAssertTrue(RepoTable.statusSymbol(for: .failed(reason: "timed out")).isProblem)
-        XCTAssertFalse(RepoTable.statusSymbol(for: .skipped(reason: "local changes", behind: 0)).isProblem)
-        XCTAssertFalse(RepoTable.statusSymbol(for: .current).isProblem)
-        XCTAssertFalse(RepoTable.statusSymbol(for: nil).isProblem)
-        let run = SyncRun(started: Date(timeIntervalSince1970: 0), duration: 5, trigger: .schedule, repoCount: 3)
-        var failed = run
-        failed.failed = [FailedRepo(name: "api", reason: "timed out")]
-        XCTAssertTrue(HistoryRunMark.symbol(for: failed).isProblem)
-        XCTAssertFalse(HistoryRunMark.symbol(for: run).isProblem)
-        XCTAssertTrue(GitHubSettingsRows.Mark.broken.isProblem)
-        XCTAssertFalse(GitHubSettingsRows.Mark.works.isProblem)
-        XCTAssertFalse(GitHubSettingsRows.Mark.unknown.isProblem)
-    }
-
     func testOnlyABrokenGitHubMarkPutsItsStatusInThePrimaryColor() {
         XCTAssertTrue(GitHubSettingsRows.emphasizesText(.broken))
         XCTAssertFalse(GitHubSettingsRows.emphasizesText(.works))
@@ -63,8 +46,8 @@ final class MenuRowPolishTests: XCTestCase {
         XCTAssertEqual(MenuListCopy.help("Remove worktree", syncing: false, acting: true), "Available when the current action finishes")
     }
 
-    func testOnlyOffMainAndNotPulledFadeWhenAccessIsRefused() {
-        XCTAssertEqual(MenuSection.order.filter(\.dimsWhenAccessRefused), [.notPulled, .offMain])
+    func testOnlySyncResultsFadeWhenAccessIsRefused() {
+        XCTAssertEqual(MenuSection.order.filter(\.dimsWhenAccessRefused), [.failed, .notPulled, .offMain])
     }
 
     func testMoveNoteNamesNoSingleTool() {
@@ -145,67 +128,5 @@ final class MenuRowPolishTests: XCTestCase {
         XCTAssertFalse(model.updateFailed)
         XCTAssertFalse(model.isInstallingUpdate)
         XCTAssertNotNil(model.availableUpdate)
-    }
-}
-
-final class RestingLineTests: XCTestCase {
-    private func clean(count: Int = 86) -> RestingLine.State {
-        RestingLine.State(repoCount: count, outcomes: [.current, .pulled(commits: 2)])
-    }
-
-    func testCleanPanelSaysEveryRepoIsUpToDate() {
-        XCTAssertEqual(RestingLine.text(clean()), "All 86 repos are up to date.")
-    }
-
-    func testOneRepoReadsInTheSingular() {
-        XCTAssertEqual(RestingLine.text(clean(count: 1)), "Your repo is up to date.")
-    }
-
-    func testNothingSyncedOrNoReposShowsNothing() {
-        XCTAssertNil(RestingLine.text(RestingLine.State(repoCount: 3, outcomes: [])))
-        XCTAssertNil(RestingLine.text(RestingLine.State(repoCount: 0, outcomes: [.current])))
-    }
-
-    func testEachConditionHidesIt() {
-        let changes: [(String, (inout RestingLine.State) -> Void)] = [
-            ("problem", { $0.hasProblemNotices = true }), ("calm", { $0.hasCalmNotices = true }),
-            ("access banner", { $0.hasAccessBanner = true }), ("result", { $0.hasResult = true }),
-            ("offMain", { $0.hasOffMain = true }), ("stash", { $0.hasStashes = true }),
-            ("worktree", { $0.hasWorktrees = true }), ("attention", { $0.hasAttention = true }),
-            ("deleted", { $0.hasDeleted = true }), ("busy", { $0.isBusy = true }),
-            ("unreachable", { $0.isReachable = false }),
-            ("unsynced", { $0.unsyncedCount = 2 }), ("live not loaded", { $0.liveLoaded = false }),
-            ("last run had problems", { $0.lastRunClean = false }),
-            ("skipped", { $0.outcomes.append(.skipped(reason: "Uncommitted changes", behind: 1)) }),
-            ("failed", { $0.outcomes.append(.failed(reason: "Timed out")) })
-        ]
-        for (name, change) in changes {
-            var state = clean()
-            change(&state)
-            XCTAssertNil(RestingLine.text(state), name)
-        }
-    }
-}
-
-final class TextButtonTintTests: XCTestCase {
-    func testQuietActionsRestSecondaryAndTakeTheAccentWhenActive() {
-        XCTAssertEqual(TextButtonTint.resolve(quiet: true, enabled: true, active: false), .secondary)
-        XCTAssertEqual(TextButtonTint.resolve(quiet: true, enabled: true, active: true), .accent)
-    }
-
-    func testOrdinaryButtonsStayAccentAndDisabledStaysTertiary() {
-        XCTAssertEqual(TextButtonTint.resolve(quiet: false, enabled: true, active: false), .accent)
-        XCTAssertEqual(TextButtonTint.resolve(quiet: true, enabled: false, active: true), .tertiary)
-        XCTAssertEqual(TextButtonTint.resolve(quiet: false, enabled: false, active: false), .tertiary)
-    }
-
-    func testRowsReserveTheHoverActionHeight() {
-        XCTAssertEqual(MenuRowMetrics.actionHeight, 18)
-    }
-}
-
-final class StatusAnimationTests: XCTestCase {
-    func testReduceMotionNeverAnimates() {
-        XCTAssertFalse(StatusAnimation<Int>.animates(reduceMotion: true))
     }
 }

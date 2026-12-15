@@ -5,26 +5,23 @@ struct FolderStep: View {
     @EnvironmentObject private var onboarding: OnboardingModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            StepTitle(NewInstall.title)
-            StepBody(NewInstall.body)
+        StepPage(NewInstall.title, lead: NewInstall.body) {
             OrgsContent {
-                OrgCard {
+                StepList {
                     ForEach(onboarding.draft.orgs) { org in
                         OrgChoiceRow(
                             label: org.owner, folder: org.folderPath, enabled: org.enabled, subtitle: nil,
                             ssoHidden: onboarding.memberships?.hides(org.owner) == true,
                             toggle: { onboarding.setTicked(org.owner, $0) }, choose: { onboarding.setFolder($0, for: org.owner) }
                         )
-                        RowDivider(inset: 12)
                     }
                     otherRow
                 }
             }
             if let hint = onboarding.folderHint {
-                Text(hint).font(.rs(.body)).foregroundStyle(.secondary)
+                Text(hint).text(.small, .regular, Palette.ink2).padding(.top, 10)
             } else if let error = onboarding.folderError {
-                WarningText(text: error, tone: .failure)
+                WarningText(text: error, mark: .failure).padding(.top, 10)
             }
         }
     }
@@ -45,13 +42,10 @@ struct WhatsNewStep: View {
     @EnvironmentObject private var onboarding: OnboardingModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            StepTitle(WhatsNew.title)
-            StepBody(WhatsNew.body(organizations: onboarding.memberships?.all.count ?? 0))
+        StepPage(WhatsNew.title, lead: WhatsNew.body(organizations: onboarding.memberships?.all.count ?? 0)) {
             OrgsContent {
-                OrgCard(maxHeight: OnboardingLayout.orgListHeight(hasNote: onboarding.whatsNewRows.contains { $0.subtitle != nil || $0.ssoHidden })) {
-                    ForEach(Array(onboarding.whatsNewRows.enumerated()), id: \.element.id) { index, row in
-                        if index > 0 { RowDivider(inset: 12) }
+                StepList {
+                    ForEach(onboarding.whatsNewRows) { row in
                         OrgChoiceRow(
                             label: row.owner, folder: row.folderPath, enabled: row.enabled, subtitle: row.subtitle, ssoHidden: row.ssoHidden,
                             toggle: { onboarding.setTicked(row.owner, $0) }, choose: { onboarding.setFolder($0, for: row.owner) }
@@ -59,7 +53,8 @@ struct WhatsNewStep: View {
                     }
                 }
                 // Once Continue is pressed it's no longer true, and the space is kept so nothing jumps.
-                Text(WhatsNew.smallPrint).font(.rs(.body)).foregroundStyle(.secondary)
+                Text(WhatsNew.smallPrint).text(.small, .regular, Palette.ink2)
+                    .padding(.top, 10)
                     .opacity(onboarding.isPlanningMoves ? 0 : 1)
                     .accessibilityHidden(onboarding.isPlanningMoves)
             }
@@ -76,32 +71,18 @@ private struct OrgsContent<Content: View>: View {
         case .loaded:
             content
         case .loading:
-            Placeholder {
+            StepMessage {
                 ProgressView().controlSize(.small)
-                Text(ChooseRepos.loading).font(.rs(.body)).foregroundStyle(.secondary)
+                Text(ChooseRepos.loading).text(.small, .regular, Palette.ink2)
             }
         case .failed(let message):
-            Placeholder {
-                Text(message).font(.rs(.body)).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                Button(ChooseRepos.tryAgain) { onboarding.reloadOrgs() }.controlSize(.small)
+            StepMessage {
+                Text(message).text(.body, .regular, Palette.ink2).multilineTextAlignment(.center)
+                TextButton(title: ChooseRepos.tryAgain) { onboarding.reloadOrgs() }
             }
         case .ssoRequired:
             EmptyView()
         }
-    }
-}
-
-private struct OrgCard<Content: View>: View {
-    var maxHeight = OnboardingLayout.orgListHeight
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        FittedScroll(maxHeight: maxHeight) {
-            VStack(spacing: 0) { content }.padding(.vertical, 4)
-        }
-        .background(RoundedRectangle(cornerRadius: OnboardingLayout.boxCornerRadius).fill(Color.primary.opacity(0.045)))
-        .clipShape(RoundedRectangle(cornerRadius: OnboardingLayout.boxCornerRadius))
-        .padding(.top, 2)
     }
 }
 
@@ -116,31 +97,22 @@ private struct OrgChoiceRow: View {
     let choose: (String) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 10) {
-                Toggle(label, isOn: Binding(get: { enabled }, set: toggle))
-                    .toggleStyle(.checkbox)
-                    .labelsHidden()
-                Text(label).font(.rs(.callout)).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
-                FolderMenu(
-                    current: folder, choices: OrganizationRows.folderChoices(in: onboarding.draft, current: folder), dimmed: false, owner: label,
-                    reopensPanel: false, select: choose
-                )
+        StepRow {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label).text(.body).lineLimit(1).truncationMode(.middle)
+                if let subtitle { Text(subtitle).text(.small, .regular, Palette.ink2).fixedSize(horizontal: false, vertical: true) }
+                if ssoHidden { SingleSignOnHelp(url: nil) }
+            }
+            .padding(.vertical, 7)
+        } trailing: {
+            HStack(spacing: 14) {
+                FolderMenu(current: folder, choices: OrganizationRows.folderChoices(in: onboarding.draft, current: folder), owner: label, select: choose)
+                    .opacity(enabled ? 1 : 0.5)
+                Toggle(label, isOn: Binding(get: { enabled }, set: toggle)).labelsHidden().smallSwitch()
             }
             // Continue saved these choices, so they can't change while it checks for repos to move.
             .disabled(onboarding.isPlanningMoves)
-            if subtitle != nil || ssoHidden {
-                VStack(alignment: .leading, spacing: 2) {
-                    if let subtitle {
-                        Text(subtitle).font(.rs(.footnote)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    }
-                    if ssoHidden { SingleSignOnHelp(url: nil) }
-                }
-                .padding(.leading, 24)
-            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
     }
 }
 
@@ -150,13 +122,15 @@ struct SingleSignOnHelp: View {
     @Environment(\.singleSignOnStepsOpen) private var stepsOpen
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            WarningText(text: OrganizationRows.ssoNote, size: 11.5)
-            TextButton(title: OrganizationRows.howToFix) {
-                if let url { NSWorkspace.shared.open(url) } else { showsSteps.toggle() }
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                WarningText(text: OrganizationRows.ssoNote)
+                TextButton(title: OrganizationRows.howToFix) {
+                    if let url { NSWorkspace.shared.open(url) } else { showsSteps.toggle() }
+                }
+                .frame(height: 14)
             }
-            .padding(.leading, -6)
-            if showsSteps || stepsOpen { SingleSignOnSteps(size: 11.5) }
+            if showsSteps || stepsOpen { SingleSignOnSteps() }
         }
     }
 }
@@ -167,44 +141,35 @@ struct MoveStep: View {
     @State private var showsAll = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            StepTitle(MovePaneCopy.title)
+        Group {
             if let plan = onboarding.currentMove {
-                StepBody(text: PhraseText(phrase: MovePaneCopy.lead(plan)).text)
-                list(plan)
-                if onboarding.isMoving {
-                    Text(ActionPaneCopy.moving(done: model.actionProgress.done, total: model.actionProgress.total))
-                        .font(.rs(.body)).foregroundStyle(.secondary).monospacedDigit()
-                } else {
-                    let editors = plan.moving.isEmpty ? Text("") : Text(MovePaneCopy.hint(isSyncing: model.isSyncing) + " ")
-                    (editors + PhraseText(phrase: MovePaneCopy.leaveNote(plan)).text)
-                        .font(.rs(.body)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                StepPage(MovePaneCopy.title, lead: PhraseText(phrase: MovePaneCopy.lead(plan)).text) {
+                    StepList { list(plan) }
+                    note(plan).text(.small, .regular, Palette.ink2).monospacedDigit().fixedSize(horizontal: false, vertical: true).padding(.top, 10)
                 }
             }
         }
         .onChange(of: onboarding.currentMove?.org) { _ in showsAll = false }
     }
 
-    private func list(_ plan: MovePlan) -> some View {
+    private func note(_ plan: MovePlan) -> Text {
+        if onboarding.isMoving { return Text(ActionPaneCopy.moving(done: model.actionProgress.done, total: model.actionProgress.total)) }
+        let editors = plan.moving.isEmpty ? Text("") : Text(MovePaneCopy.hint(isSyncing: model.isSyncing) + " ")
+        return editors + PhraseText(phrase: MovePaneCopy.leaveNote(plan)).text
+    }
+
+    @ViewBuilder private func list(_ plan: MovePlan) -> some View {
         let shown = MovePaneCopy.shownCount(total: plan.moving.count, expanded: showsAll)
-        return OrgCard(maxHeight: OnboardingLayout.moveListHeight) {
-            if !plan.moving.isEmpty {
-                MoveSection(title: MovePaneCopy.movingTitle(plan)) {
-                    if shown < plan.moving.count { TextButton(title: MovePaneCopy.showAll) { showsAll = true } }
-                }
-                ForEach(plan.moving.prefix(shown)) { item in
-                    MoveRow(name: item.repo.name, detail: MovePaneCopy.worktrees(item.worktreesInside), style: .card)
-                }
-                if shown < plan.moving.count {
-                    MoveRow(name: MovePaneCopy.more(plan.moving.count - shown), detail: nil, quiet: true, style: .card)
-                }
+        if !plan.moving.isEmpty {
+            MoveSection(title: MovePaneCopy.movingTitle(plan)) {
+                if shown < plan.moving.count { TextButton(title: MovePaneCopy.showAll) { showsAll = true } }
             }
-            if !plan.staying.isEmpty {
-                MoveSection(title: MovePaneCopy.stayingTitle(plan)) { EmptyView() }
-                ForEach(Array(plan.staying.enumerated()), id: \.offset) { _, entry in
-                    MoveRow(name: entry.name, detail: entry.reason, style: .card)
-                }
-            }
+            ForEach(plan.moving.prefix(shown)) { MoveRow(name: $0.repo.name, detail: MovePaneCopy.worktrees($0.worktreesInside)) }
+            if shown < plan.moving.count { MoveRow(name: MovePaneCopy.more(plan.moving.count - shown), detail: nil, quiet: true) }
+        }
+        if !plan.staying.isEmpty {
+            MoveSection(title: MovePaneCopy.stayingTitle(plan)) { EmptyView() }
+            ForEach(Array(plan.staying.enumerated()), id: \.offset) { _, entry in MoveRow(name: entry.name, detail: entry.reason) }
         }
     }
 }
@@ -214,13 +179,10 @@ private struct MoveSection<Trailing: View>: View {
     @ViewBuilder let trailing: Trailing
 
     var body: some View {
-        HStack {
-            Text(title).font(.rs(.body)).foregroundStyle(.secondary)
-            Spacer(minLength: 8)
+        StepRow {
+            Text(title).text(.small, .medium, Palette.ink2)
+        } trailing: {
             trailing
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 6)
-        .padding(.bottom, 2)
     }
 }

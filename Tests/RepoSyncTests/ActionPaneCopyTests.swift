@@ -74,7 +74,7 @@ final class ActionPaneCopyTests: XCTestCase {
             ActionPaneCopy.restoreLead(branch: "feature/search", absence: .folderGone).plain,
             "This was stashed from feature/search, which is checked out in a worktree folder that no longer exists."
         )
-        XCTAssertEqual(ActionPaneCopy.restoreNextStep(.folderGone), "Clear the entry in All repos > Worktrees, then restore here.")
+        XCTAssertEqual(ActionPaneCopy.restoreNextStep(.folderGone), "Clear the entry under Worktrees in the Repo Sync window, then restore here.")
         XCTAssertEqual(
             ActionPaneCopy.restoreLead(branch: "old/experiment", absence: .driveNotConnected(drive: "Backup")).plain,
             "This was stashed from old/experiment, which is checked out in a worktree on Backup. That drive isn't connected."

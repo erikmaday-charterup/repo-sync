@@ -63,12 +63,6 @@ struct LocalWorkRow: Equatable, Identifiable {
     let isFailure: Bool
 }
 
-struct LocalWorkCounts: Equatable {
-    let repos: Int
-    let failedRepos: Int
-    let failedFolders: Int
-}
-
 struct MergedProof: Equatable {
     let merged: Bool
     let mergedHeads: [String]
@@ -128,14 +122,5 @@ enum LocalWorkRules {
             .filter { matches($0, query: query) }
             .map { LocalWorkRow(id: $0.id, repo: $0.repoName, place: LocalWorkCopy.place($0), what: LocalWorkCopy.what($0.kind), lastTouched: $0.lastTouched, folder: $0.folder, repoPath: $0.repoPath, isFailure: false) }
         return failures + items
-    }
-
-    static func counts(_ work: LocalWork) -> LocalWorkCounts {
-        let unreadable = work.failures.filter { $0.part != .folder }
-        return LocalWorkCounts(
-            repos: Set(work.items.map { RepoPaths.key($0.repoPath) }).count,
-            failedRepos: Set(unreadable.map { RepoPaths.key($0.path) }).count,
-            failedFolders: work.failures.count - unreadable.count
-        )
     }
 }

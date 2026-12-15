@@ -33,16 +33,16 @@ From then on it keeps the default branch current on a schedule. It never deletes
 
 ## Organizations and folders
 
-Settings has one row per organization, with a checkbox and a folder.
+Settings has one row per organization, with a switch and a folder.
 
-- A ticked organization's repos sync. Several organizations can share a folder.
-- Ticking an organization only syncs the repos already on your Mac. Cloning starts once you've looked through its repos in Choose repos and pressed the button. After that, new repos are cloned into its folder.
+- An organization that's on has its repos synced. Several organizations can share a folder.
+- Turning one on only syncs the repos already on your Mac. Cloning starts once you've looked through its repos in Choose repos and pressed the button. After that, new repos are cloned into its folder.
 - **Other GitHub repos** keeps repos outside those organizations pulled in one folder, like personal repos and forks. They are never cloned.
 - Changing an organization's folder offers to move its repos there. Nothing moves until you confirm, and it only moves repos on the same drive. Repos that can't move, or that you leave, stay where they are and keep syncing, and the organization's row offers to move them later.
 - A first clone can be stopped from the menu. The repo being cloned is removed, and repos already cloned stay.
 - If Repo Sync loses its record of which repos you deleted, it holds cloning for the affected organizations and says so in the menu. Looking through Choose repos again releases the hold.
 - If you're no longer in an organization that clones, its row says so and offers Stop cloning. Repo Sync never stops it on its own.
-- If GitHub hides an organization's repos behind single sign-on, or refuses git's login for it, its row says so and what to do. The menu and Sync history show it too.
+- If GitHub hides an organization's repos behind single sign-on, or refuses git's login for it, its row says so and what to do. The menu and History show it too.
 
 ### Updating from an older version
 
@@ -54,13 +54,17 @@ With no network, Repo Sync goes quiet instead of reporting errors. It retries on
 
 The same goes for a sync that loses GitHub partway or that your Mac sleeps through. The repos it couldn't reach keep what the last full sync said, and it tries again soon. A repo that alone couldn't reach GitHub gets a second try before it's listed. Scheduled syncs wait while your Mac is asleep, including the short wakes macOS makes on its own with the display off.
 
+## The window
+
+**All repos** in the menu opens the Repo Sync window. The sidebar has a page for each thing to look at: All repos, Not pulled, Off main, Worktrees, Local work, Branches, History and Settings. All repos lists each repo with its branch, how its last sync went and its last commit. Click a column to sort by it.
+
 ## When a repo stops syncing
 
 A repo that fails is listed under **Not pulled** with the reason. After a day it also says since when. To hear about a new failure without opening the menu, turn on **Notify when a repo stops syncing** in Settings. It's off by default, and macOS asks for your permission the first time.
 
 ## Archived, renamed and moved repos
 
-A repo archived on GitHub keeps syncing and says **Archived on GitHub** in All repos. The **Archived** view in All repos lists the archived repos that still sync. Exclude one there to stop syncing it. The folder stays.
+A repo archived on GitHub keeps syncing and says **Archived on GitHub** in All repos. An **Archived** page appears in the sidebar and lists the archived repos that still sync. Exclude one there to stop syncing it. The folder stays.
 
 A repo renamed on GitHub keeps syncing under its old address, which GitHub redirects, and is never cloned a second time. Right-click it and choose **Use the new address** to point it at the new name. That is the only time Repo Sync changes a repo's git address, and it happens only when you click. The folder keeps its name.
 
@@ -84,11 +88,11 @@ Changes it stashed are listed under **Stashed** in the menu. **Restore** switche
 
 ## Worktrees
 
-A linked worktree is shown under its repo, never as a repo of its own. The Worktrees tab in the All repos window lists them with their changes and last commit. From there you can open one in Terminal, remove one you're done with (its branch stays in the repo), and clear entries whose folders are gone. When a repo moves to another folder, the worktrees inside it go along and git's links to the others are repaired.
+A linked worktree is shown under its repo, never as a repo of its own. The Worktrees page in the window lists them with their folder and changes. From there you can open one in Terminal, remove one you're done with (its branch stays in the repo), and clear entries whose folders are gone. When a repo moves to another folder, the worktrees inside it go along and git's links to the others are repaired.
 
 ## Branches
 
-When a branch is deleted on GitHub, your local copy of it stays behind. **Branches** in All repos lists those leftovers and says which ones are safe to delete: a branch whose commits are all in the default branch, or one whose pull request GitHub recorded as merged and that has nothing on it the pull request didn't. Everything else is listed and kept, with the reason. If GitHub can't be reached for a branch, it says so and is checked again at the next sync. When at least one branch can be deleted, the menu shows a quiet row that opens the tab.
+When a branch is deleted on GitHub, your local copy of it stays behind. The **Branches** page lists those leftovers and says which ones are safe to delete: a branch whose commits are all in the default branch, or one whose pull request GitHub recorded as merged and that has nothing on it the pull request didn't. Everything else is listed and kept, with the reason. If GitHub can't be reached for a branch, it says so and is checked again at the next sync. When at least one branch can be deleted, the menu shows a quiet row that opens the page.
 
 Deleting removes only the local branch. History records each deleted branch with its last commit, so you can bring one back while git still has it:
 
@@ -102,7 +106,7 @@ A branch that was pushed without tracking set up looks like it was never pushed,
 
 ## Local work
 
-**Local work** in All repos lists everything that exists only on this Mac, across every repo Repo Sync knows, including excluded ones. It's an inventory to check before you replace a laptop or delete a clone, not an alarm, so someone mid-task will usually see rows. It lists:
+The **Local work** page lists everything that exists only on this Mac, across every repo Repo Sync knows, including excluded ones. It's an inventory to check before you replace a laptop or delete a clone, not an alarm, so someone mid-task will usually see rows. It lists:
 
 - Commits on a branch that no branch on GitHub has yet, as "3 commits not on GitHub".
 - A branch that was never pushed, as "Never pushed, 5 commits".
@@ -115,7 +119,7 @@ The list is oldest first, so forgotten work is at the top and today's work is at
 
 Anything Repo Sync can't read is listed as "Couldn't check" at the top, with the reason, never skipped. A chosen folder that is missing or that macOS won't let it read gets a row too. The empty state, "Nothing only on this Mac", appears only when nothing was found and everything was read. The filter field matches repo and branch names.
 
-The menu shows one quiet row, "3 branches have had work off GitHub for over a week" (or "1 branch has"), when at least one branch has had commits off GitHub for more than seven days. It opens the tab. Uncommitted files and stashes never trigger it, it doesn't change the menu bar icon, and it stays for as long as the branch is parked with unpushed commits.
+The menu shows one quiet row, "3 branches have had work off GitHub for over a week" (or "1 branch has"), when at least one branch has had commits off GitHub for more than seven days. It opens the page. Uncommitted files and stashes never trigger it, it doesn't change the menu bar icon, and it stays for as long as the branch is parked with unpushed commits.
 
 **Back to main** now says when the branch it's leaving has commits that aren't on GitHub, for example "feature/login-form has 3 commits that aren't on GitHub. They stay on that branch." Repos that move at once, with nothing to ask about, say it in the result line and in History. Back to main never moves or deletes those commits. If the count can't be read, the note is left out and the repo still moves.
 

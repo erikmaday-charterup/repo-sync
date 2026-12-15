@@ -34,6 +34,19 @@ final class LocalWorkReaderCheckoutTests: XCTestCase {
         return await LocalWorkReader.checkoutWork(repoName: "api", repo: clone, entry: entry, inspect: inspect, modified: modified)
     }
 
+    func testTheLastCommitIsTheCheckedOutBranchsAndAnEmptyRepoHasNone() async throws {
+        try write("x", to: "notes.txt", in: clone)
+        try world.git(["add", "."], in: clone)
+        try world.git(["-c", "user.name=Jo", "-c", "user.email=jo@example.com", "commit", "-q", "-m", "notes"], in: clone)
+        let shown = try world.git(["log", "-1", "--format=%ct"], in: clone)
+        let head = try world.git(["rev-parse", "HEAD"], in: clone).trimmingCharacters(in: .whitespacesAndNewlines)
+        let found = await SyncEngine.lastCommit(head, in: clone)
+        XCTAssertEqual(found?.timeIntervalSince1970, TimeInterval(shown.trimmingCharacters(in: .whitespacesAndNewlines)))
+        let none = await SyncEngine.lastCommit(nil, in: clone)
+        let unborn = await SyncEngine.lastCommit(String(repeating: "0", count: 40), in: clone)
+        XCTAssertEqual([none, unborn], [nil, nil])
+    }
+
     private func write(_ text: String, to name: String, in folder: URL) throws {
         try text.write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8)
     }

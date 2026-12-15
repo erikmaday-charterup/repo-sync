@@ -63,17 +63,6 @@ enum LocalWorkCopy {
         }
     }
 
-    static func footer(shown: Int, items: Int, repos: Int) -> String {
-        shown == items ? "\(plural(items, "item")) in \(RepoCount.text(repos))" : "Showing \(shown) of \(plural(items, "item"))"
-    }
-
-    static func failureFooter(repos: Int, folders: Int) -> String? {
-        var parts: [String] = []
-        if repos > 0 { parts.append(RepoCount.text(repos)) }
-        if folders > 0 { parts.append(plural(folders, "folder")) }
-        return parts.isEmpty ? nil : "Couldn't check " + parts.joined(separator: " and ")
-    }
-
     static func menuRow(_ count: Int) -> String? {
         guard count > 0 else { return nil }
         return "\(count) \(count == 1 ? "branch has" : "branches have") had work off GitHub for over a week"

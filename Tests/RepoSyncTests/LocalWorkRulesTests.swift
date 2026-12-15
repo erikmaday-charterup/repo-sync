@@ -74,18 +74,4 @@ final class LocalWorkRulesTests: XCTestCase {
         let filtered = LocalWorkRules.rows(LocalWork(items: [new, old], failures: failures), query: "rep")
         XCTAssertEqual(filtered.map(\.repo), ["reports"])
     }
-
-    func testTheFooterCountsEachRepoOnceAndFoldersApart() {
-        let items = [
-            sample(kind: .commits(1), lastTouched: nil, repoName: "api"),
-            sample(kind: .stashes(1), lastTouched: nil, repoName: "api", branch: nil),
-            sample(kind: .uncommitted(1), lastTouched: nil, repoName: "web-app")
-        ]
-        let failures = [
-            LocalWorkFailure(name: "reports", path: "/code/reports", part: .stashes, reason: "Timed out"),
-            LocalWorkFailure(name: "reports", path: "/code/reports", part: .branches, reason: "Timed out"),
-            LocalWorkFailure(name: "archive", path: "/code/archive", part: .folder, reason: LocalWorkCopy.folderMissing)
-        ]
-        XCTAssertEqual(LocalWorkRules.counts(LocalWork(items: items, failures: failures)), LocalWorkCounts(repos: 2, failedRepos: 1, failedFolders: 1))
-    }
 }

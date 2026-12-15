@@ -4,8 +4,8 @@ import XCTest
 
 final class MenuLayoutTests: XCTestCase {
     // What needs the person comes first; what's parked comes after.
-    func testProblemsComeBeforeStashes() {
-        XCTAssertEqual(MenuSection.order, [.notPulled, .deleted, .stashed, .offMain])
+    func testProblemsComeBeforeWhatIsParked() {
+        XCTAssertEqual(MenuSection.order, [.failed, .notPulled, .deleted, .offMain, .stashed])
     }
 
     // The room runs from the bottom of the menu bar button to the bottom of the usable screen, so a hidden menu bar or a Dock don't count.

@@ -17,18 +17,16 @@ struct MenuBarIconState: Equatable {
     }
 }
 
-// The stack, a sync disc at its lower right while syncing or cloning, and at its upper right a small orange dot for attention, a larger red dot with a knocked-out exclamation mark for a failure, or an uncolored arrow disc for an update.
+// Cards stacked behind a solid front one, drawn on whole points so they're sharp on every display. A sync disc sits at the lower right while syncing or cloning. At the upper right, a small orange dot means attention, a red disc with an exclamation mark a failure, and an uncolored arrow disc an update.
 enum MenuBarIcon {
-    static let stackSymbol = "square.stack.3d.down.right"
-    static let syncSymbol = "arrow.triangle.2.circlepath.circle.fill"
-    static let updateSymbol = "arrow.down.circle.fill"
     // Every variant shares one size, so items beside it in the menu bar never shift when a sync starts or a dot appears.
     static let size = NSSize(width: 20, height: 21)
     private static let dotSize: CGFloat = 6
-    private static let failureSize: CGFloat = 9
-
-    private static let updateImage = NSImage(systemSymbolName: updateSymbol, accessibilityDescription: nil)?
-        .withSymbolConfiguration(.init(pointSize: 8.5, weight: .regular))
+    private static let discSize: CGFloat = 10
+    private static let frontCard = NSRect(x: 7, y: 3, width: 10, height: 10)
+    private static let cardRadius: CGFloat = 2
+    // Where each card behind starts its left edge; half points put a 1pt line on whole pixels.
+    private static let cardEdges = [NSPoint(x: 1.5, y: 9.5), NSPoint(x: 4.5, y: 6.5)]
 
     // Nil for the update mark, which takes the menu bar's own color.
     static func color(of badge: MenuBadge) -> NSColor? {
@@ -55,48 +53,33 @@ enum MenuBarIcon {
 
     // `discOpacity` is the sync disc's strength, from MenuBarIconPulse; it changes nothing when not syncing.
     static func image(for state: MenuBarIconState, discOpacity: CGFloat = 1) -> NSImage {
-        let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
-        guard let stack = NSImage(systemSymbolName: stackSymbol, accessibilityDescription: nil)?.withSymbolConfiguration(config) else {
-            return NSImage()
-        }
-        let disc = state.isSyncing
-            ? NSImage(systemSymbolName: syncSymbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 8.5, weight: .regular))
-            : nil
-        let update = state.badge == .update ? updateImage : nil
         let badgeColor = state.badge.flatMap(color(of:))
-
         let image = NSImage(size: size, flipped: false) { rect in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            // The gap around the disc erases the stack only, inside a layer of its own, and never what's behind the icon.
-            context.beginTransparencyLayer(auxiliaryInfo: nil)
-            stack.draw(in: NSRect(x: 0, y: (rect.height - stack.size.height) / 2, width: stack.size.width, height: stack.size.height))
-            if state.badge == .failure {
-                clear(NSBezierPath(ovalIn: failureRect(in: rect).insetBy(dx: -1, dy: -1)))
-            }
-            if let update {
-                let mark = updateRect(in: rect)
-                clear(NSBezierPath(ovalIn: mark.insetBy(dx: -1, dy: -1)))
-                update.draw(in: mark)
-            }
-            if let disc {
-                let discRect = NSRect(x: rect.maxX - disc.size.width, y: 2, width: disc.size.width, height: disc.size.height)
-                clear(NSBezierPath(ovalIn: discRect.insetBy(dx: -1, dy: -1)))
-                disc.draw(in: discRect, from: .zero, operation: .sourceOver, fraction: discOpacity)
-            }
             // A template takes its color from the menu bar; an image with a colored dot can't be one, so it draws in the label color.
-            if badgeColor != nil {
-                NSColor.labelColor.set()
-                rect.fill(using: .sourceAtop)
+            let ink = badgeColor == nil ? NSColor.black : NSColor.labelColor.withAlphaComponent(1)
+            // The gaps around the discs erase the stack only, inside a layer of its own, and never what's behind the icon.
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+            ink.set()
+            drawStack()
+            if state.isSyncing {
+                clear(ring(around: discRect(in: rect)))
+                ink.withAlphaComponent(ink.alphaComponent * discOpacity).setFill()
+                NSBezierPath(ovalIn: discRect(in: rect)).fill()
+                clearSyncArrow(in: discRect(in: rect))
             }
-            context.endTransparencyLayer()
-            if let badgeColor {
-                badgeColor.setFill()
-                if state.badge == .failure {
-                    drawFailureDot(in: failureRect(in: rect))
-                } else {
-                    NSBezierPath(ovalIn: dotRect(in: rect)).fill()
+            if let badge = state.badge {
+                let mark = badgeRect(badge, in: rect)
+                clear(ring(around: mark))
+                (badgeColor ?? ink).setFill()
+                NSBezierPath(ovalIn: mark).fill()
+                if badge == .update { updateArrowRects(in: mark).forEach { clear(NSBezierPath(rect: $0)) } }
+                if badge == .failure {
+                    NSColor.white.setFill()
+                    exclamationRects(in: mark).forEach { $0.fill() }
                 }
             }
+            context.endTransparencyLayer()
             return true
         }
         image.isTemplate = badgeColor == nil
@@ -104,47 +87,64 @@ enum MenuBarIcon {
         return image
     }
 
-    static func dotRect(in rect: NSRect) -> NSRect {
-        NSRect(x: rect.maxX - dotSize, y: rect.maxY - dotSize, width: dotSize, height: dotSize)
+    static func badgeRect(_ badge: MenuBadge, in rect: NSRect) -> NSRect {
+        let side = badge == .attention ? dotSize : discSize
+        return NSRect(x: rect.maxX - side, y: rect.maxY - side, width: side, height: side)
     }
 
-    static func updateRect(in rect: NSRect) -> NSRect {
-        let size = updateImage?.size ?? .zero
-        return NSRect(x: rect.maxX - size.width, y: rect.maxY - size.height, width: size.width, height: size.height)
+    static func discRect(in rect: NSRect) -> NSRect {
+        NSRect(x: rect.maxX - discSize, y: 1, width: discSize, height: discSize)
     }
 
-    static func failureRect(in rect: NSRect) -> NSRect {
-        NSRect(x: rect.maxX - failureSize, y: rect.maxY - failureSize, width: failureSize, height: failureSize)
+    static func exclamationRects(in disc: NSRect) -> [NSRect] {
+        [NSRect(x: disc.midX - 1, y: disc.minY + 4, width: 2, height: 4), NSRect(x: disc.midX - 1, y: disc.minY + 2, width: 2, height: 1)]
     }
 
-    // The bar and point sit in the dot's lower and upper middle; the menu bar shows through them.
-    static func exclamationRects(in dot: NSRect) -> [NSRect] {
-        let width: CGFloat = 1.6
-        let x = dot.midX - width / 2
-        return [
-            NSRect(x: x, y: dot.minY + 3.6, width: width, height: 3.6),
-            NSRect(x: x, y: dot.minY + 1.5, width: width, height: width)
-        ]
+    // A down arrow in whole-point steps: the shaft, then each row of its head.
+    private static func updateArrowRects(in disc: NSRect) -> [NSRect] {
+        [(-1, 5, 2, 3), (-3, 4, 6, 1), (-2, 3, 4, 1), (-1, 2, 2, 1)].map { (x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat) in
+            NSRect(x: disc.midX + x, y: disc.minY + y, width: width, height: height)
+        }
     }
 
-    private static func drawFailureDot(in dot: NSRect) {
-        guard let context = NSGraphicsContext.current?.cgContext else { return }
-        let color = NSColor.systemRed
-        context.beginTransparencyLayer(auxiliaryInfo: nil)
-        color.setFill()
-        NSBezierPath(ovalIn: dot).fill()
-        let rects = exclamationRects(in: dot)
-        clear(NSBezierPath(roundedRect: rects[0], xRadius: 0.8, yRadius: 0.8))
-        clear(NSBezierPath(ovalIn: rects[1]))
-        context.endTransparencyLayer()
+    private static func ring(around rect: NSRect) -> NSBezierPath {
+        NSBezierPath(ovalIn: rect.insetBy(dx: -1, dy: -1))
+    }
+
+    private static func drawStack() {
+        for edge in cardEdges {
+            let path = NSBezierPath()
+            path.lineWidth = 1
+            path.move(to: NSPoint(x: edge.x, y: edge.y - 0.5))
+            path.line(to: NSPoint(x: edge.x, y: edge.y + 7))
+            path.appendArc(withCenter: NSPoint(x: edge.x + cardRadius, y: edge.y + 7), radius: cardRadius, startAngle: 180, endAngle: 90, clockwise: true)
+            path.line(to: NSPoint(x: edge.x + 9.5, y: edge.y + 9))
+            path.stroke()
+        }
+        NSBezierPath(roundedRect: frontCard, xRadius: cardRadius, yRadius: cardRadius).fill()
+    }
+
+    private static func clearSyncArrow(in disc: NSRect) {
+        erasing {
+            let arc = NSBezierPath()
+            arc.lineWidth = 1
+            arc.appendArc(withCenter: NSPoint(x: disc.midX, y: disc.midY), radius: 2.5, startAngle: 60, endAngle: 0, clockwise: false)
+            arc.stroke()
+        }
+        clear(NSBezierPath(rect: NSRect(x: disc.midX + 1, y: disc.midY + 1, width: 2, height: 1)))
+        clear(NSBezierPath(rect: NSRect(x: disc.midX + 2, y: disc.midY + 1, width: 1, height: 2)))
     }
 
     private static func clear(_ path: NSBezierPath) {
+        erasing { path.fill() }
+    }
+
+    private static func erasing(_ draw: () -> Void) {
         guard let context = NSGraphicsContext.current else { return }
         context.saveGraphicsState()
         context.compositingOperation = .destinationOut
-        NSColor.black.setFill()
-        path.fill()
+        NSColor.black.set()
+        draw()
         context.restoreGraphicsState()
     }
 }

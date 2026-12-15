@@ -74,7 +74,7 @@ final class BackToMainPlannerTests: XCTestCase {
     func testDefaultBranchWorktreeWithMissingFolderPointsToTheWorktreesTab() {
         XCTAssertEqual(
             BackToMainPlanner.status(of: checkout(defaultBranchWorktree: "/gone"), folderExists: { _ in false }),
-            .blocked(reason: "main is open in a worktree. See the Worktrees tab in All repos.")
+            .blocked(reason: "main is open in a worktree. See Worktrees in the Repo Sync window.")
         )
     }
 
