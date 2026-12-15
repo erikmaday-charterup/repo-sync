@@ -129,6 +129,7 @@ struct StepList<Content: View>: View {
             VStack(spacing: 0) { content }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(GeometryReader { Color.clear.preference(key: ContentHeightKey.self, value: $0.size.height) })
+                .background(SlimScrollBars())
         }
         .frame(minHeight: 0, maxHeight: max(height, 1))
         .onPreferenceChange(ContentHeightKey.self) { height = $0 }

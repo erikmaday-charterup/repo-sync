@@ -13,6 +13,7 @@ struct FittedScroll<Content: View>: View {
                 .background(GeometryReader { proxy in
                     Color.clear.preference(key: ContentHeightKey.self, value: proxy.size.height)
                 })
+                .background(SlimScrollBars())
         }
         .frame(height: min(max(height, 1), maxHeight))
         .onPreferenceChange(ContentHeightKey.self) { height = $0 }

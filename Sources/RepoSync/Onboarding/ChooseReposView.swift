@@ -36,6 +36,7 @@ struct ReposStep: View {
                             }
                         }
                     }
+                    .background(SlimScrollBars())
                 }
                 if onboarding.startsUnticked {
                     Text(ChooseRepos.nothingTickedYet).text(.small, .regular, Palette.ink2).padding(.top, 10)

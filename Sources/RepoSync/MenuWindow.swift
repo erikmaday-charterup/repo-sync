@@ -50,6 +50,11 @@ final class MenuWindow: NSObject, NSWindowDelegate {
         let hosting = NSHostingController(rootView: content.modifier(MenuShape { [weak self] in self?.fit($0) }))
         // The window is sized from outside layout; following SwiftUI's preferred size can loop (see OnboardingWindow).
         hosting.sizingOptions = []
+        // The glass casts a soft shadow of its own, which would fill the window's square corners.
+        hosting.view.wantsLayer = true
+        hosting.view.layer?.cornerRadius = Glass.menuRadius
+        hosting.view.layer?.cornerCurve = .continuous
+        hosting.view.layer?.masksToBounds = true
         contentSize = { [weak hosting] in hosting?.sizeThatFits(in: .zero) ?? .zero }
         panel.contentViewController = hosting
     }
@@ -91,7 +96,8 @@ final class MenuWindow: NSObject, NSWindowDelegate {
     private func fit(_ size: CGSize) {
         guard size.width > 0, size.height > 0, let button, let window = button.window,
               let visible = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
-        let frame = MenuPlacement.frame(size: size, button: window.convertToScreen(button.convert(button.bounds, to: nil)), visible: visible)
+        // The button's window is as tall as the menu bar; the button inside it is shorter.
+        let frame = MenuPlacement.frame(size: size, button: window.frame, visible: visible)
         guard frame != panel.frame else { return }
         panel.setFrame(frame, display: true)
         panel.invalidateShadow()

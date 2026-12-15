@@ -42,6 +42,7 @@ struct SettingsPage: View {
                 .padding(.horizontal, Metric.menuInset)
                 .padding(.top, 2)
                 .padding(.bottom, Metric.menuInset)
+                .background(SlimScrollBars())
             }
         }
     }

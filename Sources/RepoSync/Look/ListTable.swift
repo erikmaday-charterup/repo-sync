@@ -146,6 +146,7 @@ private struct ListTableRow<Row: Identifiable>: View {
         .padding(.horizontal, Metric.rowInset)
         .contentShape(Rectangle())
         .background(FlatSelection())
+        .background(SlimScrollBars())
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)
     }

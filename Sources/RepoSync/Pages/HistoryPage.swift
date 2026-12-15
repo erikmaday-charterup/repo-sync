@@ -129,7 +129,7 @@ struct HistoryPage: View {
                     ))
                 }
             } else {
-                ScrollView { days.padding(.bottom, 12) }
+                ScrollView { days.padding(.bottom, 12).background(SlimScrollBars()) }
             }
         }
     }
