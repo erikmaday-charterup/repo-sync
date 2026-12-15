@@ -242,6 +242,7 @@ final class FolderDragTests: XCTestCase {
     }
 
     func testTheListStillScrollsUnderThePointer() throws {
+        try XCTSkipIf(CGDisplayIsAsleep(CGMainDisplayID()) != 0, "The display is asleep, and AppKit only scrolls while the screen refreshes")
         let menu = makeMenu(limit: 300) { show($0, offMain: (1...12).map { repo("service-\($0)") }) }
         menu.highlight.expand(.offMain)
         settle(menu)
