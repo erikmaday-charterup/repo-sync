@@ -58,4 +58,34 @@ final class LocalWorkRulesTests: XCTestCase {
         ]
         XCTAssertEqual(LocalWorkRules.staleBranchCount(items, now: now), 4)
     }
+
+    func testFailuresComeFirstSortedByNameThenItemsOldestFirst() {
+        let old = sample(kind: .commits(1), lastTouched: now.addingTimeInterval(-9 * day), repoName: "api")
+        let new = sample(kind: .uncommitted(2), lastTouched: now.addingTimeInterval(-day), repoName: "acme-web", branch: "main")
+        let failures = [
+            LocalWorkFailure(name: "reports", path: "/code/reports", part: .stashes, reason: "Timed out"),
+            LocalWorkFailure(name: "archive", path: "/code/archive", part: .folder, reason: LocalWorkCopy.folderMissing)
+        ]
+        let rows = LocalWorkRules.rows(LocalWork(items: [new, old], failures: failures), query: "")
+        XCTAssertEqual(rows.map(\.repo), ["archive", "reports", "api", "acme-web"])
+        XCTAssertEqual(rows.map(\.isFailure), [true, true, false, false])
+        XCTAssertEqual(rows[1].what, "Couldn't check stashes: Timed out")
+        XCTAssertEqual(rows[2].place, "feature/login-form")
+        let filtered = LocalWorkRules.rows(LocalWork(items: [new, old], failures: failures), query: "rep")
+        XCTAssertEqual(filtered.map(\.repo), ["reports"])
+    }
+
+    func testTheFooterCountsEachRepoOnceAndFoldersApart() {
+        let items = [
+            sample(kind: .commits(1), lastTouched: nil, repoName: "api"),
+            sample(kind: .stashes(1), lastTouched: nil, repoName: "api", branch: nil),
+            sample(kind: .uncommitted(1), lastTouched: nil, repoName: "web-app")
+        ]
+        let failures = [
+            LocalWorkFailure(name: "reports", path: "/code/reports", part: .stashes, reason: "Timed out"),
+            LocalWorkFailure(name: "reports", path: "/code/reports", part: .branches, reason: "Timed out"),
+            LocalWorkFailure(name: "archive", path: "/code/archive", part: .folder, reason: LocalWorkCopy.folderMissing)
+        ]
+        XCTAssertEqual(LocalWorkRules.counts(LocalWork(items: items, failures: failures)), LocalWorkCounts(repos: 2, failedRepos: 1, failedFolders: 1))
+    }
 }

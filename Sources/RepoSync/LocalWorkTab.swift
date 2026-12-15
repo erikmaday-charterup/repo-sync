@@ -1,17 +1,6 @@
 import AppKit
 import SwiftUI
 
-private struct LocalWorkRow: Identifiable {
-    let id: String
-    let repo: String
-    let place: String
-    let what: String
-    let lastTouched: Date?
-    let folder: String
-    let repoPath: String
-    let isFailure: Bool
-}
-
 struct LocalWorkTab: View {
     @EnvironmentObject private var model: AppModel
     let query: String
@@ -19,7 +8,7 @@ struct LocalWorkTab: View {
 
     var body: some View {
         let work = model.localWork
-        let rows = Self.rows(work, query: query)
+        let rows = LocalWorkRules.rows(work, query: query)
         let shownItems = rows.filter { !$0.isFailure }.count
 
         VStack(spacing: 0) {
@@ -76,14 +65,11 @@ struct LocalWorkTab: View {
     }
 
     private func footer(work: LocalWork, shownItems: Int) -> some View {
-        let repos = Set(work.items.map { RepoPaths.key($0.repoPath) }).count
-        let unreadable = work.failures.filter { $0.part != .folder }
-        let failedRepos = Set(unreadable.map { RepoPaths.key($0.path) }).count
-        let failedFolders = work.failures.count - unreadable.count
+        let counts = LocalWorkRules.counts(work)
         return HStack(spacing: 12) {
-            Text(LocalWorkCopy.footer(shown: shownItems, items: work.items.count, repos: repos))
+            Text(LocalWorkCopy.footer(shown: shownItems, items: work.items.count, repos: counts.repos))
             Spacer()
-            if let failures = LocalWorkCopy.failureFooter(repos: failedRepos, folders: failedFolders) { Text(failures) }
+            if let failures = LocalWorkCopy.failureFooter(repos: counts.failedRepos, folders: counts.failedFolders) { Text(failures) }
         }
         .font(.system(size: 11))
         .foregroundStyle(.secondary)
@@ -101,17 +87,5 @@ struct LocalWorkTab: View {
         } else if !work.isAllClear, let message = RepoTable.emptyMessage(scope: .localWork, query: query, shown: shownRows, loaded: model.liveLoaded) {
             Text(message).foregroundStyle(.secondary)
         }
-    }
-
-    // Failures come first so a repo that couldn't be checked is never missed behind a long list.
-    private static func rows(_ work: LocalWork, query: String) -> [LocalWorkRow] {
-        let failures = work.failures
-            .filter { LocalWorkRules.matches($0, query: query) }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-            .map { LocalWorkRow(id: $0.id, repo: $0.name, place: "", what: LocalWorkCopy.couldNotCheck($0), lastTouched: nil, folder: $0.path, repoPath: $0.path, isFailure: true) }
-        let items = LocalWorkRules.ordered(work.items)
-            .filter { LocalWorkRules.matches($0, query: query) }
-            .map { LocalWorkRow(id: $0.id, repo: $0.repoName, place: LocalWorkCopy.place($0), what: LocalWorkCopy.what($0.kind), lastTouched: $0.lastTouched, folder: $0.folder, repoPath: $0.repoPath, isFailure: false) }
-        return failures + items
     }
 }

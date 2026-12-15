@@ -52,6 +52,23 @@ struct LocalWork: Equatable {
     var isAllClear: Bool { items.isEmpty && failures.isEmpty }
 }
 
+struct LocalWorkRow: Equatable, Identifiable {
+    let id: String
+    let repo: String
+    let place: String
+    let what: String
+    let lastTouched: Date?
+    let folder: String
+    let repoPath: String
+    let isFailure: Bool
+}
+
+struct LocalWorkCounts: Equatable {
+    let repos: Int
+    let failedRepos: Int
+    let failedFolders: Int
+}
+
 struct MergedProof: Equatable {
     let merged: Bool
     let mergedHeads: [String]
@@ -99,5 +116,26 @@ enum LocalWorkRules {
         let needle = query.trimmingCharacters(in: .whitespaces)
         guard !needle.isEmpty else { return true }
         return fields.contains { $0.localizedCaseInsensitiveContains(needle) }
+    }
+
+    // Failures come first so a repo that couldn't be checked is never missed behind a long list.
+    static func rows(_ work: LocalWork, query: String) -> [LocalWorkRow] {
+        let failures = work.failures
+            .filter { matches($0, query: query) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            .map { LocalWorkRow(id: $0.id, repo: $0.name, place: "", what: LocalWorkCopy.couldNotCheck($0), lastTouched: nil, folder: $0.path, repoPath: $0.path, isFailure: true) }
+        let items = ordered(work.items)
+            .filter { matches($0, query: query) }
+            .map { LocalWorkRow(id: $0.id, repo: $0.repoName, place: LocalWorkCopy.place($0), what: LocalWorkCopy.what($0.kind), lastTouched: $0.lastTouched, folder: $0.folder, repoPath: $0.repoPath, isFailure: false) }
+        return failures + items
+    }
+
+    static func counts(_ work: LocalWork) -> LocalWorkCounts {
+        let unreadable = work.failures.filter { $0.part != .folder }
+        return LocalWorkCounts(
+            repos: Set(work.items.map { RepoPaths.key($0.repoPath) }).count,
+            failedRepos: Set(unreadable.map { RepoPaths.key($0.path) }).count,
+            failedFolders: work.failures.count - unreadable.count
+        )
     }
 }
