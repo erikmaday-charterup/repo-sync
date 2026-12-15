@@ -1,0 +1,248 @@
+import Foundation
+
+// One repo as the last refresh read it, kept so its rows can be made again when only an answer changed.
+struct CleanUpRead {
+    let repo: RepoRef
+    let entry: RepoLive
+    let branches: [LocalBranch]
+    // Read from the same listing as `entry.worktrees`.
+    let folders: [WorktreeDetails]
+    // Nil when git couldn't list them, so any branch could have one.
+    let stashed: Set<String>?
+}
+
+@MainActor
+extension AppModel {
+    static let pullRequestConcurrency = 4
+
+    var readyToCleanUp: Int { cleanUpItems.filter(\.startsTicked).count }
+
+    private var githubReach: GitHubReach {
+        if let setup, !setup.ghSignedIn { return .signedOut }
+        if case .unreachable = access { return .offline }
+        return isNetworkPathUp ? .reachable : .offline
+    }
+
+    // MARK: Reading
+
+    // `live` and `listings` hold each repo's entry at the same index, as `loadLive` reads them.
+    func loadCleanUp(_ repos: [RepoRef], live: [RepoLive], listings: [LocalBranches.Listing], folders: [WorktreeDetails]) async {
+        guard !isPreview else { return }
+        let foldersByRepo = Dictionary(grouping: folders, by: \.repoPath)
+        let listed = zip(zip(repos, live), listings).compactMap { pair, listing -> (repo: RepoRef, entry: RepoLive, branches: [LocalBranch])? in
+            guard !pair.0.excluded, case .listed(let branches) = listing else { return nil }
+            return (pair.0, pair.1, branches)
+        }
+        let reads = await concurrentMap(listed, limit: Self.inspectionConcurrency) { read in
+            CleanUpRead(
+                repo: read.repo, entry: read.entry, branches: read.branches, folders: foldersByRepo[read.repo.url.path] ?? [],
+                stashed: await Stashes.stashedBranches(in: read.repo.url)
+            )
+        }
+        cleanUpReads = Dictionary(reads.map { ($0.repo.url.path, $0) }, uniquingKeysWith: { first, _ in first })
+        await rebuildCleanUp(in: Set(cleanUpReads.keys))
+        cleanUpLoaded = true
+    }
+
+    // One at a time, each from what's known as it starts, so the last one to finish always has the newest answers.
+    func rebuildCleanUp(in repoPaths: Set<String>) async {
+        let earlier = cleanUpBuild
+        let build = Task {
+            await earlier?.value
+            await makeCleanUpItems(in: repoPaths)
+        }
+        cleanUpBuild = build
+        await build.value
+    }
+
+    private func makeCleanUpItems(in repoPaths: Set<String>) async {
+        let reads = repoPaths.compactMap { cleanUpReads[$0] }
+        let others = cleanUpItems.filter { !repoPaths.contains($0.repoPath) }
+        let checks = branchChecks, failed = failedBranchTips, checked = checkedFolders, reach = githubReach
+        let same = sameChanges, memory = cleanUpMemory, now = Date()
+        let found = await concurrentMap(reads, limit: Self.inspectionConcurrency) { read -> [CleanUpItem] in
+            guard let stashed = read.stashed else { return [] }
+            return await CleanUpReader.items(
+                repo: read.repo, entry: read.entry, branches: read.branches, worktrees: Self.withCheckedFolders(read.folders, checked), stashed: stashed,
+                checks: checks, failedTips: failed, reach: reach, same: same, memory: memory, now: now
+            )
+        }
+        let items = await Self.ordered(others + found.flatMap { $0 })
+        // A repo can have left the list meanwhile.
+        cleanUpItems = items.filter { cleanUpReads[$0.repoPath] != nil }
+        cleanUpReach = reach
+    }
+
+    private nonisolated static func ordered(_ items: [CleanUpItem]) async -> [CleanUpItem] {
+        CleanUpRules.ordered(items)
+    }
+
+    // The items say whether GitHub could be asked, so signing in or losing the connection changes them with nothing new to read.
+    func noteGitHubReach() async {
+        guard githubReach != cleanUpReach else { return }
+        await rebuildCleanUp(in: Set(cleanUpReads.keys))
+    }
+
+    // MARK: Folders outside the repos folders
+
+    // macOS may ask for access to them, so they're read only when the person asks.
+    func checkFolders(_ ids: Set<String>) async {
+        await readFolders(cleanUpItems.filter { ids.contains($0.id) }.compactMap(\.folder).filter { !$0.inspected })
+    }
+
+    func readFolders(_ folders: [WorktreeDetails]) async {
+        guard !folders.isEmpty else { return }
+        let read = await concurrentMap(folders, limit: Self.inspectionConcurrency) {
+            await WorktreeActions.details(repoName: $0.repoName, repo: URL(fileURLWithPath: $0.repoPath), worktree: $0.worktree)
+        }
+        checkedFolders = checkedFolders.merging(read.map { ($0.key, $0) }, uniquingKeysWith: { _, new in new })
+        worktreeDetails = Self.withCheckedFolders(worktreeDetails, checkedFolders)
+        await rebuildCleanUp(in: Set(folders.map(\.repoPath)))
+    }
+
+    // An answer about a folder that has since changed commit, branch or lock is forgotten, and so is a failure, since access can be allowed later.
+    func showWorktrees(_ details: [WorktreeDetails]) {
+        let unread = Dictionary(details.filter { !$0.inspected }.map { ($0.key, $0.worktree) }, uniquingKeysWith: { first, _ in first })
+        checkedFolders = checkedFolders.filter { $0.value.readError == nil && unread[$0.key] == $0.value.worktree }
+        worktreeDetails = Self.withCheckedFolders(details, checkedFolders)
+    }
+
+    private nonisolated static func withCheckedFolders(_ details: [WorktreeDetails], _ checked: [WorktreeKey: WorktreeDetails]) -> [WorktreeDetails] {
+        details.map { details in
+            guard let read = checked[details.key], read.worktree == details.worktree else { return details }
+            return details.withFolder(from: read)
+        }
+    }
+
+    // MARK: Asking GitHub
+
+    private struct BranchAsk {
+        let repo: RepoRef
+        let branch: LocalBranch
+        let defaultBranch: String
+        let key: String
+        // The Branches page's row for it, if it has one.
+        let leftover: LeftoverBranch?
+
+        func saved(in checks: [String: BranchCheck]) -> BranchCheck? {
+            BranchCheckCache.check(repoPath: repo.url.path, for: branch, defaultBranch: defaultBranch, in: checks)
+        }
+    }
+
+    private struct BranchAnswer {
+        let ask: BranchAsk
+        // Nil when the request failed.
+        let check: BranchCheck?
+    }
+
+    // Runs on what was read after this sync's fetch and publishes the answers; a failed request fails nothing in the sync.
+    func askAboutBranches(now: Date = Date()) async {
+        guard !isPreview else { return }
+        let asking = branchesToAsk(now: now)
+        let answers = asking.isEmpty ? [] : await ask(about: asking, now: now)
+
+        let before = branchChecks, failedBefore = failedBranchTips
+        let listed = cleanUpReads.values.reduce(into: [String: String]()) { tips, read in
+            tips.merge(BranchCheckCache.tips(of: read.branches, repoPath: read.repo.url.path), uniquingKeysWith: { first, _ in first })
+        }
+        let found = answers.compactMap { answer in answer.check.map { (answer.ask.key, $0) } }
+        let failures = answers.filter { $0.check == nil }.map { ($0.ask.key, $0.ask.branch.tip) }
+        let asked = Set(answers.map(\.ask.key))
+        // An answer for a branch that has moved since is dropped, and a branch not asked about this time keeps the failure it had.
+        let kept = BranchCheckCache.pruned(before.merging(found, uniquingKeysWith: { _, new in new }), keeping: listed)
+        failedBranchTips = failedBefore.filter { !asked.contains($0.key) && listed[$0.key] == $0.value }
+            .merging(failures, uniquingKeysWith: { _, new in new })
+        if kept != before {
+            branchChecks = kept
+            branchCheckStore.save(kept)
+        }
+        leftoverBranches = leftoverBranches.map(settledAgain)
+
+        let changed = answers.filter { answer in
+            let pulls = answer.ask.saved(in: before)?.pulls
+            guard let check = answer.check else { return pulls == nil && failedBefore[answer.ask.key] != answer.ask.branch.tip }
+            return check.pulls != pulls
+        }
+        // Local work and the back to main note read answers about leftover branches only.
+        let leftovers = changed.filter { $0.ask.leftover != nil && $0.check != nil }
+        await refreshBranchWork(repoKeys: Set(leftovers.map { RepoPaths.key($0.ask.repo.url.path) }))
+        if leftovers.contains(where: { $0.ask.leftover?.verdict == .checkedOut }) {
+            backToMainPlan = await inspectedPlan(paths: BackToMainPlanner.inspectionPaths(live))
+        }
+        let changedPaths = Set(changed.map(\.ask.repo.url.path))
+        if !changedPaths.isEmpty { await rebuildCleanUp(in: changedPaths) }
+    }
+
+    // Every listed branch that git alone doesn't keep, and the leftovers that the Branches page or Local work needs an answer for.
+    private func branchesToAsk(now: Date) -> [BranchAsk] {
+        let rows = Dictionary(grouping: cleanUpItems.filter(\.reason.dependsOnGitHub), by: \.repoPath).mapValues { Set($0.compactMap(\.branch)) }
+        let committed = Dictionary(grouping: localWork.items.filter(\.kind.isCommits), by: \.repoPath).mapValues { Set($0.compactMap(\.branch)) }
+        let leftovers = Dictionary(leftoverBranches.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return repos.filter { !$0.excluded }.flatMap { repo -> [BranchAsk] in
+            let path = repo.url.path
+            guard let read = cleanUpReads[path], read.entry.worktreesListed else { return [] }
+            return read.branches.compactMap { branch in
+                let leftover = leftovers[LeftoverBranch.id(repoPath: path, name: branch.name)]
+                let hasCommits = committed[path]?.contains(branch.name) == true
+                guard rows[path]?.contains(branch.name) == true || leftover.map({ Self.needsAnswer($0.verdict, hasCommits: hasCommits) }) == true else {
+                    return nil
+                }
+                let ask = BranchAsk(
+                    repo: repo, branch: branch, defaultBranch: read.entry.defaultBranch, key: BranchCheckCache.key(repoPath: path, branch: branch.name),
+                    leftover: leftover
+                )
+                return ask.saved(in: branchChecks)?.isDue(now: now) ?? true ? ask : nil
+            }
+        }
+    }
+
+    // A kept branch is asked about only so local work can leave merged work out; no answer ever makes it deletable.
+    private static func needsAnswer(_ verdict: BranchVerdict, hasCommits: Bool) -> Bool {
+        switch verdict {
+        case .checkedOut, .inWorktree, .hasStash: return hasCommits
+        case .mergedIntoDefault: return false
+        case .mergedInPullRequest, .neverPushed, .notMerged, .couldNotCheck, .notChecked: return true
+        }
+    }
+
+    private func settledAgain(_ branch: LeftoverBranch) -> LeftoverBranch {
+        switch branch.verdict {
+        case .checkedOut, .inWorktree, .hasStash, .mergedIntoDefault: return branch
+        case .mergedInPullRequest, .neverPushed, .notMerged, .couldNotCheck, .notChecked: break
+        }
+        guard let entry = cleanUpReads[branch.repoPath]?.entry else { return branch }
+        var unsettled = branch
+        unsettled.verdict = .notChecked
+        return BranchCheckCache.settled(
+            [unsettled], defaultBranch: entry.defaultBranch, worktreesListed: entry.worktreesListed, cache: branchChecks, failedTips: failedBranchTips
+        ).first ?? branch
+    }
+
+    // With no token it asks nothing. Once GitHub can't be reached or rejects the login, no further lookup starts; the branches left are asked at the next sync.
+    private func ask(about asking: [BranchAsk], now: Date) async -> [BranchAnswer] {
+        guard let client = await githubClient() else { return [] }
+        let stop = StopAsking()
+        let answers = await concurrentMap(asking, limit: Self.pullRequestConcurrency) { ask -> BranchAnswer? in
+            guard !stop.isSet else { return nil }
+            let repo = ask.repo, branch = ask.branch
+            let name = BranchAskName.name(for: branch, defaultBranch: ask.defaultBranch)
+            do {
+                let refs = try await client.pullRequests(owner: repo.movedTo ?? repo.owner, repo: repo.renamedTo ?? repo.githubName, head: name)
+                let pulls = await BranchChecks.pulls(refs, tip: branch.tip, in: repo.url)
+                return BranchAnswer(
+                    ask: ask, check: BranchCheck(tip: branch.tip, askedAs: name, wasGone: branch.state == .gone, checked: now, pulls: pulls)
+                )
+            } catch {
+                if error is URLError || error as? GitHubError == .unauthorized { stop.isSet = true }
+                self.log("Couldn't check \(branch.name) in \(repo.name) with GitHub: \(Self.describe(error))")
+                return BranchAnswer(ask: ask, check: nil)
+            }
+        }
+        return answers.compactMap { $0 }
+    }
+}
+
+@MainActor
+private final class StopAsking {
+    var isSet = false
+}

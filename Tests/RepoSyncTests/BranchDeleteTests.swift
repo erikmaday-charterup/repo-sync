@@ -14,7 +14,7 @@ final class BranchDeleteTests: XCTestCase {
         clone = try world.clone("acme-web", "api", into: "Code")
         let tip = try world.makeLeftoverBranch("fix/rate-limits", in: clone, org: "acme-web", name: "api", merged: .mergeCommit)
         leftover = LeftoverBranch(
-            repoName: "api", repoPath: clone.path, name: "fix/rate-limits", upstream: "fix/rate-limits", tip: tip, verdict: .mergedIntoDefault("main")
+            repoName: "api", repoPath: clone.path, name: "fix/rate-limits", askName: "fix/rate-limits", tip: tip, verdict: .mergedIntoDefault("main")
         )
     }
 
@@ -84,7 +84,7 @@ final class BranchDeleteTests: XCTestCase {
         XCTAssertTrue(try world.git(["worktree", "list", "--porcelain"], in: clone).contains("detached"))
 
         let rebasing = LeftoverBranch(
-            repoName: "api", repoPath: clone.path, name: "fix/rate-limits", upstream: "fix/rate-limits", tip: moved, verdict: .mergedIntoDefault("main")
+            repoName: "api", repoPath: clone.path, name: "fix/rate-limits", askName: "fix/rate-limits", tip: moved, verdict: .mergedIntoDefault("main")
         )
         let outcome = await BranchDelete.delete(rebasing, repo: clone)
         XCTAssertEqual(outcome, .inUse)
@@ -109,7 +109,7 @@ final class BranchDeleteTests: XCTestCase {
         XCTAssertThrowsError(try world.git(["rebase", "--update-refs", "conflict"], in: tree))
 
         let stacked = LeftoverBranch(
-            repoName: "api", repoPath: clone.path, name: "fix/stack-base", upstream: "fix/stack-base", tip: base, verdict: .mergedIntoDefault("main")
+            repoName: "api", repoPath: clone.path, name: "fix/stack-base", askName: "fix/stack-base", tip: base, verdict: .mergedIntoDefault("main")
         )
         let outcome = await BranchDelete.delete(stacked, repo: clone)
         XCTAssertEqual(outcome, .inUse)
@@ -159,7 +159,7 @@ final class BranchDeleteTests: XCTestCase {
 
     func testANameThatLooksLikeAnOptionIsOnlyEverAName() async throws {
         try world.git(["update-ref", "refs/heads/-D", leftover.tip], in: clone)
-        let dashed = LeftoverBranch(repoName: "api", repoPath: clone.path, name: "-D", upstream: "-D", tip: leftover.tip, verdict: .mergedIntoDefault("main"))
+        let dashed = LeftoverBranch(repoName: "api", repoPath: clone.path, name: "-D", askName: "-D", tip: leftover.tip, verdict: .mergedIntoDefault("main"))
         let outcome = await BranchDelete.delete(dashed, repo: clone)
         XCTAssertEqual(outcome, .deleted)
         XCTAssertThrowsError(try world.git(["rev-parse", "--verify", "--quiet", "refs/heads/-D"], in: clone))
@@ -168,7 +168,7 @@ final class BranchDeleteTests: XCTestCase {
     }
 
     func testATipThatIsNotACommitIdDeletesNothing() async throws {
-        let forged = LeftoverBranch(repoName: "api", repoPath: clone.path, name: "fix/rate-limits", upstream: "fix/rate-limits", tip: "--no-deref", verdict: .mergedIntoDefault("main"))
+        let forged = LeftoverBranch(repoName: "api", repoPath: clone.path, name: "fix/rate-limits", askName: "fix/rate-limits", tip: "--no-deref", verdict: .mergedIntoDefault("main"))
         let outcome = await BranchDelete.delete(forged, repo: clone)
         XCTAssertEqual(outcome, .changed)
         XCTAssertNotEqual(try world.git(["branch", "--list", "fix/rate-limits"], in: clone), "")

@@ -485,7 +485,7 @@ enum Headless {
         let code = sampleHome.appendingPathComponent("Code")
         func branch(_ repo: String, _ name: String, _ verdict: BranchVerdict) -> LeftoverBranch {
             LeftoverBranch(
-                repoName: repo, repoPath: code.appendingPathComponent(repo).path, name: name, upstream: "origin/\(name)",
+                repoName: repo, repoPath: code.appendingPathComponent(repo).path, name: name, askName: name,
                 tip: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", verdict: verdict
             )
         }
@@ -542,7 +542,7 @@ enum Headless {
         let branchesBefore = model.leftoverBranches
         model.showPreviewBranches([
             LeftoverBranch(
-                repoName: "api", repoPath: code.appendingPathComponent("api").path, name: "fix/rate-limits", upstream: "origin/fix/rate-limits",
+                repoName: "api", repoPath: code.appendingPathComponent("api").path, name: "fix/rate-limits", askName: "fix/rate-limits",
                 tip: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", verdict: .mergedInPullRequest(412)
             )
         ])
@@ -621,7 +621,7 @@ enum Headless {
         var leftovers: [LeftoverBranch] {
             live.map { repo in
                 LeftoverBranch(
-                    repoName: repo.name, repoPath: repo.path, name: repo.branch, upstream: "origin/" + repo.branch,
+                    repoName: repo.name, repoPath: repo.path, name: repo.branch, askName: repo.branch,
                     tip: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", verdict: .mergedInPullRequest(412)
                 )
             }

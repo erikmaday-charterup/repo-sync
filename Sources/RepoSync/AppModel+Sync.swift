@@ -23,6 +23,7 @@ extension AppModel {
         progress = (0, 0)
         let sync = Task {
             await runSync(trigger: trigger, cloning: cloning)
+            await noteGitHubReach()
             isSyncing = false
             pruneLeftFolders()
             updateLeftRepos()
@@ -238,7 +239,7 @@ extension AppModel {
         logSummary(duration: Date().timeIntervalSince(started))
         announce(news)
         await loadLive()
-        await checkLeftoverBranches()
+        await askAboutBranches()
     }
 
     // In a task of its own, so going to sleep cancels the pulls and never the rest of the sync.

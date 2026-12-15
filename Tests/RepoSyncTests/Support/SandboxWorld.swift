@@ -135,6 +135,11 @@ final class SandboxWorld {
         setMarker(SandboxGitHub.pullsUnreachableMarker, on)
     }
 
+    // gh has no saved login.
+    func setSignedOut(_ on: Bool) {
+        setMarker(SandboxGitHub.signedOutMarker, on)
+    }
+
     var pullRequestLookups: Int {
         (try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(SandboxGitHub.pullsRequestsFolderName).path))?.count ?? 0
     }
@@ -237,7 +242,8 @@ final class SandboxWorld {
         awakeTime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         isDisplayAwake: @escaping () -> Bool = { true },
         notifier: Notifier = .silent,
-        firstNetworkReport: (() async -> Void)? = nil
+        firstNetworkReport: (() async -> Void)? = nil,
+        onCreate: (AppModel) -> Void = { _ in }
     ) async throws -> AppModel {
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         // Checks after wake or a network return run at once, so none is left waiting on the real clock after a test.
@@ -246,6 +252,7 @@ final class SandboxWorld {
             syncRepo: syncRepo, probeAccess: probeAccess, awakeTime: awakeTime, isDisplayAwake: isDisplayAwake, notifier: notifier, locateApp: { _ in nil },
             watchesSystem: false, firstNetworkReport: firstNetworkReport
         )
+        onCreate(model)
         return await started(model)
     }
 

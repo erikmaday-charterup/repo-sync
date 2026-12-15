@@ -19,7 +19,7 @@ final class BranchCopyTests: XCTestCase {
     }
 
     func testTheFilterMatchesRepoAndBranchNames() {
-        let branch = LeftoverBranch(repoName: "acme-web", repoPath: "/Code/acme-web", name: "fix/rate-limits", upstream: "origin/fix/rate-limits", tip: "a1b2c3d", verdict: .notMerged)
+        let branch = LeftoverBranch(repoName: "acme-web", repoPath: "/Code/acme-web", name: "fix/rate-limits", askName: "origin/fix/rate-limits", tip: "a1b2c3d", verdict: .notMerged)
         XCTAssertTrue(BranchesPage.matches(branch, query: ""))
         XCTAssertTrue(BranchesPage.matches(branch, query: " ACME "))
         XCTAssertTrue(BranchesPage.matches(branch, query: "rate"))

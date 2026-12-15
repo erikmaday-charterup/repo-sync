@@ -12,12 +12,12 @@ final class BranchChecksTests: XCTestCase {
         BranchCheck.Pull(ref: PullRequestRef(number: number, headSHA: head ?? a, state: state, base: base), containsTip: containsTip)
     }
 
-    private func check(_ pulls: [BranchCheck.Pull], tip: String? = nil, askedAs: String = "feature/x", age: TimeInterval = 0) -> BranchCheck {
-        BranchCheck(tip: tip ?? a, askedAs: askedAs, checked: now.addingTimeInterval(-age), pulls: pulls)
+    private func check(_ pulls: [BranchCheck.Pull], tip: String? = nil, askedAs: String = "feature/x", wasGone: Bool = true, age: TimeInterval = 0) -> BranchCheck {
+        BranchCheck(tip: tip ?? a, askedAs: askedAs, wasGone: wasGone, checked: now.addingTimeInterval(-age), pulls: pulls)
     }
 
-    private func leftover(tip: String? = nil, name: String = "feature/x", upstream: String = "feature/x", verdict: BranchVerdict = .notChecked) -> LeftoverBranch {
-        LeftoverBranch(repoName: "api", repoPath: "/code/api", name: name, upstream: upstream, tip: tip ?? a, verdict: verdict)
+    private func leftover(tip: String? = nil, name: String = "feature/x", askName: String = "feature/x", verdict: BranchVerdict = .notChecked) -> LeftoverBranch {
+        LeftoverBranch(repoName: "api", repoPath: "/code/api", name: name, askName: askName, tip: tip ?? a, verdict: verdict)
     }
 
     private let key = BranchCheckCache.key(repoPath: "/code/api", branch: "feature/x")
@@ -107,15 +107,43 @@ final class BranchChecksTests: XCTestCase {
         XCTAssertEqual(BranchCheckCache.check(repoPath: "/code/api", branch: "feature/x", tip: a, in: [key: stale]), stale)
         XCTAssertNil(BranchCheckCache.check(repoPath: "/code/api", branch: "feature/x", tip: b, in: [key: stale]))
         XCTAssertNil(BranchCheckCache.check(repoPath: "/code/api", branch: "feature/y", tip: a, in: [key: stale]))
-        XCTAssertEqual(BranchCheckCache.pruned([key: stale], keeping: []), [:])
+    }
+
+    func testAnAnswerIsKeptOnlyWhileItsBranchIsListedAtTheSameCommit() {
+        let saved = [key: check([pull(88, .merged)])]
+        let listed = { (tip: String) in [LocalBranch(name: "feature/x", tip: tip, upstream: "", state: .none, tipDate: nil)] }
+        XCTAssertEqual(BranchCheckCache.pruned(saved, keeping: BranchCheckCache.tips(of: listed(a), repoPath: "/code/api")), saved)
+        XCTAssertEqual(BranchCheckCache.pruned(saved, keeping: BranchCheckCache.tips(of: listed(b), repoPath: "/code/api")), [:])
+        XCTAssertEqual(BranchCheckCache.pruned(saved, keeping: BranchCheckCache.tips(of: listed(a), repoPath: "/code/web-app")), [:])
+        XCTAssertEqual(BranchCheckCache.pruned(saved, keeping: [:]), [:])
     }
 
     func testAnAnswerAskedUnderAnotherNameCountsAsNoAnswer() {
         let saved = [key: check([pull(88, .merged)], askedAs: "feature/old-name")]
-        XCTAssertNil(BranchCheckCache.check(for: leftover(), in: saved))
-        XCTAssertNotNil(BranchCheckCache.check(for: leftover(upstream: "feature/old-name"), in: saved))
-        let settled = BranchCheckCache.settled([leftover()], defaultBranch: "main", worktreesListed: true, cache: saved, failedTips: [:])
-        XCTAssertEqual(settled.map(\.verdict), [.notChecked])
+        XCTAssertNil(answer(for: "refs/remotes/origin/feature/x", in: saved))
+        XCTAssertNotNil(answer(for: "refs/remotes/origin/feature/old-name", in: saved))
+        let branches = [leftover(), leftover(askName: "feature/old-name")]
+        let settled = BranchCheckCache.settled(branches, defaultBranch: "main", worktreesListed: true, cache: saved, failedTips: [:])
+        XCTAssertEqual(settled.map(\.verdict), [.notChecked, .mergedInPullRequest(88)])
+    }
+
+    private func answer(for upstream: String, _ state: UpstreamState = .gone, in saved: [String: BranchCheck]) -> BranchCheck? {
+        let branch = LocalBranch(name: "feature/x", tip: a, upstream: upstream, state: state, tipDate: nil)
+        return BranchCheckCache.check(repoPath: "/code/api", for: branch, defaultBranch: "main", in: saved)
+    }
+
+    // Its pull request can have merged as the branch went, so only a merge already seen still counts.
+    func testAnAnswerFromBeforeTheBranchWentFromGitHubCountsAsNoAnswer() {
+        let upstream = "refs/remotes/origin/feature/x"
+        for pulls in [[], [pull(13, .open)], [pull(88, .merged, containsTip: false)]] {
+            let saved = [key: check(pulls, wasGone: false)]
+            XCTAssertNotNil(answer(for: upstream, .inStep, in: saved))
+            XCTAssertNil(answer(for: upstream, in: saved))
+            let settled = BranchCheckCache.settled([leftover()], defaultBranch: "main", worktreesListed: true, cache: saved, failedTips: [:])
+            XCTAssertEqual(settled.map(\.verdict), [.notChecked])
+        }
+        let merged = [key: check([pull(88, .merged)], wasGone: false)]
+        XCTAssertNotNil(answer(for: upstream, in: merged))
     }
 
     func testBranchAskNameIsTheTrackedNameOnOriginElseTheBranchsOwn() {
@@ -129,8 +157,8 @@ final class BranchChecksTests: XCTestCase {
 
     func testNothingIsDeletableOrSettledInARepoWhoseWorktreesCouldntBeListed() {
         let branches = [
-            leftover(name: "chore/typos", upstream: "chore/typos", verdict: .mergedIntoDefault("main")),
-            leftover(), leftover(name: "wip", upstream: "wip", verdict: .hasStash),
+            leftover(name: "chore/typos", askName: "chore/typos", verdict: .mergedIntoDefault("main")),
+            leftover(), leftover(name: "wip", askName: "wip", verdict: .hasStash),
         ]
         let cache = [key: check([pull(88, .merged)])]
 

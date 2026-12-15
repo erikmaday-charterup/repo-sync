@@ -258,6 +258,19 @@ final class LocalWorkEndToEndTests: XCTestCase {
         XCTAssertEqual(model.localWork.items, [])
     }
 
+    func testAnAnswerAskedUnderAnotherNameIsNoProof() async throws {
+        let api = try world.folder("Code").appendingPathComponent("api")
+        try mergedGoneBranch(in: api)
+        let model = try await world.launch()
+        await sync(model)
+        guard case .listed(let branches) = await LocalBranches.list(in: api) else { return XCTFail("unreadable") }
+        let branch = try XCTUnwrap(branches.first { $0.name == "feature/login-form" })
+        let renamed = LocalBranch(name: branch.name, tip: branch.tip, upstream: "refs/remotes/origin/feature/old-name", state: .gone, tipDate: nil)
+        let proofs = { (branch: LocalBranch) in model.mergedProofs(repoPath: api.path, defaultBranch: "main", branches: [branch]).mapValues(\.merged) }
+        XCTAssertEqual(proofs(branch), ["feature/login-form": true])
+        XCTAssertEqual(proofs(renamed), [:])
+    }
+
     func testOneCommitAfterAMergedPullRequestReadsAsOneCommit() async throws {
         let api = try world.folder("Code").appendingPathComponent("api")
         let tip = try world.makeLeftoverBranch("feature/login-form", in: api, org: "acme-web", name: "api", merged: .squash)

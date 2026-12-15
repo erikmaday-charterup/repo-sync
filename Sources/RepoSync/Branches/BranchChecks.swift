@@ -46,12 +46,16 @@ struct BranchCheck: Codable, Equatable {
 
     let tip: String
     let askedAs: String
+    // GitHub no longer had the branch when it was asked.
+    let wasGone: Bool
     let checked: Date
     let pulls: [Pull]
 
+    // Merged pull requests stay merged, whatever happens to the branch after.
+    var provesTip: Bool { pulls.contains { $0.ref.state == .merged && $0.containsTip } }
+
     func isDue(now: Date) -> Bool {
-        let provesTip = pulls.contains { $0.ref.state == .merged && $0.containsTip }
-        return now.timeIntervalSince(checked) >= (provesTip ? Self.mergedAfter : Self.otherAfter)
+        now.timeIntervalSince(checked) >= (provesTip ? Self.mergedAfter : Self.otherAfter)
     }
 }
 
@@ -62,8 +66,10 @@ enum BranchCheckCache {
         RepoPaths.key(repoPath) + keySeparator + branch
     }
 
-    static func key(_ branch: LeftoverBranch) -> String {
-        key(repoPath: branch.repoPath, branch: branch.name)
+    // Each branch's commit by its key, with the repo's path worked out once.
+    static func tips(of branches: [LocalBranch], repoPath: String) -> [String: String] {
+        let start = RepoPaths.key(repoPath) + keySeparator
+        return Dictionary(branches.map { (start + $0.name, $0.tip) }, uniquingKeysWith: { first, _ in first })
     }
 
     // A due answer is still returned; due only means it is asked again at the next sync.
@@ -72,19 +78,24 @@ enum BranchCheckCache {
         return saved
     }
 
-    static func check(for branch: LeftoverBranch, in cache: [String: BranchCheck]) -> BranchCheck? {
-        check(repoPath: branch.repoPath, branch: branch.name, tip: branch.tip, in: cache).flatMap { $0.askedAs == branch.upstream ? $0 : nil }
+    // A pull request can merge just as its branch is deleted, so an answer from before the branch went only counts when it already proves it.
+    static func check(
+        repoPath: String, branch: String, tip: String, askedAs name: String, isGone: Bool, in cache: [String: BranchCheck]
+    ) -> BranchCheck? {
+        guard let saved = check(repoPath: repoPath, branch: branch, tip: tip, in: cache), saved.askedAs == name,
+              !isGone || saved.wasGone || saved.provesTip else { return nil }
+        return saved
     }
 
     static func check(repoPath: String, for branch: LocalBranch, defaultBranch: String, in cache: [String: BranchCheck]) -> BranchCheck? {
-        check(repoPath: repoPath, branch: branch.name, tip: branch.tip, in: cache).flatMap {
-            $0.askedAs == BranchAskName.name(for: branch, defaultBranch: defaultBranch) ? $0 : nil
-        }
+        check(
+            repoPath: repoPath, branch: branch.name, tip: branch.tip, askedAs: BranchAskName.name(for: branch, defaultBranch: defaultBranch),
+            isGone: branch.state == .gone, in: cache
+        )
     }
 
-    static func pruned(_ cache: [String: BranchCheck], keeping branches: [LeftoverBranch]) -> [String: BranchCheck] {
-        let tips = Dictionary(branches.map { (key($0), $0.tip) }, uniquingKeysWith: { first, _ in first })
-        return cache.filter { tips[$0.key] == $0.value.tip }
+    static func pruned(_ cache: [String: BranchCheck], keeping tips: [String: String]) -> [String: BranchCheck] {
+        cache.filter { tips[$0.key] == $0.value.tip }
     }
 
     // Unlisted worktrees could hide a checked-out branch, so nothing in that repo is deletable or settled.
@@ -98,9 +109,10 @@ enum BranchCheckCache {
                 return settled
             }
             guard branch.verdict == .notChecked else { return settled }
-            if let saved = check(for: branch, in: cache) {
+            // A leftover is one GitHub no longer has.
+            if let saved = check(repoPath: branch.repoPath, branch: branch.name, tip: branch.tip, askedAs: branch.askName, isGone: true, in: cache) {
                 settled.verdict = BranchChecks.verdict(pulls: saved.pulls, defaultBranch: defaultBranch)
-            } else if failedTips[key(branch)] == branch.tip {
+            } else if failedTips[key(repoPath: branch.repoPath, branch: branch.name)] == branch.tip {
                 settled.verdict = .couldNotCheck
             }
             return settled

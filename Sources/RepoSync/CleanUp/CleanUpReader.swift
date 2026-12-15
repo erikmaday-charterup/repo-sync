@@ -1,11 +1,21 @@
+import CryptoKit
 import Foundation
+
+// Whether GitHub can be asked about pull requests now.
+enum GitHubReach { case reachable, offline, signedOut }
 
 enum CleanUpReader {
     // What one read of the repo tells about all its branches.
     private struct RepoFacts {
+        let remotes: RemoteRefs?
         let merged: MergedBranches?
-        let originBranches: Set<String>?
         let rebases: RebaseState?
+    }
+
+    private struct RemoteRefs {
+        let originBranches: Set<String>
+        // Changes when any remote's branch does.
+        let digest: SHA256.Digest
     }
 
     private struct MergedBranches {
@@ -18,7 +28,7 @@ enum CleanUpReader {
     private static let quickTimeout: TimeInterval = 10
     // A ref name can't contain a space.
     private static let fieldSeparator: Character = " "
-    private static let mergedFormat = "--format=%(objectname)\(fieldSeparator)%(refname)"
+    private static let refFormat = "--format=%(objectname)\(fieldSeparator)%(refname)"
     // `git cherry` starts a commit with a plus when its changes are missing.
     private static let onDefaultMark = "- "
     private static let reflogDateStart = "@{"
@@ -28,7 +38,7 @@ enum CleanUpReader {
 
     static func items(
         repo: RepoRef, entry: RepoLive, branches: [LocalBranch], worktrees: [WorktreeDetails], stashed: Set<String>,
-        checks: [String: BranchCheck], failedTips: [String: String], same: SameChangesCache, now: Date
+        checks: [String: BranchCheck], failedTips: [String: String], reach: GitHubReach, same: SameChangesCache, memory: CleanUpMemory, now: Date
     ) async -> [CleanUpItem] {
         guard entry.worktreesListed else { return [] }
         // Details read before a folder changed branch, commit or lock say nothing about it now, so its branch is left out.
@@ -44,10 +54,13 @@ enum CleanUpReader {
         }
         guard !listed.isEmpty else { return CleanUpRules.ordered(items) }
 
+        // The remotes are read before anything counted against them, so a fetch in between is noticed at the next read.
         let shared = RepoFacts(
-            merged: await mergedBranches(defaultBranch: entry.defaultBranch, in: repo.url), originBranches: await originBranches(in: repo.url),
+            remotes: await remoteRefs(in: repo.url), merged: await mergedBranches(defaultBranch: entry.defaultBranch, in: repo.url),
             rebases: await RebaseState.read(in: repo.url)
         )
+        let known = await memory.readings(of: repo.url)
+        var readings: [String: BranchReadings] = [:]
         for branch in listed {
             let own = current.filter { $0.worktree.branch == branch.name }
             let present = own.filter { !WorktreeListing.canClear($0) }
@@ -60,24 +73,34 @@ enum CleanUpReader {
             facts.isRebaseUnknown = shared.rebases == nil
             facts.isStashed = stashed.contains(branch.name)
             facts.pulls = BranchCheckCache.check(repoPath: repo.url.path, for: branch, defaultBranch: entry.defaultBranch, in: checks)?.pulls
-            facts.hasAskFailed = failedTips[BranchCheckCache.key(repoPath: repo.url.path, branch: branch.name)] == branch.tip
+            facts.hasAskFailed = reach == .signedOut || failedTips[BranchCheckCache.key(repoPath: repo.url.path, branch: branch.name)] == branch.tip
             facts.isMergedIntoDefault = shared.merged.map { $0.tips[branch.name] == branch.tip }
-            facts.onlyHereCommits = await onlyHereCommits(branch, facts: facts, in: repo.url)
+            let mergedHeads = facts.pulls?.filter { $0.ref.state == .merged }.map(\.ref.headSHA) ?? []
+            let earlier = known[branch.name]?.standing(tip: branch.tip, remotes: shared.remotes?.digest, mergedHeads: mergedHeads)
+            facts.onlyHereCommits = await onlyHereCommits(branch, facts: facts, mergedHeads: mergedHeads, known: earlier?.onlyHereCommits, in: repo.url)
             facts.isGoneFromGitHub = branch.state == .gone
-            facts.isNeverPushed = isNeverPushed(branch, defaultBranch: entry.defaultBranch, originBranches: shared.originBranches)
-            facts.lastMoved = await lastMoved(branch, in: repo.url)
+            facts.isNeverPushed = isNeverPushed(branch, defaultBranch: entry.defaultBranch, originBranches: shared.remotes?.originBranches)
+            facts.lastMoved = await lastMoved(branch, known: earlier?.lastMoved, in: repo.url)
             if CleanUpRules.reasonWithoutComparing(facts) == nil, let merged = shared.merged {
                 facts.hasSameChanges = await same.hasSameChanges(tip: branch.tip, defaultTip: merged.defaultTip, in: repo.url) ?? false
             }
             let reason = CleanUpRules.reason(facts)
-            let unmerged = await unmergedCommits(branch, facts: facts, reason: reason, defaultTip: shared.merged?.defaultTip, in: repo.url)
+            let isAllMerged = reason.group == .ready || facts.isMergedIntoDefault == true
+            let unmerged = isAllMerged ? earlier?.unmergedCommits
+                : await unmergedCommits(branch, defaultTip: shared.merged?.defaultTip, known: earlier?.unmergedCommits, in: repo.url)
+            readings[branch.name] = BranchReadings(
+                tip: branch.tip, remotes: shared.remotes?.digest, mergedHeads: mergedHeads, lastMoved: facts.lastMoved,
+                onlyHereCommits: facts.onlyHereCommits, unmergedCommits: unmerged
+            )
             items.append(CleanUpItem(
                 repoName: repo.name, repoPath: repo.url.path, branch: branch.name, tip: branch.tip,
                 tracking: branch.upstream.isEmpty ? nil : branch.upstream, folder: facts.folder, missingEntry: own.first(where: WorktreeListing.canClear),
-                reason: reason, startsTicked: CleanUpRules.startsTicked(facts, reason: reason, now: now), unmergedCommits: unmerged,
+                reason: reason, startsTicked: reach == .reachable && CleanUpRules.startsTicked(facts, reason: reason, now: now),
+                unmergedCommits: isAllMerged ? 0 : unmerged ?? unreadCount,
                 onlyHereCommits: facts.onlyHereCommits ?? unreadCount, lastMoved: facts.lastMoved
             ))
         }
+        await memory.remember(readings, of: repo.url)
         return CleanUpRules.ordered(items)
     }
 
@@ -112,22 +135,29 @@ enum CleanUpReader {
     private static func mergedBranches(defaultBranch: String, in repo: URL) async -> MergedBranches? {
         let defaultRef = BranchAskName.originPrefix + defaultBranch
         let result = await Git.run(
-            ["for-each-ref", "--merged=\(defaultRef)", mergedFormat, LocalBranches.localRefsPrefix, defaultRef], in: repo, timeout: timeout
+            ["for-each-ref", "--merged=\(defaultRef)", refFormat, LocalBranches.localRefsPrefix, defaultRef], in: repo, timeout: timeout
         )
         guard result.ok else { return nil }
-        let refs = result.stdout.split(separator: "\n").compactMap { line -> (ref: String, tip: String)? in
-            let fields = line.split(separator: fieldSeparator, maxSplits: 1).map(String.init)
-            return fields.count == 2 ? (fields[1], fields[0]) : nil
-        }
+        let refs = Self.refs(in: result.stdout)
         guard let defaultTip = refs.first(where: { $0.ref == defaultRef })?.tip else { return nil }
         let local = refs.filter { $0.ref.hasPrefix(LocalBranches.localRefsPrefix) }
             .map { (String($0.ref.dropFirst(LocalBranches.localRefsPrefix.count)), $0.tip) }
         return MergedBranches(defaultTip: defaultTip, tips: Dictionary(local, uniquingKeysWith: { first, _ in first }))
     }
 
-    private static func originBranches(in repo: URL) async -> Set<String>? {
-        let result = await Git.run(["for-each-ref", "--format=%(refname:lstrip=3)", BranchAskName.originPrefix], in: repo, timeout: quickTimeout)
-        return result.ok ? Set(result.stdout.split(separator: "\n").map(String.init)) : nil
+    private static func remoteRefs(in repo: URL) async -> RemoteRefs? {
+        let result = await Git.run(["for-each-ref", refFormat, LocalBranches.remoteRefsPrefix], in: repo, timeout: quickTimeout)
+        guard result.ok else { return nil }
+        let origin = refs(in: result.stdout).filter { $0.ref.hasPrefix(BranchAskName.originPrefix) }
+            .map { String($0.ref.dropFirst(BranchAskName.originPrefix.count)) }
+        return RemoteRefs(originBranches: Set(origin), digest: SHA256.hash(data: Data(result.stdout.utf8)))
+    }
+
+    private static func refs(in output: String) -> [(ref: String, tip: String)] {
+        output.split(separator: "\n").compactMap { line in
+            let fields = line.split(separator: fieldSeparator, maxSplits: 1).map(String.init)
+            return fields.count == 2 ? (fields[1], fields[0]) : nil
+        }
     }
 
     // MARK: Reading a branch
@@ -137,22 +167,24 @@ enum CleanUpReader {
         return !originBranches.contains(BranchAskName.name(for: branch, defaultBranch: defaultBranch))
     }
 
-    private static func onlyHereCommits(_ branch: LocalBranch, facts: CleanUpFacts, in repo: URL) async -> Int? {
-        let merged = facts.pulls?.filter { $0.ref.state == .merged } ?? []
-        if facts.isMergedIntoDefault == true || !branch.mayHaveLocalCommits || merged.contains(where: \.containsTip) { return 0 }
-        return await LocalWorkReader.commitsOffRemotes(tip: branch.tip, in: repo, excluding: merged.map(\.ref.headSHA))
+    private static func onlyHereCommits(
+        _ branch: LocalBranch, facts: CleanUpFacts, mergedHeads: [String], known: Int?, in repo: URL
+    ) async -> Int? {
+        let isInMergedPull = facts.pulls?.contains { $0.ref.state == .merged && $0.containsTip } ?? false
+        if facts.isMergedIntoDefault == true || !branch.mayHaveLocalCommits || isInMergedPull { return 0 }
+        if let known { return known }
+        return await LocalWorkReader.commitsOffRemotes(tip: branch.tip, in: repo, excluding: mergedHeads)
     }
 
-    private static func unmergedCommits(
-        _ branch: LocalBranch, facts: CleanUpFacts, reason: CleanUpReason, defaultTip: String?, in repo: URL
-    ) async -> Int {
-        if reason.group == .ready || facts.isMergedIntoDefault == true { return 0 }
-        guard let defaultTip else { return unreadCount }
-        return await count([range(from: defaultTip, to: branch.tip)], in: repo) ?? unreadCount
+    private static func unmergedCommits(_ branch: LocalBranch, defaultTip: String?, known: Int?, in repo: URL) async -> Int? {
+        guard let defaultTip else { return nil }
+        if let known { return known }
+        return await count([range(from: defaultTip, to: branch.tip)], in: repo)
     }
 
     // When the branch last moved, or its last commit's date with no reflog. Nil when git couldn't say.
-    private static func lastMoved(_ branch: LocalBranch, in repo: URL) async -> Date? {
+    private static func lastMoved(_ branch: LocalBranch, known: Date?, in repo: URL) async -> Date? {
+        if let known { return known }
         let result = await Git.run(
             ["reflog", "show", "-1", "--date=unix", "--format=%gd", LocalBranches.localRefsPrefix + branch.name, "--"], in: repo, timeout: quickTimeout
         )

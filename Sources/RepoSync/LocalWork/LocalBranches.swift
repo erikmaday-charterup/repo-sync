@@ -33,6 +33,12 @@ enum LocalBranches {
     private static let behindMarker = "behind"
     private static let timedOutReason = "Timed out"
 
+    // A full ref's branch, without its remote's name.
+    static func shortName(ofRef ref: String) -> String {
+        guard ref.hasPrefix(remoteRefsPrefix) else { return ref.hasPrefix(localRefsPrefix) ? String(ref.dropFirst(localRefsPrefix.count)) : ref }
+        return String(ref.dropFirst(remoteRefsPrefix.count).drop { $0 != "/" }.dropFirst())
+    }
+
     static func list(in repo: URL) async -> Listing {
         let result = await Git.run(["for-each-ref", "--format=\(format)", localRefsPrefix], in: repo, timeout: 10)
         if result.timedOut { return .unreadable(timedOutReason) }

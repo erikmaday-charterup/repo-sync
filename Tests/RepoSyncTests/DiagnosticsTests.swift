@@ -693,6 +693,8 @@ final class CopyDiagnosticsTests: XCTestCase {
         let stashed = "plantedstash"
         try Data("change".utf8).write(to: clone.appendingPathComponent("notes.txt"))
         try world.git(["stash", "push", "-q", "-u", "-m", BackToMainRunner.stashMarker + stashed], in: clone)
+        try world.git(["branch", "plantedlocal"], in: clone)
+        try world.git(["push", "-q", "-u", "origin", "plantedlocal:plantedtracked"], in: clone)
         var state = try JSONDecoder().decode(PersistedState.self, from: Data(contentsOf: first.stateURL))
         let inFolder = { (name: String) in self.world.path("\(Self.folder)/\(name)") }
         state.pendingDeletionPaths = [inFolder("planteddeleted")]
@@ -719,7 +721,7 @@ final class CopyDiagnosticsTests: XCTestCase {
         XCTAssertEqual(missing([
             Self.org, SandboxGitHub.login, "plantedowner2", "plantedorigin", "plantednewowner", "plantedlisted"
         ], names.organizations), [])
-        XCTAssertEqual(missing([Self.branch, Self.worktreeBranch, stashed], names.branches), [])
+        XCTAssertEqual(missing([Self.branch, Self.worktreeBranch, stashed, "plantedlocal", "plantedtracked"], names.branches), [])
     }
 
     func testTwoClicksCopyOnce() async throws {

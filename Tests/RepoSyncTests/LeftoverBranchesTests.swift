@@ -38,7 +38,7 @@ final class LeftoverBranchesTests: XCTestCase {
         try world.git(["switch", "-c", "local-only"], in: clone)
         try world.git(["switch", "main"], in: clone)
         let found = await read()
-        XCTAssertEqual(found, [LeftoverBranch(repoName: "api", repoPath: clone.path, name: "fix/rate-limits", upstream: "fix/rate-limits", tip: tip, verdict: .notChecked)])
+        XCTAssertEqual(found, [LeftoverBranch(repoName: "api", repoPath: clone.path, name: "fix/rate-limits", askName: "fix/rate-limits", tip: tip, verdict: .notChecked)])
     }
 
     func testABranchThatStillExistsOnGitHubIsNotALeftover() async throws {

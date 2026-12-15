@@ -111,13 +111,30 @@ final class BranchCleanupEndToEndTests: XCTestCase {
 
         let later = Date().addingTimeInterval(2 * 86_400)
         world.setOffline(true)
-        await model.checkLeftoverBranches(now: later)
+        await model.askAboutBranches(now: later)
         XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.mergedInPullRequest(88)])
 
         world.setOffline(false)
-        await model.checkLeftoverBranches(now: later)
+        await model.askAboutBranches(now: later)
         XCTAssertEqual(world.pullRequestLookups, asked + 1)
         XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.mergedInPullRequest(88)])
+    }
+
+    func testADueAnswerIsReplacedWhenThePullRequestHasMergedSince() async throws {
+        let clone = try world.folder("Code").appendingPathComponent("api")
+        let tip = try world.makeLeftoverBranch("feature/login-form", in: clone, org: "acme-web", name: "api", merged: .squash)
+        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, state: .open)
+        let model = try await world.launch()
+        await sync(model)
+        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.notMerged])
+
+        try FileManager.default.removeItem(at: world.bare("acme-web", "api").appendingPathComponent(SandboxGitHub.pullsFileName))
+        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, state: .merged)
+        await model.askAboutBranches()
+        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.notMerged], "a fresh answer stands")
+        await model.askAboutBranches(now: Date().addingTimeInterval(BranchCheck.otherAfter))
+        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.mergedInPullRequest(88)])
+        XCTAssertEqual(model.deletableBranches.map(\.name), ["feature/login-form"])
     }
 
     func testABranchWithAnExtraLocalCommitIsKept() async throws {
@@ -260,7 +277,7 @@ final class BranchCleanupEndToEndTests: XCTestCase {
         let tip = try world.makeLeftoverBranch("spike/new-cache", in: clone, org: "acme-web", name: "api", merged: .none)
         let model = try await world.launch()
         await sync(model)
-        let kept = LeftoverBranch(repoName: "api", repoPath: clone.path, name: "spike/new-cache", upstream: "spike/new-cache", tip: tip, verdict: .notMerged)
+        let kept = LeftoverBranch(repoName: "api", repoPath: clone.path, name: "spike/new-cache", askName: "spike/new-cache", tip: tip, verdict: .notMerged)
         await model.deleteBranch(kept)?.value
         XCTAssertNotEqual(try world.git(["branch", "--list", "spike/new-cache"], in: clone), "")
         let line = ActionSummary.branchLine("spike/new-cache", repo: "api", commit: tip, outcome: .changed)
@@ -274,7 +291,7 @@ final class BranchCleanupEndToEndTests: XCTestCase {
         let tip = try world.makeLeftoverBranch("spike/new-cache", in: clone, org: "acme-web", name: "api", merged: .none)
         let model = try await world.launch()
         await sync(model)
-        let forged = LeftoverBranch(repoName: "api", repoPath: clone.path, name: "spike/new-cache", upstream: "spike/new-cache", tip: tip, verdict: .mergedIntoDefault("main"))
+        let forged = LeftoverBranch(repoName: "api", repoPath: clone.path, name: "spike/new-cache", askName: "spike/new-cache", tip: tip, verdict: .mergedIntoDefault("main"))
         await model.deleteBranch(forged)?.value
         XCTAssertTrue(try branchExists("spike/new-cache", in: clone))
         XCTAssertEqual(model.actionHistory.first?.summary, ActionSummary.branchLine("spike/new-cache", repo: "api", commit: "", outcome: .changed))

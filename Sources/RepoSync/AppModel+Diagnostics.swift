@@ -128,6 +128,7 @@ extension AppModel {
 
     private var knownBranches: [String] {
         live.flatMap { [$0.branch, $0.defaultBranch] + $0.worktrees.map(\.branch) } + worktreeDetails.map(\.worktree.branch)
-            + stashes.compactMap(\.branch) + leftoverBranches.flatMap { [$0.name, $0.upstream] } + localWork.items.compactMap(\.branch)
+            + stashes.compactMap(\.branch) + leftoverBranches.flatMap { [$0.name, $0.askName] } + localWork.items.compactMap(\.branch)
+            + cleanUpItems.compactMap(\.branch) + cleanUpItems.compactMap(\.tracking).map(LocalBranches.shortName(ofRef:))
     }
 }

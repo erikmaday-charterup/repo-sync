@@ -20,11 +20,16 @@ struct LeftoverBranch: Equatable, Identifiable {
     let repoName: String
     let repoPath: String
     let name: String
-    let upstream: String
+    // What GitHub is asked about it as.
+    let askName: String
     let tip: String
     var verdict: BranchVerdict
 
-    var id: String { repoPath + "\n" + name }
+    var id: String { Self.id(repoPath: repoPath, name: name) }
+
+    static func id(repoPath: String, name: String) -> String {
+        repoPath + "\n" + name
+    }
 }
 
 enum BranchCopy {

@@ -23,6 +23,12 @@ enum CleanUpReason: Equatable {
             return .lookFirst
         }
     }
+
+    // False when git alone keeps it, whatever its pull requests say.
+    var dependsOnGitHub: Bool {
+        if case .openPullRequest = self { return true }
+        return group != .inUse
+    }
 }
 
 // A branch with its worktree folder, or a folder on no branch.

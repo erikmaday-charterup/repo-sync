@@ -26,6 +26,16 @@ struct WorktreeDetails: Equatable, Identifiable {
     var key: WorktreeKey { WorktreeKey(repoPath: repoPath, path: worktree.path) }
     // Two repos can each have had a worktree at the same path, so the repo is part of what names one.
     var id: WorktreeKey { key }
+
+    // This worktree as git lists it now, with what an earlier look inside its folder found.
+    func withFolder(from read: WorktreeDetails) -> WorktreeDetails {
+        WorktreeDetails(
+            repoName: repoName, repoPath: repoPath, worktree: worktree, changes: read.changes, ignoredCount: read.ignoredCount,
+            firstIgnored: read.firstIgnored, hasSubmodules: read.hasSubmodules, headIsKept: headIsKept, lastCommit: lastCommit,
+            driveConnected: driveConnected, readError: read.readError, inspected: read.inspected, folderCheck: folderCheck,
+            worktreeInside: worktreeInside, isRebasing: isRebasing, isRebaseUnknown: isRebaseUnknown
+        )
+    }
 }
 
 struct WorktreeKey: Hashable {

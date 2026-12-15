@@ -82,7 +82,7 @@ final class CleanUpReaderTests: XCTestCase {
         let found = pulls.map {
             BranchCheck.Pull(ref: PullRequestRef(number: $0.number, headSHA: head ?? tip, state: $0.state, base: $0.base), containsTip: $0.containsTip)
         }
-        return [BranchCheckCache.key(repoPath: repo.path, branch: branch): BranchCheck(tip: tip, askedAs: askedAs ?? branch, checked: Date(), pulls: found)]
+        return [BranchCheckCache.key(repoPath: repo.path, branch: branch): BranchCheck(tip: tip, askedAs: askedAs ?? branch, wasGone: true, checked: Date(), pulls: found)]
     }
 
     // MARK: Reading
@@ -103,13 +103,14 @@ final class CleanUpReaderTests: XCTestCase {
 
     private func items(
         _ entry: RepoLive, branches: [LocalBranch]? = nil, details: [WorktreeDetails], stashed: Set<String> = [], checks: [String: BranchCheck] = [:],
-        failed: [String: String] = [:], same: SameChangesCache = SameChangesCache(), now: Date? = nil
+        failed: [String: String] = [:], reach: GitHubReach = .reachable, same: SameChangesCache = SameChangesCache(),
+        memory: CleanUpMemory = CleanUpMemory(), now: Date? = nil
     ) async -> [CleanUpItem] {
         var found = branches ?? []
         if branches == nil, case .listed(let listed) = await LocalBranches.list(in: repo) { found = listed }
         return await CleanUpReader.items(
             repo: RepoRef(name: "api", url: repo, owner: "test-org", folder: sandbox.folder.path), entry: entry, branches: found, worktrees: details,
-            stashed: stashed, checks: checks, failedTips: failed, same: same, now: now ?? later
+            stashed: stashed, checks: checks, failedTips: failed, reach: reach, same: same, memory: memory, now: now ?? later
         )
     }
 
@@ -120,12 +121,13 @@ final class CleanUpReaderTests: XCTestCase {
     }
 
     private func items(
-        stashed: Set<String> = [], checks: [String: BranchCheck] = [:], failed: [String: String] = [:], same: SameChangesCache = SameChangesCache(),
+        stashed: Set<String> = [], checks: [String: BranchCheck] = [:], failed: [String: String] = [:], reach: GitHubReach = .reachable,
+        same: SameChangesCache = SameChangesCache(), memory: CleanUpMemory = CleanUpMemory(),
         inspect: Bool = true, probe: FolderProbe = .live, now: Date? = nil, worktreesListed: Bool = true
     ) async throws -> [CleanUpItem] {
         let entry = await live(worktreesListed: worktreesListed)
         let details = await details(entry, inspect: { _ in inspect }, probe: probe)
-        return await items(entry, details: details, stashed: stashed, checks: checks, failed: failed, same: same, now: now)
+        return await items(entry, details: details, stashed: stashed, checks: checks, failed: failed, reach: reach, same: same, memory: memory, now: now)
     }
 
     private func only(_ items: [CleanUpItem], file: StaticString = #filePath, line: UInt = #line) throws -> CleanUpItem {
@@ -363,7 +365,7 @@ final class CleanUpReaderTests: XCTestCase {
         let lost = LocalBranch(name: "spike/lost", tip: missing, upstream: "", state: .none, tipDate: nil)
         let other = LocalBranch(name: "main", tip: missing, upstream: "", state: .none, tipDate: nil)
         let key = BranchCheckCache.key(repoPath: repo.path, branch: "spike/lost")
-        let answered = [key: BranchCheck(tip: missing, askedAs: "spike/lost", checked: Date(), pulls: [])]
+        let answered = [key: BranchCheck(tip: missing, askedAs: "spike/lost", wasGone: false, checked: Date(), pulls: [])]
         let found = await items(entry, branches: [lost, other], details: [], checks: answered)
         let item = try only(found)
         XCTAssertEqual(item.reason, .notMerged)
@@ -736,5 +738,104 @@ final class CleanUpReaderTests: XCTestCase {
         try squashIntoMain("fix/rate-limits")
         let item = try only(await items(checks: try checks("fix/rate-limits", []), same: SameChangesCache { _, _, _ in nil }))
         XCTAssertEqual(item.reason, .onlyHere(1))
+    }
+
+    // MARK: Remembering what git said
+
+    private func reads(_ trace: GitTrace) throws -> [String: Int] {
+        let counts = try ["reflog", "rev-list"].map { ($0, try trace.count(of: $0)) }
+        try trace.forget()
+        return Dictionary(uniqueKeysWithValues: counts)
+    }
+
+    func testABranchIsReadAgainOnlyOnceItOrARemoteMoves() async throws {
+        try makeBranch("spike/new-cache", files: ["a.txt", "b.txt"])
+        let memory = CleanUpMemory(), same = SameChangesCache()
+        let answered = try checks("spike/new-cache", [])
+        let trace = try GitTrace(in: sandbox.root)
+        let first = try await items(checks: answered, same: same, memory: memory)
+        XCTAssertEqual(first.map(\.reason), [.onlyHere(2)])
+        _ = try reads(trace)
+
+        let again = try await items(checks: answered, same: same, memory: memory)
+        XCTAssertEqual(again, first)
+        XCTAssertEqual(try reads(trace), ["reflog": 0, "rev-list": 0])
+
+        try git("push", "-q", "origin", "spike/new-cache~1:refs/heads/spike/first-half")
+        try trace.forget()
+        let pushed = try await items(checks: answered, same: same, memory: memory)
+        XCTAssertEqual(pushed.map(\.reason), [.onlyHere(1)])
+        XCTAssertEqual(try reads(trace)["reflog"], 0, "a push doesn't move the branch")
+
+        try git("switch", "-q", "spike/new-cache")
+        try commit("c.txt")
+        try git("switch", "-q", "main")
+        try trace.forget()
+        let moved = try await items(checks: try checks("spike/new-cache", []), same: same, memory: memory)
+        XCTAssertEqual(moved.map(\.reason), [.onlyHere(2)])
+        XCTAssertEqual(moved.map(\.unmergedCommits), [3])
+        XCTAssertEqual(try reads(trace)["reflog"], 1)
+    }
+
+    func testANewAnswerCountsTheCommitsAgain() async throws {
+        try makeBranch("feature/login-form", files: ["a.txt", "b.txt"])
+        let merged = try git("rev-parse", "feature/login-form~1")
+        let memory = CleanUpMemory()
+        let before = try only(await items(checks: try checks("feature/login-form", []), memory: memory))
+        XCTAssertEqual(before.reason, .onlyHere(2))
+        let after = try only(await items(checks: try checks("feature/login-form", [(98, .merged, "main", false)], head: merged), memory: memory))
+        XCTAssertEqual(after.reason, .onlyHere(1))
+    }
+
+    // Deleted and made again at the same commit, it's as new as its reflog says.
+    func testABranchThatWentAndCameBackIsReadAgain() async throws {
+        Git.environment["GIT_COMMITTER_DATE"] = "@\(Int(Date().timeIntervalSince1970) - 30 * 86_400) +0000"
+        try makeBranch("fix/rate-limits")
+        Git.environment["GIT_COMMITTER_DATE"] = nil
+        try makeBranch("spike/new-cache", files: ["a.txt"])
+        let memory = CleanUpMemory()
+        let before = try await items(memory: memory).first { $0.branch == "fix/rate-limits" }
+        try git("branch", "-D", "fix/rate-limits")
+        _ = try await items(memory: memory)
+        try makeBranch("fix/rate-limits")
+        let after = try await items(memory: memory).first { $0.branch == "fix/rate-limits" }
+        XCTAssertEqual(before?.tip, after?.tip)
+        let moved = try XCTUnwrap(after?.lastMoved).timeIntervalSince(try XCTUnwrap(before?.lastMoved))
+        XCTAssertEqual(moved, 30 * 86_400, accuracy: 600)
+    }
+
+    func testAFailureIsNeverRemembered() async throws {
+        try makeBranch("fix/rate-limits")
+        let missing = String(repeating: "f", count: 40)
+        let entry = await live()
+        let lost = LocalBranch(name: "spike/lost", tip: missing, upstream: "", state: .none, tipDate: nil)
+        let other = LocalBranch(name: "main", tip: missing, upstream: "", state: .none, tipDate: nil)
+        let memory = CleanUpMemory()
+        let trace = try GitTrace(in: sandbox.root)
+        _ = await items(entry, branches: [lost, other], details: [], memory: memory)
+        let first = try reads(trace)
+        _ = await items(entry, branches: [lost, other], details: [], memory: memory)
+        XCTAssertGreaterThan(first["rev-list"] ?? 0, 1)
+        XCTAssertEqual(try reads(trace), first)
+    }
+
+    // MARK: When GitHub can't be asked
+
+    func testSignedOutReadsAsCouldntAskAndOfflineAsNotAskedYet() async throws {
+        try makeBranch("spike/new-cache", files: ["a.txt"])
+        try push("spike/new-cache")
+        var reasons: [CleanUpReason] = []
+        for reach in [GitHubReach.reachable, .offline, .signedOut] { reasons.append(try only(await items(reach: reach)).reason) }
+        XCTAssertEqual(reasons, [.notAskedYet, .notAskedYet, .couldNotAsk])
+    }
+
+    func testNothingStartsTickedWhileGitHubCantBeAsked() async throws {
+        try makeBranch("fix/rate-limits", files: ["a.txt"])
+        try mergeIntoMain("fix/rate-limits")
+        let answered = try checks("fix/rate-limits", [(412, .merged, "main", true)])
+        var items: [CleanUpItem] = []
+        for reach in [GitHubReach.reachable, .offline, .signedOut] { items.append(try only(await self.items(checks: answered, reach: reach))) }
+        XCTAssertEqual(items.map(\.reason), Array(repeating: .mergedInPullRequest(412), count: 3))
+        XCTAssertEqual(items.map(\.startsTicked), [true, false, false])
     }
 }

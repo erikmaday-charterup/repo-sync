@@ -175,9 +175,10 @@ final class SandboxGitHubTests: XCTestCase {
     }
 
     func testSandboxGhReportsSignedInWithTheSandboxToken() async {
-        let token = await SandboxGitHub.ghStatus.token()
+        let status = SandboxGitHub.ghStatus(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let token = await status.token()
         XCTAssertEqual(token, "sandbox-token")
-        let version = await SandboxGitHub.ghStatus.runGh(["--version"])
+        let version = await status.runGh(["--version"])
         XCTAssertTrue(version.ok)
     }
 }

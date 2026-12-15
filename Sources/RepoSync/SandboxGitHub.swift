@@ -20,6 +20,8 @@ enum SandboxGitHub {
     static let lookupDownMarker = "repo-sync-lookup-down"
     // In the sandbox folder: pull request lookups time out, as when GitHub stops answering partway through a sync.
     static let pullsUnreachableMarker = "repo-sync-pulls-unreachable"
+    // In the sandbox folder: gh has no saved login.
+    static let signedOutMarker = "repo-sync-signed-out"
     // In the sandbox folder: one file per pull request lookup the stand-in GitHub received, so lookups at once never overwrite each other.
     static let pullsRequestsFolderName = "repo-sync-pulls-requests"
     // In a bare repo: the pull requests the stand-in GitHub answers with, as GitHub's own array shape.
@@ -62,17 +64,20 @@ enum SandboxGitHub {
         return environment
     }
 
-    static let ghStatus = GhStatus(
-        runGh: { arguments in
-            switch arguments.first {
-            case "--version": return CommandResult(status: 0, stdout: "gh version sandbox\n", stderr: "", timedOut: false)
-            case "auth": return CommandResult(status: 0, stdout: token + "\n", stderr: "", timedOut: false)
-            default: return CommandResult(status: 1, stdout: "", stderr: "Not available in the sandbox", timedOut: false)
-            }
-        },
-        gitInstallation: GitInstall.installation,
-        gitHasLogin: { true }
-    )
+    static func ghStatus(root: URL) -> GhStatus {
+        GhStatus(
+            runGh: { arguments in
+                switch arguments.first {
+                case "--version": return CommandResult(status: 0, stdout: "gh version sandbox\n", stderr: "", timedOut: false)
+                case "auth" where !has(signedOutMarker, root: root):
+                    return CommandResult(status: 0, stdout: token + "\n", stderr: "", timedOut: false)
+                default: return CommandResult(status: 1, stdout: "", stderr: "Not available in the sandbox", timedOut: false)
+                }
+            },
+            gitInstallation: GitInstall.installation,
+            gitHasLogin: { true }
+        )
+    }
 
     static func isOffline(root: URL) -> Bool {
         has(offlineMarker, root: root)

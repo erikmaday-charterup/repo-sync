@@ -24,7 +24,9 @@ extension AppModel {
     }
 
     func mergedProofs(repoPath: String, defaultBranch: String, branches: [LocalBranch]) -> [String: MergedProof] {
-        let proofs = branches.compactMap { branch -> (String, MergedProof)? in
+        // Commits on a branch GitHub still has, or never had, are listed whatever a pull request says.
+        let leftovers = branches.filter { LeftoverBranches.isLeftover($0, defaultBranch: defaultBranch) }
+        let proofs = leftovers.compactMap { branch -> (String, MergedProof)? in
             guard let check = BranchCheckCache.check(repoPath: repoPath, for: branch, defaultBranch: defaultBranch, in: branchChecks),
                   let proof = Self.proof(from: check) else { return nil }
             return (branch.name, proof)
@@ -32,9 +34,10 @@ extension AppModel {
         return Dictionary(proofs, uniquingKeysWith: { first, _ in first })
     }
 
-    // A merged head is a fact about the tip, whatever name it was asked under.
+    // A merged head is a fact about the tip, whatever name it was asked under. Only a leftover branch has one, as in local work.
     func mergedProof(repoPath: String, branch: String, tip: String) -> MergedProof? {
-        BranchCheckCache.check(repoPath: repoPath, branch: branch, tip: tip, in: branchChecks).flatMap(Self.proof)
+        guard leftoverBranches.contains(where: { $0.repoPath == repoPath && $0.name == branch }) else { return nil }
+        return BranchCheckCache.check(repoPath: repoPath, branch: branch, tip: tip, in: branchChecks).flatMap(Self.proof)
     }
 
     // Any merge counts, whatever branch it went into, since those commits are on GitHub.
@@ -50,8 +53,9 @@ extension AppModel {
         let shown = localWorkShownFromRead
         let targets = repos.filter { repoKeys.contains(RepoPaths.key($0.url.path)) }
         let listings = await concurrentMap(targets, limit: Self.inspectionConcurrency) { await LocalBranches.list(in: $0.url) }
+        let defaultBranches = Dictionary(live.map { ($0.path, $0.defaultBranch) }, uniquingKeysWith: { first, _ in first })
         let reads = zip(targets, listings).map { repo, listing in
-            let proofs = defaultBranch(ofRepoAt: repo.url.path).map { mergedProofs(repoPath: repo.url.path, defaultBranch: $0, branches: Self.branches(in: listing)) }
+            let proofs = defaultBranches[repo.url.path].map { mergedProofs(repoPath: repo.url.path, defaultBranch: $0, branches: Self.branches(in: listing)) }
             return (repo: repo, listing: listing, proofs: proofs ?? [:])
         }
         let found = await concurrentMap(reads, limit: Self.inspectionConcurrency) { read in

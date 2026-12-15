@@ -144,11 +144,8 @@ extension AppModel {
 
     // Opening a worktree outside the repos folder is the person asking, so its folder is read now, never in the background.
     func inspectWorktree(_ key: WorktreeKey) async {
-        guard let current = WorktreeListing.entry(key, in: worktreeDetails), !current.inspected else { return }
-        let fresh = await WorktreeActions.details(
-            repoName: current.repoName, repo: URL(fileURLWithPath: current.repoPath), worktree: current.worktree
-        )
-        worktreeDetails = worktreeDetails.map { $0.key == key ? fresh : $0 }
+        guard let current = WorktreeListing.entry(key, in: worktreeDetails), !current.inspected || checkedFolders[key] != nil else { return }
+        await readFolders([current])
     }
 
     // The row's check stands in for the banner; the row leaves with a short ease once the list has reloaded and the check has had its second.

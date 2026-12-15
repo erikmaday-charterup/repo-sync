@@ -20,7 +20,10 @@ extension AppModel {
     func checkSetupAgain() {
         guard !isCheckingSetup else { return }
         githubLogin = nil
-        Task { await checkSetup(probingGitLogin: true) }
+        Task {
+            await checkSetup(probingGitLogin: true)
+            await noteGitHubReach()
+        }
     }
 
     func githubClient() async -> GitHubClient? {

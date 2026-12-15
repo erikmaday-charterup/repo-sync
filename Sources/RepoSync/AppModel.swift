@@ -187,6 +187,9 @@ final class AppModel: ObservableObject {
     @Published var liveLoaded = false
     @Published var backToMainPlan: BackToMainPlan?
     @Published var leftoverBranches: [LeftoverBranch] = []
+    @Published var cleanUpItems: [CleanUpItem] = []
+    // True once every repo has been read.
+    @Published var cleanUpLoaded = false
     @Published var localWork = LocalWork()
     private(set) var localWorkReadsBegun = 0
     private(set) var localWorkShownFromRead = 0
@@ -258,12 +261,19 @@ final class AppModel: ObservableObject {
     private var darkSince: Date?
     // Repos the last sync never got to judge, which go first in the next one.
     var unjudgedPaths: Set<String> = []
-    // GitHub's saved answers about leftover branches, by `BranchCheckCache.key`.
+    // GitHub's saved answers about local branches, by `BranchCheckCache.key`.
     var branchChecks: [String: BranchCheck] = [:]
     // The tip each failed pull request lookup was for, kept only until the next sync asks again.
     var failedBranchTips: [String: String] = [:]
-    // Keys of repos whose worktrees couldn't be listed, so none of their leftovers is asked about.
-    var unlistedWorktreeRepos: Set<String> = []
+    // The last read of each repo that syncs, by its path.
+    var cleanUpReads: [String: CleanUpRead] = [:]
+    // Whether GitHub could be asked when the items were made.
+    var cleanUpReach = GitHubReach.reachable
+    var cleanUpBuild: Task<Void, Never>?
+    // What was found in folders outside the repos folders, read only when the person asked.
+    var checkedFolders: [WorktreeKey: WorktreeDetails] = [:]
+    let sameChanges = SameChangesCache()
+    let cleanUpMemory = CleanUpMemory()
     static let tickInterval: TimeInterval = 30
     static let sleepGap: TimeInterval = tickInterval * 3
     // A dark wake is over in a minute or two; awake longer than this with the display off, the Mac is being kept awake.
@@ -393,7 +403,7 @@ final class AppModel: ObservableObject {
                 UserDefaults.standard.removePersistentDomain(forName: sandboxSettingsSuite)
             }
             defaults = UserDefaults(suiteName: sandboxSettingsSuite)!
-            ghStatus = SandboxGitHub.ghStatus
+            ghStatus = SandboxGitHub.ghStatus(root: root)
             githubTransport = SandboxGitHub.transport(root: root)
             Git.environment = SandboxGitHub.gitEnvironment(Git.environment, root: root)
         }

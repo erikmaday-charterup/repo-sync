@@ -76,15 +76,17 @@ extension AppModel {
 
         let names = Dictionary(snapshot.map { ($0.url.path, $0.name) }, uniquingKeysWith: { first, _ in first })
         let pairs = results.flatMap { entry in entry.worktrees.map { (entry, $0) } }
-        worktreeDetails = await concurrentMap(pairs, limit: Self.inspectionConcurrency) { pair in
+        let folderDetails = await concurrentMap(pairs, limit: Self.inspectionConcurrency) { pair in
             await WorktreeActions.details(
                 repoName: names[pair.0.path] ?? pair.0.name, repo: URL(fileURLWithPath: pair.0.path), worktree: pair.1, others: pair.0.worktrees,
                 inspect: scope(pair.1.path)
             )
         }
+        showWorktrees(folderDetails)
 
         backToMainPlan = await inspectedPlan(paths: BackToMainPlanner.inspectionPaths(results))
         liveLoaded = true
+        await loadCleanUp(snapshot, live: results, listings: listings, folders: folderDetails)
     }
 
     private func clearActionState() {
@@ -93,6 +95,8 @@ extension AppModel {
         worktreeDetails = []
         backToMainPlan = nil
         leftoverBranches = []
+        cleanUpReads = [:]
+        cleanUpItems = []
         publishLocalWork(LocalWork(), from: beginLocalWorkRead())
     }
 
