@@ -12,6 +12,21 @@ enum CleanUpReader {
         let rebases: RebaseState?
     }
 
+    // What every branch of the repo is judged by.
+    private struct BranchSources {
+        let repo: RepoRef
+        let entry: RepoLive
+        let folders: [WorktreeDetails]
+        let stashed: Set<String>
+        let checks: [String: BranchCheck]
+        let failedTips: [String: String]
+        let reach: GitHubReach
+        let same: SameChangesCache
+        let shared: RepoFacts
+        let known: [String: BranchReadings]
+        let now: Date
+    }
+
     private struct RemoteRefs {
         let originBranches: Set<String>
         // Changes when any remote's branch does.
@@ -38,70 +53,90 @@ enum CleanUpReader {
 
     static func items(
         repo: RepoRef, entry: RepoLive, branches: [LocalBranch], worktrees: [WorktreeDetails], stashed: Set<String>,
-        checks: [String: BranchCheck], failedTips: [String: String], reach: GitHubReach, same: SameChangesCache, memory: CleanUpMemory, now: Date
+        checks: [String: BranchCheck], failedTips: [String: String], reach: GitHubReach, same: SameChangesCache, memory: CleanUpMemory, limit: ReadLimit, now: Date
     ) async -> [CleanUpItem] {
         guard entry.worktreesListed else { return [] }
         // Details read before a folder changed branch, commit or lock say nothing about it now, so its branch is left out.
         let current = worktrees.filter { entry.worktrees.contains($0.worktree) }
         let unread = Set(entry.worktrees).subtracting(current.map(\.worktree)).map(\.branch)
         let onNoBranch = current.filter { $0.worktree.branch == WorktreeActions.detached && $0.headIsKept && !WorktreeListing.canClear($0) }
-        var items = onNoBranch.map { Self.folderItem($0, repo: repo, entry: entry) }
+        let folders = onNoBranch.map { Self.folderItem($0, repo: repo, entry: entry) }
 
         // A branch that is really named "detached" can't be told from a folder on no branch.
         let leftOut = Set(unread + [WorktreeActions.detached])
         let listed = branches.count == 1 ? [] : branches.filter {
             !CleanUpRules.isLongLived($0.name, defaultBranch: entry.defaultBranch) && !leftOut.contains($0.name)
         }
-        guard !listed.isEmpty else { return CleanUpRules.ordered(items) }
+        guard !listed.isEmpty else {
+            await memory.remember([:], of: repo.url)
+            return CleanUpRules.ordered(folders)
+        }
 
         // The remotes are read before anything counted against them, so a fetch in between is noticed at the next read.
-        let shared = RepoFacts(
-            remotes: await remoteRefs(in: repo.url), merged: await mergedBranches(defaultBranch: entry.defaultBranch, in: repo.url),
-            rebases: await RebaseState.read(in: repo.url)
-        )
-        let known = await memory.readings(of: repo.url)
-        var readings: [String: BranchReadings] = [:]
-        for branch in listed {
-            let own = current.filter { $0.worktree.branch == branch.name }
-            let present = own.filter { !WorktreeListing.canClear($0) }
-            var facts = CleanUpFacts(branch: branch.name, defaultBranch: entry.defaultBranch)
-            // With several folders, one that keeps the branch by itself is the one to show.
-            facts.folder = present.first { Self.ownReason($0, defaultBranch: entry.defaultBranch).group == .inUse } ?? present.first
-            facts.folderCount = present.count
-            facts.isCheckedOut = entry.branch == branch.name
-            facts.isRebasing = shared.rebases?.branches.contains(branch.name) ?? false
-            facts.isRebaseUnknown = shared.rebases == nil
-            facts.isStashed = stashed.contains(branch.name)
-            facts.pulls = BranchCheckCache.check(repoPath: repo.url.path, for: branch, defaultBranch: entry.defaultBranch, in: checks)?.pulls
-            facts.hasAskFailed = reach == .signedOut || failedTips[BranchCheckCache.key(repoPath: repo.url.path, branch: branch.name)] == branch.tip
-            facts.isMergedIntoDefault = shared.merged.map { $0.tips[branch.name] == branch.tip }
-            let mergedHeads = facts.pulls?.filter { $0.ref.state == .merged }.map(\.ref.headSHA) ?? []
-            let earlier = known[branch.name]?.standing(tip: branch.tip, remotes: shared.remotes?.digest, mergedHeads: mergedHeads)
-            facts.onlyHereCommits = await onlyHereCommits(branch, facts: facts, mergedHeads: mergedHeads, known: earlier?.onlyHereCommits, in: repo.url)
-            facts.isGoneFromGitHub = branch.state == .gone
-            facts.isNeverPushed = isNeverPushed(branch, defaultBranch: entry.defaultBranch, originBranches: shared.remotes?.originBranches)
-            facts.lastMoved = await lastMoved(branch, known: earlier?.lastMoved, in: repo.url)
-            if CleanUpRules.reasonWithoutComparing(facts) == nil, let merged = shared.merged {
-                facts.hasSameChanges = await same.hasSameChanges(tip: branch.tip, defaultTip: merged.defaultTip, in: repo.url) ?? false
-            }
-            let reason = CleanUpRules.reason(facts)
-            let isAllMerged = reason.group == .ready || facts.isMergedIntoDefault == true
-            let unmerged = isAllMerged ? earlier?.unmergedCommits
-                : await unmergedCommits(branch, defaultTip: shared.merged?.defaultTip, known: earlier?.unmergedCommits, in: repo.url)
-            readings[branch.name] = BranchReadings(
-                tip: branch.tip, remotes: shared.remotes?.digest, mergedHeads: mergedHeads, lastMoved: facts.lastMoved,
-                onlyHereCommits: facts.onlyHereCommits, unmergedCommits: unmerged
+        let shared = await limit.run {
+            RepoFacts(
+                remotes: await Self.remoteRefs(in: repo.url), merged: await Self.mergedBranches(defaultBranch: entry.defaultBranch, in: repo.url),
+                rebases: await RebaseState.read(in: repo.url)
             )
-            items.append(CleanUpItem(
-                repoName: repo.name, repoPath: repo.url.path, branch: branch.name, tip: branch.tip,
-                tracking: branch.upstream.isEmpty ? nil : branch.upstream, folder: facts.folder, missingEntry: own.first(where: WorktreeListing.canClear),
-                reason: reason, startsTicked: reach == .reachable && CleanUpRules.startsTicked(facts, reason: reason, now: now),
-                unmergedCommits: isAllMerged ? 0 : unmerged ?? unreadCount,
-                onlyHereCommits: facts.onlyHereCommits ?? unreadCount, lastMoved: facts.lastMoved
-            ))
         }
-        await memory.remember(readings, of: repo.url)
-        return CleanUpRules.ordered(items)
+        let sources = BranchSources(
+            repo: repo, entry: entry, folders: current, stashed: stashed, checks: checks, failedTips: failedTips, reach: reach, same: same,
+            shared: shared, known: await memory.readings(of: repo.url), now: now
+        )
+        // The results keep the order of the branches, whichever is read first.
+        let rows = await concurrentMap(listed, limit: listed.count) { branch in
+            await limit.run { await Self.row(branch, from: sources) }
+        }
+        await memory.remember(Dictionary(rows.compactMap { row in row.item.branch.map { ($0, row.readings) } }, uniquingKeysWith: { first, _ in first }), of: repo.url)
+        return CleanUpRules.ordered(folders + rows.map(\.item))
+    }
+
+    private static func row(_ branch: LocalBranch, from sources: BranchSources) async -> (item: CleanUpItem, readings: BranchReadings) {
+        let repo = sources.repo, entry = sources.entry, shared = sources.shared
+        let own = sources.folders.filter { $0.worktree.branch == branch.name }
+        let present = own.filter { !WorktreeListing.canClear($0) }
+        var facts = CleanUpFacts(branch: branch.name, defaultBranch: entry.defaultBranch)
+        // With several folders, one that keeps the branch by itself is the one to show.
+        facts.folder = present.first { Self.ownReason($0, defaultBranch: entry.defaultBranch).group == .inUse } ?? present.first
+        facts.folderCount = present.count
+        facts.isCheckedOut = entry.branch == branch.name
+        facts.isRebasing = shared.rebases?.branches.contains(branch.name) ?? false
+        facts.isRebaseUnknown = shared.rebases == nil
+        facts.isStashed = sources.stashed.contains(branch.name)
+        facts.pulls = BranchCheckCache.check(repoPath: repo.url.path, for: branch, defaultBranch: entry.defaultBranch, in: sources.checks)?.pulls
+        facts.hasAskFailed = sources.reach == .signedOut
+            || sources.failedTips[BranchCheckCache.key(repoPath: repo.url.path, branch: branch.name)] == branch.tip
+        facts.isMergedIntoDefault = shared.merged.map { $0.tips[branch.name] == branch.tip }
+        let mergedHeads = facts.pulls?.filter { $0.ref.state == .merged }.map(\.ref.headSHA) ?? []
+        let earlier = sources.known[branch.name]?.standing(tip: branch.tip, remotes: shared.remotes?.digest, mergedHeads: mergedHeads)
+        facts.onlyHereCommits = await onlyHereCommits(branch, facts: facts, mergedHeads: mergedHeads, known: earlier?.onlyHereCommits, in: repo.url)
+        facts.isGoneFromGitHub = branch.state == .gone
+        facts.isNeverPushed = isNeverPushed(branch, defaultBranch: entry.defaultBranch, originBranches: shared.remotes?.originBranches)
+        facts.lastMoved = await lastMoved(branch, known: earlier?.lastMoved, in: repo.url)
+        if CleanUpRules.reasonWithoutComparing(facts) == nil, let merged = shared.merged {
+            facts.hasSameChanges = await sources.same.hasSameChanges(tip: branch.tip, defaultTip: merged.defaultTip, in: repo.url) ?? false
+        }
+        let reason = CleanUpRules.reason(facts)
+        var startsTicked = sources.reach == .reachable && CleanUpRules.startsTicked(facts, reason: reason, now: sources.now)
+        // A branch can move away and back, or be made again, at the same commit, and only the reflog tells.
+        if startsTicked, earlier?.lastMoved != nil {
+            facts.lastMoved = await lastMoved(branch, known: nil, in: repo.url)
+            startsTicked = CleanUpRules.startsTicked(facts, reason: reason, now: sources.now)
+        }
+        let isAllMerged = reason.group == .ready || facts.isMergedIntoDefault == true
+        let unmerged = isAllMerged ? earlier?.unmergedCommits
+            : await unmergedCommits(branch, defaultTip: shared.merged?.defaultTip, known: earlier?.unmergedCommits, in: repo.url)
+        let readings = BranchReadings(
+            tip: branch.tip, remotes: shared.remotes?.digest, mergedHeads: mergedHeads, lastMoved: facts.lastMoved,
+            onlyHereCommits: facts.onlyHereCommits, unmergedCommits: unmerged
+        )
+        let item = CleanUpItem(
+            repoName: repo.name, repoPath: repo.url.path, branch: branch.name, tip: branch.tip,
+            tracking: branch.upstream.isEmpty ? nil : branch.upstream, folder: facts.folder, missingEntry: own.first(where: WorktreeListing.canClear),
+            reason: reason, startsTicked: startsTicked, unmergedCommits: isAllMerged ? 0 : unmerged ?? unreadCount,
+            onlyHereCommits: facts.onlyHereCommits ?? unreadCount, lastMoved: facts.lastMoved
+        )
+        return (item, readings)
     }
 
     private static func folderItem(_ details: WorktreeDetails, repo: RepoRef, entry: RepoLive) -> CleanUpItem {

@@ -51,11 +51,13 @@ struct BranchCheck: Codable, Equatable {
     let checked: Date
     let pulls: [Pull]
 
-    // Merged pull requests stay merged, whatever happens to the branch after.
-    var provesTip: Bool { pulls.contains { $0.ref.state == .merged && $0.containsTip } }
+    // Merged pull requests stay merged, whatever happens to the branch after. An open one can still change.
+    var isSettled: Bool {
+        pulls.contains { $0.ref.state == .merged && $0.containsTip } && !pulls.contains { $0.ref.state == .open }
+    }
 
     func isDue(now: Date) -> Bool {
-        now.timeIntervalSince(checked) >= (provesTip ? Self.mergedAfter : Self.otherAfter)
+        now.timeIntervalSince(checked) >= (isSettled ? Self.mergedAfter : Self.otherAfter)
     }
 }
 
@@ -83,7 +85,7 @@ enum BranchCheckCache {
         repoPath: String, branch: String, tip: String, askedAs name: String, isGone: Bool, in cache: [String: BranchCheck]
     ) -> BranchCheck? {
         guard let saved = check(repoPath: repoPath, branch: branch, tip: tip, in: cache), saved.askedAs == name,
-              !isGone || saved.wasGone || saved.provesTip else { return nil }
+              !isGone || saved.wasGone || saved.isSettled else { return nil }
         return saved
     }
 

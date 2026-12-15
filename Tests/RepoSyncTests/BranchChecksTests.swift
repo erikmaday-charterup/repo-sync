@@ -96,6 +96,15 @@ final class BranchChecksTests: XCTestCase {
         XCTAssertTrue(check([], age: 51 * 60).isDue(now: now))
     }
 
+    func testAnAnswerWithAnOpenPullRequestIsDueWithinTheHourWhateverElseMerged() {
+        let both = [pull(88, .merged), pull(90, .open)]
+        XCTAssertFalse(check(both, age: 49 * 60).isDue(now: now))
+        XCTAssertTrue(check(both, age: 51 * 60).isDue(now: now))
+        let saved = [key: check(both, wasGone: false)]
+        XCTAssertNotNil(answer(for: "refs/remotes/origin/feature/x", .inStep, in: saved))
+        XCTAssertNil(answer(for: "refs/remotes/origin/feature/x", in: saved), "it can have closed as the branch went")
+    }
+
     func testAMergedPullRequestWithoutTheTipFollowsTheShorterTime() {
         let lacking = [pull(88, .merged, containsTip: false)]
         XCTAssertFalse(check(lacking, age: 49 * 60).isDue(now: now))

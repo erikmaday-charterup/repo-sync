@@ -55,6 +55,8 @@ extension AppModel {
 
     func loadLive() async {
         let read = beginLocalWorkRead()
+        // The menu can ask before the launch has looked for repos.
+        let wasScanned = !scannedFolders.isEmpty
         let snapshot = repos
         let folders = sources.folders
         let scope: @Sendable (String) -> Bool = { path in FolderScope.contains(anyOf: folders, path) }
@@ -86,7 +88,8 @@ extension AppModel {
 
         backToMainPlan = await inspectedPlan(paths: BackToMainPlanner.inspectionPaths(results))
         liveLoaded = true
-        await loadCleanUp(snapshot, live: results, listings: listings, folders: folderDetails)
+        await loadCleanUp(snapshot, live: results, listings: listings, folders: folderDetails, from: read)
+        if wasScanned { cleanUpLoaded = true }
     }
 
     private func clearActionState() {
@@ -97,7 +100,9 @@ extension AppModel {
         leftoverBranches = []
         cleanUpReads = [:]
         cleanUpItems = []
-        publishLocalWork(LocalWork(), from: beginLocalWorkRead())
+        let read = beginLocalWorkRead()
+        cleanUpShownFromRead = read
+        publishLocalWork(LocalWork(), from: read)
     }
 
     func inspectedPlan(paths: Set<String>) async -> BackToMainPlan {

@@ -23,7 +23,8 @@ extension AppModel {
         progress = (0, 0)
         let sync = Task {
             await runSync(trigger: trigger, cloning: cloning)
-            await noteGitHubReach()
+            noteGitHubReach()
+            await cleanUpBuild?.value
             isSyncing = false
             pruneLeftFolders()
             updateLeftRepos()

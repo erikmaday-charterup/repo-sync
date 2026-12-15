@@ -104,13 +104,13 @@ final class CleanUpReaderTests: XCTestCase {
     private func items(
         _ entry: RepoLive, branches: [LocalBranch]? = nil, details: [WorktreeDetails], stashed: Set<String> = [], checks: [String: BranchCheck] = [:],
         failed: [String: String] = [:], reach: GitHubReach = .reachable, same: SameChangesCache = SameChangesCache(),
-        memory: CleanUpMemory = CleanUpMemory(), now: Date? = nil
+        memory: CleanUpMemory = CleanUpMemory(), limit: ReadLimit = ReadLimit(8), now: Date? = nil
     ) async -> [CleanUpItem] {
         var found = branches ?? []
         if branches == nil, case .listed(let listed) = await LocalBranches.list(in: repo) { found = listed }
         return await CleanUpReader.items(
             repo: RepoRef(name: "api", url: repo, owner: "test-org", folder: sandbox.folder.path), entry: entry, branches: found, worktrees: details,
-            stashed: stashed, checks: checks, failedTips: failed, reach: reach, same: same, memory: memory, now: now ?? later
+            stashed: stashed, checks: checks, failedTips: failed, reach: reach, same: same, memory: memory, limit: limit, now: now ?? later
         )
     }
 
@@ -804,6 +804,47 @@ final class CleanUpReaderTests: XCTestCase {
         XCTAssertEqual(moved, 30 * 86_400, accuracy: 600)
     }
 
+    // With nothing else to list, the repo still has to be forgotten.
+    func testTheOnlyBranchThatWentAndCameBackIsReadAgain() async throws {
+        let old = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded() - 30 * 86_400)
+        Git.environment["GIT_COMMITTER_DATE"] = "@\(Int(old.timeIntervalSince1970)) +0000"
+        try makeBranch("fix/rate-limits")
+        Git.environment["GIT_COMMITTER_DATE"] = nil
+        let memory = CleanUpMemory()
+        let before = try only(await items(memory: memory))
+        XCTAssertEqual(before.lastMoved, old)
+        try git("branch", "-D", "fix/rate-limits")
+        let without = try await items(memory: memory)
+        XCTAssertEqual(without, [])
+        try makeBranch("fix/rate-limits")
+        let after = try only(await items(memory: memory))
+        XCTAssertEqual(after.tip, before.tip)
+        XCTAssertGreaterThan(try XCTUnwrap(after.lastMoved), old)
+    }
+
+    // Between two reads only the reflog tells, so it's read again before a row starts ticked.
+    func testABranchBackAtTheSameCommitDoesNotStartTicked() async throws {
+        for change in [[["branch", "-f", "fix/rate-limits", "main"]], [["branch", "-D", "fix/rate-limits"]]] {
+            Git.environment["GIT_COMMITTER_DATE"] = "@\(Int(Date().timeIntervalSince1970) - 30 * 86_400) +0000"
+            let tip = try makeBranch("fix/rate-limits", files: ["a-\(change[0][1]).txt"])
+            Git.environment["GIT_COMMITTER_DATE"] = nil
+            let answered = try checks("fix/rate-limits", [(412, .merged, "main", true)])
+            let memory = CleanUpMemory()
+            let before = try only(await items(checks: answered, memory: memory, now: Date()))
+            XCTAssertTrue(before.startsTicked)
+            let again = try only(await items(checks: answered, memory: memory, now: Date()))
+            XCTAssertEqual(again, before)
+
+            for arguments in change { try sandbox.git(arguments, in: repo) }
+            try git("branch", "-f", "fix/rate-limits", tip)
+            let after = try only(await items(checks: answered, memory: memory, now: Date()))
+            XCTAssertEqual(after.tip, before.tip)
+            XCTAssertFalse(after.startsTicked, "\(change)")
+            XCTAssertGreaterThan(try XCTUnwrap(after.lastMoved), try XCTUnwrap(before.lastMoved))
+            try git("branch", "-D", "fix/rate-limits")
+        }
+    }
+
     func testAFailureIsNeverRemembered() async throws {
         try makeBranch("fix/rate-limits")
         let missing = String(repeating: "f", count: 40)
@@ -817,6 +858,57 @@ final class CleanUpReaderTests: XCTestCase {
         _ = await items(entry, branches: [lost, other], details: [], memory: memory)
         XCTAssertGreaterThan(first["rev-list"] ?? 0, 1)
         XCTAssertEqual(try reads(trace), first)
+    }
+
+    // MARK: Reading side by side
+
+    func testRowsAreTheSameWhateverOrderTheReadsFinishIn() async throws {
+        for index in 1...12 {
+            try makeBranch("spike/cache-\(index)", files: ["cache-\(index).txt"])
+            if index.isMultiple(of: 3) { try squashIntoMain("spike/cache-\(index)") }
+        }
+        guard case .listed(let branches) = await LocalBranches.list(in: repo) else { return XCTFail("unreadable") }
+        let entry = await live()
+        let last = branches.count - 1
+        let tips = branches.map(\.tip)
+        // The first branches take longest.
+        let lateFirst = SameChangesCache { tip, defaultTip, repo in
+            try? await Task.sleep(nanoseconds: UInt64(last - (tips.firstIndex(of: tip) ?? 0)) * 20_000_000)
+            return await CleanUpReader.compareChanges(tip: tip, defaultTip: defaultTip, in: repo)
+        }
+        let memory = CleanUpMemory()
+        let inTurn = await items(entry, branches: branches, details: [], limit: ReadLimit(1))
+        let atOnce = await items(entry, branches: branches, details: [], same: lateFirst, memory: memory, limit: ReadLimit(8))
+        let again = await items(entry, branches: branches, details: [], same: lateFirst, memory: memory, limit: ReadLimit(8))
+        XCTAssertEqual(inTurn.count, 12)
+        XCTAssertEqual(inTurn.filter { $0.reason == .sameChanges("main") }.count, 4)
+        XCTAssertEqual(atOnce, inTurn)
+        XCTAssertEqual(again, inTurn)
+    }
+
+    private actor Running {
+        private(set) var most = 0
+        private var now = 0
+
+        func start() { now += 1; most = max(most, now) }
+        func stop() { now -= 1 }
+    }
+
+    func testOneLimitHoldsForEveryRepoTogether() async {
+        let limit = ReadLimit(3), running = Running()
+        let values = await concurrentMap(Array(0..<4), limit: 4) { repo in
+            await concurrentMap(Array(0..<10), limit: 10) { branch in
+                await limit.run {
+                    await running.start()
+                    try? await Task.sleep(nanoseconds: 2_000_000)
+                    await running.stop()
+                    return repo * 10 + branch
+                }
+            }
+        }.flatMap { $0 }
+        let most = await running.most
+        XCTAssertEqual(most, 3)
+        XCTAssertEqual(values, Array(0..<40))
     }
 
     // MARK: When GitHub can't be asked

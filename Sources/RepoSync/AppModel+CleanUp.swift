@@ -14,6 +14,8 @@ struct CleanUpRead {
 @MainActor
 extension AppModel {
     static let pullRequestConcurrency = 4
+    // More than this measured no faster, with one repo or eight.
+    nonisolated static let cleanUpReadsAtOnce = 8
 
     var readyToCleanUp: Int { cleanUpItems.filter(\.startsTicked).count }
 
@@ -26,7 +28,7 @@ extension AppModel {
     // MARK: Reading
 
     // `live` and `listings` hold each repo's entry at the same index, as `loadLive` reads them.
-    func loadCleanUp(_ repos: [RepoRef], live: [RepoLive], listings: [LocalBranches.Listing], folders: [WorktreeDetails]) async {
+    func loadCleanUp(_ repos: [RepoRef], live: [RepoLive], listings: [LocalBranches.Listing], folders: [WorktreeDetails], from read: Int) async {
         guard !isPreview else { return }
         let foldersByRepo = Dictionary(grouping: folders, by: \.repoPath)
         let listed = zip(zip(repos, live), listings).compactMap { pair, listing -> (repo: RepoRef, entry: RepoLive, branches: [LocalBranch])? in
@@ -39,38 +41,49 @@ extension AppModel {
                 stashed: await Stashes.stashedBranches(in: read.repo.url)
             )
         }
+        // A slower, older read shows nothing once a newer one has.
+        guard read > cleanUpShownFromRead else {
+            await cleanUpBuild?.value
+            return
+        }
+        cleanUpShownFromRead = read
         cleanUpReads = Dictionary(reads.map { ($0.repo.url.path, $0) }, uniquingKeysWith: { first, _ in first })
-        await rebuildCleanUp(in: Set(cleanUpReads.keys))
-        cleanUpLoaded = true
+        await rebuildCleanUp(in: Set(cleanUpReads.keys)).value
     }
 
     // One at a time, each from what's known as it starts, so the last one to finish always has the newest answers.
-    func rebuildCleanUp(in repoPaths: Set<String>) async {
+    @discardableResult
+    func rebuildCleanUp(in repoPaths: Set<String>) -> Task<Void, Never> {
         let earlier = cleanUpBuild
         let build = Task {
             await earlier?.value
             await makeCleanUpItems(in: repoPaths)
         }
         cleanUpBuild = build
-        await build.value
+        return build
     }
 
-    private func makeCleanUpItems(in repoPaths: Set<String>) async {
+    private func makeCleanUpItems(in changed: Set<String>) async {
+        let reach = githubReach
+        // Every row rests on whether GitHub can be asked, so a change in that makes them all again.
+        let repoPaths = reach == cleanUpReach ? changed : Set(cleanUpReads.keys)
         let reads = repoPaths.compactMap { cleanUpReads[$0] }
         let others = cleanUpItems.filter { !repoPaths.contains($0.repoPath) }
-        let checks = branchChecks, failed = failedBranchTips, checked = checkedFolders, reach = githubReach
-        let same = sameChanges, memory = cleanUpMemory, now = Date()
+        let checks = branchChecks, failed = failedBranchTips, checked = checkedFolders
+        let same = sameChanges, memory = cleanUpMemory, limit = cleanUpReadLimit, now = Date()
         let found = await concurrentMap(reads, limit: Self.inspectionConcurrency) { read -> [CleanUpItem] in
             guard let stashed = read.stashed else { return [] }
             return await CleanUpReader.items(
                 repo: read.repo, entry: read.entry, branches: read.branches, worktrees: Self.withCheckedFolders(read.folders, checked), stashed: stashed,
-                checks: checks, failedTips: failed, reach: reach, same: same, memory: memory, now: now
+                checks: checks, failedTips: failed, reach: reach, same: same, memory: memory, limit: limit, now: now
             )
         }
         let items = await Self.ordered(others + found.flatMap { $0 })
         // A repo can have left the list meanwhile.
         cleanUpItems = items.filter { cleanUpReads[$0.repoPath] != nil }
         cleanUpReach = reach
+        // It can change while the rows are made, and back to what the rows before them said.
+        if githubReach != reach { await makeCleanUpItems(in: changed) }
     }
 
     private nonisolated static func ordered(_ items: [CleanUpItem]) async -> [CleanUpItem] {
@@ -78,9 +91,9 @@ extension AppModel {
     }
 
     // The items say whether GitHub could be asked, so signing in or losing the connection changes them with nothing new to read.
-    func noteGitHubReach() async {
-        guard githubReach != cleanUpReach else { return }
-        await rebuildCleanUp(in: Set(cleanUpReads.keys))
+    func noteGitHubReach() {
+        guard !isPreview, githubReach != cleanUpReach else { return }
+        rebuildCleanUp(in: Set(cleanUpReads.keys))
     }
 
     // MARK: Folders outside the repos folders
@@ -97,7 +110,7 @@ extension AppModel {
         }
         checkedFolders = checkedFolders.merging(read.map { ($0.key, $0) }, uniquingKeysWith: { _, new in new })
         worktreeDetails = Self.withCheckedFolders(worktreeDetails, checkedFolders)
-        await rebuildCleanUp(in: Set(folders.map(\.repoPath)))
+        await rebuildCleanUp(in: Set(folders.map(\.repoPath))).value
     }
 
     // An answer about a folder that has since changed commit, branch or lock is forgotten, and so is a failure, since access can be allowed later.
@@ -170,7 +183,7 @@ extension AppModel {
             backToMainPlan = await inspectedPlan(paths: BackToMainPlanner.inspectionPaths(live))
         }
         let changedPaths = Set(changed.map(\.ask.repo.url.path))
-        if !changedPaths.isEmpty { await rebuildCleanUp(in: changedPaths) }
+        if !changedPaths.isEmpty { await rebuildCleanUp(in: changedPaths).value }
     }
 
     // Every listed branch that git alone doesn't keep, and the leftovers that the Branches page or Local work needs an answer for.
@@ -218,22 +231,23 @@ extension AppModel {
         ).first ?? branch
     }
 
-    // With no token it asks nothing. Once GitHub can't be reached or rejects the login, no further lookup starts; the branches left are asked at the next sync.
+    // With no token it asks nothing. Once GitHub won't answer, no further lookup starts; the branches left are asked at the next sync.
     private func ask(about asking: [BranchAsk], now: Date) async -> [BranchAnswer] {
         guard let client = await githubClient() else { return [] }
         let stop = StopAsking()
         let answers = await concurrentMap(asking, limit: Self.pullRequestConcurrency) { ask -> BranchAnswer? in
-            guard !stop.isSet else { return nil }
             let repo = ask.repo, branch = ask.branch
+            let owner = repo.movedTo ?? repo.owner
+            guard !stop.covers(owner) else { return nil }
             let name = BranchAskName.name(for: branch, defaultBranch: ask.defaultBranch)
             do {
-                let refs = try await client.pullRequests(owner: repo.movedTo ?? repo.owner, repo: repo.renamedTo ?? repo.githubName, head: name)
+                let refs = try await client.pullRequests(owner: owner, repo: repo.renamedTo ?? repo.githubName, head: name)
                 let pulls = await BranchChecks.pulls(refs, tip: branch.tip, in: repo.url)
                 return BranchAnswer(
                     ask: ask, check: BranchCheck(tip: branch.tip, askedAs: name, wasGone: branch.state == .gone, checked: now, pulls: pulls)
                 )
             } catch {
-                if error is URLError || error as? GitHubError == .unauthorized { stop.isSet = true }
+                stop.note(error, from: owner)
                 self.log("Couldn't check \(branch.name) in \(repo.name) with GitHub: \(Self.describe(error))")
                 return BranchAnswer(ask: ask, check: nil)
             }
@@ -244,5 +258,20 @@ extension AppModel {
 
 @MainActor
 private final class StopAsking {
-    var isSet = false
+    private var isForAll = false
+    private var owners: Set<String> = []
+
+    func covers(_ owner: String) -> Bool {
+        isForAll || owners.contains(owner.lowercased())
+    }
+
+    func note(_ error: Error, from owner: String) {
+        if error is URLError { isForAll = true }
+        switch error as? GitHubError {
+        case .unauthorized, .rateLimited: isForAll = true
+        // Other organizations may have approved gh's login.
+        case .ssoRequired: owners.insert(owner.lowercased())
+        case .notFound, .http, .malformed, nil: break
+        }
+    }
 }

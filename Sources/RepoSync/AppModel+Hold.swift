@@ -35,6 +35,7 @@ extension AppModel {
     func noteNetworkPath(up: Bool, cost: NetworkCost = .normal) {
         let leftHold = up && cost == .normal && networkCost != .normal
         if networkPathUp != up { networkPathUp = up }
+        noteGitHubReach()
         // With no network the last cost stands, so a hotspot that drops for a moment still holds.
         if up, networkCost != cost { networkCost = cost }
         if up { networkBecameAvailable() }

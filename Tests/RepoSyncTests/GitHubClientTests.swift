@@ -236,6 +236,21 @@ final class GitHubClientTests: XCTestCase {
         await assertThrows(.http(403)) { _ = try await self.client().repos(org: "test-org") }
     }
 
+    func testA403Or429ThatAsksForFewerRequestsIsARateLimit() async throws {
+        let plain = Data(#"{"message":"Forbidden"}"#.utf8)
+        let secondary = Data(#"{"message":"You have exceeded a secondary rate limit. Please wait a few minutes."}"#.utf8)
+        for status in [403, 429] {
+            stub.stub(reposURL, body: plain, status: status, headers: ["X-RateLimit-Remaining": "0"])
+            await assertThrows(.rateLimited(status)) { _ = try await self.client().repos(org: "test-org") }
+            stub.stub(reposURL, body: plain, status: status, headers: ["Retry-After": "60"])
+            await assertThrows(.rateLimited(status)) { _ = try await self.client().repos(org: "test-org") }
+            stub.stub(reposURL, body: secondary, status: status)
+            await assertThrows(.rateLimited(status)) { _ = try await self.client().repos(org: "test-org") }
+            stub.stub(reposURL, body: plain, status: status, headers: ["X-RateLimit-Remaining": "41"])
+            await assertThrows(.http(status)) { _ = try await self.client().repos(org: "test-org") }
+        }
+    }
+
     func testReposFollowsPagination() async throws {
         try stubRepoPages()
         let repos = try await client().repos(org: "test-org")

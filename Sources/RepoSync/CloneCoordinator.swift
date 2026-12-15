@@ -192,7 +192,7 @@ struct CloneCoordinator {
         case .unauthorized: return "GitHub refused the sign-in"
         case .notFound: return "GitHub doesn't know this organization"
         case .ssoRequired: return "gh's login isn't approved for this organization's \(SSOText.phrase)"
-        case .http(let status): return "GitHub answered \(status)"
+        case .http(let status), .rateLimited(let status): return "GitHub answered \(status)"
         case .malformed: return "GitHub sent something unexpected"
         }
     }

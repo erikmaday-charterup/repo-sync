@@ -135,16 +135,27 @@ final class SandboxWorld {
         setMarker(SandboxGitHub.pullsUnreachableMarker, on)
     }
 
+    // Pull request lookups in the org need single sign-on approval.
+    func requirePullsApproval(_ org: String) {
+        let marker = SandboxGitHub.origins(in: root).appendingPathComponent(org).appendingPathComponent(SandboxGitHub.pullsNeedApprovalMarker)
+        FileManager.default.createFile(atPath: marker.path, contents: nil)
+    }
+
     // gh has no saved login.
     func setSignedOut(_ on: Bool) {
         setMarker(SandboxGitHub.signedOutMarker, on)
     }
 
-    var pullRequestLookups: Int {
-        (try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(SandboxGitHub.pullsRequestsFolderName).path))?.count ?? 0
+    var pullRequestLookups: Int { pullRequestURLs.count }
+
+    // The address of each pull request lookup the stand-in GitHub received.
+    var pullRequestURLs: [String] {
+        let folder = root.appendingPathComponent(SandboxGitHub.pullsRequestsFolderName)
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        return files.compactMap { try? String(contentsOf: $0, encoding: .utf8) }
     }
 
-    // GitHub's API answers with an HTTP status ("500", "401") or asks for single sign-on ("sso"); nil answers normally.
+    // GitHub's API answers with an HTTP status ("500", "401") asks for single sign-on ("sso") or for fewer requests ("rate-limited"); nil answers normally.
     func setGitHubError(_ answer: String?) {
         setMarker(SandboxGitHub.githubErrorMarker, answer != nil, contents: answer ?? "")
     }

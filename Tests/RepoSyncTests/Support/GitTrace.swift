@@ -20,6 +20,11 @@ struct GitTrace {
         }
     }
 
+    // True as soon as git has started something, even before its command is written down.
+    var hasCommands: Bool {
+        get throws { try !FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty }
+    }
+
     func count(of command: String) throws -> Int {
         try commands().filter { $0.arguments.first == command }.count
     }

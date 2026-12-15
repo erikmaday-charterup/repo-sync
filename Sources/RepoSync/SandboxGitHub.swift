@@ -20,6 +20,8 @@ enum SandboxGitHub {
     static let lookupDownMarker = "repo-sync-lookup-down"
     // In the sandbox folder: pull request lookups time out, as when GitHub stops answering partway through a sync.
     static let pullsUnreachableMarker = "repo-sync-pulls-unreachable"
+    // In an org's folder: pull request lookups need single sign-on approval.
+    static let pullsNeedApprovalMarker = "repo-sync-pulls-need-approval"
     // In the sandbox folder: gh has no saved login.
     static let signedOutMarker = "repo-sync-signed-out"
     // In the sandbox folder: one file per pull request lookup the stand-in GitHub received, so lookups at once never overwrite each other.
@@ -30,7 +32,8 @@ enum SandboxGitHub {
     static let downDetail = "ssh: connect to host github.com port 22: Connection timed out"
     private static let serverErrorStatus = 500
     private static let forbiddenStatus = 403
-    private static let singleSignOnAnswer = "sso"
+    static let singleSignOnAnswer = "sso"
+    static let rateLimitAnswer = "rate-limited"
     private static let singleSignOnHeader = "required; url=https://github.com/orgs/acme-web/sso"
 
     private static let githubPrefix = "https://github.com/"
@@ -87,17 +90,23 @@ enum SandboxGitHub {
         FileManager.default.fileExists(atPath: root.appendingPathComponent(marker).path)
     }
 
-    // The marker holds the status to answer with, or "sso" for single sign-on; empty answers 500.
+    // The marker holds the status to answer with, "sso" for single sign-on or "rate-limited"; empty answers 500.
     private static func errorAnswer(root: URL) -> (status: Int, headers: [String: String])? {
         guard let data = FileManager.default.contents(atPath: root.appendingPathComponent(githubErrorMarker).path) else { return nil }
         let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         if text == singleSignOnAnswer { return (forbiddenStatus, [SingleSignOn.header: singleSignOnHeader]) }
+        if text == rateLimitAnswer { return (forbiddenStatus, [RateLimit.remainingHeader: RateLimit.noneRemaining]) }
         return (Int(text) ?? serverErrorStatus, [:])
     }
 
     private static func isPullsLookup(_ url: URL) -> Bool {
         let parts = url.path.split(separator: "/")
         return parts.count == 4 && parts[0] == "repos" && parts[3] == "pulls"
+    }
+
+    private static func pullsNeedApproval(_ url: URL, root: URL) -> Bool {
+        let org = String(url.path.split(separator: "/")[1])
+        return FileManager.default.fileExists(atPath: origins(in: root).appendingPathComponent(org).appendingPathComponent(pullsNeedApprovalMarker).path)
     }
 
     private static func notePullsRequest(_ url: URL, root: URL) {
@@ -120,6 +129,9 @@ enum SandboxGitHub {
             if isPullsLookup(url) {
                 notePullsRequest(url, root: root)
                 if has(pullsUnreachableMarker, root: root) { throw URLError(.timedOut) }
+                if pullsNeedApproval(url, root: root), let http = HTTPURLResponse(
+                    url: url, statusCode: forbiddenStatus, httpVersion: nil, headerFields: [SingleSignOn.header: singleSignOnHeader]
+                ) { return (Data("{}".utf8), http) }
             }
             if let answer = errorAnswer(root: root), let http = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: nil, headerFields: answer.headers) {
                 return (Data("{}".utf8), http)

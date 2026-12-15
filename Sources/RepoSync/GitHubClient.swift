@@ -67,6 +67,8 @@ enum GitHubError: Error, Equatable {
     case notFound
     // A 403 for an org whose single sign-on hasn't approved gh's token; the URL approves it.
     case ssoRequired(approvalURL: URL?)
+    // A 403 or 429 that asks for fewer requests.
+    case rateLimited(Int)
     case http(Int)
     case malformed
 }
@@ -90,6 +92,19 @@ enum SingleSignOn {
         return value[marker.upperBound...].prefix { $0 != ";" }
             .split(separator: ",")
             .compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+    }
+}
+
+// GitHub answers 403 or 429 for too many requests, and says so in a header or, for its secondary limits, sometimes only in the message.
+enum RateLimit {
+    static let remainingHeader = "X-RateLimit-Remaining"
+    static let noneRemaining = "0"
+    private static let retryHeader = "Retry-After"
+    private static let messageMarker = "rate limit"
+
+    static func isMarked(_ response: HTTPURLResponse, body: Data) -> Bool {
+        response.value(forHTTPHeaderField: remainingHeader) == noneRemaining || response.value(forHTTPHeaderField: retryHeader) != nil
+            || String(decoding: body, as: UTF8.self).localizedCaseInsensitiveContains(messageMarker)
     }
 }
 
@@ -227,9 +242,11 @@ struct GitHubClient {
         switch response.statusCode {
         case 200..<300: return (data, response)
         case 401: throw GitHubError.unauthorized
-        case 403:
-            guard let sso = response.value(forHTTPHeaderField: SingleSignOn.header) else { throw GitHubError.http(403) }
-            throw GitHubError.ssoRequired(approvalURL: SingleSignOn.approvalURL(in: sso))
+        case 403, 429:
+            if let sso = response.value(forHTTPHeaderField: SingleSignOn.header) {
+                throw GitHubError.ssoRequired(approvalURL: SingleSignOn.approvalURL(in: sso))
+            }
+            throw RateLimit.isMarked(response, body: data) ? GitHubError.rateLimited(response.statusCode) : GitHubError.http(response.statusCode)
         case 404: throw GitHubError.notFound
         default: throw GitHubError.http(response.statusCode)
         }

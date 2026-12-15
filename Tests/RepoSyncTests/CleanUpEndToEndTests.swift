@@ -201,6 +201,37 @@ final class CleanUpEndToEndTests: XCTestCase {
         XCTAssertLessThanOrEqual(world.pullRequestLookups, AppModel.pullRequestConcurrency)
     }
 
+    func testOnceGitHubAsksForFewerRequestsNoFurtherBranchIsAskedAbout() async throws {
+        for index in 1...10 { try makeBranch("spike/cache-\(index)", files: ["cache-\(index).txt"]) }
+        let model = try await launchedOffline()
+        world.setGitHubError(SandboxGitHub.rateLimitAnswer)
+        await model.askAboutBranches()
+        XCTAssertGreaterThan(world.pullRequestLookups, 0)
+        XCTAssertLessThanOrEqual(world.pullRequestLookups, AppModel.pullRequestConcurrency)
+    }
+
+    func testAnOrganizationThatNeedsApprovalStopsOnlyItsOwnLookups() async throws {
+        try world.makeOrigin("other-org", "core-api")
+        let other = try world.clone("other-org", "core-api", into: "Other")
+        for index in 1...10 {
+            try makeBranch("spike/cache-\(index)", files: ["cache-\(index).txt"])
+            try makeBranch("spike/cache-\(index)", files: ["cache-\(index).txt"], in: other)
+        }
+        let otherOrg = OrgFolder(owner: "other-org", folderPath: world.path("Other"), enabled: true, clones: true, leftIn: [])
+        world.save(RepoSources(orgs: [org(leftIn: []), otherOrg], other: nil))
+        let model = try await launchedOffline()
+        world.requirePullsApproval("acme-web")
+        await model.askAboutBranches()
+        let asked = world.pullRequestURLs
+        let refused = asked.filter { $0.contains("/repos/acme-web/") }.count
+        XCTAssertGreaterThan(refused, 0)
+        XCTAssertLessThanOrEqual(refused, AppModel.pullRequestConcurrency)
+        XCTAssertEqual(asked.filter { $0.contains("/repos/other-org/") }.count, 10)
+
+        await model.askAboutBranches()
+        XCTAssertGreaterThan(world.pullRequestURLs.filter { $0.contains("/repos/acme-web/") }.count, refused, "it's asked again the next time")
+    }
+
     func testABranchInUseForAReasonGitKnowsIsNotAskedAbout() async throws {
         try makeBranch("fix/rate-limits", files: ["limits.txt"])
         try makeBranch("fix/nav-focus", files: ["focus.txt"])
@@ -280,6 +311,71 @@ final class CleanUpEndToEndTests: XCTestCase {
         world.setGitHubDown(false)
         await sync(model)
         XCTAssertEqual(model.readyToCleanUp, 1)
+    }
+
+    // Only one repo has a new answer, but every row rests on whether GitHub could be asked.
+    func testNoRepoKeepsItsTicksWhenTheNetworkDropsWhileAnotherIsAskedAbout() async throws {
+        try world.makeOrigin("acme-web", "web-app")
+        let web = try world.clone("acme-web", "web-app", into: "Code")
+        try makeBranch("chore/typos", files: [], in: web)
+        let model = try await launchedOffline()
+        await sync(model)
+        XCTAssertEqual(model.readyToCleanUp, 1)
+        try makeBranch("spike/new-cache", files: ["cache.txt"])
+        await model.loadLive()
+        XCTAssertEqual(model.readyToCleanUp, 1)
+
+        world.setOffline(true)
+        await model.askAboutBranches()
+        XCTAssertEqual(world.pullRequestURLs.filter { $0.contains("/web-app/") }.count, 1, "only the other repo was asked about")
+        XCTAssertEqual(model.readyToCleanUp, 0)
+    }
+
+    // The rows shown before said offline too, so only the rows being made know about the moment in between.
+    func testNothingStartsTickedWhenTheNetworkDropsAgainWhileRowsAreMade() async throws {
+        for index in 1...5 { try makeBranch("chore/typos-\(index)", files: []) }
+        let model = try await launchedOffline()
+        await sync(model)
+        XCTAssertEqual(model.readyToCleanUp, 5)
+        world.setOffline(true)
+        await model.loadLive()
+        XCTAssertEqual(model.readyToCleanUp, 0)
+
+        world.setOffline(false)
+        let trace = try GitTrace(in: world.root)
+        let build = model.rebuildCleanUp(in: [api.path])
+        await waitUntil("git to start reading") { (try? trace.hasCommands) == true }
+        world.setOffline(true)
+        model.noteNetworkPath(up: false)
+        await build.value
+        await model.cleanUpBuild?.value
+        XCTAssertEqual(model.readyToCleanUp, 0)
+    }
+
+    func testNothingStartsTickedOnceASetupCheckFindsNoLogin() async throws {
+        try makeBranch("chore/typos", files: [])
+        let model = try await launchedOffline()
+        await sync(model)
+        XCTAssertEqual(model.readyToCleanUp, 1)
+        world.setSignedOut(true)
+        await model.checkSetup()
+        await model.cleanUpBuild?.value
+        XCTAssertEqual(model.readyToCleanUp, 0)
+        world.setSignedOut(false)
+        await model.checkSetup()
+        await model.cleanUpBuild?.value
+        XCTAssertEqual(model.readyToCleanUp, 1)
+    }
+
+    func testNothingStartsTickedOnceTheNetworkDrops() async throws {
+        try makeBranch("chore/typos", files: [])
+        let model = try await launchedOffline()
+        await sync(model)
+        XCTAssertEqual(model.readyToCleanUp, 1)
+        world.setOffline(true)
+        model.noteNetworkPath(up: false)
+        await model.cleanUpBuild?.value
+        XCTAssertEqual(model.readyToCleanUp, 0)
     }
 
     // MARK: Folders outside the repos folders
@@ -454,6 +550,36 @@ final class CleanUpEndToEndTests: XCTestCase {
         XCTAssertTrue(model.cleanUpLoaded)
         XCTAssertEqual(reposWhenLoaded, ["api", "web-app"])
         watching?.cancel()
+    }
+
+    // The menu can open, and refresh, before the launch has found any repo.
+    func testARefreshBeforeTheFoldersAreScannedIsNotAFullRead() async throws {
+        try makeBranch("fix/rate-limits", files: ["limits.txt"])
+        world.setOffline(true)
+        var branchesWhenLoaded: [String?]?
+        var watching: AnyCancellable?
+        var early: Task<Void, Never>?
+        let model = try await world.launch(onCreate: { model in
+            early = Task { await model.loadLive() }
+            watching = model.$cleanUpLoaded.filter { $0 }.first().sink { [unowned model] _ in branchesWhenLoaded = model.cleanUpItems.map(\.branch) }
+        })
+        await early?.value
+        XCTAssertTrue(model.cleanUpLoaded)
+        XCTAssertEqual(branchesWhenLoaded, ["fix/rate-limits"])
+        watching?.cancel()
+    }
+
+    func testASlowOlderReadNeverReplacesANewerOne() async throws {
+        try makeBranch("fix/rate-limits", files: ["limits.txt"])
+        let model = try await launchedOffline()
+        let older = model.beginLocalWorkRead()
+        let live = model.live, listing = await LocalBranches.list(in: api)
+        try makeBranch("fix/nav-focus", files: ["focus.txt"])
+        await model.loadLive()
+        XCTAssertEqual(model.cleanUpItems.map(\.branch), ["fix/nav-focus", "fix/rate-limits"])
+
+        await model.loadCleanUp(model.repos, live: live, listings: [listing], folders: [], from: older)
+        XCTAssertEqual(model.cleanUpItems.map(\.branch), ["fix/nav-focus", "fix/rate-limits"])
     }
 
     // MARK: What stays as it was

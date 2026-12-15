@@ -270,10 +270,13 @@ final class AppModel: ObservableObject {
     // Whether GitHub could be asked when the items were made.
     var cleanUpReach = GitHubReach.reachable
     var cleanUpBuild: Task<Void, Never>?
+    // The number of the read `cleanUpReads` came from.
+    var cleanUpShownFromRead = 0
     // What was found in folders outside the repos folders, read only when the person asked.
     var checkedFolders: [WorktreeKey: WorktreeDetails] = [:]
     let sameChanges = SameChangesCache()
     let cleanUpMemory = CleanUpMemory()
+    let cleanUpReadLimit = ReadLimit(cleanUpReadsAtOnce)
     static let tickInterval: TimeInterval = 30
     static let sleepGap: TimeInterval = tickInterval * 3
     // A dark wake is over in a minute or two; awake longer than this with the display off, the Mac is being kept awake.
