@@ -258,7 +258,7 @@ struct ResultLine: View {
                     .foregroundStyle(model.actionResultFailed ? Palette.amber : Palette.success)
                 Text(LineBreaks.keepingNamesWhole(result)).text(.body).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
-                GlyphButton(glyph: .close, help: "Dismiss", width: 16, height: 16) { model.dismissActionResult() }
+                GlyphButton(glyph: .close, help: MenuListCopy.dismiss, width: 16, height: 16) { model.dismissActionResult() }
             }
             .padding(.horizontal, Metric.menuInset)
             .padding(.vertical, 10)
@@ -711,7 +711,7 @@ private struct UpdatedRow: View {
             Text(UpdateCopy.updated(version)).text(.body).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             TextButton(title: UpdateCopy.notes, action: showNotes)
-            GlyphButton(glyph: .close, help: "Dismiss", width: 16, height: 16, action: dismiss)
+            GlyphButton(glyph: .close, help: MenuListCopy.dismiss, width: 16, height: 16, action: dismiss)
         }
         .padding(.vertical, 5)
         .frame(minHeight: 36)

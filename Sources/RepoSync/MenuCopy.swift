@@ -87,6 +87,7 @@ enum BackToMainLabel {
 }
 
 enum MenuListCopy {
+    static let dismiss = "Dismiss"
     static let nothingTicked = "Nothing is set to sync. Turn on an organization in Settings."
 
     static func noRepos(folders: [String]) -> String {

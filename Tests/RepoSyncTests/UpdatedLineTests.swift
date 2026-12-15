@@ -13,12 +13,6 @@ final class UpdatedLineTests: XCTestCase {
         opened = []
     }
 
-    override func tearDown() async throws {
-        await world?.cleanup()
-        world = nil
-        try await super.tearDown()
-    }
-
     private func version(_ text: String) throws -> Version {
         try XCTUnwrap(Version(text))
     }
@@ -49,15 +43,6 @@ final class UpdatedLineTests: XCTestCase {
         XCTAssertEqual(storedVersion, "1.3.0")
     }
 
-    func testAnInstallThatQuitMidSetupIsTreatedAsNew() async throws {
-        let first = try await launched("1.3.0", wasSetUp: false)
-        XCTAssertNil(first.updatedTo)
-
-        let second = try await launched("1.3.1")
-
-        XCTAssertEqual(second.updatedTo, try version("1.3.1"))
-    }
-
     func testANewerVersionShowsItself() async throws {
         _ = try await launched("1.3.0", wasSetUp: false)
 
@@ -76,6 +61,15 @@ final class UpdatedLineTests: XCTestCase {
         }
         let unversioned = try await launched(nil)
         XCTAssertNil(unversioned.updatedTo)
+        XCTAssertEqual(storedVersion, "1.3.0")
+    }
+
+    func testAnUnreadableStoredVersionShowsNothingAndStoresTheCurrentOne() async throws {
+        world.defaults.set("not a version", forKey: AppModel.Key.lastRunVersion)
+
+        let model = try await launched("1.3.0")
+
+        XCTAssertNil(model.updatedTo)
         XCTAssertEqual(storedVersion, "1.3.0")
     }
 
@@ -154,5 +148,61 @@ final class UpdatedLineTests: XCTestCase {
         XCTAssertNil(preview.string(forKey: AppModel.Key.lastRunVersion))
         XCTAssertNil(preview.string(forKey: AppModel.Key.updatedTo))
         XCTAssertEqual(UpdateCopy.updated(try version("1.3.0")), "Updated to 1.3.0")
+    }
+
+    // MARK: Who was set up before this launch
+
+    private var suites: [TestDefaults] = []
+
+    private func makeSuite(_ label: String) -> TestDefaults {
+        let suite = TestDefaults("reposync.tests.updated.\(label)")
+        suites.append(suite)
+        return suite
+    }
+
+    override func tearDown() async throws {
+        suites.forEach { $0.remove() }
+        suites = []
+        await world?.cleanup()
+        world = nil
+        try await super.tearDown()
+    }
+
+    func testSavedSourcesMeanSetUp() throws {
+        let suite = makeSuite("sources")
+        suite.defaults.set(Data("{}".utf8), forKey: AppModel.Key.repoSources)
+
+        XCTAssertTrue(AppModel.wasSetUp(in: suite.defaults, isPreview: false))
+    }
+
+    func testAOneFolderInstallMeansSetUp() throws {
+        let suite = makeSuite("folder")
+        suite.defaults.set("/Users/someone/Code", forKey: AppModel.Key.folderPath)
+
+        XCTAssertTrue(AppModel.wasSetUp(in: suite.defaults, isPreview: false))
+    }
+
+    func testNothingSavedMeansAFirstInstallEvenIfSetupWasStartedAndQuit() throws {
+        let suite = makeSuite("nothing")
+        suite.defaults.set(true, forKey: AppModel.Key.onboardingDismissed)
+
+        XCTAssertFalse(AppModel.wasSetUp(in: suite.defaults, isPreview: false))
+    }
+
+    func testPreviewIsNeverSetUp() throws {
+        let suite = makeSuite("preview")
+        suite.defaults.set("/Users/someone/Code", forKey: AppModel.Key.folderPath)
+
+        XCTAssertFalse(AppModel.wasSetUp(in: suite.defaults, isPreview: true))
+    }
+
+    func testSettingsMigratedFromTheOldAppCountAsSetUp() throws {
+        let old = makeSuite("old")
+        let new = makeSuite("new")
+        old.defaults.set("/Users/someone/Code", forKey: AppModel.Key.folderPath)
+
+        SettingsMigration.run(defaults: new.defaults, domain: new.name, legacyDomain: old.name)
+
+        XCTAssertTrue(AppModel.wasSetUp(in: new.defaults, isPreview: false))
     }
 }

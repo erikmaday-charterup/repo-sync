@@ -424,8 +424,7 @@ final class AppModel: ObservableObject {
         intervalMinutes = Self.intervalChoices.contains(storedInterval) ? storedInterval : 60
         // Read before loading, which migrates 1.0.1's settings and saves them.
         let sourcesWereSaved = mode != .preview && defaults.data(forKey: Key.repoSources) != nil
-        // 1.0.x kept one folder and no sources.
-        let wasSetUp = sourcesWereSaved || (mode != .preview && defaults.string(forKey: Key.folderPath) != nil)
+        let wasSetUp = Self.wasSetUp(in: defaults, isPreview: mode == .preview)
         let stored = mode == .preview ? nil : SourcesStorage.load(defaults: defaults)
         let initialSources = stored ?? SourcesStorage.derived(from: legacy) ?? Self.noSources
         let sourcesRefused = !mode.allowsSources(initialSources)

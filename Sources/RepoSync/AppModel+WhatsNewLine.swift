@@ -12,6 +12,12 @@ extension AppModel {
         defaults.set(current.description, forKey: Key.lastRunVersion)
     }
 
+    // Read before the sources load, which migrates 1.0.x's settings and saves them. 1.0.x kept one folder and no sources.
+    static func wasSetUp(in defaults: UserDefaults, isPreview: Bool) -> Bool {
+        guard !isPreview else { return false }
+        return defaults.data(forKey: Key.repoSources) != nil || defaults.string(forKey: Key.folderPath) != nil
+    }
+
     func openWhatsNew() {
         guard let version = updatedTo else { return }
         if let page = Updater.releasePage(version) { openURL(page) }
