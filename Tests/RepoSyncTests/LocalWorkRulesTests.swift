@@ -47,4 +47,15 @@ final class LocalWorkRulesTests: XCTestCase {
         XCTAssertFalse(LocalWork(items: [], failures: [LocalWorkFailure(name: "api", path: "/code/api", part: .stashes, reason: "Timed out")]).isAllClear)
         XCTAssertFalse(LocalWork(items: [sample(kind: .stashes(1), lastTouched: nil)], failures: []).isAllClear)
     }
+
+    func testOnlyCommitKindsOlderThanAWeekCount() {
+        let now = Date(timeIntervalSince1970: 1_797_000_000), day: TimeInterval = 86_400
+        let item = { (kind: LocalWorkKind, days: Double?) in sample(kind: kind, lastTouched: days.map { now.addingTimeInterval(-$0 * day) }) }
+        let items = [
+            item(.commits(1), 8), item(.neverPushed(2), 30), item(.goneOnGitHub(1), 7.01), item(.detached(1), 9),
+            item(.commits(1), 6.99), item(.commits(1), 7), item(.commits(1), nil), item(.commits(1), -2),
+            item(.uncommitted(4), 90), item(.stashes(2), 400)
+        ]
+        XCTAssertEqual(LocalWorkRules.staleBranchCount(items, now: now), 4)
+    }
 }

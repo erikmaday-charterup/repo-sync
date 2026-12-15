@@ -70,6 +70,11 @@ enum LocalWorkCopy {
         return parts.isEmpty ? nil : "Couldn't check " + parts.joined(separator: " and ")
     }
 
+    static func menuRow(_ count: Int) -> String? {
+        guard count > 0 else { return nil }
+        return "\(count) \(count == 1 ? "branch has" : "branches have") had work off GitHub for over a week"
+    }
+
     private static func plural(_ count: Int, _ noun: String) -> String {
         "\(count) \(noun)\(count == 1 ? "" : "s")"
     }

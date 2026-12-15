@@ -1250,6 +1250,12 @@ private struct Footer: View {
                     ReposWindow.show(model: model, scope: .branches)
                 }
             }
+            if let row = LocalWorkCopy.menuRow(model.staleLocalBranches()) {
+                FooterItem(title: row, shortcut: "") {
+                    PanelControl.close()
+                    ReposWindow.show(model: model, scope: .localWork)
+                }
+            }
             if model.hasSources && model.repoCount > 0 {
                 FooterItem(title: "All repos", shortcut: MenuListCopy.allReposShortcut(count: model.repoCount)) {
                     PanelControl.close()

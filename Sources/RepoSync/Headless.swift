@@ -517,6 +517,15 @@ enum Headless {
         model.showPreviewIdle()
         model.showPreviewLocalWork(LocalWork(items: items, failures: []))
         render("local-work-tab", ReposView(scope: .localWork).frame(width: 820, height: 360))
+        let branchesBefore = model.leftoverBranches
+        model.showPreviewBranches([
+            LeftoverBranch(
+                repoName: "api", repoPath: code.appendingPathComponent("api").path, name: "fix/rate-limits", upstream: "origin/fix/rate-limits",
+                tip: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", verdict: .mergedInPullRequest(412)
+            )
+        ])
+        render("main-local-work", MenuPanel())
+        model.showPreviewBranches(branchesBefore)
         model.showPreviewLocalWork(LocalWork())
         render("local-work-tab-empty", ReposView(scope: .localWork).frame(width: 820, height: 360))
         let failures = [

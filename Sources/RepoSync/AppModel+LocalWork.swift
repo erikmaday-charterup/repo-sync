@@ -18,6 +18,10 @@ extension AppModel {
         return LocalWork(items: found.flatMap(\.items), failures: found.flatMap(\.failures) + folderFailures(folders))
     }
 
+    func staleLocalBranches(now: Date = Date()) -> Int {
+        LocalWorkRules.staleBranchCount(localWork.items, now: now)
+    }
+
     func mergedProofs(repoPath: String, branches: [LocalBranch]) -> [String: MergedProof] {
         let proofs = branches.compactMap { branch -> (String, MergedProof)? in
             guard let check = branchChecks[BranchCheckCache.key(repoPath: repoPath, branch: branch.name)], check.tip == branch.tip else { return nil }

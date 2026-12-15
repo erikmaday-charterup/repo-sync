@@ -80,6 +80,13 @@ enum LocalWorkRules {
         }
     }
 
+    static func staleBranchCount(_ items: [LocalWorkItem], now: Date) -> Int {
+        items.filter { item in
+            guard item.kind.isCommits, let touched = item.lastTouched else { return false }
+            return now.timeIntervalSince(touched) > staleAfter
+        }.count
+    }
+
     static func matches(_ item: LocalWorkItem, query: String) -> Bool {
         matches([item.repoName, item.branch ?? ""], query: query)
     }

@@ -66,4 +66,10 @@ final class LocalWorkCopyTests: XCTestCase {
         XCTAssertEqual(LocalWorkCopy.failureFooter(repos: 2, folders: 1), "Couldn't check 2 repos and 1 folder")
         XCTAssertNil(LocalWorkCopy.failureFooter(repos: 0, folders: 0))
     }
+
+    func testTheMenuRowReadsInSingularAndPlural() {
+        XCTAssertNil(LocalWorkCopy.menuRow(0))
+        XCTAssertEqual(LocalWorkCopy.menuRow(1), "1 branch has had work off GitHub for over a week")
+        XCTAssertEqual(LocalWorkCopy.menuRow(3), "3 branches have had work off GitHub for over a week")
+    }
 }
