@@ -106,7 +106,7 @@ A branch that was pushed without tracking set up looks like it was never pushed,
 
 - Commits on a branch that no branch on GitHub has yet, as "3 commits not on GitHub".
 - A branch that was never pushed, as "Never pushed, 5 commits".
-- A branch whose GitHub branch is gone and that still has commits GitHub doesn't, as "3 commits not on GitHub. Its GitHub branch is gone." A branch GitHub recorded as merged isn't listed, and if you merged a pull request and then added more, only the commits after it count.
+- A branch whose GitHub branch is gone and that still has commits GitHub doesn't, as "3 commits not on GitHub. Its GitHub branch is gone." A branch GitHub recorded as merged isn't listed, and if you merged a pull request and then added more, only the commits after it count, as long as git still has the pull request's last commit in the clone. Otherwise the full count shows.
 - Commits on a detached checkout that no branch or tag keeps, as "Detached, 2 commits no branch or tag keeps".
 - Uncommitted files, including untracked ones, in a repo folder or in a worktree inside your chosen folders, as "2 uncommitted files". Ignored files aren't counted.
 - Stashes, including the ones Repo Sync made, as "2 stashes".
