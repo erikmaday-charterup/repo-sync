@@ -252,6 +252,88 @@ final class DiagnosticsReasonTests: XCTestCase {
     }
 }
 
+// Long text is cut before it's cleaned, so every cut has to leave nothing of a name behind.
+final class DiagnosticsCutTests: XCTestCase {
+    private let unaware = Redactor(repos: [], organizations: [], branches: [], account: nil)
+    private let start = "error: "
+
+    // The reason with `span` placed so that the limit falls on each of its spaces and letters in turn.
+    private func cuts(_ span: String) -> [String] {
+        (0...span.count).map { offset in
+            let room = Redactor.longestText - start.count - 1 - offset
+            let filler = String(repeating: "error ", count: room / 6) + String(repeating: ".", count: room % 6)
+            return start + filler + " " + span + String(repeating: " error", count: 100)
+        }
+    }
+
+    private func leftover(_ text: String) -> String {
+        text.replacingOccurrences(of: "error", with: "")
+    }
+
+    func testTextUpToTheLimitIsLeftWhole() {
+        let line = String(repeating: "error ", count: Redactor.longestText / 6) + "in"
+        XCTAssertEqual(line.count, Redactor.longestText)
+        XCTAssertEqual(unaware.gitText(line), line)
+        XCTAssertEqual(unaware.gitText(line + "valid"), String(line.dropLast(3)))
+        XCTAssertEqual(unaware.gitText(line + " valid"), line)
+    }
+
+    func testAFirstWordLongerThanTheLimitLeavesNothing() {
+        let word = String(repeating: "remote-", count: 600)
+        XCTAssertEqual(DiagnosticsReason.text(word + " error", redactor: unaware), DiagnosticsReason.unrecognized)
+        XCTAssertEqual(DiagnosticsReason.text("error: " + word, redactor: unaware), "error:")
+    }
+
+    // Every word of these names is one git uses too, so only where it stands says that it's a name.
+    func testACutInsideAQuotePathOrLinkLeavesNothingOfIt() {
+        let spans = [
+            "'remote server file'", "\"remote server file\"", "\"remote server\\ file\"", "`remote server file`", "“remote server file”", "‘remote server file’",
+            "/remote/server file/host object: ", "~/remote server/file: ", "/remote server file host: ", "https://remote.server/file", "git@remote:server/file.git",
+            "/remote/'server file'/host: ", "server~/remote@host file: ", "~/ remote server /https://file: "
+        ]
+        for span in spans {
+            for reason in cuts(span) {
+                let cleaned = unaware.gitText(reason) ?? ""
+                for word in ["remote", "server", "file", "host", "object"] {
+                    XCTAssertFalse(leftover(cleaned).contains(word), "\(span) became \(cleaned.suffix(60))")
+                }
+            }
+        }
+    }
+
+    // The words after a host's name are what say it's one.
+    func testACutRightAfterAHostLeavesNothingOfIt() {
+        let places = ["connect to host server port 22:", "connect to server port 443", "closed by server port 22", "reset by server port 22",
+                      "disconnected from server port 22", "host key for server has changed", "host key is known for server and", "denied to server."]
+        for place in places {
+            for reason in cuts(place) {
+                let cleaned = unaware.gitText(reason) ?? ""
+                XCTAssertFalse(cleaned.contains("server"), "\(place) became \(cleaned.suffix(60))")
+            }
+        }
+    }
+
+    func testACutInsideAKnownNameWithSpacesLeavesNothingOfIt() {
+        let redactor = Redactor(repos: ["remote server file", "server"], organizations: [], branches: [], account: nil)
+        for span in ["remote server file", "Remote Server File", "team-remote server file"] {
+            for reason in cuts(span) {
+                let cleaned = (redactor.gitText(reason) ?? "").lowercased()
+                for word in ["remote", "file"] {
+                    XCTAssertFalse(leftover(cleaned).contains(word), "\(span) became \(cleaned.suffix(60))")
+                }
+            }
+        }
+    }
+
+    func testAVeryLongWordIsCleanedQuickly() {
+        let redactor = Redactor(repos: (1...500).map { "service-\($0)" }, organizations: [], branches: [], account: nil)
+        let word = String(repeating: "a-", count: 50_000)
+        let started = Date()
+        for text in [word, "error " + word, "error " + String(repeating: "a-", count: 240) + " " + word] { _ = DiagnosticsReason.text(text, redactor: redactor) }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2)
+    }
+}
+
 // Any word of git's can be a name too, so one is put everywhere the app or git is known to write a name.
 final class DiagnosticsNamePositionTests: XCTestCase {
     private let words = GitWords.all.sorted()
@@ -309,6 +391,11 @@ final class DiagnosticsNamePositionTests: XCTestCase {
             ({ "Connection closed by \($0) port 22" }, "Connection closed by [name] port 22"),
             ({ "Connection reset by \($0) port 22" }, "Connection reset by [name] port 22"),
             ({ "Connection to \($0) closed by remote host." }, "Connection to [name] closed by remote host."),
+            ({ "Host key for \($0) has changed and you have requested strict checking." }, "Host key for [name] has [name] and you have requested [name]."),
+            (
+                { "No ED25519 host key is known for \($0) and you have requested strict checking." },
+                "No [name] host key is known for [name] and you have requested [name]."
+            ),
             ({ "remote: Permission to acme/secret.git denied to \($0)." }, "remote: Permission to [name] denied to [name].")
         ]
         for word in words {

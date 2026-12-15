@@ -9,6 +9,9 @@ struct Redactor {
     static let account = "[account]"
     private static let plainBranches: Set<String> = ["main", "master"]
     private static let longestNumber = 5
+    private static let space: Character = " "
+    // Finding hundreds of names takes time that grows with the square of a word's length.
+    static let longestText = 500
 
     private let repos: [String: String]
     private let organizations: [String: String]
@@ -16,6 +19,7 @@ struct Redactor {
     private let account: String?
     private let known: [String: String]
     private let knownNames: NSRegularExpression?
+    private let spacedNames: [String]
 
     // Numbers follow the order given, so the caller picks one that says nothing about the names.
     init(repos: [String], organizations: [String], branches: [String], account: String?) {
@@ -30,19 +34,41 @@ struct Redactor {
             .merging(login) { _, login in login }
             .filter { !$0.key.isEmpty && !Self.isPlain($0.key) }
         knownNames = Self.pattern(for: known.keys.sorted { $0.count > $1.count })
+        spacedNames = known.keys.filter { $0.contains(Self.space) }
     }
 
     // Git and GitHub's own words with everything else cleaned away; nil when none of them is left.
     // A repo called "access" doesn't change "unable to access", since a label there would say what the repo is called.
     func gitText(_ text: String) -> String? {
         // On one line, so no line of the report starts with a placeholder and a colon, which Markdown would hide.
-        let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        let masked = Self.replacing(pieces(line), Pattern.word) { Self.stays($0) ? nil : Self.name }
+        let line = text.split(whereSeparator: \.isWhitespace).joined(separator: String(Self.space))
+        let kept = shortened(line)
+        let masked = Self.replacing(pieces(kept.text, isCut: kept.isCut), Pattern.word) { Self.stays($0) ? nil : Self.name }
         let keepsAWord = masked.contains { piece in
             if case .text(let text) = piece { return !GitWords.all.isDisjoint(with: Self.words(in: text)) }
             return false
         }
         return keepsAWord ? Self.joined(Self.mergingNames(masked)) : nil
+    }
+
+    // Cut at a space, and never inside a name that has one. Nothing is left when the first word alone is too long.
+    private func shortened(_ line: String) -> (text: String, isCut: Bool) {
+        let limit = line.unicodeScalars.index(line.startIndex, offsetBy: Self.longestText, limitedBy: line.endIndex)
+        guard let limit, limit < line.endIndex else { return (line, false) }
+        var end = line[...limit].lastIndex(of: Self.space)
+        while let cut = end, let name = startOfSpacedName(around: cut, in: line) { end = line[..<name].lastIndex(of: Self.space) }
+        return (end.map { String(line[..<$0]) } ?? "", true)
+    }
+
+    private func startOfSpacedName(around cut: String.Index, in line: String) -> String.Index? {
+        for name in spacedNames {
+            for space in name.indices where name[space] == Self.space {
+                guard line[cut...].range(of: name[space...], options: [.caseInsensitive, .anchored]) != nil,
+                      let start = line[..<cut].range(of: name[..<space], options: [.caseInsensitive, .anchored, .backwards])?.lowerBound else { continue }
+                return start
+            }
+        }
+        return nil
     }
 
     func repo(_ name: String) -> String {
@@ -91,11 +117,12 @@ struct Redactor {
         private static let wordCharacters = #"\p{L}\p{N}_"#
         private static let notInWord = "(?<![\(wordCharacters)])"
         private static let endsWord = "(?![\(wordCharacters)])"
+        private static let pathStart = #"(?<![\p{L}\p{N}_.-])[/~]"#
         private static let beforePunctuation = #"(?=[:,.;)]*(?:\s|$))"#
 
         // An opening quote that never closes hides the rest of the text.
         static let quoted = make([
-            "\(notInWord)'.*?(?:'\(endsWord)|$)", #""(?:\\.|[^"\\])*(?:"|$)"#, "`[^`]*(?:`|$)", "“[^”]*(?:”|$)", "‘.*?(?:’\(endsWord)|$)"
+            "\(notInWord)'.*?(?:'\(endsWord)|$)", #""(?:\\.|[^"\\])*(?:"|\\?$)"#, "`[^`]*(?:`|$)", "“[^”]*(?:”|$)", "‘.*?(?:’\(endsWord)|$)"
         ])
         // Git, ssh and curl write these without quotes, so the word there is a name even when it reads like one of theirs.
         // The words before it are matched too, so a host called "ref" isn't read as the start of the next place.
@@ -103,12 +130,17 @@ struct Redactor {
             #"\bref (\S+?)"# + beforePunctuation,
             #"\bconnect to host (\S+)(?= port\b)"#,
             #"\b(?:connect to|closed by|reset by|disconnect from|disconnected from) (\S+)(?= port\b)"#,
-            #"\b(?:hostname|host:?|proxy:|via|connection to|denied to) (?!key verification failed|could not be found)(\S+?)"# + beforePunctuation
+            #"\b(?:hostname|host:?|proxy:|via|connection to|denied to|key for|key is known for) "#
+                + #"(?!key verification failed|key for\b|key is known for\b|could not be found)(\S+?)"# + beforePunctuation
         ])
         static let refGroup = 1
+        // What a cut can leave of a path with spaces, whose end wasn't reached, or of a host, which only the port after it gives away.
+        static let open = make([
+            #"\S*"# + pathStart + "[^:,;()]*$", #"(?<=\b(?:connect to|closed by|reset by|disconnect from|disconnected from)) \S+$"#
+        ])
         static let link = make([#"[a-z][a-z0-9+.-]*://\S*?"# + beforePunctuation, #"\S*@\S*?"# + beforePunctuation])
         // A folder's name can hold spaces, so a path runs to the colon after it, or to its last slash.
-        static let path = make([#"(?<![\p{L}\p{N}_.-])[/~](?:[^:,;()]*(?=:(?:\s|$))|(?:[^:,;()]*/)?\S*?"# + beforePunctuation + ")"])
+        static let path = make([pathStart + #"(?:[^:,;()]*(?=:(?:\s|$))|(?:[^:,;()]*/)?\S*?"# + beforePunctuation + ")"])
         // Also Windows paths, percent-encoded text, host names and IP addresses.
         static let joinedWord = make([#"\S*[/@\\%]\S*"#, #"[\p{L}\p{N}_-]+(?:[.:]+[\p{L}\p{N}_-]+)+"#])
         // Anything but ASCII punctuation counts, so a name in any script or an emoji is a word.
@@ -136,9 +168,10 @@ struct Redactor {
         names.isEmpty ? nil : Pattern.names(names)
     }
 
-    private func pieces(_ text: String) -> [Piece] {
+    private func pieces(_ text: String, isCut: Bool) -> [Piece] {
         let unquoted = Self.replacing([.text(text)], Pattern.quoted) { _ in Self.name }
-        let unplaced = Self.replacingPlaces(unquoted, Pattern.place) { [branches, account] found, group in
+        let closed = isCut ? Self.droppingOpenEnd(unquoted) : unquoted
+        let unplaced = Self.replacingPlaces(closed, Pattern.place) { [branches, account] found, group in
             if group == Pattern.refGroup { return Self.isPlain(found) ? nil : branches[found.lowercased()] ?? Self.name }
             return found.lowercased() == account ? Self.account : Self.name
         }
@@ -148,6 +181,16 @@ struct Redactor {
             Self.replacing(pathless, pattern) { [known] in Self.stays($0) ? nil : known[$0.lowercased()] ?? Self.name }
         } ?? pathless
         return Self.replacing(unnamed, Pattern.joinedWord) { _ in Self.name }
+    }
+
+    // An open quote needs no dropping, since its rule already hides all that follows it.
+    private static func droppingOpenEnd(_ pieces: [Piece]) -> [Piece] {
+        guard case .text(var text)? = pieces.last else { return pieces }
+        // What's dropped can be where an earlier path ended.
+        while let open = Pattern.open.firstMatch(in: text, range: range(of: text)).flatMap({ Range($0.range, in: text) }) {
+            text = String(text[..<open.lowerBound])
+        }
+        return pieces.dropLast() + [.text(text)]
     }
 
     private static func replacing(_ pieces: [Piece], _ pattern: NSRegularExpression, with label: (String) -> String?) -> [Piece] {
