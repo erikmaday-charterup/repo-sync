@@ -28,6 +28,10 @@ final class MenuWindow: NSObject, NSWindowDelegate {
     private let onClose: () -> Void
 
     var isShown: Bool { panel.isVisible }
+    var onKey: (MenuKey) -> Bool {
+        get { panel.onKey }
+        set { panel.onKey = newValue }
+    }
     var wasJustDismissed: Bool { ProcessInfo.processInfo.systemUptime - dismissedAt < Self.reopenDelay }
 
     init(onClose: @escaping () -> Void) {
@@ -104,10 +108,26 @@ final class MenuWindow: NSObject, NSWindowDelegate {
     }
 }
 
-private final class KeyPanel: NSPanel {
+final class KeyPanel: NSPanel {
     var onCancel: () -> Void = {}
+    var onKey: (MenuKey) -> Bool = { _ in false }
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) { onCancel() }
+
+    // A Return held on a stash would go on to press Restore in the pane it opened.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.isARepeat, menuKey(event) == .open { return }
+        super.sendEvent(event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if let key = menuKey(event), onKey(key) { return }
+        super.keyDown(with: event)
+    }
+
+    private func menuKey(_ event: NSEvent) -> MenuKey? {
+        MenuKey(keyCode: event.keyCode, modifiers: event.modifierFlags)
+    }
 }
 
 private struct MenuSizeKey: PreferenceKey {

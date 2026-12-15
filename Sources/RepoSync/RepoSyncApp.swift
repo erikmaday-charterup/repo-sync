@@ -53,6 +53,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.model.panelClosed()
         }
         menu.setContent(MenuPanelHost(screen: panelScreen, model: model))
+        menu.onKey = { [weak self] key in
+            guard let self else { return false }
+            return panelScreen.highlight.press(key, on: model)
+        }
 
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
@@ -154,6 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 final class PanelScreen: ObservableObject {
     @Published var heightLimit: CGFloat?
     @Published var closings = 0
+    let highlight = MenuHighlight()
 }
 
 struct MenuPanelHost: View {
@@ -161,7 +166,7 @@ struct MenuPanelHost: View {
     let model: AppModel
 
     var body: some View {
-        MenuPanel().environmentObject(model)
+        MenuPanel(highlight: screen.highlight).environmentObject(model)
             .environment(\.panelHeightLimit, screen.heightLimit)
             .environment(\.panelClosings, screen.closings)
     }

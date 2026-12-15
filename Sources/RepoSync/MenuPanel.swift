@@ -2,6 +2,8 @@ import SwiftUI
 
 struct MenuPanel: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.panelClosings) private var closings
+    @ObservedObject var highlight = MenuHighlight()
 
     var body: some View {
         Group {
@@ -17,6 +19,8 @@ struct MenuPanel: View {
         }
         .frame(width: Metric.menuWidth)
         .menuSurface()
+        .environmentObject(highlight)
+        .onChange(of: closings) { _ in highlight.clear() }
     }
 }
 
@@ -29,7 +33,7 @@ private struct PanelHeightLimitKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    // Counts the panel's closings, so what was expanded collapses again for the next opening.
+    // Counts the panel's closings, so what was expanded or highlighted is forgotten for the next opening.
     var panelClosings: Int {
         get { self[PanelClosingsKey.self] }
         set { self[PanelClosingsKey.self] = newValue }
@@ -94,7 +98,7 @@ private struct MainPane: View {
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: model.offDefault.map(\.id))
         if let cap = PanelHeight.listCap(limit: heightLimit, fixed: headerHeight + footerHeight) {
-            FittedScroll(maxHeight: cap) { content }
+            CursorScroll { FittedScroll(maxHeight: cap) { content } }
         } else {
             content
         }
@@ -331,27 +335,27 @@ private struct MenuList<Trailing: View, Rows: View>: View {
 
 private struct RepoLists: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.panelClosings) private var closings
-    @State private var expanded: Set<MenuSection> = []
+    @EnvironmentObject private var highlight: MenuHighlight
+
+    private var expanded: Set<MenuSection> { highlight.expanded }
 
     var body: some View {
-        let rows = model.notPulledRows
+        let lists = model.menuLists
         let plan = model.backToMainPlan
         let hints = model.folderHints
 
         ForEach(MenuSection.order, id: \.self) { section in
             Group {
                 switch section {
-                case .failed: attention(rows.filter(\.isFailed), title: "Failed", key: Palette.failure, hints: hints)
-                case .notPulled: attention(rows.filter { !$0.isFailed }, title: "Not pulled", key: Palette.amber, hints: hints)
-                case .offMain: offMain(model.offDefault, plan: plan, hints: hints)
-                case .stashed: stashed(model.shownStashes, hints: hints)
+                case .failed: attention(lists.failed, in: section, title: "Failed", key: Palette.failure, hints: hints)
+                case .notPulled: attention(lists.notPulled, in: section, title: "Not pulled", key: Palette.amber, hints: hints)
+                case .offMain: offMain(lists.offMain, plan: plan, hints: hints)
+                case .stashed: stashed(lists.stashes, hints: hints)
                 case .deleted: deleted(model.pendingDeletionPaths)
                 }
             }
             .opacity(model.accessRefused && section.dimsWhenAccessRefused ? 0.55 : 1)
         }
-        .onChange(of: closings) { _ in expanded = [] }
 
         if model.repoCount == 0 && !model.isSyncing && !model.folderMissing {
             Text(MenuListCopy.noRepos(folders: model.sources.folders))
@@ -364,12 +368,13 @@ private struct RepoLists: View {
         }
     }
 
-    @ViewBuilder private func attention(_ rows: [NotPulledRow], title: String, key: Color, hints: FolderHints) -> some View {
+    @ViewBuilder private func attention(_ rows: [NotPulledRow], in section: MenuSection, title: String, key: Color, hints: FolderHints) -> some View {
         if !rows.isEmpty {
             MenuList(title: title, count: rows.count, key: key) {} rows: {
                 ForEach(rows) { row in
                     switch row {
-                    case .repo(let status): AttentionRow(status: status, folderHint: hints.hint(for: status.path))
+                    case .repo(let status):
+                        AttentionRow(status: status, folderHint: hints.hint(for: status.path)).cursorRow(.repo(section, path: status.path))
                     case .org(let owner, let count, let reason):
                         MenuRow(name: RepoLabel.text(owner, hint: nil), detail: Text("\(NotPulled.count(count)). \(reason)")) { _ in EmptyView() }
                     }
@@ -393,8 +398,10 @@ private struct RepoLists: View {
                 ForEach(repos.prefix(SectionCap.shown(count: repos.count, expanded: expanded.contains(.offMain)))) { repo in
                     VStack(alignment: .leading, spacing: 0) {
                         RepoRow(repo: repo, folderHint: hints.hint(for: repo.path), item: items[repo.path])
+                            .cursorRow(.repo(.offMain, path: repo.path))
                         ForEach(Array(repo.worktrees.enumerated()), id: \.element.id) { index, tree in
                             WorktreeRow(tree: tree, repoPath: repo.path, isLast: index == repo.worktrees.count - 1)
+                                .cursorRow(.worktree(path: tree.path))
                         }
                     }
                     .transition(.opacity)
@@ -410,6 +417,7 @@ private struct RepoLists: View {
             MenuList(title: "Stashed", count: stashes.count) {} rows: {
                 ForEach(stashes.prefix(SectionCap.shown(count: stashes.count, expanded: expanded.contains(.stashed)))) {
                     StashRow(stash: $0, folderHint: hints.hint(for: $0.repoPath), restored: $0.hash == model.settlingStash?.stash.hash)
+                        .cursorRow(.stash(hash: $0.hash))
                         .transition(.opacity)
                 }
                 showAll(.stashed, count: stashes.count)
@@ -427,16 +435,21 @@ private struct RepoLists: View {
 
     @ViewBuilder private func showAll(_ section: MenuSection, count: Int) -> some View {
         if let title = SectionCap.showAll(count: count, expanded: expanded.contains(section)) {
-            Button { expanded.insert(section) } label: {
-                HStack(spacing: 5) {
-                    Text(title).text(.small, .medium, Palette.ink2)
-                    GlyphIcon(.down).foregroundStyle(Palette.ink3)
+            Button { highlight.expand(section) } label: {
+                LitRow { lit in
+                    HStack(spacing: 5) {
+                        Text(title).text(.small, .medium, Palette.ink2)
+                        GlyphIcon(.down).foregroundStyle(Palette.ink3)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+                    .padding(.horizontal, Metric.rowInset)
+                    .rowFill(lit)
+                    .padding(.horizontal, Metric.rowInset)
+                    .contentShape(Rectangle())
                 }
-                .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
-                .padding(.horizontal, Metric.menuInset)
-                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .cursorRow(.showAll(section))
         }
     }
 }
@@ -446,25 +459,31 @@ private struct MenuRow<Trailing: View>: View {
     let name: Text
     var detail: Text?
     @ViewBuilder let trailing: (Bool) -> Trailing
-    @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                name.text(.body, .medium).lineLimit(1).truncationMode(.middle)
-                if let detail { detail.text(.small, .regular, Palette.ink2).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
+        LitRow { lit in
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 1) {
+                    name.text(.body, .medium).lineLimit(1).truncationMode(.middle)
+                    if let detail { detail.text(.small, .regular, Palette.ink2).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
+                }
+                .layoutPriority(detail == nil ? 0 : 1)
+                Spacer(minLength: 8)
+                trailing(lit)
             }
-            .layoutPriority(detail == nil ? 0 : 1)
-            Spacer(minLength: 8)
-            trailing(hovering)
+            .padding(.horizontal, Metric.rowInset)
+            .padding(.vertical, detail == nil ? 0 : 4)
+            .frame(minHeight: detail == nil ? Metric.row : Metric.twoLineRow)
+            .rowFill(lit)
+            .contentShape(Rectangle())
+            .padding(.horizontal, Metric.rowInset)
         }
-        .padding(.horizontal, Metric.rowInset)
-        .padding(.vertical, detail == nil ? 0 : 4)
-        .frame(minHeight: detail == nil ? Metric.row : Metric.twoLineRow)
-        .background(RoundedRectangle(cornerRadius: Metric.rowRadius).fill(hovering ? Palette.hover : .clear))
-        .contentShape(Rectangle())
-        .padding(.horizontal, Metric.rowInset)
-        .onHover { hovering = $0 }
+    }
+}
+
+private extension View {
+    func rowFill(_ lit: Bool) -> some View {
+        background(RoundedRectangle(cornerRadius: Metric.rowRadius).fill(lit ? Palette.hover : .clear))
     }
 }
 
@@ -543,30 +562,30 @@ private struct WorktreeRow: View {
     let tree: Worktree
     let repoPath: String
     let isLast: Bool
-    @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text(tree.branch).font(.uiMono).foregroundStyle(Palette.ink2).lineLimit(1).truncationMode(.middle)
-            if tree.showsFolder {
-                Text(tree.folderName).text(.small, .regular, Palette.ink3).lineLimit(1).truncationMode(.middle)
-            }
-            Spacer(minLength: 8)
-            if hovering {
-                RowActions(path: tree.path)
-                GlyphButton(glyph: .trash, help: MenuListCopy.help("Remove worktree", syncing: model.isSyncing, acting: model.isActing)) {
-                    model.pane = .removeWorktree(WorktreeKey(repoPath: repoPath, path: tree.path))
+        LitRow { lit in
+            HStack(spacing: 8) {
+                Text(tree.branch).font(.uiMono).foregroundStyle(Palette.ink2).lineLimit(1).truncationMode(.middle)
+                if tree.showsFolder {
+                    Text(tree.folderName).text(.small, .regular, Palette.ink3).lineLimit(1).truncationMode(.middle)
                 }
-                .disabled(model.isSyncing || model.isActing)
+                Spacer(minLength: 8)
+                if lit {
+                    RowActions(path: tree.path)
+                    GlyphButton(glyph: .trash, help: MenuListCopy.help("Remove worktree", syncing: model.isSyncing, acting: model.isActing)) {
+                        model.pane = .removeWorktree(WorktreeKey(repoPath: repoPath, path: tree.path))
+                    }
+                    .disabled(model.isSyncing || model.isActing)
+                }
             }
+            .padding(.leading, 33)
+            .padding(.trailing, Metric.menuInset)
+            .frame(maxWidth: .infinity, minHeight: 22, maxHeight: 22, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: Metric.rowRadius).fill(lit ? Palette.hover : .clear).padding(.leading, 26).padding(.trailing, Metric.rowInset))
+            .background(alignment: .leading) { Rail(isLast: isLast).stroke(Palette.edge, lineWidth: 1).frame(width: 30) }
+            .contentShape(Rectangle())
         }
-        .padding(.leading, 33)
-        .padding(.trailing, Metric.menuInset)
-        .frame(maxWidth: .infinity, minHeight: 22, maxHeight: 22, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Metric.rowRadius).fill(hovering ? Palette.hover : .clear).padding(.leading, 26).padding(.trailing, Metric.rowInset))
-        .background(alignment: .leading) { Rail(isLast: isLast).stroke(Palette.edge, lineWidth: 1).frame(width: 30) }
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
         .help(tree.path)
         .menuRowActions(MenuRowAction.worktree(repoPath: repoPath), path: tree.path)
     }

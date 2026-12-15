@@ -65,6 +65,7 @@ enum Headless {
             renderAllGood(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderHolds(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderSingleSync(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            renderKeyboardRow(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             snapshot(MenuBarIconSheet(), appearance: appearance, to: outDir.appendingPathComponent("menu-bar-icon-\(suffix).png"))
         }
         exit(0)
@@ -1347,6 +1348,16 @@ enum Headless {
         render("repos-syncing-one", ReposView().windowPreview())
         model.showPreviewSingleSync(nil)
         showMenuSample(model)
+    }
+
+    // The arrow keys on a repo that can go back to main.
+    @MainActor
+    private static func renderKeyboardRow(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        model.pane = .main
+        showMenuSample(model)
+        let highlight = MenuHighlight(row: .repo(.offMain, path: ActionSample().path("web-app")))
+        snapshot(MenuPanel(highlight: highlight).environmentObject(model), appearance: appearance,
+                 to: outDir.appendingPathComponent("main-keyboard-row-\(suffix).png"))
     }
 
     // Shorter than what a 13-inch screen leaves the panel with the Dock showing.

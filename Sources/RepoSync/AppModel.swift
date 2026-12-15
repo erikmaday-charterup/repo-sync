@@ -301,6 +301,8 @@ final class AppModel: ObservableObject {
     let wait: (TimeInterval) async -> Void
     // Tests pass one that records the URL, so nothing opens a real browser.
     let openURL: (URL) -> Void
+    // The same for a folder, which opens in the app at the second URL.
+    let openFolder: (URL, URL) -> Void
     // Tests wrap these to act at a chosen moment of a real clone or move.
     let cloneRepo: (GitHubRepo, URL) async -> CloneOutcome
     let moveRepo: (MoveItem, URL) async -> MoveOutcome
@@ -326,6 +328,9 @@ final class AppModel: ObservableObject {
         mode: RunMode = .live, sandboxSettingsSuite: String = RunMode.sandboxSettingsSuite,
         wait: @escaping (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) },
         openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
+        openFolder: @escaping (URL, URL) -> Void = {
+            NSWorkspace.shared.open([$0], withApplicationAt: $1, configuration: NSWorkspace.OpenConfiguration())
+        },
         cloneRepo: @escaping (GitHubRepo, URL) async -> CloneOutcome = { await Cloner.clone($0, into: $1) },
         moveRepo: @escaping (MoveItem, URL) async -> MoveOutcome = { await RepoMover.move($0, to: $1) },
         syncRepo: @escaping (RepoRef) async -> SyncResult = { await SyncEngine.sync($0) },
@@ -341,6 +346,7 @@ final class AppModel: ObservableObject {
         self.mode = mode
         self.wait = wait
         self.openURL = openURL
+        self.openFolder = openFolder
         self.cloneRepo = cloneRepo
         self.moveRepo = moveRepo
         self.syncRepo = syncRepo
@@ -738,9 +744,7 @@ final class AppModel: ObservableObject {
 
     func openInTerminal(_ path: String) {
         let terminal = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
-        NSWorkspace.shared.open(
-            [URL(fileURLWithPath: path)], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration()
-        )
+        openFolder(URL(fileURLWithPath: path), terminal)
     }
 
     func showInFinder(_ path: String) {
