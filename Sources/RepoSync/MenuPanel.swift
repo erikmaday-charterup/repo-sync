@@ -173,7 +173,7 @@ private struct SyncHeader: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.bottom, 4)
+            .padding(.bottom, 8)
         }
     }
 
@@ -1328,7 +1328,8 @@ struct FooterItem: View {
             HoverRow(verticalPadding: 2) { _ in
                 HStack(spacing: 6) {
                     Text(title).font(.rs(.callout)).foregroundStyle(.primary)
-                    Spacer()
+                    // A row with nothing on the right gives its title the full width, so the longest one stays on one line.
+                    if count != nil || shortcut != nil { Spacer() }
                     if let count {
                         Text("\(count)").font(.rs(.body)).foregroundStyle(.tertiary).monospacedDigit()
                     }
