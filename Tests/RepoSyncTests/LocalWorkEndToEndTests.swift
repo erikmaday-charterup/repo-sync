@@ -106,6 +106,127 @@ final class LocalWorkEndToEndTests: XCTestCase {
         XCTAssertEqual(world.pullRequestLookups, asked)
     }
 
+    private func mergedGoneBranch(in api: URL) throws {
+        let tip = try world.makeLeftoverBranch("feature/login-form", in: api, org: "acme-web", name: "api", merged: .squash)
+        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, merged: true)
+    }
+
+    func testASquashMergedBranchInALinkedWorktreeLeavesLocalWorkAndStaysUndeletable() async throws {
+        let api = try world.folder("Code").appendingPathComponent("api")
+        try mergedGoneBranch(in: api)
+        try world.git(["worktree", "add", world.folder("Elsewhere").appendingPathComponent("api-login").path, "feature/login-form"], in: api)
+        world.setOffline(true)
+        let model = try await world.launch()
+        await world.settle(model)
+        XCTAssertEqual(model.localWork.items.map(\.kind), [.goneOnGitHub(1)])
+        world.setOffline(false)
+        await sync(model)
+        XCTAssertEqual(model.localWork.items, [])
+        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.inWorktree])
+        XCTAssertEqual(model.deletableBranches, [])
+    }
+
+    func testASquashMergedBranchWithARepoSyncStashLeavesLocalWorkAndStaysUndeletable() async throws {
+        let api = try world.folder("Code").appendingPathComponent("api")
+        try mergedGoneBranch(in: api)
+        try world.git(["switch", "feature/login-form"], in: api)
+        try "x".write(to: api.appendingPathComponent("new.txt"), atomically: true, encoding: .utf8)
+        let message = BackToMainRunner.stashMessage(branch: "feature/login-form", head: "")
+        try world.git(["stash", "push", "--include-untracked", "-m", message], in: api)
+        try world.git(["switch", "main"], in: api)
+        world.setOffline(true)
+        let model = try await world.launch()
+        await world.settle(model)
+        XCTAssertEqual(model.localWork.items.map { "\($0.kind)" }.sorted(), ["goneOnGitHub(1)", "stashes(1)"])
+        world.setOffline(false)
+        await sync(model)
+        XCTAssertEqual(model.localWork.items.map(\.kind), [.stashes(1)])
+        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.hasStash])
+        XCTAssertEqual(model.deletableBranches, [])
+    }
+
+    func testASavedMergedAnswerForACheckedOutBranchStaysUndeletableAfterARelaunch() async throws {
+        let api = try world.folder("Code").appendingPathComponent("api")
+        try mergedGoneBranch(in: api)
+        try world.git(["switch", "feature/login-form"], in: api)
+        world.setOffline(true)
+        let model = try await world.launch()
+        await world.settle(model)
+        world.setOffline(false)
+        await sync(model)
+        XCTAssertEqual(model.localWork.items, [])
+
+        world.setOffline(true)
+        let relaunched = try await world.launch()
+        await world.settle(relaunched)
+        XCTAssertEqual(relaunched.leftoverBranches.map(\.verdict), [.checkedOut])
+        XCTAssertEqual(relaunched.deletableBranches, [])
+        XCTAssertEqual(relaunched.localWork.items, [])
+    }
+
+    func testAFailedLookupForAKeptBranchIsAskedAgainAtTheNextSync() async throws {
+        let api = try world.folder("Code").appendingPathComponent("api")
+        try mergedGoneBranch(in: api)
+        try world.git(["switch", "feature/login-form"], in: api)
+        world.setOffline(true)
+        let model = try await world.launch()
+        await world.settle(model)
+        world.setOffline(false)
+        world.setPullsUnreachable(true)
+        await sync(model)
+        let failedLookups = world.pullRequestLookups
+        XCTAssertGreaterThan(failedLookups, 0)
+        XCTAssertEqual(model.localWork.items.map(\.kind), [.goneOnGitHub(1)])
+        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.checkedOut])
+        XCTAssertEqual(model.deletableBranches, [])
+
+        world.setPullsUnreachable(false)
+        await sync(model)
+        XCTAssertGreaterThan(world.pullRequestLookups, failedLookups)
+        XCTAssertEqual(model.localWork.items, [])
+        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.checkedOut])
+        XCTAssertEqual(model.deletableBranches, [])
+    }
+
+    func testAnExcludedRepoGivesNoLeftoversButKeepsItsLocalWork() async throws {
+        let api = try world.folder("Code").appendingPathComponent("api")
+        try mergedGoneBranch(in: api)
+        SourcesStorage.saveExclusions([api.path], defaults: world.defaults)
+        let model = try await world.launch()
+        await sync(model)
+        XCTAssertEqual(model.leftoverBranches, [])
+        XCTAssertEqual(model.deletableBranches, [])
+        XCTAssertEqual(world.pullRequestLookups, 0)
+        XCTAssertEqual(model.localWork.items.map { "\($0.repoName) \($0.kind)" }, ["api goneOnGitHub(1)"])
+    }
+
+    func testRefreshingBranchWorkKeepsEveryOtherRowAndFailure() async throws {
+        let api = try world.folder("Code").appendingPathComponent("api")
+        let web = try world.folder("Code").appendingPathComponent("web-app")
+        let detached = try world.folder("Elsewhere").appendingPathComponent("api-detached")
+        try world.git(["worktree", "add", "--detach", detached.path], in: api)
+        try world.git(["commit", "--allow-empty", "-m", "loose"], in: detached)
+        try "x".write(to: api.appendingPathComponent("stashed.txt"), atomically: true, encoding: .utf8)
+        try world.git(["stash", "push", "--include-untracked", "-m", "mine"], in: api)
+        try "x".write(to: api.appendingPathComponent("new.txt"), atomically: true, encoding: .utf8)
+        try world.git(["switch", "-c", "spike/new-cache"], in: api)
+        try world.git(["commit", "--allow-empty", "-m", "one"], in: api)
+        try "1234567890123456789012345678901234567890\n".write(to: web.appendingPathComponent(".git/refs/stash"), atomically: true, encoding: .utf8)
+        world.setOffline(true)
+        let model = try await world.launch()
+        await world.settle(model)
+        let before = model.localWork
+        XCTAssertEqual(before.items.map { "\($0.kind)" }.sorted(), ["detached(1)", "neverPushed(1)", "stashes(1)", "uncommitted(1)"])
+        XCTAssertEqual(before.failures.map(\.part), [.stashes])
+
+        try world.git(["commit", "--allow-empty", "-m", "two"], in: api)
+        await model.refreshBranchWork(repoKeys: [RepoPaths.key(api.path), RepoPaths.key(web.path)])
+        let after = model.localWork
+        XCTAssertEqual(after.items.map { "\($0.kind)" }.sorted(), ["detached(1)", "neverPushed(2)", "stashes(1)", "uncommitted(1)"])
+        XCTAssertEqual(after.items.filter { !$0.kind.isCommits || $0.branch == nil }, before.items.filter { !$0.kind.isCommits || $0.branch == nil })
+        XCTAssertEqual(after.failures, before.failures)
+    }
+
     func testOneCommitAfterAMergedPullRequestReadsAsOneCommit() async throws {
         let api = try world.folder("Code").appendingPathComponent("api")
         let tip = try world.makeLeftoverBranch("feature/login-form", in: api, org: "acme-web", name: "api", merged: .squash)
