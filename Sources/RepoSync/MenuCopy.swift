@@ -232,6 +232,8 @@ enum UpdateCopy {
     static func button(failed: Bool) -> String {
         failed ? "Try again" : "Update"
     }
+
+    static func updated(_ version: Version) -> String { "Updated to \(version.description)" }
 }
 
 // A footer shortcut is always the Command key and one more.

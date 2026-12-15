@@ -695,7 +695,28 @@ private struct UpdateOffer: View {
                 version: update.version, installing: model.isInstallingUpdate, failed: model.updateFailed,
                 install: { model.installUpdate() }, showNotes: { model.openReleaseNotes() }
             )
+        } else if let version = model.updatedTo {
+            UpdatedRow(version: version, showNotes: { model.openWhatsNew() }, dismiss: { model.dismissWhatsNew() })
         }
+    }
+}
+
+private struct UpdatedRow: View {
+    let version: Version
+    let showNotes: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(UpdateCopy.updated(version)).text(.body).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            TextButton(title: UpdateCopy.notes, action: showNotes)
+            GlyphButton(glyph: .close, help: "Dismiss", width: 16, height: 16, action: dismiss)
+        }
+        .padding(.vertical, 5)
+        .frame(minHeight: 36)
+        .padding(.horizontal, Metric.menuInset)
+        .menuBlock()
     }
 }
 

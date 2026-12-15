@@ -131,6 +131,10 @@ extension AppModel {
         updateFailed = failed
     }
 
+    func showPreviewUpdated(_ version: Version?) {
+        updatedTo = version
+    }
+
     func showPreviewSetup(_ report: SetupReport?, login: String?) {
         setup = report
         githubLogin = login

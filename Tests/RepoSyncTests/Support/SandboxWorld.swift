@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import XCTest
 @testable import RepoSync
@@ -223,6 +224,7 @@ final class SandboxWorld {
     // The support folder is made first, as make-sandbox.sh does, so the launch keeps the settings seeded here.
     // No real tick, sleep or wake reaches the model; a test that needs one calls timerTicked or macDidWake.
     func launch(
+        openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
         cloneRepo: @escaping (GitHubRepo, URL) async -> CloneOutcome = { await Cloner.clone($0, into: $1) },
         moveRepo: @escaping (MoveItem, URL) async -> MoveOutcome = { await RepoMover.move($0, to: $1) },
         syncRepo: @escaping (RepoRef) async -> SyncResult = { await SyncEngine.sync($0) },
@@ -235,7 +237,7 @@ final class SandboxWorld {
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         // Checks after wake or a network return run at once, so none is left waiting on the real clock after a test.
         let model = AppModel(
-            mode: .sandbox(root: root), sandboxSettingsSuite: settings.name, wait: { _ in }, cloneRepo: cloneRepo, moveRepo: moveRepo,
+            mode: .sandbox(root: root), sandboxSettingsSuite: settings.name, wait: { _ in }, openURL: openURL, cloneRepo: cloneRepo, moveRepo: moveRepo,
             syncRepo: syncRepo, probeAccess: probeAccess, awakeTime: awakeTime, isDisplayAwake: isDisplayAwake, notifier: notifier, locateApp: { _ in nil },
             watchesSystem: false, firstNetworkReport: firstNetworkReport
         )

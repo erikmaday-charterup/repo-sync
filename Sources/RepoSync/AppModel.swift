@@ -30,6 +30,8 @@ final class AppModel: ObservableObject {
         static let syncPause = "syncPause"
         static let waitsInLowPower = "waitsInLowPower"
         static let waitsOnHotspots = "waitsOnHotspots"
+        static let lastRunVersion = "lastRunVersion"
+        static let updatedTo = "updatedTo"
     }
 
     enum StopReason {
@@ -173,6 +175,10 @@ final class AppModel: ObservableObject {
     @Published var availableUpdate: AvailableUpdate?
     @Published var isInstallingUpdate = false
     @Published var updateFailed = false
+    // The version this launch is the first of, until the line saying so is opened or closed.
+    @Published var updatedTo: Version? {
+        didSet { saveUpdatedTo() }
+    }
     @Published var stashes: [RepoSyncStash] = []
     @Published var restoreModes: [String: RestoreMode] = [:]
     @Published var settlingStash: SettlingStash?
@@ -418,6 +424,8 @@ final class AppModel: ObservableObject {
         intervalMinutes = Self.intervalChoices.contains(storedInterval) ? storedInterval : 60
         // Read before loading, which migrates 1.0.1's settings and saves them.
         let sourcesWereSaved = mode != .preview && defaults.data(forKey: Key.repoSources) != nil
+        // 1.0.x kept one folder and no sources.
+        let wasSetUp = sourcesWereSaved || (mode != .preview && defaults.string(forKey: Key.folderPath) != nil)
         let stored = mode == .preview ? nil : SourcesStorage.load(defaults: defaults)
         let initialSources = stored ?? SourcesStorage.derived(from: legacy) ?? Self.noSources
         let sourcesRefused = !mode.allowsSources(initialSources)
@@ -450,6 +458,7 @@ final class AppModel: ObservableObject {
             defaults.set(true, forKey: Key.openAtLoginDefaulted)
             setOpenAtLogin(true)
         }
+        noteLaunch(of: Updater.currentVersion(), wasSetUp: wasSetUp)
         start()
     }
 
