@@ -131,7 +131,8 @@ private struct ColumnFrame: ViewModifier {
     let isTrailing: Bool
 
     func body(content: Content) -> some View {
-        content
+        // An empty cell draws nothing on its own, so the stack is what keeps its column's width.
+        HStack(spacing: 0) { content }
             .lineLimit(1)
             .padding(.trailing, isTrailing ? 0 : 14)
             .frame(width: width, alignment: isTrailing ? .trailing : .leading)
