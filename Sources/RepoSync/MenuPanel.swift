@@ -469,13 +469,16 @@ private struct MenuRow<Trailing: View>: View {
 }
 
 private struct AttentionRow: View {
+    @EnvironmentObject private var model: AppModel
     let status: RepoStatus
     let folderHint: String?
 
     var body: some View {
         MenuRow(name: RepoLabel.text(status.name, hint: folderHint), detail: Text(detail)) { hovering in
+            let moving = model.movingPaths.contains(status.path)
             // Kept in layout, so pointing at a row never rewraps its reason.
-            RowActions(path: status.path).opacity(hovering ? 1 : 0)
+            RowActions(path: status.path).opacity(hovering && !moving ? 1 : 0)
+                .overlay(alignment: .trailing) { if moving { ProgressView().controlSize(.mini) } }
         }
         .menuRowActions(MenuRowAction.attention(status.outcome), path: status.path)
     }
@@ -517,7 +520,7 @@ private struct RepoRow: View {
                 BranchLabel(name: repo.branch, isDefault: repo.branch == repo.defaultBranch)
             }
         }
-        .menuRowActions(MenuRowAction.offMain(item), path: repo.path)
+        .menuRowActions(MenuRowAction.offMain(item, isExcluded: RepoPaths.contains(model.exclusions, repo.path)), path: repo.path)
     }
 
     @ViewBuilder private var hoverActions: some View {

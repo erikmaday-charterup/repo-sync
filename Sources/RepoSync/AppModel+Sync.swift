@@ -156,29 +156,18 @@ extension AppModel {
         var results: [RepoStatus] = []
         var run = SyncRun(started: started, duration: 0, trigger: trigger, repoCount: targets.count, notes: notes)
         for (repo, result) in verdict.counted {
-            let outcome = result.outcome
-            let pulledNow: Bool
-            switch outcome {
+            switch result.outcome {
             case .current:
-                pulledNow = true
+                break
             case .pulled(let count):
-                pulledNow = true
                 run.pulled.append(PulledRepo(name: repo.name, count: count, commits: result.commits, path: repo.url.path))
             case .skipped(let reason, let behind):
-                pulledNow = false
                 run.skipped.append(SkippedRepo(name: repo.name, reason: reason, behind: behind, path: repo.url.path))
             case .failed(let reason):
-                pulledNow = false
                 run.failed.append(FailedRepo(name: repo.name, reason: reason, path: repo.url.path))
             }
             let before = previous[RepoPaths.key(repo.url.path)]
-            results.append(RepoStatus(
-                name: repo.name,
-                path: repo.url.path,
-                outcome: outcome,
-                lastPulled: pulledNow ? Date() : before?.lastPulled,
-                failingSince: FailingSince.date(for: outcome, before: before, now: started)
-            ))
+            results.append(RepoStatuses.status(of: repo, outcome: result.outcome, before: before, started: started, now: Date()))
         }
 
         if verdict.isCutShort {

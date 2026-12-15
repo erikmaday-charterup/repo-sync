@@ -209,6 +209,8 @@ final class AppModel: ObservableObject {
     }
     @Published var isActing = false
     @Published var movingPaths: Set<String> = []
+    // The repo being synced on its own.
+    @Published var singleSyncPath: String?
     @Published var actionProgress = (done: 0, total: 0)
     @Published var actionResult: String?
     @Published var actionResultFailed = false

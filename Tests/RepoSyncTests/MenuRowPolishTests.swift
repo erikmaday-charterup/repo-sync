@@ -75,6 +75,14 @@ final class MenuRowPolishTests: XCTestCase {
         XCTAssertFalse(MenuRowAction.exclude.waitsForIdle)
     }
 
+    func testSyncThisRepoComesFirstAndWaitsItsTurn() {
+        XCTAssertEqual(MenuRowAction.notPulled.first, .syncRepo)
+        XCTAssertEqual(MenuRowAction.attention(.failed(reason: "x")).first, .syncRepo)
+        XCTAssertEqual(MenuRowAction.offMain(nil).first, .syncRepo)
+        XCTAssertFalse(MenuRowAction.worktree(repoPath: "/code/api").contains(.syncRepo))
+        XCTAssertTrue(MenuRowAction.syncRepo.waitsForIdle)
+    }
+
     @MainActor func testExcludeActionExcludesExactlyThatRepo() {
         let model = AppModel(mode: .preview)
         MenuRowAction.exclude.perform(on: "/work/acme/docs", model: model)

@@ -11,6 +11,21 @@ enum RepoStatuses {
         Dictionary(statuses.map { (RepoPaths.key($0.path), $0) }, uniquingKeysWith: { first, _ in first })
     }
 
+    // What one repo's sync leaves behind, whether it ran in a whole sync or on its own.
+    static func status(of repo: RepoRef, outcome: RepoOutcome, before: RepoStatus?, started: Date, now: Date) -> RepoStatus {
+        RepoStatus(
+            name: repo.name, path: repo.url.path, outcome: outcome,
+            lastPulled: outcome.needsAttention ? before?.lastPulled : now,
+            failingSince: FailingSince.date(for: outcome, before: before, now: started)
+        )
+    }
+
+    // Adds the status when that repo has none yet.
+    static func replacing(_ status: RepoStatus, in statuses: [RepoStatus]) -> [RepoStatus] {
+        let key = RepoPaths.key(status.path)
+        return sorted(statuses.filter { RepoPaths.key($0.path) != key } + [status])
+    }
+
     static func pruned(_ statuses: [RepoStatus], keeping repos: [RepoRef]) -> [RepoStatus] {
         let kept = Set(repos.map { RepoPaths.key($0.url.path) })
         return statuses.filter { kept.contains(RepoPaths.key($0.path)) }

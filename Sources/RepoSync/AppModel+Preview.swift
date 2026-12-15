@@ -29,6 +29,12 @@ extension AppModel {
         movingPaths = paths
     }
 
+    func showPreviewSingleSync(_ path: String?) {
+        isActing = path != nil
+        singleSyncPath = path
+        movingPaths = Set([path].compactMap { $0 })
+    }
+
     func showPreviewActing(done: Int, total: Int) {
         isActing = true
         actionProgress = (done, total)

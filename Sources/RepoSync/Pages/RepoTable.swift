@@ -29,7 +29,11 @@ struct RepoTableRow: Identifiable {
 
 // Rows, selection and exclusion go by path, since two folders can hold repos with one name.
 enum RepoTable {
-    static func rows(live: [RepoLive], statuses: [RepoStatus], exclusions: Set<String>, changes: [String: GitHubChange] = [:]) -> [RepoTableRow] {
+    // The repo at `syncing` keeps its rank, so it stays on the page it was synced from.
+    static func rows(
+        live: [RepoLive], statuses: [RepoStatus], exclusions: Set<String>, changes: [String: GitHubChange] = [:], syncing: String? = nil
+    ) -> [RepoTableRow] {
+        let syncingKey = syncing.map(RepoPaths.key)
         let byPath = RepoStatuses.byPath(statuses)
         let excludedKeys = Set(exclusions.map(RepoPaths.key))
         var seen = Set<String>()
@@ -41,15 +45,16 @@ enum RepoTable {
             let (described, rank) = excluded ? ("Excluded", 0) : describe(status?.outcome)
             let change = changes[RepoPaths.key(repo.path)]
             let text = change.flatMap { !excluded && rank == 0 ? $0.status : nil } ?? described
+            let isSyncing = RepoPaths.key(repo.path) == syncingKey
             return RepoTableRow(
                 name: repo.name,
                 path: repo.path,
                 folderLabel: labels[RepoPaths.key(RepoPaths.folder(of: repo.path))],
                 branch: repo.branch,
-                status: text,
+                status: isSyncing ? SingleSyncCopy.syncing : text,
                 statusRank: rank,
-                mark: rank == 0 ? nil : rank == 1 ? .attention : .failure,
-                isNews: isNews(excluded ? nil : status?.outcome) || (change != nil && !excluded),
+                mark: isSyncing || rank == 0 ? nil : rank == 1 ? .attention : .failure,
+                isNews: !isSyncing && (isNews(excluded ? nil : status?.outcome) || (change != nil && !excluded)),
                 lastPulled: status?.lastPulled,
                 lastCommit: repo.lastCommit,
                 isOffDefault: repo.isOffDefault,
@@ -69,6 +74,10 @@ enum RepoTable {
 
     static func filterPrompt(showsFolders: Bool) -> String {
         showsFolders ? "Filter repos, branches or folders" : "Filter repos or branches"
+    }
+
+    static func offersSync(_ row: RepoTableRow) -> Bool {
+        !row.isExcluded
     }
 
     static func offersBackToMain(_ row: RepoTableRow) -> Bool {

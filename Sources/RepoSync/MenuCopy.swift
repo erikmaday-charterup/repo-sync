@@ -147,6 +147,7 @@ enum MenuSection: Hashable {
 
 // A row's hover icons, also in its right-click menu and as VoiceOver actions, so neither the pointer nor sight is needed to reach them.
 enum MenuRowAction: Equatable {
+    case syncRepo
     case backToMain(defaultBranch: String)
     case openInTerminal
     case showInFinder
@@ -169,20 +170,24 @@ enum MenuRowAction: Equatable {
         return notPulled
     }
 
-    static let notPulled: [MenuRowAction] = [.openInTerminal, .showInFinder]
+    private static let openers: [MenuRowAction] = [.openInTerminal, .showInFinder]
+    static let notPulled: [MenuRowAction] = [.syncRepo] + openers
     static func worktree(repoPath: String) -> [MenuRowAction] {
-        [.openInTerminal, .showInFinder, .removeWorktree(repoPath: repoPath)]
+        openers + [.removeWorktree(repoPath: repoPath)]
     }
 
-    static func offMain(_ item: BackToMainItem?) -> [MenuRowAction] {
+    // Off main lists excluded repos too, which never sync.
+    static func offMain(_ item: BackToMainItem?, isExcluded: Bool = false) -> [MenuRowAction] {
+        let sync: [MenuRowAction] = isExcluded ? [] : [.syncRepo]
         switch item?.status {
-        case .ready?, .needsChoice?: return [.backToMain(defaultBranch: item?.defaultBranch ?? "main")] + notPulled
-        default: return notPulled
+        case .ready?, .needsChoice?: return sync + [.backToMain(defaultBranch: item?.defaultBranch ?? "main")] + openers
+        default: return sync + openers
         }
     }
 
     var title: String {
         switch self {
+        case .syncRepo: return SingleSyncCopy.title
         case .backToMain(let defaultBranch): return BackToMainLabel.row(defaultBranch: defaultBranch)
         case .openInTerminal: return "Open in Terminal"
         case .showInFinder: return "Show in Finder"
@@ -196,13 +201,14 @@ enum MenuRowAction: Equatable {
     // Changing a repo waits for a sync or another action to finish; opening it never does.
     var waitsForIdle: Bool {
         switch self {
-        case .backToMain, .removeWorktree: return true
+        case .syncRepo, .backToMain, .removeWorktree: return true
         case .openInTerminal, .showInFinder, .exclude, .openInEditor, .openOnGitHub: return false
         }
     }
 
     @MainActor func perform(on path: String, model: AppModel) {
         switch self {
+        case .syncRepo: model.syncThisRepo(path: path)
         case .backToMain: model.backToMain(path: path)
         case .openInTerminal: model.openInTerminal(path)
         case .showInFinder: model.showInFinder(path)

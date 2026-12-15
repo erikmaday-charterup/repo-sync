@@ -64,6 +64,7 @@ enum Headless {
             renderEveryBanner(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderAllGood(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderHolds(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            renderSingleSync(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             snapshot(MenuBarIconSheet(), appearance: appearance, to: outDir.appendingPathComponent("menu-bar-icon-\(suffix).png"))
         }
         exit(0)
@@ -1328,6 +1329,23 @@ enum Headless {
         render("settings-schedule-waits", SettingsPage().pagePreview())
         model.showPreviewWaits(lowPower: waits.low, hotspots: waits.hotspots)
         model.showPreviewHold()
+        showMenuSample(model)
+    }
+
+    // One repo syncing on its own, from its row in the menu and in the window.
+    @MainActor
+    private static func renderSingleSync(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        func render<V: View>(_ name: String, _ view: V) {
+            snapshot(view.environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        model.pane = .main
+        showMenuSample(model)
+        model.dismissActionResult()
+        model.showPreviewSingleSync(model.needsAttention.first?.path)
+        render("main-syncing-one", MenuPanel())
+        model.showPreviewSingleSync(ActionSample().path("api"))
+        render("repos-syncing-one", ReposView().windowPreview())
+        model.showPreviewSingleSync(nil)
         showMenuSample(model)
     }
 

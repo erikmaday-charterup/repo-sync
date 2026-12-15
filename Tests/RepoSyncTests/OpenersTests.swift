@@ -39,9 +39,9 @@ final class OpenersTests: XCTestCase {
 
         XCTAssertEqual(
             titles(MenuRowAction.attention(.failed(reason: "x")), "Cursor"),
-            ["Open in Terminal", "Show in Finder", "Open in Cursor", "Open on GitHub", "Exclude"]
+            ["Sync this repo", "Open in Terminal", "Show in Finder", "Open in Cursor", "Open on GitHub", "Exclude"]
         )
-        XCTAssertEqual(titles(MenuRowAction.notPulled, nil), ["Open in Terminal", "Show in Finder", "Open on GitHub"])
+        XCTAssertEqual(titles(MenuRowAction.notPulled, nil), ["Sync this repo", "Open in Terminal", "Show in Finder", "Open on GitHub"])
         XCTAssertEqual(
             titles(MenuRowAction.worktree(repoPath: "/code/api"), "Xcode"),
             ["Open in Terminal", "Show in Finder", "Open in Xcode", "Open on GitHub", "Remove worktree…"]

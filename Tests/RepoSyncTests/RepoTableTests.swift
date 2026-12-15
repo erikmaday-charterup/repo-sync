@@ -40,6 +40,25 @@ final class RepoTableTests: XCTestCase {
         XCTAssertFalse(excluded.contains(where: \.isNews))
     }
 
+    func testOnlyTheRepoBeingSyncedSaysSoAndItStaysOnItsPage() {
+        let statuses = [
+            RepoStatus(name: "docs", path: "\(eng)/docs", outcome: .failed(reason: "Timed out")),
+            RepoStatus(name: "docs", path: "\(revops)/docs", outcome: .failed(reason: "Timed out"))
+        ]
+
+        let rows = RepoTable.rows(live: sameNamed, statuses: statuses, exclusions: [], syncing: "\(eng)/docs")
+
+        XCTAssertEqual(rows.map(\.status), ["Syncing…", "Timed out", "Not synced yet"])
+        XCTAssertEqual(rows.map(\.mark), [nil, .failure, nil])
+        XCTAssertEqual(RepoTable.shown(rows, scope: .notPulled, query: "").map(\.path), ["\(eng)/docs", "\(revops)/docs"])
+    }
+
+    func testOnlyAnIncludedRepoOffersASync() {
+        let rows = RepoTable.rows(live: sameNamed, statuses: [], exclusions: ["\(revops)/docs"])
+
+        XCTAssertEqual(rows.map(RepoTable.offersSync), [true, false, true])
+    }
+
     func testARowCarriesTheDateOfItsLastCommitForSorting() {
         let date = Date(timeIntervalSince1970: 1_700_000_000)
         var dated = live("api", in: eng)

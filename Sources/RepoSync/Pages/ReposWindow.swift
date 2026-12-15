@@ -138,7 +138,9 @@ private struct ReposPage: View {
     @State private var sortOrder = Self.byName
 
     var body: some View {
-        let all = RepoTable.rows(live: model.live, statuses: model.statuses, exclusions: model.exclusions, changes: model.githubChanges)
+        let all = RepoTable.rows(
+            live: model.live, statuses: model.statuses, exclusions: model.exclusions, changes: model.githubChanges, syncing: model.singleSyncPath
+        )
         let shown = RepoTable.shown(all, scope: scope, query: query).sorted(using: sortOrder)
         let empty = RepoTable.emptyMessage(
             scope: scope, query: query, shown: shown.count, loaded: model.liveLoaded, hasSynced: !model.statuses.isEmpty
@@ -187,6 +189,10 @@ private struct ReposPage: View {
     @ViewBuilder private func menu(_ paths: Set<String>, shown: [RepoTableRow]) -> some View {
         let picked = RepoTable.targets(of: paths, in: shown)
         if let row = RepoTable.target(of: paths, in: shown) {
+            if RepoTable.offersSync(row) {
+                Button(SingleSyncCopy.title) { model.syncThisRepo(path: row.path) }.disabled(model.isSyncing || model.isActing)
+                Divider()
+            }
             OpenMenuItems(path: row.path)
             Divider()
             if RepoTable.offersBackToMain(row) {
