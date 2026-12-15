@@ -78,6 +78,7 @@ final class LocalWorkReaderCheckoutTests: XCTestCase {
         try world.git(["switch", "--detach"], in: clone)
         let kept = await work()
         XCTAssertEqual(kept.items, [])
+        XCTAssertEqual(kept.failures, [])
         try world.git(["commit", "--allow-empty", "-m", "one"], in: clone)
         try world.git(["commit", "--allow-empty", "-m", "two"], in: clone)
         let listed = await work()
