@@ -110,6 +110,8 @@ enum Glass {
     // How much of the surface colour covers the glass, which is what keeps small text readable over any wallpaper.
     static let menuTint = 0.62
     static let windowTint = 0.40
+    // A sheet this much larger than its window hides the glass's square corners and bright rim.
+    static let windowOverscan: CGFloat = 24
 
     static func tint(_ amount: Double, reduceTransparency: Bool) -> Double {
         isAvailable && !reduceTransparency ? amount : 1
@@ -133,7 +135,7 @@ struct WindowSurface: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background(Palette.solid.opacity(Glass.tint(tint, reduceTransparency: reduceTransparency)).ignoresSafeArea())
-            .background { if !reduceTransparency { GlassSheet(shape: Rectangle()).ignoresSafeArea() } }
+            .background { if !reduceTransparency { GlassSheet(shape: Rectangle()).padding(-Glass.windowOverscan).ignoresSafeArea() } }
     }
 }
 
