@@ -66,6 +66,11 @@ enum OrgAccess {
         }
     }
 
+    // Keys of the organizations GitHub refuses, whose repos a full sync doesn't pull.
+    static func refused(_ problems: [String: OrgProblem]) -> Set<String> {
+        Set(problems.filter { if case .accessRefused = $0.value { return true } else { return false } }.keys)
+    }
+
     static func problem(listing error: Error, description: String) -> OrgProblem {
         if case GitHubError.ssoRequired(let url) = error { return .ssoRequired(url) }
         if error is URLError { return .unreachable }

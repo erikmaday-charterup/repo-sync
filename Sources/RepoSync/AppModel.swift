@@ -720,7 +720,7 @@ final class AppModel: ObservableObject {
 
     var notPulledRows: [NotPulledRow] {
         let owners = Dictionary(repos.map { (RepoPaths.key($0.url.path), $0.owner) }, uniquingKeysWith: { first, _ in first })
-        return NotPulled.rows(statuses, owners: owners, orgs: syncedOrgs)
+        return NotPulled.rows(statuses, owners: owners, orgs: syncedOrgs, refused: OrgAccess.refused(orgProblems))
     }
 
     // Every repo the menu lists, deleted ones included, so a repeated name reads the same in every section.

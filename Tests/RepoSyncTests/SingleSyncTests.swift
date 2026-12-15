@@ -33,6 +33,7 @@ final class SingleSyncCopyTests: XCTestCase {
 @MainActor
 final class SingleSyncTests: XCTestCase {
     private static let org = "acme-web"
+    private static let otherOrg = "acme-infrastructure"
     private static let others = ["docs-site", "web-app"]
     private static let dirtyReason = "Uncommitted changes on main"
 
@@ -169,6 +170,67 @@ final class SingleSyncTests: XCTestCase {
         XCTAssertEqual(model.actionHistory.map(\.summary), ["Couldn't sync api: GitHub refused access"])
         XCTAssertEqual(model.actionHistory.map(\.failed), [true])
         XCTAssertEqual(posted, [])
+    }
+
+    // MARK: An organization GitHub refuses
+
+    // The organization of `launched`, its access check failing, beside one that works, so the sync goes on.
+    private func launchedRefused() async throws -> AppModel {
+        try makeWorld()
+        try world.makeOrigin(Self.otherOrg, "core-api")
+        try world.clone(Self.otherOrg, "core-api", into: "Infra")
+        world.save(RepoSources(orgs: [
+            OrgFolder(owner: Self.org, folderPath: world.path("Code"), enabled: true),
+            OrgFolder(owner: Self.otherOrg, folderPath: world.path("Infra"), enabled: true)
+        ], other: nil))
+        let model = try await world.launch()
+        try FileManager.default.moveItem(at: origin, to: parkedOrigin)
+        await model.syncNow()?.value
+        await world.settle(model)
+        XCTAssertEqual(model.notPulledRows, [line(count: 3)])
+        return model
+    }
+
+    private var origin: URL { world.bare(Self.org, "api") }
+    private var parkedOrigin: URL { world.root.appendingPathComponent("parked.git") }
+
+    private func line(count: Int) -> NotPulledRow {
+        .org(owner: Self.org, count: count, reason: OrgAccess.refusedReason)
+    }
+
+    func testOneRepoPullingAgainLeavesTheRestOfARefusedOrgOnOneLine() async throws {
+        let model = try await launchedRefused()
+        try FileManager.default.moveItem(at: parkedOrigin, to: origin)
+
+        await model.syncThisRepo(path: api)?.value
+
+        XCTAssertEqual(status(model)?.outcome, .current)
+        XCTAssertEqual(model.notPulledRows, [line(count: 2)])
+        XCTAssertEqual(model.menuLists.failed, [line(count: 2)])
+        XCTAssertEqual(MenuCursor.rows(model.menuLists.cursor, expanded: []), [])
+    }
+
+    func testARepoStillRefusedStaysOnItsOrgsLine() async throws {
+        let model = try await launchedRefused()
+        let before = status(model)
+
+        await model.syncThisRepo(path: api)?.value
+
+        XCTAssertEqual(status(model), before)
+        XCTAssertEqual(model.notPulledRows, [line(count: 3)])
+        XCTAssertEqual(model.actionResult, "Couldn't sync api: GitHub refused access")
+    }
+
+    // Only the whole sync's check speaks for an organization.
+    func testARefusedRepoOfAWorkingOrgKeepsWhatItsOwnPullSaid() async throws {
+        let model = try await launched()
+        try FileManager.default.moveItem(at: origin, to: parkedOrigin)
+
+        await model.syncThisRepo(path: api)?.value
+
+        guard case .failed(let reason)? = status(model)?.outcome else { return XCTFail("api didn't fail") }
+        XCTAssertNotEqual(reason, OrgAccess.refusedReason)
+        XCTAssertEqual(model.notPulledRows, try [.repo(XCTUnwrap(status(model)))])
     }
 
     func testARepoWithNoStatusYetGetsOne() async throws {

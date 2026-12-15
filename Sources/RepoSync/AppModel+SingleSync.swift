@@ -56,10 +56,13 @@ extension AppModel {
         return result
     }
 
-    // A refused login still goes on to the pull, whose own answer says more about this repo.
+    // A refused login still goes on to the pull, whose own answer says more about this repo, unless its whole organization is refused.
     private func outcomeAlone(_ repo: RepoRef) async -> RepoOutcome {
-        if case .unreachable = await probeAccess(repo) { return .failed(reason: SyncEngine.unreachableReason) }
-        return await syncRepo(repo).outcome
+        switch await probeAccess(repo) {
+        case .unreachable: return .failed(reason: SyncEngine.unreachableReason)
+        case .refused where OrgAccess.refused(orgProblems).contains(repo.owner.lowercased()): return .failed(reason: OrgAccess.refusedReason)
+        case .refused, .unknown, .working: return await syncRepo(repo).outcome
+        }
     }
 
     private func adopt(_ outcome: RepoOutcome, for repo: RepoRef, started: Date) {
