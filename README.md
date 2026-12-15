@@ -91,7 +91,7 @@ Right-click a repo and choose **Sync this repo** to pull just that one. In the m
 
 In the menu, the up and down arrows move through repos, worktrees, stashes and Show all rows. Return opens the highlighted repo or worktree in your chosen editor, or in Terminal when there is none, opens Restore for a stash, and expands a Show all row.
 
-Drag a repo from the menu or the All repos window onto Terminal, an editor or a file dialog to hand it that folder. In the window, dragging from several selected repos carries all of them, and Shift-click selects a range. Dropping always makes a copy, including in Finder. A repo's folder is never moved.
+Drag a repo from the menu or the All repos window onto Terminal, an editor or a file dialog to hand it that folder. In the window, dragging from several selected repos carries all of them, and Shift-click selects a range. Dropping in Finder makes a copy, and a repo's folder is never moved.
 
 ## Updates
 
