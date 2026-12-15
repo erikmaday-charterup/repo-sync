@@ -126,6 +126,8 @@ struct GhStatus {
     private static let timeout: TimeInterval = 20
     private static let env = URL(fileURLWithPath: "/usr/bin/env")
     private static let executableName = "gh"
+    private static let versionFlag = "--version"
+    private static let versionPrefix = "gh version "
 
     static let environment: [String: String] = Git.environment.merging(
         ["GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"]
@@ -145,12 +147,20 @@ struct GhStatus {
         guard let git = await gitInstallation() else { return report }
         report.gitInstalled = true
         report.gitVersion = git.version
-        guard await runGh(["--version"]).ok else { return report }
+        guard await runGh([Self.versionFlag]).ok else { return report }
         report.ghInstalled = true
         guard await token() != nil else { return report }
         report.ghSignedIn = true
         report.gitUsesLogin = probingGitLogin ? await gitHasLogin() : nil
         return report
+    }
+
+    // nil when gh isn't there or its answer holds no version, like the sandbox's.
+    func version() async -> String? {
+        let result = await runGh([Self.versionFlag])
+        guard result.ok, result.stdout.hasPrefix(Self.versionPrefix) else { return nil }
+        let number = result.stdout.dropFirst(Self.versionPrefix.count).prefix { $0.isASCII && ($0.isNumber || $0 == ".") }
+        return Version(String(number))?.description
     }
 
     func token() async -> String? {

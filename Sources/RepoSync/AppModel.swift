@@ -240,6 +240,7 @@ final class AppModel: ObservableObject {
     // The repos being moved, which Quit waits for.
     var moveTask: Task<[MoveResult], Never>?
     var discoveryTask: Task<Void, Never>?
+    var diagnosticsTask: Task<Void, Never>?
     private var timer: Timer?
     private var networkMonitor: NWPathMonitor?
     private var systemObservers: [NSObjectProtocol] = []

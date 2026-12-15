@@ -780,6 +780,7 @@ private struct MoreMenu: View {
                 }
             }
             Button(HistoryCopy.openLog) { model.openLog() }
+            Button(Diagnostics.menuTitle) { model.copyDiagnostics() }
             Divider()
             Button("Quit Repo Sync") { NSApp.terminate(nil) }
         } label: {

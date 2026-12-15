@@ -69,8 +69,8 @@ struct CloneCoordinator {
             } catch GitHubError.notFound {
                 notOrganizations.insert(target.owner.lowercased())
             } catch {
-                failed.append(FailedRepo(name: target.owner, reason: "Couldn't list repos: \(describe(error))"))
-                listingProblems[target.owner.lowercased()] = OrgAccess.problem(listing: error, description: describe(error))
+                failed.append(FailedRepo(name: target.owner, reason: Self.couldNotList(Self.describe(error))))
+                listingProblems[target.owner.lowercased()] = OrgAccess.problem(listing: error, description: Self.describe(error))
             }
         }
 
@@ -166,7 +166,7 @@ struct CloneCoordinator {
             do {
                 listings[org.owner] = try await listRepos(org.owner)
             } catch {
-                failures.append("\(org.owner): \(describe(error))")
+                failures.append("\(org.owner): \(Self.describe(error))")
             }
         }
         return (listings, failures)
@@ -182,7 +182,11 @@ struct CloneCoordinator {
         }
     }
 
-    private func describe(_ error: Error) -> String {
+    nonisolated static func couldNotList(_ reason: String) -> String {
+        "Couldn't list repos: \(reason)"
+    }
+
+    nonisolated static func describe(_ error: Error) -> String {
         guard let github = error as? GitHubError else { return error.localizedDescription }
         switch github {
         case .unauthorized: return "GitHub refused the sign-in"

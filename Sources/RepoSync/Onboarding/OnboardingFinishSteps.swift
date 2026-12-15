@@ -138,12 +138,12 @@ struct DoneStep: View {
             ForEach(notes, id: \.self) { WarningText(text: $0).padding(.bottom, 8) }
             StepRow {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Open at login").text(.body)
+                    Text(LoginItemCopy.title).text(.body)
                     Text(LoginItemCopy.reason).text(.small, .regular, Palette.ink2).fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.vertical, 7)
             } trailing: {
-                Toggle("Open at login", isOn: Binding(get: { model.openAtLogin }, set: { model.setOpenAtLogin($0) })).labelsHidden().smallSwitch()
+                Toggle(LoginItemCopy.title, isOn: Binding(get: { model.openAtLogin }, set: { model.setOpenAtLogin($0) })).labelsHidden().smallSwitch()
             }
             if !model.sources.folders.isEmpty {
                 StepRow {

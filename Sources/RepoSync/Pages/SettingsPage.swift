@@ -14,6 +14,7 @@ enum AppSettingsCopy {
 }
 
 enum LoginItemCopy {
+    static let title = "Open at login"
     static let reason = "Starts Repo Sync when you log in, so syncing keeps going."
 }
 
@@ -481,8 +482,8 @@ private struct ScheduleSettings: View {
                     .pickerStyle(.inline)
                 }
             }
-            SettingsRow("Open at login") {
-                SettingsSwitch(title: "Open at login", isOn: Binding(get: { model.openAtLogin }, set: { model.setOpenAtLogin($0) }))
+            SettingsRow(LoginItemCopy.title) {
+                SettingsSwitch(title: LoginItemCopy.title, isOn: Binding(get: { model.openAtLogin }, set: { model.setOpenAtLogin($0) }))
             } notes: {
                 SettingsNote(LoginItemCopy.reason)
             }
