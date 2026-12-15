@@ -39,6 +39,16 @@ final class ScopeTabsTests: XCTestCase {
         XCTAssertEqual(BackToMainLabel.offTitle(defaultBranches: ["main", "master"]), "Off the default branch")
     }
 
+    func testASharedDefaultBranchTooLongForTheTabIsShortenedButSpokenInFull() {
+        let long = ScopeTabCopy.offTab(defaultBranches: ["development", "development"], count: 120)
+        XCTAssertEqual(long.title, "Off default")
+        XCTAssertEqual(ScopeTabCopy.accessibilityLabel(long), "Off development, 120")
+
+        for name in ["main", "master", "trunk"] {
+            XCTAssertEqual(ScopeTabCopy.offTab(defaultBranches: [name], count: 3).title, "Off \(name)")
+        }
+    }
+
     @MainActor
     func testTheMinimumWidthFitsSevenTabsWithThreeDigitCountsAndTheSmallestFilter() {
         let tabs = ScopeTabCopy.tabs(counts(archived: 888, each: 888), defaultBranches: ["main", "master"])

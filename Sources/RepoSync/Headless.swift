@@ -458,7 +458,7 @@ enum Headless {
         model.showPreviewStatuses(sample.statuses, pendingDeletionPaths: [], repos: sample.repos)
         model.showPreviewGitHubChanges(repos: sample.repos, archived: sample.archived)
         render("repos-github-changes", ReposView().frame(width: ReposView.minimumWidth, height: 400))
-        render("repos-github-changes-archived", ReposView(scope: .archived).frame(width: ReposView.minimumWidth, height: 300))
+        render("repos-github-changes-archived", ReposView(scope: .archived).frame(width: ReposView.minimumWidth, height: 360))
 
         model.showPreviewStatuses(previousStatuses, pendingDeletionPaths: previousDeleted, repos: previousRepos)
         model.showPreviewGitHubChanges(repos: previousRepos, archived: previousArchived)

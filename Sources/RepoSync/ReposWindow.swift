@@ -86,6 +86,8 @@ enum RepoTable {
         Set(rows.map { RepoPaths.key(RepoPaths.folder(of: $0.path)) }).count > 1
     }
 
+    static let filterPlaceholder = "Filter"
+
     static func filterPrompt(showsFolders: Bool) -> String {
         showsFolders ? "Filter repos, branches or folders" : "Filter repos or branches"
     }
@@ -234,6 +236,7 @@ struct ReposView: View {
     var body: some View {
         let all = rows
         let shown = filtered(all).sorted(using: sortOrder)
+        let filterPrompt = RepoTable.filterPrompt(showsFolders: scope == .worktrees || RepoTable.showsFolderColumn(all))
 
         VStack(spacing: 0) {
             HStack(spacing: Toolbar.spacing) {
@@ -243,10 +246,12 @@ struct ReposView: View {
 
                 HStack(spacing: Toolbar.filterIconSpacing) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                    TextField(RepoTable.filterPrompt(showsFolders: scope == .worktrees || RepoTable.showsFolderColumn(all)), text: $query)
+                    TextField(RepoTable.filterPlaceholder, text: $query)
                         .textFieldStyle(.plain)
                         .focused($filterFocused)
                         .onExitCommand { query = "" }
+                        .help(filterPrompt)
+                        .accessibilityLabel(filterPrompt)
                     if !query.isEmpty {
                         Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
                             .buttonStyle(.plain)
@@ -260,7 +265,7 @@ struct ReposView: View {
                 .frame(height: Toolbar.height)
                 .background(RoundedRectangle(cornerRadius: Radius.m).fill(Surface.subtle))
                 .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Surface.controlBorder, lineWidth: Surface.borderWidth))
-                .background(Button("Filter") { filterFocused = true }.keyboardShortcut("f", modifiers: .command).opacity(0).accessibilityHidden(true))
+                .background(Button(RepoTable.filterPlaceholder) { filterFocused = true }.keyboardShortcut("f", modifiers: .command).opacity(0).accessibilityHidden(true))
                 .background(Button("Clear filter") { query = "" }.keyboardShortcut(.escape, modifiers: []).disabled(query.isEmpty).opacity(0).accessibilityHidden(true))
             }
             .padding(.horizontal, Toolbar.horizontalInset)

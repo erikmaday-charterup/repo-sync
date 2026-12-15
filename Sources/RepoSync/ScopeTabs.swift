@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct ScopeTabItem: Equatable {
@@ -37,8 +38,14 @@ enum ScopeTabCopy {
     // Only the tab is shortened; VoiceOver and the menu keep the full title.
     static func offTab(defaultBranches: [String], count: Int) -> ScopeTabItem {
         let full = BackToMainLabel.offTitle(defaultBranches: defaultBranches)
-        let shared = Set(defaultBranches).count == 1
-        return ScopeTabItem(scope: .offMain, title: shared ? full : offDefault, count: count, spokenTitle: full)
+        let fits = titleWidth(full) <= titleWidth(offDefault)
+        return ScopeTabItem(scope: .offMain, title: fits ? full : offDefault, count: count, spokenTitle: full)
+    }
+
+    // Measured in the selected tab's medium weight, the width every tab reserves.
+    static func titleWidth(_ title: String) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: TextRole.body.size, weight: .medium)
+        return (title as NSString).size(withAttributes: [.font: font]).width
     }
 
     static func tabs(_ counts: ScopeCounts, defaultBranches: [String]) -> [ScopeTabItem] {

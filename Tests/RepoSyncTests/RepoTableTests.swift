@@ -85,6 +85,7 @@ final class RepoTableTests: XCTestCase {
         XCTAssertEqual(several.filter { RepoTable.matches($0, query: "revops") }.map(\.id), ["\(revops)/docs"])
         XCTAssertEqual(one.filter { RepoTable.matches($0, query: "co") }.map(\.id), [])
         XCTAssertEqual(one.filter { RepoTable.matches($0, query: "do") }.map(\.id), ["\(eng)/docs"])
+        XCTAssertEqual(RepoTable.filterPlaceholder, "Filter")
         XCTAssertEqual(RepoTable.filterPrompt(showsFolders: true), "Filter repos, branches or folders")
         XCTAssertEqual(RepoTable.filterPrompt(showsFolders: false), "Filter repos or branches")
     }
