@@ -204,7 +204,6 @@ final class MenuBarIconTests: XCTestCase {
         }
     }
 
-    // The icon drawn at 2x unless told otherwise, on a clear background, read at points in its own coordinates (origin at the lower left).
     func testPausedFadesOnlyTheStackedCards() {
         let paused = Pixels(MenuBarIcon.image(for: MenuBarIconState(badge: nil, isSyncing: false, isPaused: true)))
         let idle = Pixels(MenuBarIcon.image(for: .idle))
@@ -243,6 +242,7 @@ final class MenuBarIconTests: XCTestCase {
         )
     }
 
+    // The icon drawn at 2x unless told otherwise, on a clear background, read at points in its own coordinates (origin at the lower left).
     private struct Pixels {
         let rep: NSBitmapImageRep
         let scale: CGFloat

@@ -14,6 +14,11 @@ extension AppModel {
         self.isLowPower = isLowPower
     }
 
+    func showPreviewWaits(lowPower: Bool, hotspots: Bool) {
+        waitsInLowPower = lowPower
+        waitsOnHotspots = hotspots
+    }
+
     func showPreviewIdle() {
         isSyncing = false
         isCloning = false

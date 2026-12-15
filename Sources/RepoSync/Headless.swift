@@ -1324,11 +1324,9 @@ enum Headless {
         model.showPreviewHold(networkCost: .hotspot)
         model.showPreviewOnline(lastSync: Date().addingTimeInterval(-2 * 3600))
         render("main-hotspot", MenuPanel())
-        model.waitsInLowPower = false
-        model.waitsOnHotspots = true
+        model.showPreviewWaits(lowPower: false, hotspots: true)
         render("settings-schedule-waits", SettingsPage().pagePreview())
-        model.waitsInLowPower = waits.low
-        model.waitsOnHotspots = waits.hotspots
+        model.showPreviewWaits(lowPower: waits.low, hotspots: waits.hotspots)
         model.showPreviewHold()
         showMenuSample(model)
     }

@@ -127,18 +127,15 @@ private struct StatusHeader: View {
         TimelineView(.periodic(from: .now, by: 15)) { context in
             let state = model.statusLineState
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
+                HStack(spacing: Metric.statusSpacing) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(StatusLine.headline(state)).text(.title, .semibold)
-                        HStack(spacing: 6) {
-                            Text(StatusLine.detail(state, now: context.date)).text(.small, .regular, Palette.ink2)
-                            if state.isPaused { TextButton(title: SyncHoldCopy.resume) { model.resumeSyncing() } }
-                        }
-                        .frame(height: Metric.detailLine)
+                        Text(StatusLine.detail(state, now: context.date)).text(.small, .regular, Palette.ink2).frame(height: Metric.detailLine)
                     }
                     .lineLimit(1)
                     .monospacedDigit()
                     .accessibilityElement(children: .combine)
+                    .overlay(alignment: .bottomLeading) { resume(state, detail: StatusLine.detail(state, now: context.date)) }
                     Spacer(minLength: 0)
                     SyncButton()
                 }
@@ -148,6 +145,21 @@ private struct StatusHeader: View {
             .padding(.horizontal, Metric.menuInset)
             .padding(.top, 13)
             .padding(.bottom, 14)
+        }
+    }
+}
+
+// Resume sits after the status text but outside its combined element, so VoiceOver reads the status as one sentence and finds Resume as its own button.
+private extension StatusHeader {
+    @ViewBuilder
+    func resume(_ state: StatusLine.State, detail: String) -> some View {
+        if state.isPaused {
+            HStack(spacing: Metric.resumeSpacing) {
+                Text(detail).text(.small, .regular).lineLimit(1).monospacedDigit().hidden().accessibilityHidden(true)
+                TextButton(title: SyncHoldCopy.resume) { model.resumeSyncing() }
+            }
+            .frame(height: Metric.detailLine)
+            .fixedSize()
         }
     }
 }

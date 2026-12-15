@@ -86,6 +86,9 @@ enum Metric {
     static let textAction: CGFloat = 22
     // The status line's height with or without a Resume beside it, so pausing never moves the header.
     static let detailLine: CGFloat = 14
+    // Between the status and the Sync button, and between the paused line and Resume.
+    static let statusSpacing: CGFloat = 10
+    static let resumeSpacing: CGFloat = 6
     static let sheetWidth: CGFloat = 400
     static let sidebar: CGFloat = 184
     static let window = CGSize(width: 820, height: 464)

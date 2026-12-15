@@ -81,12 +81,10 @@ final class MenuLayoutTests: XCTestCase {
 @MainActor
 final class StatusLineFitTests: XCTestCase {
     private let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
-    private let rowSpacing: CGFloat = 10
-    private let resumeSpacing: CGFloat = 6
 
     private var available: CGFloat {
         let sync = NSHostingView(rootView: SyncButton().environmentObject(AppModel(mode: .preview))).fittingSize.width
-        return Metric.menuWidth - 2 * Metric.menuInset - rowSpacing - sync
+        return Metric.menuWidth - 2 * Metric.menuInset - Metric.statusSpacing - sync
     }
 
     private func width(_ text: String) -> CGFloat {
@@ -116,6 +114,6 @@ final class StatusLineFitTests: XCTestCase {
         let text = SyncHoldCopy.paused(.until(end), now: noon, calendar: calendar, locale: Locale(identifier: "en_US"))
         XCTAssertEqual(text, "Paused until 12:30 AM tomorrow")
         let resume = width(SyncHoldCopy.resume)
-        XCTAssertLessThanOrEqual(width(text) + resumeSpacing + resume, available, "\(width(text) + resumeSpacing + resume) of \(available)")
+        XCTAssertLessThanOrEqual(width(text) + Metric.resumeSpacing + resume, available, "\(width(text) + Metric.resumeSpacing + resume) of \(available)")
     }
 }
