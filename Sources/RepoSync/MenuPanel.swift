@@ -115,7 +115,6 @@ private struct MainPane: View {
                         }
                         AccessBanner()
                         SyncHeader()
-                        RestingLineView()
                         ResultLine()
                     }
                     .readingHeight { headerHeight = $0 }
@@ -152,21 +151,24 @@ private struct SyncHeader: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 15)) { context in
+            let state = model.statusLineState
             VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center, spacing: 24) {
-                    Stat(label: "Last sync", value: model.isSyncing ? "In progress" : RelativeTime.ago(model.lastSync, now: context.date))
-                    Stat(
-                        label: "Next sync",
-                        value: model.isSyncing ? "–" : NextSyncText.text(next: model.nextSync, now: context.date, reachability: model.reachability)
-                    )
-                    Stat(label: "GitHub", value: AccessStatusText.header(model.access, reachability: model.reachability, overHTTPS: model.accessCheckedOverHTTPS), tint: githubTint)
+                HStack(alignment: .center, spacing: 10) {
+                    StatusDot(color: dotColor(StatusLine.tone(state)))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(StatusLine.headline(state, now: context.date)).font(.rs(.callout, weight: .medium))
+                        Text(StatusLine.detail(state, now: context.date)).font(.rs(.body)).foregroundStyle(.secondary)
+                    }
+                    .lineLimit(1)
+                    .monospacedDigit()
+                    .accessibilityElement(children: .combine)
                     Spacer(minLength: 0)
                     SyncButton()
                 }
                 if model.isSyncing {
                     SyncProgress(
-                        done: model.progress.done, total: model.progress.total, cloning: model.isCloning,
-                        stopping: model.isCloning && model.cloneActivity.stopped, stop: model.canStopCloning ? { model.stopCloning() } : nil
+                        done: model.progress.done, total: model.progress.total,
+                        stop: model.canStopCloning ? { model.stopCloning() } : nil
                     )
                 }
             }
@@ -175,8 +177,13 @@ private struct SyncHeader: View {
         }
     }
 
-    private var githubTint: Color {
-        model.accessRefused || model.reachability == .failing ? Palette.failure : .primary
+    private func dotColor(_ tone: StatusLine.Tone) -> Color {
+        switch tone {
+        case .success: return Palette.success
+        case .active: return Palette.accent
+        case .failure: return Palette.failure
+        case .neutral: return Palette.quiet
+        }
     }
 }
 
@@ -206,21 +213,14 @@ private extension AppModel {
             isReachable: reachability == .reachable
         )
     }
-}
 
-private struct RestingLineView: View {
-    @EnvironmentObject private var model: AppModel
-
-    var body: some View {
-        if let text = RestingLine.text(model.restingLineState) {
-            HStack(spacing: 6) {
-                Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.hierarchical).font(.rs(.caption)).foregroundStyle(Palette.success).accessibilityHidden(true)
-                Text(text).font(.rs(.body)).foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 6)
-            .accessibilityElement(children: .combine)
-        }
+    var statusLineState: StatusLine.State {
+        StatusLine.State(
+            isSyncing: isSyncing, isCloning: isCloning, isStoppingClones: isCloning && cloneActivity.stopped,
+            done: progress.done, total: progress.total, resting: RestingLine.text(restingLineState),
+            access: access, reachability: reachability, overHTTPS: accessCheckedOverHTTPS,
+            lastSync: lastSync, nextSync: nextSync
+        )
     }
 }
 
@@ -252,9 +252,10 @@ private struct SyncButton: View {
                 }
             }
             .animatingStatus(on: model.isSyncing)
-            .frame(width: 26, height: 26)
-            .background(Circle().fill(Color.primary.opacity(hovering && !model.isSyncing ? 0.1 : 0.05)))
-            .contentShape(Circle())
+            .frame(width: Size.control, height: Size.control)
+            .background(RoundedRectangle(cornerRadius: Radius.control).fill(hovering && !model.isSyncing ? Surface.controlHover : .clear))
+            .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(Surface.controlBorder, lineWidth: Surface.borderWidth))
+            .contentShape(RoundedRectangle(cornerRadius: Radius.control))
         }
         .buttonStyle(.plain)
         .help(model.isSyncing ? "Syncing" : "Sync now (⌘R)")
@@ -264,49 +265,20 @@ private struct SyncButton: View {
     }
 }
 
+// The count it stands for reads in the status line above it.
 private struct SyncProgress: View {
     let done: Int
     let total: Int
-    var cloning = false
-    var stopping = false
     var stop: (() -> Void)?
 
     var body: some View {
         HStack(spacing: 10) {
-            if total == 0 {
-                ProgressView().progressViewStyle(.linear)
-                Text("Checking GitHub")
-            } else {
-                ProgressView(value: Double(done), total: Double(total)).progressViewStyle(.linear)
-                Text(label)
-            }
+            ProgressBar(fraction: total == 0 ? nil : Double(done) / Double(total))
             if let stop {
                 TextButton(title: StoppedCloningCopy.stop, action: stop)
                     .help(StoppedCloningCopy.stopHelp)
                     .padding(.trailing, -6)
             }
-        }
-        .font(.rs(.caption))
-        .foregroundStyle(.secondary)
-        .monospacedDigit()
-        .controlSize(.small)
-    }
-
-    private var label: String {
-        if stopping { return StoppedCloningCopy.stopping }
-        return cloning ? "Cloning \(done) of \(total)" : "\(done) of \(total)"
-    }
-}
-
-private struct Stat: View {
-    let label: String
-    let value: String
-    var tint: Color = .primary
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(label).font(.rs(.caption)).foregroundStyle(.secondary)
-            Text(value).font(.rs(.callout)).foregroundStyle(tint).monospacedDigit()
         }
     }
 }
@@ -465,12 +437,26 @@ private struct BannerBox<Content: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: Radius.l).fill(Color.primary.opacity(0.045))
-                    .overlay(RoundedRectangle(cornerRadius: Radius.l).fill(Palette.failure.opacity(stopped ? 0.03 : 0)))
-            )
+            .card(problem: stopped)
             .padding(.horizontal, 10)
             .padding(.bottom, 8)
+    }
+}
+
+private struct Card: ViewModifier {
+    let problem: Bool
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.l)
+        content
+            .background(shape.fill(problem ? Palette.failure.opacity(Surface.problemCard) : Surface.card))
+            .overlay(shape.strokeBorder(problem ? Palette.failure.opacity(Surface.problemCardBorder) : Surface.cardBorder, lineWidth: Surface.borderWidth))
+    }
+}
+
+private extension View {
+    func card(problem: Bool = false) -> some View {
+        modifier(Card(problem: problem))
     }
 }
 
@@ -847,7 +833,7 @@ struct SectionLabel<Trailing: View>: View {
 
 extension SectionLabel {
     private var title: some View {
-        Text(text).font(.rs(.body)).foregroundStyle(.secondary).lineLimit(1).accessibilityAddTraits(.isHeader)
+        Text(text).font(.rs(.caption, weight: .medium)).foregroundStyle(.secondary).lineLimit(1).accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -925,7 +911,7 @@ private struct ResultLine: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: Radius.l).fill(Color.primary.opacity(0.045)))
+            .card()
             .padding(.horizontal, 10)
             .padding(.top, 2)
             .padding(.bottom, 6)

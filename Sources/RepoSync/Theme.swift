@@ -79,3 +79,29 @@ enum Radius {
     static let l: CGFloat = 8
     static let xl: CGFloat = 10
 }
+
+extension Surface {
+    static let controlHover = Color.primary.opacity(0.07)
+    static let track = Color.primary.opacity(0.08)
+    static let halo = 0.18
+    static let problemCard = 0.05
+    static let problemCardBorder = 0.22
+}
+
+extension Radius {
+    static let control: CGFloat = 7
+}
+
+enum Size {
+    static let statusDot: CGFloat = 7
+    static let statusHalo: CGFloat = 16
+    static let control: CGFloat = 26
+    static let keycapHeight: CGFloat = 18
+    static let keycapMinWidth: CGFloat = 22
+    static let keycapInset: CGFloat = 5
+    static let progressBar: CGFloat = 3
+}
+
+enum Tracking {
+    static let keycap: CGFloat = 1
+}

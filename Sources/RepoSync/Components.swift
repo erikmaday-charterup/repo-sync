@@ -172,3 +172,59 @@ struct SingleSignOnSteps: View {
         }
     }
 }
+
+// A dot in a soft halo of its own colour.
+struct StatusDot: View {
+    let color: Color
+
+    var body: some View {
+        ZStack {
+            Circle().fill(color.opacity(Surface.halo)).frame(width: Size.statusHalo, height: Size.statusHalo)
+            Circle().fill(color).frame(width: Size.statusDot, height: Size.statusDot)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+// A shortcut drawn as one small key.
+struct Keycap: View {
+    let label: String
+
+    var body: some View {
+        Text(label)
+            .font(.rs(.caption, weight: .medium))
+            .tracking(Tracking.keycap)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .fixedSize()
+            .frame(minWidth: Size.keycapMinWidth)
+            .padding(.horizontal, Size.keycapInset)
+            .frame(height: Size.keycapHeight)
+            .background(RoundedRectangle(cornerRadius: Radius.xs).fill(Surface.control))
+            .overlay(RoundedRectangle(cornerRadius: Radius.xs).strokeBorder(Surface.controlBorder, lineWidth: Surface.borderWidth))
+    }
+}
+
+// A thin accent bar; without a fraction it shows a short segment while the total is still unknown.
+struct ProgressBar: View {
+    static let indeterminateFraction = 0.15
+
+    let fraction: Double?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static func width(fraction: Double?, in available: CGFloat) -> CGFloat {
+        available * CGFloat(min(max(fraction ?? indeterminateFraction, 0), 1))
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Surface.track)
+                Capsule().fill(Palette.accent).frame(width: Self.width(fraction: fraction, in: geometry.size.width))
+            }
+        }
+        .frame(height: Size.progressBar)
+        .animation(reduceMotion ? nil : .easeOut(duration: Motion.state), value: fraction)
+        .accessibilityHidden(true)
+    }
+}
