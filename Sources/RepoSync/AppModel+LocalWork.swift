@@ -23,15 +23,25 @@ extension AppModel {
         LocalWorkRules.staleBranchCount(localWork.items, now: now)
     }
 
-    // Any merge counts, whatever branch it went into, since those commits are on GitHub.
     func mergedProofs(repoPath: String, defaultBranch: String, branches: [LocalBranch]) -> [String: MergedProof] {
         let proofs = branches.compactMap { branch -> (String, MergedProof)? in
-            guard let check = BranchCheckCache.check(repoPath: repoPath, for: branch, defaultBranch: defaultBranch, in: branchChecks) else { return nil }
-            let merged = check.pulls.filter { $0.ref.state == .merged }
-            guard !merged.isEmpty else { return nil }
-            return (branch.name, MergedProof(merged: merged.contains(where: \.containsTip), mergedHeads: merged.map(\.ref.headSHA)))
+            guard let check = BranchCheckCache.check(repoPath: repoPath, for: branch, defaultBranch: defaultBranch, in: branchChecks),
+                  let proof = Self.proof(from: check) else { return nil }
+            return (branch.name, proof)
         }
         return Dictionary(proofs, uniquingKeysWith: { first, _ in first })
+    }
+
+    // A merged head is a fact about the tip, whatever name it was asked under.
+    func mergedProof(repoPath: String, branch: String, tip: String) -> MergedProof? {
+        BranchCheckCache.check(repoPath: repoPath, branch: branch, tip: tip, in: branchChecks).flatMap(Self.proof)
+    }
+
+    // Any merge counts, whatever branch it went into, since those commits are on GitHub.
+    private static func proof(from check: BranchCheck) -> MergedProof? {
+        let merged = check.pulls.filter { $0.ref.state == .merged }
+        guard !merged.isEmpty else { return nil }
+        return MergedProof(merged: merged.contains(where: \.containsTip), mergedHeads: merged.map(\.ref.headSHA))
     }
 
     // Detached rows and the other kinds don't come from the branch listing, so they stay as they were read.

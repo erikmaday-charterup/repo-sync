@@ -108,8 +108,7 @@ extension AppModel {
     private func unpushedCommits(_ checkouts: [RepoCheckout]) async -> [String: Int] {
         let reads = checkouts.compactMap { checkout -> (path: String, tip: String, mergedHeads: [String])? in
             guard let branch = checkout.branch, branch != checkout.defaultBranch else { return nil }
-            let tip = LocalBranch(name: branch, tip: checkout.head, upstream: "", state: .none, tipDate: nil)
-            let proof = mergedProofs(repoPath: checkout.path, defaultBranch: checkout.defaultBranch, branches: [tip])[branch]
+            let proof = mergedProof(repoPath: checkout.path, branch: branch, tip: checkout.head)
             guard proof?.merged != true else { return nil }
             return (checkout.path, checkout.head, proof?.mergedHeads ?? [])
         }

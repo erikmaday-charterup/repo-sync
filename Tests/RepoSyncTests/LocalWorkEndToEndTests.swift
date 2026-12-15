@@ -319,4 +319,17 @@ final class LocalWorkEndToEndTests: XCTestCase {
         await sync(model)
         XCTAssertEqual(model.backToMainPlan?.ready.map(\.unpushedCommits), [0])
     }
+
+    func testTheUnpushedNoteIgnoresTheNameAGoneBranchWasAskedAs() async throws {
+        let api = try world.folder("Code").appendingPathComponent("api")
+        try world.makeLeftoverBranch("other-name", in: api, org: "acme-web", name: "api", merged: .squash)
+        let pushed = try world.git(["rev-parse", "other-name"], in: api).trimmingCharacters(in: .whitespacesAndNewlines)
+        try world.recordPullRequest("acme-web", "api", number: 88, head: "other-name", headSHA: pushed, state: .merged)
+        try world.git(["branch", "-m", "other-name", "fix/x"], in: api)
+        try world.git(["switch", "fix/x"], in: api)
+        try world.git(["commit", "--allow-empty", "-m", "after the merge"], in: api)
+        let model = try await world.launch()
+        await sync(model)
+        XCTAssertEqual(model.backToMainPlan?.ready.map(\.unpushedCommits), [1])
+    }
 }
