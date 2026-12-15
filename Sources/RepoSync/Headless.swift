@@ -214,7 +214,11 @@ enum Headless {
         model.pane = .main
         render("main-moved", MenuPanel())
         showMenuSample(model)
+        model.showPreviewResult(nil)
         render("main-finish-setup", FinishSetupPane().frame(width: Metric.menuWidth).menuSurface())
+        model.showPreviewResult(Diagnostics.copied)
+        render("main-finish-setup-result", FinishSetupPane().frame(width: Metric.menuWidth).menuSurface())
+        showMenuSample(model)
         model.showPreviewOrganizations(sample.plain, memberships: nil, problems: [:], repoCount: 86)
         model.pane = .main
     }

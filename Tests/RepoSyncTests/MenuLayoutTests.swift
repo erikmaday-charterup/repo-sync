@@ -44,6 +44,27 @@ final class MenuLayoutTests: XCTestCase {
         XCTAssertLessThanOrEqual(limited, limit + 1)
     }
 
+    // Copy diagnostics is in this menu too, and its line is the only sign that it worked.
+    @MainActor
+    func testTheFinishSetupMenuShowsAResultAndStillFits() throws {
+        let model = AppModel(mode: .preview)
+        func height(_ view: some View) -> CGFloat {
+            NSHostingView(rootView: view.environmentObject(model).frame(width: Metric.menuWidth)).fittingSize.height
+        }
+        let quiet = height(FinishSetupPane())
+
+        model.showResult(Diagnostics.copied, failed: false)
+        let line = height(ResultLine())
+        XCTAssertGreaterThan(line, Metric.row)
+        XCTAssertEqual(height(FinishSetupPane()), quiet + line, accuracy: 1)
+
+        // The tallest it gets, with an update waiting too.
+        let release = Release(tag: "v9.9.9", htmlURL: try XCTUnwrap(URL(string: "https://example.com/acme-web")), zipAssetID: nil)
+        model.showPreviewUpdate(AppModel.AvailableUpdate(version: try XCTUnwrap(Version("9.9.9")), release: release), failed: false)
+        XCTAssertGreaterThan(height(FinishSetupPane()), quiet + line)
+        XCTAssertLessThan(height(FinishSetupPane()), Headless.shortScreenLimit)
+    }
+
     @MainActor
     private func panelHeight(_ model: AppModel, limit: CGFloat?) -> CGFloat {
         let host = NSHostingView(rootView: MenuPanel().environmentObject(model).environment(\.panelHeightLimit, limit))

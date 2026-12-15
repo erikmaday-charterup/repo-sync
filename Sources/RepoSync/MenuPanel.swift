@@ -851,6 +851,7 @@ struct FinishSetupPane: View {
     var body: some View {
         VStack(spacing: 0) {
             FinishSetupPrompt()
+            ResultLine()
             UpdateOffer()
             Footer()
         }
