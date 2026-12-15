@@ -1594,8 +1594,17 @@ enum Headless {
         ]
     }
 
+    // `REPOSYNC_PREVIEW_ONLY=main,repos` draws just those screens, in both appearances.
+    private static func isWanted(_ url: URL) -> Bool {
+        let onlyVariable = "REPOSYNC_PREVIEW_ONLY"
+        guard let only = ProcessInfo.processInfo.environment[onlyVariable] else { return true }
+        let name = url.deletingPathExtension().lastPathComponent
+        return only.split(separator: ",").contains { name == "\($0)-light" || name == "\($0)-dark" }
+    }
+
     @MainActor
     private static func snapshot<V: View>(_ view: V, appearance: NSAppearance.Name, to url: URL) {
+        guard isWanted(url) else { return }
         let host = NSHostingView(rootView: view.background(Color(nsColor: .windowBackgroundColor)))
         host.appearance = NSAppearance(named: appearance)
         host.frame = NSRect(origin: .zero, size: host.fittingSize)
