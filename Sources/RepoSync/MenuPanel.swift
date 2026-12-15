@@ -534,9 +534,10 @@ enum MenuListCopy {
         "is gone from \(RepoPaths.folder(of: path).abbreviatingHome)."
     }
 
-    static func allReposShortcut(count: Int) -> String {
-        "\(count) · ⌘O"
-    }
+    static let allReposShortcut = MenuShortcut(key: "o")
+    static let historyShortcut = MenuShortcut(key: "l")
+    static let settingsShortcut = MenuShortcut(key: ",")
+    static let quitShortcut = MenuShortcut(key: "q")
 
     static let availableAfterSync = "Available when the sync finishes"
     static let availableAfterAction = "Available when the current action finishes"
@@ -1239,30 +1240,26 @@ private struct Footer: View {
                 )
             }
             if let row = BranchCopy.menuRow(model.deletableBranches.count) {
-                FooterItem(title: row, shortcut: "") {
+                FooterItem(title: row) {
                     PanelControl.close()
                     ReposWindow.show(model: model, scope: .branches)
                 }
             }
             if let row = LocalWorkCopy.menuRow(model.staleLocalBranches()) {
-                FooterItem(title: row, shortcut: "") {
+                FooterItem(title: row) {
                     PanelControl.close()
                     ReposWindow.show(model: model, scope: .localWork)
                 }
             }
             if model.hasSources && model.repoCount > 0 {
-                FooterItem(title: "All repos", shortcut: MenuListCopy.allReposShortcut(count: model.repoCount)) {
+                FooterItem(title: "All repos", count: model.repoCount, shortcut: MenuListCopy.allReposShortcut) {
                     PanelControl.close()
                     ReposWindow.show(model: model)
                 }
-                .keyboardShortcut("o", modifiers: .command)
             }
-            FooterItem(title: "Sync history", shortcut: "⌘L") { model.pane = .history }
-                .keyboardShortcut("l", modifiers: .command)
-            FooterItem(title: "Settings", shortcut: "⌘,") { model.pane = .settings }
-                .keyboardShortcut(",", modifiers: .command)
-            FooterItem(title: "Quit", shortcut: "⌘Q") { NSApp.terminate(nil) }
-                .keyboardShortcut("q", modifiers: .command)
+            FooterItem(title: "Sync history", shortcut: MenuListCopy.historyShortcut) { model.pane = .history }
+            FooterItem(title: "Settings", shortcut: MenuListCopy.settingsShortcut) { model.pane = .settings }
+            FooterItem(title: "Quit", shortcut: MenuListCopy.quitShortcut) { NSApp.terminate(nil) }
         }
     }
 }
@@ -1312,22 +1309,47 @@ enum UpdateCopy {
     }
 }
 
+// A footer shortcut is always the Command key and one more.
+struct MenuShortcut: Equatable {
+    let key: Character
+
+    var label: String { "⌘" + String(key).uppercased() }
+    var keyEquivalent: KeyEquivalent { KeyEquivalent(key) }
+}
+
 struct FooterItem: View {
     let title: String
-    let shortcut: String
+    var count: Int?
+    var shortcut: MenuShortcut?
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HoverRow(verticalPadding: 2) { _ in
-                HStack {
-                    Text(title).font(.rs(.body)).foregroundStyle(.primary)
+                HStack(spacing: 6) {
+                    Text(title).font(.rs(.callout)).foregroundStyle(.primary)
                     Spacer()
-                    Text(shortcut).font(.rs(.body)).foregroundStyle(.secondary)
+                    if let count {
+                        Text("\(count)").font(.rs(.body)).foregroundStyle(.tertiary).monospacedDigit()
+                    }
+                    if let shortcut { Keycap(label: shortcut.label) }
                 }
             }
         }
         .buttonStyle(.plain)
+        .modifier(FooterShortcut(shortcut: shortcut))
+    }
+}
+
+private struct FooterShortcut: ViewModifier {
+    let shortcut: MenuShortcut?
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if let shortcut {
+            content.keyboardShortcut(shortcut.keyEquivalent, modifiers: .command)
+        } else {
+            content
+        }
     }
 }
 

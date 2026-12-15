@@ -48,8 +48,11 @@ final class MenuRowPolishTests: XCTestCase {
         )
     }
 
-    func testTheAllReposRowKeepsItsShortcut() {
-        XCTAssertEqual(MenuListCopy.allReposShortcut(count: 86), "86 · ⌘O")
+    func testTheFooterRowsKeepTheirShortcuts() {
+        XCTAssertEqual(MenuListCopy.allReposShortcut.label, "⌘O")
+        XCTAssertEqual(MenuListCopy.historyShortcut.label, "⌘L")
+        XCTAssertEqual(MenuListCopy.settingsShortcut.label, "⌘,")
+        XCTAssertEqual(MenuListCopy.quitShortcut.label, "⌘Q")
     }
 
     func testDisabledActionsSayWhenTheyComeBack() {
