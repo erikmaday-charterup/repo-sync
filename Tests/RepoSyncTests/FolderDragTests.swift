@@ -69,8 +69,10 @@ final class FolderDragTests: XCTestCase {
 
     private struct Menu {
         let model: AppModel
-        let highlight: MenuHighlight
+        let screen: PanelScreen
         let window: OffScreenWindow
+
+        @MainActor var highlight: MenuHighlight { screen.highlight }
     }
 
     private func repo(_ name: String, worktrees: [Worktree] = []) -> RepoLive {
@@ -84,9 +86,10 @@ final class FolderDragTests: XCTestCase {
     private func makeMenu(limit: CGFloat? = nil, _ fill: (AppModel) -> Void) -> Menu {
         let model = AppModel(mode: .preview)
         fill(model)
-        let highlight = MenuHighlight()
-        let host = MenuHost(rootView: AnyView(MenuPanel(highlight: highlight).environmentObject(model).environment(\.panelHeightLimit, limit)))
-        let menu = Menu(model: model, highlight: highlight, window: OffScreenWindow(content: host))
+        // This Mac's own pointer may move while the tests run.
+        let screen = PanelScreen(highlight: MenuHighlight(pointer: { .zero }))
+        screen.heightLimit = limit
+        let menu = Menu(model: model, screen: screen, window: OffScreenWindow(content: MenuHost(rootView: AnyView(MenuPanelHost(screen: screen, model: model)))))
         settle(menu)
         return menu
     }
@@ -308,6 +311,32 @@ final class FolderDragTests: XCTestCase {
         menu.window.leave(from: point(emptyPart, across: try source("web-app", in: menu)))
         settle(menu)
         XCTAssertEqual(lit(in: menu), [])
+    }
+
+    func testARowPointedAtWhenTheMenuClosesIsDarkAtTheNextOpening() throws {
+        let menu = makeHoverMenu()
+        try hover(emptyPart, of: "api", in: menu)
+        XCTAssertEqual(lit(in: menu), ["api"])
+
+        menu.screen.closings += 1
+        settle(menu)
+        XCTAssertEqual(lit(in: menu), [])
+        try hover(nameStart, of: "api", in: menu)
+        XCTAssertEqual(lit(in: menu), ["api"])
+    }
+
+    // The keys keep a hover off, so a row they were on that's gone would keep it off for good.
+    func testHoverWorksAgainOnceTheHighlightedRowIsGone() throws {
+        let menu = makeHoverMenu()
+        let statuses = menu.model.statuses
+        XCTAssertTrue(menu.highlight.press(.down, on: menu.model))
+        settle(menu)
+        try hover(emptyPart, of: "web-app", in: menu)
+        XCTAssertEqual(lit(in: menu), ["api"])
+
+        menu.model.showPreviewStatuses(statuses.filter { $0.name == "web-app" })
+        settle(menu)
+        XCTAssertEqual(lit(in: menu), ["web-app"])
     }
 
     // The pointer is often over another app when a drag ends, and the row it left isn't told.

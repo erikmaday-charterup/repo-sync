@@ -22,7 +22,16 @@ struct MenuPanel: View {
         .menuSurface()
         .environmentObject(highlight)
         .environmentObject(pointed)
-        .onChange(of: closings) { _ in highlight.clear() }
+        .onChange(of: closings) { _ in
+            highlight.clear()
+            pointed.clear()
+        }
+        .onChange(of: shownRows) { rows in if let rows { highlight.keep(in: rows) } }
+    }
+
+    // Nil while another pane is open, since its rows come back with the lists.
+    private var shownRows: [MenuRowID]? {
+        model.showsMenuLists ? MenuCursor.rows(model.menuLists.cursor, expanded: highlight.expanded) : nil
     }
 }
 

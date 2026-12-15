@@ -127,6 +127,11 @@ final class MenuHighlight: ObservableObject {
         expanded = []
     }
 
+    // A row that left the menu can't stay highlighted, or it would keep the pointer's light off.
+    func keep(in rows: [MenuRowID]) {
+        if let row, !rows.contains(row) { self.row = nil }
+    }
+
     // A list scrolling under a resting pointer also reports hovers, so only a pointer that moved takes over.
     func pointed() {
         guard row != nil, pointer() != pointerAtKey else { return }

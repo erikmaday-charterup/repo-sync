@@ -261,6 +261,31 @@ final class MenuHighlightTests: XCTestCase {
         XCTAssertTrue(highlight.showsHover)
     }
 
+    func testARowStillShownKeepsTheHighlightAndOneGoneLosesIt() {
+        let model = makeModel()
+        show(model, offMain: (1...SectionCap.rows + 1).map { repo("service-\($0)") }, stashes: [stash("a1")])
+        let highlight = MenuHighlight()
+        let panel = makePanel(MenuPanel(highlight: highlight).environmentObject(model))
+        press([.up], highlight, model)
+        highlight.expand(.offMain)
+        XCTAssertEqual(highlight.row, .stash(hash: "a1"))
+        settle(panel)
+        XCTAssertEqual(highlight.row, .stash(hash: "a1"))
+
+        // Another pane shows no rows, which says nothing about the one highlighted.
+        model.pane = .restore(hash: "a1")
+        settle(panel)
+        XCTAssertEqual(highlight.row, .stash(hash: "a1"))
+
+        show(model, offMain: [repo("api")], stashes: [stash("a2")])
+        XCTAssertEqual(highlight.row, .stash(hash: "a1"))
+        model.pane = .main
+        settle(panel)
+        XCTAssertNil(highlight.row)
+        XCTAssertTrue(highlight.showsHover)
+        XCTAssertEqual(highlight.expanded, [.offMain])
+    }
+
     // MARK: In the panel
 
     private func makePanel(_ view: some View) -> KeyPanel {

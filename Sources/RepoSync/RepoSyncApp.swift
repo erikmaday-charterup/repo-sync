@@ -158,7 +158,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 final class PanelScreen: ObservableObject {
     @Published var heightLimit: CGFloat?
     @Published var closings = 0
-    let highlight = MenuHighlight()
+    let highlight: MenuHighlight
+
+    init(highlight: MenuHighlight? = nil) {
+        self.highlight = highlight ?? MenuHighlight()
+    }
 }
 
 struct MenuPanelHost: View {
