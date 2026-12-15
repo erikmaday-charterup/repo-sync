@@ -141,6 +141,10 @@ final class ActionHistoryTests: XCTestCase {
             "Couldn't remove the fix/a worktree from api. Another repo is inside its folder, at .claude/worktrees/fix."
         )
         XCTAssertEqual(
+            ActionSummary.worktreeNotRemoved(branch: "fix/a", repo: "api", reason: WorktreeRemoval.unusedSubmodule(named: "lib")),
+            "Couldn't remove the fix/a worktree from api. A submodule it no longer uses has unpushed commits: lib."
+        )
+        XCTAssertEqual(
             ActionSummary.worktreeNotRemoved(branch: "fix/a", repo: "api", reason: WorktreeRemoval.notSearched),
             "Couldn't remove the fix/a worktree from api. Couldn't check its folder for other repos."
         )

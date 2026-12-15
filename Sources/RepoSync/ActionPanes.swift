@@ -232,8 +232,8 @@ enum ActionPaneCopy {
     }
 
     static let unreadableWarning = "Couldn't check this folder for changes. Removing it deletes anything uncommitted for good."
-    static let submodulesWarning = "This folder has submodules. Removing it deletes them and any changes in them for good."
-    private static let submodulesToo = "It also has submodules, which are deleted along with any changes in them."
+    static let submodulesWarning = "This folder has submodules. Removing it deletes them and any changes or unpushed commits in them for good."
+    private static let submodulesToo = "It also has submodules, which are deleted along with any changes or unpushed commits in them."
 
     static func removalWarning(_ details: WorktreeDetails) -> String {
         guard !details.changes.isEmpty || details.readError != nil else { return submodulesWarning }

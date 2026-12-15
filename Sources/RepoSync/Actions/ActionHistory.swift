@@ -119,7 +119,8 @@ enum ActionSummary {
     }
 
     private static let worktreeReasonsShown: Set<String> = [
-        WorktreeRemoval.holdsRepo, WorktreeRemoval.notSearched, WorktreeRemoval.rebasing, WorktreeRemoval.rebaseUnknown
+        WorktreeRemoval.holdsRepo, WorktreeRemoval.unusedSubmodule, WorktreeRemoval.notSearched, WorktreeRemoval.rebasing,
+        WorktreeRemoval.rebaseUnknown
     ]
 
     static func worktreeNotRemoved(branch: String, repo: String, reason: String) -> String {

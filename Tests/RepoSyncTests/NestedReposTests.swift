@@ -331,13 +331,12 @@ final class NestedReposTests: XCTestCase {
         XCTAssertEqual(found, .none)
     }
 
-    // The removal warning only knows about submodules from .gitmodules, so without it nothing would mention them.
-    func testASubmoduleIsNotSkippedWithoutGitmodules() async throws {
+    func testARegisteredSubmoduleIsSkippedWithoutGitmodulesToo() async throws {
         let lib = try addSubmodule("lib", in: folder)
         try write("draft", to: lib.appendingPathComponent("notes.txt"))
         try FileManager.default.removeItem(at: inside(".gitmodules"))
         let found = await check()
-        XCTAssertEqual(found, .work("lib"))
+        XCTAssertEqual(found, .none)
     }
 
     func testAnIndexThatCantBeReadSkipsNoSubmodule() async throws {

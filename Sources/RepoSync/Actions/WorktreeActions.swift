@@ -65,6 +65,12 @@ enum WorktreeRemoval: Equatable {
     static let rebaseUnknown = "Couldn't tell if it's in the middle of a rebase"
     static let notSearched = "Couldn't check its folder for other repos"
 
+    static let unusedSubmodule = "A submodule it no longer uses has unpushed commits"
+
+    static func unusedSubmodule(named name: String) -> String {
+        "\(unusedSubmodule): \(name)"
+    }
+
     static func repoInside(at path: String?) -> String {
         path.map { "\(holdsRepo), at \($0)" } ?? holdsRepo
     }
@@ -72,7 +78,6 @@ enum WorktreeRemoval: Equatable {
 
 enum WorktreeActions {
     static let detached = "detached"
-    static let submoduleList = ".gitmodules"
 
     private static let ignoredStatus = "!"
 
@@ -118,15 +123,8 @@ enum WorktreeActions {
             readError = failureText(ignoredResult)
         }
 
-        var hasSubmodules = false
-        if FileManager.default.fileExists(atPath: folder.appendingPathComponent(submoduleList).path) {
-            let submodules = await Git.run(["submodule", "status"], in: folder, timeout: 30)
-            if submodules.ok {
-                hasSubmodules = !submodules.trimmed.isEmpty
-            } else if readError == nil {
-                readError = failureText(submodules)
-            }
-        }
+        // The same reading the search before removal skips submodules by, so none is skipped that the warning doesn't name.
+        let hasSubmodules = await NestedRepos.registeredSubmodules(in: folder, timeout: 30)?.isEmpty != true
 
         return WorktreeDetails(repoName: repoName, repoPath: repo.path, worktree: worktree, changes: changed.files, ignoredCount: ignored.count, firstIgnored: ignored.first, hasSubmodules: hasSubmodules, headIsKept: headIsKept, lastCommit: lastCommit, driveConnected: connected, readError: readError, worktreeInside: worktreeInside, isRebasing: isRebasing, isRebaseUnknown: rebases == nil)
     }
@@ -203,6 +201,7 @@ enum WorktreeActions {
         switch await NestedRepos.check(folder: URL(fileURLWithPath: current.path), otherWorktrees: others.map(\.path)) {
         case .none: break
         case .worktree(let path), .work(let path): return .failed(reason: WorktreeRemoval.repoInside(at: path))
+        case .unusedSubmodule(let name): return .failed(reason: WorktreeRemoval.unusedSubmodule(named: name))
         case .unsure: return .failed(reason: WorktreeRemoval.notSearched)
         }
         let result = await Git.run(["worktree", "remove"] + force + [fresh.worktree.path], in: repo, timeout: 60)
@@ -214,6 +213,7 @@ enum WorktreeActions {
             || confirmed.worktree.head != fresh.worktree.head
             || confirmed.worktree.locked != fresh.worktree.locked
             || confirmed.changes != fresh.changes
+            || confirmed.hasSubmodules != fresh.hasSubmodules
             || confirmed.ignoredCount != fresh.ignoredCount
             || confirmed.firstIgnored != fresh.firstIgnored
     }

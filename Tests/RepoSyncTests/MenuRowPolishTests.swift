@@ -66,12 +66,12 @@ final class MenuRowPolishTests: XCTestCase {
                 hasSubmodules: hasSubmodules, headIsKept: true, lastCommit: nil, driveConnected: true, readError: readError
             ))
         }
-        let both = "It also has submodules, which are deleted along with any changes in them."
+        let both = "It also has submodules, which are deleted along with any changes or unpushed commits in them."
         XCTAssertEqual(warning(changes: 2), "This folder has 2 uncommitted files. Removing it deletes them for good.")
         XCTAssertEqual(warning(changes: 2, hasSubmodules: true), "This folder has 2 uncommitted files. Removing it deletes them for good. \(both)")
         XCTAssertEqual(warning(readError: "boom"), ActionPaneCopy.unreadableWarning)
         XCTAssertEqual(warning(hasSubmodules: true, readError: "boom"), "\(ActionPaneCopy.unreadableWarning) \(both)")
-        XCTAssertEqual(warning(hasSubmodules: true), "This folder has submodules. Removing it deletes them and any changes in them for good.")
+        XCTAssertEqual(warning(hasSubmodules: true), "This folder has submodules. Removing it deletes them and any changes or unpushed commits in them for good.")
     }
 
     func testAWorktreeThatIsKeptSaysWhatToDoFirst() {
