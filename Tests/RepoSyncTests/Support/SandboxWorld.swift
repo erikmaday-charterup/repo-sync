@@ -229,14 +229,15 @@ final class SandboxWorld {
         probeAccess: ((RepoRef) async -> AccessState)? = nil,
         awakeTime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         isDisplayAwake: @escaping () -> Bool = { true },
-        notifier: Notifier = .silent
+        notifier: Notifier = .silent,
+        firstNetworkReport: (() async -> Void)? = nil
     ) async throws -> AppModel {
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         // Checks after wake or a network return run at once, so none is left waiting on the real clock after a test.
         let model = AppModel(
             mode: .sandbox(root: root), sandboxSettingsSuite: settings.name, wait: { _ in }, cloneRepo: cloneRepo, moveRepo: moveRepo,
             syncRepo: syncRepo, probeAccess: probeAccess, awakeTime: awakeTime, isDisplayAwake: isDisplayAwake, notifier: notifier, locateApp: { _ in nil },
-            watchesSystem: false
+            watchesSystem: false, firstNetworkReport: firstNetworkReport
         )
         return await started(model)
     }

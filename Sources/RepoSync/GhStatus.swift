@@ -366,6 +366,7 @@ struct AccessGuidance: Equatable {
     static let thenTryAgain = "then press Try again"
     static let offline = "Offline. Repo Sync will sync when it can reach GitHub."
     static let unreachableRetrying = "Couldn't reach GitHub, \(stoppedPulling). Repo Sync tries again in a few minutes."
+    static let unreachableHeld = "Couldn't reach GitHub, \(stoppedPulling). Repo Sync tries again when scheduled syncs resume."
     static let unreachableFailing = "Couldn't reach GitHub, \(stoppedPulling). Check your network and GitHub's status page, then sync again."
     static let refusedKey = "GitHub refused git's SSH key, \(stoppedPulling). Check that your key is added to GitHub, then sync again."
     static let refusedKeyInSettings = "GitHub refused git's SSH key, \(stoppedPulling). Check that your key is added to GitHub, then press Check again."
@@ -414,9 +415,10 @@ struct AccessGuidance: Equatable {
 
     // `unreadable` are configured folders that are there but can't be read; when none of the folders can be read, how to allow them is said.
     // `reachability` says what unreachable access means: offline, retrying quietly, or failing after the retries.
+    // `isHeld` means scheduled syncs are waiting, so no retry is minutes away.
     static func make(
         folderMissing: Bool, folderCount: Int = 1, folder: String? = nil, unreadable: [String] = [], access: AccessState, problem: SetupItem?,
-        overHTTPS: Bool, reachability: Reachability = .offline
+        overHTTPS: Bool, reachability: Reachability = .offline, isHeld: Bool = false
     ) -> AccessGuidance? {
         if folderMissing {
             let message = unreadable.isEmpty ? Self.folderMissing(count: folderCount, folder: folder) : Self.unreadable(unreadable)
@@ -433,7 +435,7 @@ struct AccessGuidance: Equatable {
             case .offline, .reachable:
                 return AccessGuidance(message: offline, command: nil, offersSetup: false, syncStopped: true, isQuiet: true, isOffline: true)
             case .retrying:
-                return AccessGuidance(message: unreachableRetrying, command: nil, offersSetup: false, syncStopped: true, isQuiet: true)
+                return AccessGuidance(message: isHeld ? unreachableHeld : unreachableRetrying, command: nil, offersSetup: false, syncStopped: true, isQuiet: true)
             case .failing:
                 return AccessGuidance(
                     message: unreachableFailing, command: overHTTPS ? nil : sshCheckCommand, offersSetup: false, syncStopped: true, isReachFailure: true

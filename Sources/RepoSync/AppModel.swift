@@ -27,6 +27,9 @@ final class AppModel: ObservableObject {
         static let notifiesUpdates = "notifiesUpdates"
         static let lastNotifiedUpdate = "lastNotifiedUpdate"
         static let editor = "editorBundleIdentifier"
+        static let syncPause = "syncPause"
+        static let waitsInLowPower = "waitsInLowPower"
+        static let waitsOnHotspots = "waitsOnHotspots"
     }
 
     enum StopReason {
@@ -97,6 +100,16 @@ final class AppModel: ObservableObject {
         didSet { if !isPreview { defaults.set(editorChoice, forKey: Key.editor) } }
     }
     @Published var installedEditors: [Editor] = []
+    // Can be over already; `hold(at:)` says whether it still keeps syncs waiting.
+    @Published var pause: SyncPause? {
+        didSet { savePause() }
+    }
+    @Published var waitsInLowPower: Bool {
+        didSet { if !isPreview { defaults.set(waitsInLowPower, forKey: Key.waitsInLowPower) } }
+    }
+    @Published var waitsOnHotspots: Bool {
+        didSet { if !isPreview { defaults.set(waitsOnHotspots, forKey: Key.waitsOnHotspots) } }
+    }
     @Published var updateCheck: UpdateCheckStatus?
 
     // The last run that pulled or checked something; a run that stopped doesn't move it.
@@ -104,6 +117,8 @@ final class AppModel: ObservableObject {
     @Published var schedule = SyncSchedule()
     // Whether the Mac has a network path at all, from NWPathMonitor; the sandbox reads its offline marker instead.
     @Published var networkPathUp = true
+    @Published var networkCost = NetworkCost.normal
+    @Published var isLowPower = false
     @Published var isSyncing = false
     @Published var progress = (done: 0, total: 0)
     @Published var statuses: [RepoStatus] = []
@@ -226,6 +241,7 @@ final class AppModel: ObservableObject {
     private var timer: Timer?
     private var networkMonitor: NWPathMonitor?
     private var systemObservers: [NSObjectProtocol] = []
+    private var powerObserver: NSObjectProtocol?
     private var lastTick: Date?
     // When the schedule was last put to sleep, so a tick right after isn't taken for the wake.
     private var sleepNoted: Date?
@@ -298,6 +314,9 @@ final class AppModel: ObservableObject {
     let isDisplayAwake: () -> Bool
     // Off in tests, which call timerTicked and macDidWake themselves, so no real tick or wake lands in the middle of one.
     private let watchesSystem: Bool
+    // The launch's sync waits for it, so a Mac that starts on a hotspot doesn't sync before that's known.
+    private var firstNetworkReport: (() async -> Void)?
+    private static let networkReportLimit: UInt64 = 2_000_000_000
     var isPreview: Bool { mode == .preview }
 
     // Preview and sandbox keep their state, history, log and repos apart from the real ones and never reach GitHub, check for updates or register at login.
@@ -313,7 +332,8 @@ final class AppModel: ObservableObject {
         isDisplayAwake: (() -> Bool)? = nil,
         notifier: Notifier? = nil,
         locateApp: ((String) -> URL?)? = nil,
-        watchesSystem: Bool = true
+        watchesSystem: Bool = true,
+        firstNetworkReport: (() async -> Void)? = nil
     ) {
         let fileManager = FileManager.default
         self.mode = mode
@@ -333,6 +353,7 @@ final class AppModel: ObservableObject {
         // Notification Center needs the real app's bundle, which only the live app has.
         self.notifier = notifier ?? (mode.isLive && Bundle.main.bundleIdentifier != nil ? .notificationCenter : .silent)
         self.watchesSystem = watchesSystem
+        self.firstNetworkReport = firstNetworkReport
         let folders = mode.folders(
             applicationSupport: fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0],
             home: fileManager.homeDirectoryForCurrentUser,
@@ -381,6 +402,9 @@ final class AppModel: ObservableObject {
         notifiesFailures = defaults.bool(forKey: Key.notifiesFailures)
         notifiesUpdates = defaults.object(forKey: Key.notifiesUpdates) as? Bool ?? true
         editorChoice = defaults.string(forKey: Key.editor)
+        pause = Self.savedPause(in: defaults)
+        waitsInLowPower = defaults.object(forKey: Key.waitsInLowPower) as? Bool ?? true
+        waitsOnHotspots = defaults.object(forKey: Key.waitsOnHotspots) as? Bool ?? true
         let storedInterval = defaults.integer(forKey: Key.intervalMinutes)
         intervalMinutes = Self.intervalChoices.contains(storedInterval) ? storedInterval : 60
         // Read before loading, which migrates 1.0.1's settings and saves them.
@@ -427,12 +451,13 @@ final class AppModel: ObservableObject {
         startup = Task {
             await launchSweep?.value
             await refreshRepos()
+            await firstNetworkReport?()
             syncIfDue()
         }
         Task { await checkForUpdate() }
     }
 
-    // The repeating tick, sleep and wake, and the network path.
+    // The repeating tick, sleep and wake, and in the live app the network path and Low Power Mode.
     private func watchSystem() {
         timer = Timer.scheduledTimer(withTimeInterval: Self.tickInterval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
@@ -449,15 +474,41 @@ final class AppModel: ObservableObject {
                 Task { @MainActor [weak self] in self?.macDidWake() }
             }
         ]
-        // The sandbox's GitHub is a folder, so only the live app watches the network.
+        // The sandbox's GitHub is a folder, so only the live app watches the network and the power.
         if mode.isLive {
-            let monitor = NWPathMonitor()
-            monitor.pathUpdateHandler = { [weak self] path in
-                let up = path.status == .satisfied
-                Task { @MainActor [weak self] in self?.noteNetworkPath(up: up) }
+            watchNetwork()
+            watchPower()
+        }
+    }
+
+    private func watchNetwork() {
+        let (reports, report) = AsyncStream.makeStream(of: Void.self)
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let up = path.status == .satisfied
+            let cost = NetworkCost.of(expensive: path.isExpensive, constrained: path.isConstrained)
+            Task { @MainActor [weak self] in
+                self?.noteNetworkPath(up: up, cost: cost)
+                report.finish()
             }
-            monitor.start(queue: .main)
-            networkMonitor = monitor
+        }
+        monitor.start(queue: .main)
+        networkMonitor = monitor
+        Task {
+            try? await Task.sleep(nanoseconds: Self.networkReportLimit)
+            report.finish()
+        }
+        if firstNetworkReport == nil { firstNetworkReport = { for await _ in reports {} } }
+    }
+
+    private func watchPower() {
+        // macOS only posts the change to an app that has read the setting.
+        noteLowPower(ProcessInfo.processInfo.isLowPowerModeEnabled)
+        powerObserver = NotificationCenter.default.addObserver(
+            forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            let on = ProcessInfo.processInfo.isLowPowerModeEnabled
+            Task { @MainActor [weak self] in self?.noteLowPower(on) }
         }
     }
 
@@ -468,12 +519,15 @@ final class AppModel: ObservableObject {
         timer = nil
         for observer in systemObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
         systemObservers = []
+        if let powerObserver { NotificationCenter.default.removeObserver(powerObserver) }
+        powerObserver = nil
         networkMonitor?.cancel()
         networkMonitor = nil
     }
 
     // A long gap since the last tick means the Mac slept, even if the wake notification hasn't come yet.
     func timerTicked(at now: Date = Date()) {
+        clearPauseIfOver(at: now)
         let previous = lastTick
         lastTick = now
         let gap = previous.map { now.timeIntervalSince($0) > Self.sleepGap } ?? false
@@ -512,18 +566,13 @@ final class AppModel: ObservableObject {
         return CGDisplayIsAsleep(CGMainDisplayID()) == 0
     }
 
-    func noteNetworkPath(up: Bool) {
-        if networkPathUp != up { networkPathUp = up }
-        if up { networkBecameAvailable() }
-    }
-
     func networkBecameAvailable(at now: Date = Date()) {
         guard schedule.isRetrying else { return }
         schedule = schedule.networkCameBack(at: now)
         checkSyncDue(after: SyncSchedule.networkSettleDelay)
     }
 
-    private func checkSyncDue(after seconds: TimeInterval) {
+    func checkSyncDue(after seconds: TimeInterval) {
         Task { [weak self, wait] in
             await wait(seconds)
             self?.syncIfDue()
@@ -557,7 +606,8 @@ final class AppModel: ObservableObject {
 
     func nextSync(at now: Date) -> Date? {
         guard !sources.folders.isEmpty else { return nil }
-        return schedule.next(lastSync: lastSync, interval: TimeInterval(intervalMinutes * 60), now: now)
+        let scheduled = schedule.next(lastSync: lastSync, interval: TimeInterval(intervalMinutes * 60), now: now)
+        return max(scheduled, hold(at: now)?.earliest(lastSync: lastSync) ?? .distantPast)
     }
 
     var needsAttention: [RepoStatus] {
@@ -613,15 +663,15 @@ final class AppModel: ObservableObject {
     var reachability: Reachability {
         guard case .unreachable = access else { return .reachable }
         if !isNetworkPathUp { return .offline }
-        // Quiet only while a quick retry is really on its way; otherwise not reaching GitHub is a failure.
-        return !schedule.reachFailing && schedule.quickRetryPending ? .retrying : .failing
+        // Quiet only while a quick retry is really on its way or a hold is what stops it; otherwise not reaching GitHub is a failure.
+        return !schedule.reachFailing && (schedule.quickRetryPending || hold(at: Date()) != nil) ? .retrying : .failing
     }
 
     // What the menu says above the lists when something keeps Repo Sync from syncing or cloning.
     var accessGuidance: AccessGuidance? {
         AccessGuidance.make(
             folderMissing: folderMissing, folderCount: sources.distinctFolderCount, folder: sources.folders.first, unreadable: allUnreadableFolders,
-            access: access, problem: setupProblem, overHTTPS: accessCheckedOverHTTPS, reachability: reachability
+            access: access, problem: setupProblem, overHTTPS: accessCheckedOverHTTPS, reachability: reachability, isHeld: hold(at: Date()) != nil
         )
     }
 

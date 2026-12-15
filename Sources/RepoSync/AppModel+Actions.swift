@@ -305,9 +305,13 @@ extension AppModel {
             movingPaths = []
             isActing = false
             let after = actionGate.afterAction()
-            if let trigger = after.sync {
-                syncNow(trigger: trigger)
-            } else if after.discover {
+            switch after.sync {
+            case .schedule?: syncIfDue()
+            case .manual?: syncNow()
+            case nil: break
+            }
+            // A scheduled sync that no longer starts leaves its scan of the folders to do.
+            if after.discover || (after.sync == .schedule && !isSyncing) {
                 discoveryTask?.cancel()
                 discoveryTask = Task { await refreshRepos() }
             }
