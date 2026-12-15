@@ -118,6 +118,8 @@ extension LocalWorkReader {
     private static let adminPointer = "gitdir"
     private static let dotGit = ".git"
     private static let rebaseHeadNames = ["rebase-merge/head-name", "rebase-apply/head-name"]
+    private static let originalTipNames = ["rebase-merge/orig-head", "rebase-apply/orig-head", "BISECT_START"]
+    private static let commitIDLengths: Set<Int> = [40, 64]
 
     private struct Checkout {
         let path: String
@@ -189,26 +191,39 @@ extension LocalWorkReader {
     private static func detachedWork(repoName: String, repo: URL, checkout: Checkout) async -> LocalWork {
         func failed(_ reason: String) -> LocalWork { LocalWork(items: [], failures: [failure(repoName, repo, .worktrees, reason)]) }
         guard let head = checkout.head else { return failed(LocalWorkCopy.commitsUnread) }
-        if await isRebasingABranch(checkout, in: repo) { return LocalWork() }
-        let kept = await Git.run(keepingRefs + [head] + keepingRefsLimit, in: repo, timeout: timeout)
-        guard kept.ok else { return failed(RepoInspector.failureMessage(kept)) }
-        guard kept.trimmed.isEmpty else { return LocalWork() }
-        let count = await Git.run(commitsOnNoRef + [head] + noRefs, in: repo, timeout: timeout)
+        guard let original = await originalTips(of: checkout, in: repo) else { return LocalWork() }
+        let tips = [head] + original.filter { $0 != head }
+        if tips.count == 1 {
+            let kept = await Git.run(keepingRefs + [head] + keepingRefsLimit, in: repo, timeout: timeout)
+            guard kept.ok else { return failed(RepoInspector.failureMessage(kept)) }
+            guard kept.trimmed.isEmpty else { return LocalWork() }
+        }
+        let count = await Git.run(commitsOnNoRef + tips + noRefs, in: repo, timeout: timeout)
         guard count.ok else { return failed(RepoInspector.failureMessage(count)) }
         guard let commits = Int(count.trimmed) else { return failed(LocalWorkCopy.commitsUnread) }
         guard commits > 0 else { return LocalWork() }
-        let date = await Git.run(commitDate + [head], in: repo, timeout: timeout)
-        let touched = date.ok ? TimeInterval(date.trimmed).map { Date(timeIntervalSince1970: $0) } : nil
+        var touched: Date?
+        for tip in tips {
+            let date = await Git.run(commitDate + [tip], in: repo, timeout: timeout)
+            guard date.ok, let seconds = TimeInterval(date.trimmed) else { continue }
+            touched = max(touched ?? .distantPast, Date(timeIntervalSince1970: seconds))
+        }
         return LocalWork(items: [item(repoName, repo, checkout, .detached(commits), touched)], failures: [])
     }
 
-    // Only a rebase of a branch leaves the work to that branch's own row.
-    private static func isRebasingABranch(_ checkout: Checkout, in repo: URL) async -> Bool {
-        guard let gitDir = await gitDirectory(of: checkout, in: repo) else { return false }
-        return rebaseHeadNames.contains { name in
-            let text = try? String(contentsOf: gitDir.appendingPathComponent(name), encoding: .utf8)
-            return text?.hasPrefix(LocalBranches.localRefsPrefix) == true
+    // The commits a stopped rebase or a bisect moved HEAD off; nil when a rebase of a branch leaves them to that branch's own row.
+    private static func originalTips(of checkout: Checkout, in repo: URL) async -> [String]? {
+        guard let gitDir = await gitDirectory(of: checkout, in: repo) else { return [] }
+        func text(_ name: String) -> String? {
+            (try? String(contentsOf: gitDir.appendingPathComponent(name), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
         }
+        if rebaseHeadNames.contains(where: { text($0)?.hasPrefix(LocalBranches.localRefsPrefix) == true }) { return nil }
+        var tips: [String] = []
+        for name in originalTipNames {
+            guard let tip = text(name), commitIDLengths.contains(tip.count), tip.allSatisfy(\.isHexDigit), await commitExists(tip, in: repo) else { continue }
+            tips.append(tip)
+        }
+        return tips
     }
 
     private static func gitDirectory(of checkout: Checkout, in repo: URL) async -> URL? {

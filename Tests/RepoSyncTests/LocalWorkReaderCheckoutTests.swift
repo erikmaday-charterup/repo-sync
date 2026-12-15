@@ -152,7 +152,8 @@ final class LocalWorkReaderCheckoutTests: XCTestCase {
         _ = try? world.git(["rebase", "feature/login-form"], in: clone)
         XCTAssertTrue(FileManager.default.fileExists(atPath: clone.path + "/.git/rebase-merge"))
         let found = await work()
-        XCTAssertEqual(found.items.filter(isDetached).map(\.kind), [.detached(1)])
+        // The replayed copy of the first commit plus the two original commits.
+        XCTAssertEqual(found.items.filter(isDetached).map(\.kind), [.detached(3)])
     }
 
     func testADetachedLinkedWorktreeIsListedWithoutReadingItsFolder() async throws {
@@ -163,6 +164,33 @@ final class LocalWorkReaderCheckoutTests: XCTestCase {
         let found = await work(inspect: { _ in false })
         XCTAssertEqual(found.items.map(\.kind), [.detached(1)])
         XCTAssertEqual(found.items.first?.worktreeName, "api-detached")
+    }
+
+    func testARebaseOfADetachedCheckoutStoppedBeforeAnyCommitStillCountsTheOriginalCommits() async throws {
+        try world.git(["switch", "-c", "feature/login-form"], in: clone)
+        try commitConflictOnMain()
+        try world.git(["switch", "--detach", "main"], in: clone)
+        try write("a", to: "a.txt", in: clone)
+        try world.git(["add", "a.txt"], in: clone); try world.git(["commit", "-m", "conflicting side"], in: clone)
+        try world.git(["commit", "--allow-empty", "-m", "loose"], in: clone)
+        _ = try? world.git(["rebase", "feature/login-form"], in: clone)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: clone.path + "/.git/rebase-merge"))
+        let head = try world.git(["rev-parse", "HEAD"], in: clone)
+        let onto = try world.git(["rev-parse", "feature/login-form"], in: clone)
+        XCTAssertEqual(head, onto)
+        let found = await work()
+        XCTAssertEqual(found.items.filter(isDetached).map(\.kind), [.detached(2)])
+    }
+
+    func testABisectOfADetachedCheckoutCountsTheCommitsItStartedFrom() async throws {
+        try world.git(["switch", "--detach", "main"], in: clone)
+        try world.git(["commit", "--allow-empty", "-m", "one"], in: clone)
+        try world.git(["commit", "--allow-empty", "-m", "two"], in: clone)
+        try world.git(["commit", "--allow-empty", "-m", "three"], in: clone)
+        try world.git(["bisect", "start", "HEAD", "main"], in: clone)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: clone.path + "/.git/BISECT_START"))
+        let found = await work()
+        XCTAssertEqual(found.items.filter(isDetached).map(\.kind), [.detached(3)])
     }
 
     func testADetachedLinkedWorktreeWithNoHeadIsAFailure() async throws {
