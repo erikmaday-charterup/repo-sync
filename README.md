@@ -54,7 +54,7 @@ With no network, Repo Sync goes quiet instead of reporting errors. It retries on
 
 The same goes for a sync that loses GitHub partway or that your Mac sleeps through. The repos it couldn't reach keep what the last full sync said, and it tries again soon. A repo that alone couldn't reach GitHub gets a second try before it's listed. Scheduled syncs wait while your Mac is asleep, including the short wakes macOS makes on its own with the display off.
 
-You can also hold scheduled syncs back yourself. Open the **...** menu and choose **Pause syncing**: for 1 hour, until 8 AM tomorrow, or until you resume. While paused, the line under the headline says when it ends, with a **Resume** button, and the cards in the menu bar icon are drawn faint. A pause survives a restart. When it ends, or when you resume, a sync that is due starts.
+You can also hold scheduled syncs back yourself. Open the **...** menu and choose **Pause syncing**, then **For 1 hour**, **Until 8 AM tomorrow** or **Until I resume**. While paused, the menu item becomes **Resume syncing**, the line under the headline says when it ends, with a **Resume** button, and the cards in the menu bar icon are drawn faint. A pause survives a restart. When it ends, or when you resume, a sync that is due starts.
 
 Two things wait on their own, and both are on by default after updating. Turn them off in Settings, under Schedule.
 
@@ -85,7 +85,7 @@ Right-click a repo or worktree to open it in Terminal, Finder, your editor, or o
 
 ## Syncing one repo
 
-Right-click a repo, in the menu or in the window, and choose **Sync this repo** to pull just that one. It follows the same rules as a scheduled sync, and the result line says what happened, such as "acme-web pulled 3 commits". It works while syncing is paused. It doesn't change the schedule or the last sync time. It isn't offered for excluded or deleted repos, worktrees, or several repos at once.
+Right-click a repo and choose **Sync this repo** to pull just that one. In the menu it's on repos listed as failed, not pulled or off main. In the window it's on a repo's right-click menu. It follows the same rules as a scheduled sync, and the result line says what happened, such as "acme-web pulled 3 commits". It works while syncing is paused. It doesn't change the schedule or the last sync time. It isn't offered for excluded or deleted repos, worktrees, or several repos at once.
 
 ## Arrow keys and dragging
 
@@ -95,7 +95,7 @@ Drag a repo from the menu or the All repos window onto Terminal, an editor or a 
 
 ## Updates
 
-Repo Sync looks for a new version when it starts and then every hour. When one is waiting, the menu bar icon shows a small down arrow and you get one notification for that version. **Notify about new versions** in Settings turns the notification off, and **Check for updates** looks right away. Copies on 1.1.2 or older keep checking once a day until they update.
+Repo Sync looks for a new version when it starts and then every hour. When one is waiting, the menu bar icon shows a small down arrow and you get one notification for that version. **Notify about new versions** in Settings turns the notification off, and **Check for updates** looks right away. Copies on 1.1.2 or older keep checking once a day until they update. After an update, a line above the footer says "Updated to 1.3.0" with a **What's new** link to that release. It stays until you open the link or close the line.
 
 ## Back to main
 
@@ -190,7 +190,7 @@ The log is at `~/Library/Logs/RepoSync.log`. **Open log** in the **...** menu op
 
 ## Reporting a problem
 
-**Copy diagnostics**, next to Open log in the **...** menu, copies a plain-text summary you can paste into an issue: versions of the app, macOS, git and gh, whether gh and git are signed in, your schedule and any pause or hold, counts of repos by state, and the reason for each failure. Repo, organization and branch names are replaced with "repo 1", "organization 1" and "branch 1". Links, folder paths and anything in quotes in a git error are replaced too. It has no log lines, account name or Mac name. Names are left out, but a git error can still carry an ordinary word from a folder or server name, so give it a glance before you post it.
+**Copy diagnostics**, next to Open log in the **...** menu, copies a plain-text summary you can paste into an issue: versions of the app, macOS, git and gh, whether gh and git are signed in, your schedule and any pause or hold, counts of repos by state, and the reason for each failure. Repo, organization and branch names become labels like "repo 1" or "[name]", links become "[link]" and folder paths become "[path]". It has no log lines, account name or Mac name. Names are left out, but a git error can still carry an ordinary word from a folder or server name, so give it a glance before you post it.
 
 ## Trying changes safely
 
