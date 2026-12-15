@@ -3,7 +3,7 @@ import Foundation
 // The menu's one line of state: a headline, one sentence under it, and the tone of the dot beside them.
 enum StatusLine {
     enum Tone: Equatable {
-        case success, active, failure, neutral
+        case active, failure, attention, success, neutral
     }
 
     struct State {
@@ -14,6 +14,7 @@ enum StatusLine {
         var total = 0
         // RestingLine's text when everything is up to date.
         var resting: String?
+        var hasProblem = false
         var access: AccessState = .working
         var reachability: Reachability = .reachable
         var overHTTPS = true
@@ -48,6 +49,7 @@ enum StatusLine {
     static func tone(_ state: State) -> Tone {
         if state.isSyncing { return .active }
         if hasGitHubProblem(state) { return .failure }
+        if state.hasProblem { return .attention }
         return state.resting == nil ? .neutral : .success
     }
 

@@ -182,6 +182,7 @@ private struct SyncHeader: View {
         case .success: return Palette.success
         case .active: return Palette.accent
         case .failure: return Palette.failure
+        case .attention: return Palette.attention
         case .neutral: return Palette.quiet
         }
     }
@@ -189,6 +190,11 @@ private struct SyncHeader: View {
 
 extension AppModel {
     var shownStashes: [RepoSyncStash] { StashSettling.rows(stashes, settling: settlingStash) }
+
+    // Repos left alone on purpose, such as one with local changes, aren't problems.
+    var showsProblem: Bool {
+        hasFailure || accessGuidance != nil || !menuNoticeItems.isEmpty || (actionResult != nil && actionResultFailed)
+    }
 }
 
 private extension AppModel {
@@ -217,7 +223,7 @@ private extension AppModel {
     var statusLineState: StatusLine.State {
         StatusLine.State(
             isSyncing: isSyncing, isCloning: isCloning, isStoppingClones: isCloning && cloneActivity.stopped,
-            done: progress.done, total: progress.total, resting: RestingLine.text(restingLineState),
+            done: progress.done, total: progress.total, resting: RestingLine.text(restingLineState), hasProblem: showsProblem,
             access: access, reachability: reachability, overHTTPS: accessCheckedOverHTTPS,
             lastSync: lastSync, nextSync: nextSync
         )

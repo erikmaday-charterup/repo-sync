@@ -98,6 +98,53 @@ final class StatusLineTests: XCTestCase {
         XCTAssertEqual(StatusLine.tone(state), .neutral)
     }
 
+    func testTheDotShowsTheMostPressingStateFirst() {
+        var state = idle {
+            $0.isSyncing = true
+            $0.access = .refused(detail: "Permission denied (publickey)")
+            $0.hasProblem = true
+            $0.resting = "All 86 repos are up to date."
+        }
+        XCTAssertEqual(StatusLine.tone(state), .active)
+        state.isSyncing = false
+        XCTAssertEqual(StatusLine.tone(state), .failure)
+        state.access = .working
+        XCTAssertEqual(StatusLine.tone(state), .attention)
+        state.hasProblem = false
+        XCTAssertEqual(StatusLine.tone(state), .success)
+        state.resting = nil
+        XCTAssertEqual(StatusLine.tone(state), .neutral)
+    }
+
+    func testAProblemBelowLeavesTheWordsAlone() {
+        let state = idle { $0.hasProblem = true }
+        XCTAssertEqual(StatusLine.headline(state, now: now), "Synced 4 min ago")
+        XCTAssertEqual(StatusLine.detail(state, now: now), "Next sync in 56 min")
+    }
+
+    @MainActor
+    func testOnlyWhatThePersonHasToFixCountsAsAProblem() {
+        func shows(_ outcome: RepoOutcome, result: String? = nil, failed: Bool = false) -> Bool {
+            let model = AppModel(mode: .preview)
+            model.showPreviewAccess(.working)
+            model.showPreviewActions(
+                live: [RepoLive(name: "web-app", path: "/code/web-app", branch: "feature/login", defaultBranch: "main", worktrees: [])],
+                repoCount: 1, lastSync: now, stashes: [], restoreModes: [:], worktrees: [], plan: nil, result: result, resultFailed: failed
+            )
+            model.showPreviewStatuses([RepoStatus(name: "api", path: "/code/api", outcome: outcome)])
+            return model.showsProblem
+        }
+        XCTAssertFalse(shows(.current))
+        XCTAssertFalse(shows(.skipped(reason: "local changes", behind: 2)))
+        XCTAssertFalse(shows(.current, result: "Moved web-app back to main."))
+        XCTAssertTrue(shows(.failed(reason: "timed out")))
+        XCTAssertTrue(shows(.current, result: "Couldn't move web-app back.", failed: true))
+
+        let notices = AppModel(mode: .preview)
+        Headless.showOneProblem(notices)
+        XCTAssertTrue(notices.showsProblem)
+    }
+
     func testTheProgressBarFillsItsShareAndShowsASegmentWithoutATotal() {
         XCTAssertEqual(ProgressBar.width(fraction: 0.5, in: 200), 100)
         XCTAssertEqual(ProgressBar.width(fraction: nil, in: 200), 30)
