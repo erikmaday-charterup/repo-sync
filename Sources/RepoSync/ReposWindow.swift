@@ -171,7 +171,7 @@ enum RepoTable {
     }
 }
 
-// Ideal widths fit the window's default 820 pt. With the Folder column the other columns stop near their ideals,
+// Ideal widths fit the window's default width, ReposView.minimumWidth. With the Folder column the other columns stop near their ideals,
 // so Status takes the room that is left on resize.
 struct ColumnWidths {
     struct Span {
@@ -218,7 +218,7 @@ enum RepoScope: String, CaseIterable, Identifiable {
 }
 
 struct ReposView: View {
-    static let minimumWidth: CGFloat = 820
+    static let minimumWidth: CGFloat = 910
     @EnvironmentObject private var model: AppModel
     @State private var scope: RepoScope
     @State private var query: String
@@ -491,7 +491,7 @@ enum ReposWindow {
             newWindow.title = title
             newWindow.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             newWindow.isReleasedWhenClosed = false
-            newWindow.setContentSize(NSSize(width: 820, height: 560))
+            newWindow.setContentSize(NSSize(width: ReposView.minimumWidth, height: 560))
             newWindow.center()
             newWindow.setFrameAutosaveName("ReposWindow")
             window = newWindow

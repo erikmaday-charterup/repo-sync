@@ -37,7 +37,7 @@ enum Headless {
             snapshot(MenuPanel().environmentObject(model), appearance: appearance,
                      to: outDir.appendingPathComponent("cloning-\(suffix).png"))
             model.showPreviewProgress(done: 39, total: 78)
-            snapshot(ReposView().environmentObject(model).frame(width: 820, height: 560), appearance: appearance,
+            snapshot(ReposView().environmentObject(model).frame(width: ReposView.minimumWidth, height: 560), appearance: appearance,
                      to: outDir.appendingPathComponent("repos-\(suffix).png"))
             renderProblems(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderOrganizations(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
@@ -428,11 +428,11 @@ enum Headless {
         render("run-repeated-names", MenuPanel())
         model.pane = .backToMainAll
         render("back-to-main-all-repeated-names", MenuPanel())
-        render("repos-folders", ReposView().frame(width: 820, height: 400))
-        render("worktrees-tab-repeated-names", ReposView(scope: .worktrees).frame(width: 820, height: 360))
+        render("repos-folders", ReposView().frame(width: ReposView.minimumWidth, height: 400))
+        render("worktrees-tab-repeated-names", ReposView(scope: .worktrees).frame(width: ReposView.minimumWidth, height: 360))
         model.showPreviewStatuses(sample.live.map { RepoStatus(name: $0.name, path: $0.path, outcome: .current) }, pendingDeletionPaths: [])
-        render("repos-not-pulled-empty", ReposView(scope: .notPulled).frame(width: 820, height: 360))
-        render("repos-filter-no-match", ReposView(query: "acme-zzz").frame(width: 820, height: 360))
+        render("repos-not-pulled-empty", ReposView(scope: .notPulled).frame(width: ReposView.minimumWidth, height: 360))
+        render("repos-filter-no-match", ReposView(query: "acme-zzz").frame(width: ReposView.minimumWidth, height: 360))
 
         model.showPreviewStatuses(previousStatuses, pendingDeletionPaths: previousDeleted)
         model.loadPreviewHistory(previousHistory)
@@ -457,8 +457,8 @@ enum Headless {
         )
         model.showPreviewStatuses(sample.statuses, pendingDeletionPaths: [], repos: sample.repos)
         model.showPreviewGitHubChanges(repos: sample.repos, archived: sample.archived)
-        render("repos-github-changes", ReposView().frame(width: 820, height: 400))
-        render("repos-github-changes-archived", ReposView(scope: .archived).frame(width: 820, height: 300))
+        render("repos-github-changes", ReposView().frame(width: ReposView.minimumWidth, height: 400))
+        render("repos-github-changes-archived", ReposView(scope: .archived).frame(width: ReposView.minimumWidth, height: 300))
 
         model.showPreviewStatuses(previousStatuses, pendingDeletionPaths: previousDeleted, repos: previousRepos)
         model.showPreviewGitHubChanges(repos: previousRepos, archived: previousArchived)
@@ -488,7 +488,7 @@ enum Headless {
         ]
         model.showPreviewIdle()
         model.showPreviewBranches(sample)
-        render("branches-tab", ReposView(scope: .branches).frame(width: 820, height: 360))
+        render("branches-tab", ReposView(scope: .branches).frame(width: ReposView.minimumWidth, height: 360))
         render("branches-delete-confirm", ConfirmBranchDeletionSheet(branches: sample.filter(\.verdict.isDeletable)).background(Color(nsColor: .windowBackgroundColor)))
         render("main-branch-cleanup", MenuPanel())
 
@@ -498,9 +498,9 @@ enum Headless {
             branch("docs-site", "chore/typos", .couldNotCheck),
             branch("web-app", "feature/login-form", .notChecked)
         ])
-        render("branches-tab-kept-only", ReposView(scope: .branches).frame(width: 820, height: 360))
+        render("branches-tab-kept-only", ReposView(scope: .branches).frame(width: ReposView.minimumWidth, height: 360))
         model.showPreviewBranches([])
-        render("branches-tab-empty", ReposView(scope: .branches).frame(width: 820, height: 360))
+        render("branches-tab-empty", ReposView(scope: .branches).frame(width: ReposView.minimumWidth, height: 360))
         model.showPreviewBranches(previous)
     }
 
@@ -528,7 +528,7 @@ enum Headless {
         ]
         model.showPreviewIdle()
         model.showPreviewLocalWork(LocalWork(items: items, failures: []))
-        render("local-work-tab", ReposView(scope: .localWork).frame(width: 820, height: 360))
+        render("local-work-tab", ReposView(scope: .localWork).frame(width: ReposView.minimumWidth, height: 360))
         let branchesBefore = model.leftoverBranches
         model.showPreviewBranches([
             LeftoverBranch(
@@ -539,31 +539,88 @@ enum Headless {
         render("main-local-work", MenuPanel())
         model.showPreviewBranches(branchesBefore)
         model.showPreviewLocalWork(LocalWork())
-        render("local-work-tab-empty", ReposView(scope: .localWork).frame(width: 820, height: 360))
+        render("local-work-tab-empty", ReposView(scope: .localWork).frame(width: ReposView.minimumWidth, height: 360))
         let failures = [
             LocalWorkFailure(name: "reports", path: code.appendingPathComponent("reports").path, part: .stashes, reason: "Timed out"),
             LocalWorkFailure(name: "archive", path: code.appendingPathComponent("archive").path, part: .folder, reason: LocalWorkCopy.folderMissing)
         ]
         model.showPreviewLocalWork(LocalWork(items: Array(items.prefix(2)), failures: failures))
-        render("local-work-tab-could-not-check", ReposView(scope: .localWork).frame(width: 820, height: 360))
+        render("local-work-tab-could-not-check", ReposView(scope: .localWork).frame(width: ReposView.minimumWidth, height: 360))
 
-        let sample = GitHubChangesSample()
+        let sample = WideCountsSample()
         let previousStatuses = model.statuses
         let previousDeleted = model.pendingDeletionPaths
         let previousRepos = model.repos
         let previousArchived = model.archivedPaths
         model.showPreviewActions(
             live: sample.live, repoCount: sample.live.count, lastSync: now.addingTimeInterval(-240), stashes: [], restoreModes: [:],
-            worktrees: [], plan: nil, result: nil
+            worktrees: sample.worktrees, plan: nil, result: nil
         )
         model.showPreviewStatuses(sample.statuses, pendingDeletionPaths: [], repos: sample.repos)
         model.showPreviewGitHubChanges(repos: sample.repos, archived: sample.archived)
-        model.showPreviewLocalWork(LocalWork(items: items, failures: []))
+        model.showPreviewBranches(sample.leftovers)
+        model.showPreviewLocalWork(sample.localWork)
         render("local-work-tab-narrow", ReposView(scope: .localWork).frame(width: ReposView.minimumWidth, height: 360))
+        model.showPreviewBranches(branchesBefore)
         model.showPreviewStatuses(previousStatuses, pendingDeletionPaths: previousDeleted, repos: previousRepos)
         model.showPreviewGitHubChanges(repos: previousRepos, archived: previousArchived)
         model.showPreviewLocalWork(previous)
         showMenuSample(model)
+    }
+
+    // Generic names only. Enough of everything that every tab count has three digits, and every repo is archived.
+    private struct WideCountsSample {
+        private static let size = 120
+        private let now = Date()
+        private let folder = sampleHome.appendingPathComponent("Code").path
+        private let names = ["api", "web-app", "docs-site", "core-api", "reports"]
+        private let branches = ["feature/login-form", "fix/rate-limits", "chore/typos", "spike/new-cache", "old/experiment"]
+
+        var live: [RepoLive] {
+            (0..<Self.size).map { index in
+                let name = "\(names[index % names.count])-\(index)"
+                return RepoLive(name: name, path: "\(folder)/\(name)", branch: branches[index % branches.count], defaultBranch: "main", worktrees: [])
+            }
+        }
+
+        var statuses: [RepoStatus] {
+            live.map { RepoStatus(name: $0.name, path: $0.path, outcome: .failed(reason: "Timed out"), lastPulled: now.addingTimeInterval(-86_400)) }
+        }
+
+        var repos: [RepoRef] {
+            live.map { RepoRef(name: $0.name, url: URL(fileURLWithPath: $0.path), owner: "acme-web", folder: folder) }
+        }
+
+        var archived: Set<String> { Set(live.map(\.path)) }
+
+        var worktrees: [WorktreeDetails] {
+            live.map { repo in
+                WorktreeDetails(
+                    repoName: repo.name, repoPath: repo.path, worktree: Worktree(path: repo.path + "-tree", branch: repo.branch, head: "9d04c2a"),
+                    changes: [], ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: true, lastCommit: now, driveConnected: true,
+                    readError: nil
+                )
+            }
+        }
+
+        var leftovers: [LeftoverBranch] {
+            live.map { repo in
+                LeftoverBranch(
+                    repoName: repo.name, repoPath: repo.path, name: repo.branch, upstream: "origin/" + repo.branch,
+                    tip: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", verdict: .mergedInPullRequest(412)
+                )
+            }
+        }
+
+        var localWork: LocalWork {
+            let items = live.map { repo in
+                LocalWorkItem(
+                    repoName: repo.name, repoPath: repo.path, folder: repo.path, branch: repo.branch, worktreeName: nil, kind: .commits(3),
+                    lastTouched: now.addingTimeInterval(-12 * 86_400)
+                )
+            }
+            return LocalWork(items: items, failures: [])
+        }
     }
 
     // Generic names only. One repo is archived, one renamed and one moved, among ordinary ones.
@@ -683,7 +740,7 @@ enum Headless {
         func render<V: View>(_ name: String, _ view: V) {
             snapshot(view.environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
         }
-        render("worktrees-tab", ReposView(scope: .worktrees).frame(width: 820, height: 560))
+        render("worktrees-tab", ReposView(scope: .worktrees).frame(width: ReposView.minimumWidth, height: 560))
         for name in ["clean", "changes"] {
             guard let entry = sample.worktrees.first(where: { $0.name == name }) else { continue }
             render("worktrees-remove-\(name)", RemoveWorktreeSheet(key: entry.details.key).background(Color(nsColor: .windowBackgroundColor)))

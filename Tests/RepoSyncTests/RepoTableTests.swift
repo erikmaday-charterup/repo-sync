@@ -142,8 +142,8 @@ final class RepoTableTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(span.ideal, span.min)
                 if let max = span.max { XCTAssertGreaterThanOrEqual(max, span.ideal) }
             }
-            XCTAssertLessThanOrEqual(widths.totalIdeal + padding * CGFloat(widths.spans.count), 820)
-            XCTAssertLessThanOrEqual(widths.totalMin + padding * CGFloat(widths.spans.count), 620)
+            XCTAssertLessThanOrEqual(widths.totalIdeal + padding * CGFloat(widths.spans.count), ReposView.minimumWidth)
+            XCTAssertLessThanOrEqual(widths.totalMin + padding * CGFloat(widths.spans.count), ReposView.minimumWidth)
         }
         let withFolder = ColumnWidths.withFolder
         XCTAssertGreaterThanOrEqual(withFolder.status.ideal, 240)
