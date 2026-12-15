@@ -19,7 +19,7 @@ struct BranchesTab: View {
         VStack(spacing: 0) {
             Table(shown) {
                 TableColumn("Repo") { branch in
-                    Text(branch.repoName)
+                    Text(branch.repoName).font(.rs(.callout))
                 }
                 .width(min: 100, ideal: 140)
 
@@ -50,7 +50,7 @@ struct BranchesTab: View {
             .overlay { emptyState(all: all, shown: shown) }
 
             HStack(spacing: 12) {
-                Text(BranchCopy.footer(shown: shown.count, total: all.count))
+                Text(BranchCopy.footer(shown: shown.count, total: all.count)).monospacedDigit()
                 Spacer()
                 if !deletable.isEmpty {
                     TextButton(title: BranchCopy.deleteAll(deletable.count)) { confirming = DeletionBatch(branches: deletable) }

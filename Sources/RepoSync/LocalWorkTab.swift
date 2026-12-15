@@ -14,7 +14,7 @@ struct LocalWorkTab: View {
         VStack(spacing: 0) {
             Table(rows, selection: $selection) {
                 TableColumn("Repo") { row in
-                    Text(row.repo)
+                    Text(row.repo).font(.rs(.callout))
                 }
                 .width(min: 100, ideal: 140)
 
@@ -67,7 +67,7 @@ struct LocalWorkTab: View {
     private func footer(work: LocalWork, shownItems: Int) -> some View {
         let counts = LocalWorkRules.counts(work)
         return HStack(spacing: 12) {
-            Text(LocalWorkCopy.footer(shown: shownItems, items: work.items.count, repos: counts.repos))
+            Text(LocalWorkCopy.footer(shown: shownItems, items: work.items.count, repos: counts.repos)).monospacedDigit()
             Spacer()
             if let failures = LocalWorkCopy.failureFooter(repos: counts.failedRepos, folders: counts.failedFolders) { Text(failures) }
         }

@@ -359,7 +359,7 @@ struct ReposView: View {
             }
 
             HStack {
-                Text(RepoTable.footer(shown: shown.count, total: all.count))
+                Text(RepoTable.footer(shown: shown.count, total: all.count)).monospacedDigit()
                 Spacer()
                 Text(RepoTable.hint)
             }
@@ -374,7 +374,7 @@ struct ReposView: View {
         TableColumn("Repo", value: \.name, comparator: .localizedStandard) { row in
             HStack(spacing: 7) {
                 Circle().fill(row.mark ?? .clear).frame(width: 6, height: 6)
-                Text(row.name)
+                Text(row.name).font(.rs(.callout))
             }
         }
         .width(min: widths.repo.min, ideal: widths.repo.ideal, max: widths.repo.max)
