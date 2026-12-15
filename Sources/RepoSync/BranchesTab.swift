@@ -6,6 +6,9 @@ private struct DeletionBatch: Identifiable {
 }
 
 struct BranchesTab: View {
+    // One height for every cell, so the taller Delete button can't stretch its row or move the text beside it.
+    private static let cellHeight: CGFloat = 16
+
     @EnvironmentObject private var model: AppModel
     let query: String
     @State private var confirming: DeletionBatch?
@@ -19,13 +22,14 @@ struct BranchesTab: View {
         VStack(spacing: 0) {
             Table(shown) {
                 TableColumn("Repo") { branch in
-                    Text(branch.repoName).font(.rs(.callout))
+                    Text(branch.repoName).font(.rs(.callout)).frame(height: Self.cellHeight)
                 }
                 .width(min: 100, ideal: 140)
 
                 TableColumn("Branch") { branch in
                     Text(branch.name).font(.rsMono(.body)).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle).help(branch.name)
+                        .frame(height: Self.cellHeight)
                 }
                 .width(min: 130, ideal: 200)
 
@@ -34,6 +38,7 @@ struct BranchesTab: View {
                         .foregroundStyle(branch.verdict.isDeletable ? .primary : .secondary)
                         .lineLimit(1)
                         .help(BranchCopy.status(branch.verdict))
+                        .frame(height: Self.cellHeight)
                 }
                 .width(min: 150, ideal: 230)
 
@@ -42,6 +47,7 @@ struct BranchesTab: View {
                         TextButton(title: BranchCopy.delete) { model.deleteBranch(branch) }
                             .disabled(busy)
                             .accessibilityLabel(BranchCopy.deleteLabel(branch.name, repo: branch.repoName))
+                            .frame(height: Self.cellHeight)
                     }
                 }
                 .width(min: 60, ideal: 60, max: 60)
