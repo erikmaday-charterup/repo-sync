@@ -154,7 +154,10 @@ private struct ReposPage: View {
             if let empty {
                 EmptyPage(title: empty.title, note: empty.note)
             } else {
-                ListTable(shown, columns: columns(hints: model.folderHints), selection: $selection, sortOrder: $sortOrder) { paths in
+                ListTable(
+                    shown, columns: columns(hints: model.folderHints), selection: $selection, sortOrder: $sortOrder,
+                    dragURL: { FolderDrag.url(for: $0.path) }
+                ) { paths in
                     menu(paths, shown: shown)
                 } open: { paths in
                     if let row = RepoTable.target(of: paths, in: shown) { model.openInTerminal(row.path) }

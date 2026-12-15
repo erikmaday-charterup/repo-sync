@@ -46,12 +46,13 @@ struct ListTable<Row: Identifiable, MenuItems: View>: View {
     @Binding var sortOrder: [KeyPathComparator<Row>]
     @ViewBuilder let menu: (Set<Row.ID>) -> MenuItems
     let open: ((Set<Row.ID>) -> Void)?
+    let dragURL: ((Row) -> URL?)?
     @FocusState private var isFocused: Bool
 
     init(
         _ rows: [Row], columns: [ListColumn<Row>], selection: Binding<Set<Row.ID>>,
-        sortOrder: Binding<[KeyPathComparator<Row>]> = .constant([]), @ViewBuilder menu: @escaping (Set<Row.ID>) -> MenuItems,
-        open: ((Set<Row.ID>) -> Void)? = nil
+        sortOrder: Binding<[KeyPathComparator<Row>]> = .constant([]), dragURL: ((Row) -> URL?)? = nil,
+        @ViewBuilder menu: @escaping (Set<Row.ID>) -> MenuItems, open: ((Set<Row.ID>) -> Void)? = nil
     ) {
         self.rows = rows
         self.columns = columns
@@ -59,6 +60,7 @@ struct ListTable<Row: Identifiable, MenuItems: View>: View {
         _sortOrder = sortOrder
         self.menu = menu
         self.open = open
+        self.dragURL = dragURL
     }
 
     var body: some View {
@@ -69,6 +71,7 @@ struct ListTable<Row: Identifiable, MenuItems: View>: View {
                 List(selection: $selection) {
                     ForEach(rows) { row in
                         ListTableRow(row: row, columns: columns, widths: widths, isSelected: selection.contains(row.id), isFocused: isFocused)
+                            .itemProvider(dragURL.map { url in { url(row).map { NSItemProvider(object: $0 as NSURL) } } })
                             .listRowInsets(EdgeInsets())
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
@@ -157,7 +160,7 @@ private struct ListTableRow<Row: Identifiable>: View {
     }
 }
 
-// The list's own selection is a solid accent block and its rows are inset, so both are turned off in the table it's built on.
+// The list's own selection is a solid accent block and its rows are inset, so both are turned off in the table it's built on. Its drags are held to a copy there too.
 private struct FlatSelection: NSViewRepresentable {
     func makeNSView(context: Context) -> Finder { Finder() }
     func updateNSView(_ view: Finder, context: Context) { view.flatten() }
@@ -177,6 +180,8 @@ private struct FlatSelection: NSViewRepresentable {
                     if table.selectionHighlightStyle != .none { table.selectionHighlightStyle = .none }
                     if table.intercellSpacing != .zero { table.intercellSpacing = .zero }
                     if table.style != .plain { table.style = .plain }
+                    table.setDraggingSourceOperationMask(FolderDrag.operations(.outsideApplication), forLocal: false)
+                    table.setDraggingSourceOperationMask(FolderDrag.operations(.withinApplication), forLocal: true)
                     return
                 }
                 view = current.superview
