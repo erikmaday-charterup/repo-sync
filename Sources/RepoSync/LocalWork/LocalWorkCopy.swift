@@ -17,9 +17,7 @@ enum LocalWorkCopy {
     private static let weekDays = 7, monthDays = 30, yearDays = 365
     private static let weeksFrom = 14, monthsFrom = 60, yearsFrom = 730
 
-    static func scope(_ count: Int) -> String {
-        "Local work \(count)"
-    }
+    static let scopeTitle = "Local work"
 
     static func what(_ kind: LocalWorkKind) -> String {
         switch kind {

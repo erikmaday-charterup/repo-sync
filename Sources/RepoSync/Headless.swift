@@ -575,11 +575,16 @@ enum Headless {
         private let folder = sampleHome.appendingPathComponent("Code").path
         private let names = ["api", "web-app", "docs-site", "core-api", "reports"]
         private let branches = ["feature/login-form", "fix/rate-limits", "chore/typos", "spike/new-cache", "old/experiment"]
+        // Two default branches give the longest off-default tab title.
+        private let defaultBranches = ["main", "master"]
 
         var live: [RepoLive] {
             (0..<Self.size).map { index in
                 let name = "\(names[index % names.count])-\(index)"
-                return RepoLive(name: name, path: "\(folder)/\(name)", branch: branches[index % branches.count], defaultBranch: "main", worktrees: [])
+                return RepoLive(
+                    name: name, path: "\(folder)/\(name)", branch: branches[index % branches.count],
+                    defaultBranch: defaultBranches[index % defaultBranches.count], worktrees: []
+                )
             }
         }
 

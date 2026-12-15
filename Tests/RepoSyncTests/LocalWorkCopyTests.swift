@@ -10,10 +10,6 @@ final class LocalWorkCopyTests: XCTestCase {
         LocalWorkFailure(name: "api", path: "/code/api", part: part, reason: reason)
     }
 
-    func testTheScopeTitleCarriesTheCount() {
-        XCTAssertEqual(LocalWorkCopy.scope(5), "Local work 5")
-    }
-
     func testEveryKindReadsInTheSingularAndPlural() {
         XCTAssertEqual(LocalWorkCopy.what(.commits(1)), "1 commit not on GitHub")
         XCTAssertEqual(LocalWorkCopy.what(.commits(3)), "3 commits not on GitHub")

@@ -79,3 +79,21 @@ enum Radius {
     static let l: CGFloat = 8
     static let xl: CGFloat = 10
 }
+
+extension Surface {
+    static let subtle = Color.primary.opacity(0.04)
+}
+
+enum Toolbar {
+    static let height: CGFloat = 24
+    static let spacing: CGFloat = 12
+    static let horizontalInset: CGFloat = 14
+    static let verticalInset: CGFloat = 10
+    static let tabPadding: CGFloat = 8
+    static let tabSpacing: CGFloat = 2
+    static let tabCountSpacing: CGFloat = 4
+    static let filterPadding: CGFloat = 7
+    static let filterIconSpacing: CGFloat = 5
+    static let filterMinWidth: CGFloat = 120
+    static let filterIdealWidth: CGFloat = 220
+}

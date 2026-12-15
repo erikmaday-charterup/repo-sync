@@ -54,9 +54,7 @@ enum BranchCopy {
     static let emptyTitle = "No leftover branches"
     static let emptyNote = "A branch shows up here after its branch on GitHub is deleted."
 
-    static func scope(_ count: Int) -> String {
-        "Branches \(count)"
-    }
+    static let scopeTitle = "Branches"
 
     static func deleteAll(_ count: Int) -> String {
         "Delete \(mergedBranches(count))"

@@ -229,6 +229,5 @@ final class RepoTableTests: XCTestCase {
     func testTheMostUsefulChangeIsTheOneShown() {
         XCTAssertEqual(GitHubChange(archived: true, renamedTo: "core-api").status, "Renamed to core-api on GitHub")
         XCTAssertEqual(GitHubChange(archived: true, renamedTo: "core-api", movedTo: "other-org").status, "Moved to other-org on GitHub")
-        XCTAssertEqual(GitHubChangeCopy.archivedScope(3), "Archived 3")
     }
 }
