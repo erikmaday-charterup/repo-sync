@@ -124,14 +124,8 @@ final class FolderDragTests: XCTestCase {
         target.mouseUp(with: try XCTUnwrap(menu.window.mouse(.leftMouseUp, at: at(distances.last ?? 0))))
     }
 
-    private func hover(at point: NSPoint, in menu: Menu) throws {
-        let host = try XCTUnwrap(menu.window.contentView)
-        let area = try XCTUnwrap(host.trackingAreas.first)
-        host.mouseEntered(with: try XCTUnwrap(NSEvent.enterExitEvent(
-            with: .mouseEntered, location: point, modifierFlags: [], timestamp: 0, windowNumber: menu.window.windowNumber, context: nil,
-            eventNumber: 0, trackingNumber: Int(bitPattern: ObjectIdentifier(area)), userData: nil
-        )))
-        host.mouseMoved(with: try XCTUnwrap(menu.window.mouse(.mouseMoved, at: point)))
+    private func hover(_ part: CGFloat, of name: String, in menu: Menu) throws {
+        menu.window.hover(at: point(part, across: try source(name, in: menu)))
         settle(menu)
     }
 
@@ -217,6 +211,20 @@ final class FolderDragTests: XCTestCase {
         XCTAssertEqual(started.count, 0)
     }
 
+    func testABlockedReposReasonDragsTheRowAndKeepsItsTooltip() throws {
+        let reason = "Merging"
+        let item = BackToMainItem(name: "api", path: path("api"), branch: "fix/rate-limits", defaultBranch: "main", status: .blocked(reason: reason))
+        let menu = makeMenu { show($0, offMain: [repo("api")], plan: BackToMainPlan(ready: [], needsChoice: [], blocked: [item])) }
+        XCTAssertTrue(menu.highlight.press(.down, on: menu.model))
+        settle(menu)
+
+        let text = try XCTUnwrap(sources(in: menu).first { $0.toolTip == reason })
+        let middle = point(emptyPart, across: text)
+        XCTAssertTrue(menu.window.target(at: middle) === text)
+        try drag(from: middle, by: [40], in: menu)
+        XCTAssertEqual(started.map(\.folder), [path("api")])
+    }
+
     func testARowsMenuStillOpensOnARightClickOrAControlClick() throws {
         let menu = makeMenu { show($0, offMain: [repo("api")]) }
         let host = try XCTUnwrap(menu.window.contentView as? MenuHost)
@@ -273,28 +281,52 @@ final class FolderDragTests: XCTestCase {
         XCTAssertEqual(source.draggingSession(Self.session, sourceOperationMaskFor: .outsideApplication), .copy)
     }
 
-    // The pointer is often over another app when a drag ends, and the row it left isn't told.
-    func testTheRowIsNotLeftLitAfterADrag() throws {
-        let menu = makeMenu {
-            $0.showPreviewStatuses([RepoStatus(name: "api", path: path("api"), outcome: .skipped(reason: "Uncommitted changes on main", behind: 1))])
-            show($0, offMain: [])
+    private func makeHoverMenu() -> Menu {
+        makeMenu { model in
+            model.showPreviewStatuses(["api", "web-app"].map {
+                RepoStatus(name: $0, path: path($0), outcome: .skipped(reason: "Uncommitted changes on main", behind: 1))
+            })
+            show(model, offMain: [])
         }
-        let source = try source("api", in: menu)
-        let middle = point(emptyPart, across: source)
-        // Its buttons are there to take a click only while it's lit.
-        func isLit() throws -> Bool { try XCTUnwrap(menu.window.target(at: point(buttonPart, across: source))) !== source }
+    }
 
-        XCTAssertFalse(try isLit())
-        try hover(at: middle, in: menu)
-        XCTAssertTrue(try isLit())
-        try drag(from: middle, by: [40], in: menu)
-        settle(menu)
-        XCTAssertTrue(try isLit())
+    // A row's buttons are there to take a click only while it's lit.
+    private func lit(in menu: Menu) -> [String] {
+        sources(in: menu).filter { menu.window.target(at: point(buttonPart, across: $0)) !== $0 }.map { URL(fileURLWithPath: $0.path).lastPathComponent }
+    }
 
-        source.draggingSession(Self.session, endedAt: .zero, operation: .copy)
+    func testARowEnteredWithoutLeavingTheLastOneIsTheOnlyOneLit() throws {
+        let menu = makeHoverMenu()
+        XCTAssertEqual(lit(in: menu), [])
+        try hover(emptyPart, of: "api", in: menu)
+        XCTAssertEqual(lit(in: menu), ["api"])
+        for part in [nameStart, emptyPart] {
+            try hover(part, of: "web-app", in: menu)
+            XCTAssertEqual(lit(in: menu), ["web-app"])
+        }
+
+        menu.window.leave(from: point(emptyPart, across: try source("web-app", in: menu)))
         settle(menu)
-        XCTAssertFalse(try isLit())
-        try hover(at: NSPoint(x: middle.x + 1, y: middle.y), in: menu)
-        XCTAssertTrue(try isLit())
+        XCTAssertEqual(lit(in: menu), [])
+    }
+
+    // The pointer is often over another app when a drag ends, and the row it left isn't told.
+    func testARowGoesDarkWhenItsDragEndsAndTheNextOnePointedAtLights() throws {
+        for next in ["api", "web-app"] {
+            let menu = makeHoverMenu()
+            let source = try source("api", in: menu)
+            try hover(emptyPart, of: "api", in: menu)
+            try drag(from: point(emptyPart, across: source), by: [40], in: menu)
+            settle(menu)
+            XCTAssertEqual(lit(in: menu), ["api"])
+
+            source.draggingSession(Self.session, endedAt: .zero, operation: .copy)
+            settle(menu)
+            XCTAssertEqual(lit(in: menu), [])
+            for part in [nameStart, emptyPart] {
+                try hover(part, of: next, in: menu)
+                XCTAssertEqual(lit(in: menu), [next])
+            }
+        }
     }
 }

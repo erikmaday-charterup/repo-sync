@@ -48,6 +48,7 @@ struct ListTable<Row: Identifiable, MenuItems: View>: View {
     let open: ((Set<Row.ID>) -> Void)?
     let dragURL: ((Row) -> URL?)?
     @FocusState private var isFocused: Bool
+    @State private var pointed = PointedRow()
 
     init(
         _ rows: [Row], columns: [ListColumn<Row>], selection: Binding<Set<Row.ID>>,
@@ -70,11 +71,13 @@ struct ListTable<Row: Identifiable, MenuItems: View>: View {
                 heads(widths)
                 List(selection: $selection) {
                     ForEach(rows) { row in
-                        ListTableRow(row: row, columns: columns, widths: widths, isSelected: selection.contains(row.id), isFocused: isFocused)
-                            .itemProvider(dragURL.map { url in { url(row).map { NSItemProvider(object: $0 as NSURL) } } })
-                            .listRowInsets(EdgeInsets())
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
+                        ListTableRow(
+                            row: row, columns: columns, widths: widths, isSelected: selection.contains(row.id), isFocused: isFocused, pointed: pointed
+                        )
+                        .itemProvider(dragURL.map { url in { provider(for: url(row)) } })
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                     }
                 }
                 .listStyle(.plain)
@@ -85,6 +88,12 @@ struct ListTable<Row: Identifiable, MenuItems: View>: View {
                 .padding(.top, 3)
             }
         }
+    }
+
+    // The list never says its drag ended, so the row goes dark as it starts. A plain click asks for this too, and changes nothing.
+    private func provider(for folder: URL?) -> NSItemProvider? {
+        if NSApp.currentEvent?.type == .leftMouseDragged { pointed.clear() }
+        return folder.map { NSItemProvider(object: $0 as NSURL) }
     }
 
     private func heads(_ widths: [CGFloat]) -> some View {
@@ -135,7 +144,9 @@ private struct ListTableRow<Row: Identifiable>: View {
     let widths: [CGFloat]
     let isSelected: Bool
     let isFocused: Bool
-    @State private var hovering = false
+    @ObservedObject var pointed: PointedRow
+
+    private var hovering: Bool { pointed.id == AnyHashable(row.id) }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -150,7 +161,7 @@ private struct ListTableRow<Row: Identifiable>: View {
         .contentShape(Rectangle())
         .background(FlatSelection())
         .background(SlimScrollBars())
-        .onHover { hovering = $0 }
+        .onContinuousHover { pointed.hover(row.id, $0) }
         .accessibilityElement(children: .combine)
     }
 

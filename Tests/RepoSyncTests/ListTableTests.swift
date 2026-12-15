@@ -31,7 +31,35 @@ final class ListTableTests: XCTestCase {
     }
 }
 
-// Off screen, and the table's own drag is never run: a real one would use the shared pasteboard and this Mac's pointer.
+// Takes the place of the method that starts a session, so a table can be dragged from without a real drag.
+@MainActor
+private enum RecordedDrags {
+    static var folders: [[URL]] = []
+
+    static func swap() throws {
+        let start = try XCTUnwrap(class_getInstanceMethod(NSView.self, #selector(NSView.beginDraggingSession(with:event:source:))))
+        let record = try XCTUnwrap(class_getInstanceMethod(NSView.self, #selector(NSView.recordDraggingSession(with:event:source:))))
+        method_exchangeImplementations(start, record)
+    }
+
+    static func folder(_ writer: Any?) -> URL? {
+        guard let writer = writer as? NSPasteboardWriting else { return nil }
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        pasteboard.writeObjects([writer])
+        return (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL])?.first
+    }
+}
+
+private extension NSView {
+    @objc func recordDraggingSession(with items: [NSDraggingItem], event: NSEvent, source: NSDraggingSource) -> NSDraggingSession {
+        RecordedDrags.folders.append(items.compactMap { RecordedDrags.folder($0.item) })
+        return ListTableDragTests.session
+    }
+}
+
+// Off screen, and no real drag is run: one would use the shared pasteboard and this Mac's pointer.
 @MainActor
 final class ListTableDragTests: XCTestCase {
     private struct Row: Identifiable {
@@ -41,6 +69,7 @@ final class ListTableDragTests: XCTestCase {
 
     private final class Picked {
         var names = Set<String>()
+        var lit: [String: Bool] = [:]
     }
 
     private struct Host: View {
@@ -49,13 +78,16 @@ final class ListTableDragTests: XCTestCase {
 
         var body: some View {
             ListTable(
-                ["api", "web-app"].map(Row.init), columns: [ListColumn("Repo", share: 1) { row, _ in Text(row.name) }],
+                ["api", "web-app", "docs-site"].map(Row.init), columns: [ListColumn("Repo", share: 1) { row, hovering in
+                    let _ = picked.lit[row.name] = hovering
+                    Text(row.name)
+                }],
                 selection: Binding(get: { picked.names }, set: { picked.names = $0 }), dragURL: dragURL
             ) { _ in EmptyView() }
         }
     }
 
-    private static let session = NSDraggingSession()
+    fileprivate static let session = NSDraggingSession()
 
     private let picked = Picked()
     private var window: OffScreenWindow!
@@ -88,20 +120,40 @@ final class ListTableDragTests: XCTestCase {
         } else {
             writer = table.dataSource?.tableView?(table, pasteboardWriterForRow: row)
         }
-        guard let writer else { return nil }
-        let pasteboard = NSPasteboard.withUniqueName()
-        defer { pasteboard.releaseGlobally() }
-        pasteboard.clearContents()
-        pasteboard.writeObjects([writer])
-        return (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL])?.first
+        return RecordedDrags.folder(writer)
     }
 
-    private func click(_ row: Int, in table: NSTableView) throws {
+    private func middle(of row: Int, in table: NSTableView) -> NSPoint {
         let frame = table.rect(ofRow: row)
-        let point = table.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
-        // The table waits for the release inside its own press, so it goes in the queue first.
-        NSApplication.shared.postEvent(try XCTUnwrap(window.mouse(.leftMouseUp, at: point)), atStart: false)
-        try XCTUnwrap(window.target(at: point)).mouseDown(with: try XCTUnwrap(window.mouse(.leftMouseDown, at: point)))
+        return table.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
+    }
+
+    private func press(_ row: Int, draggingDown distances: [CGFloat] = [], in table: NSTableView) throws {
+        let start = middle(of: row, in: table)
+        func at(_ distance: CGFloat) -> NSPoint { NSPoint(x: start.x + distance, y: start.y - distance) }
+        // The table waits for what follows inside its own press, so that goes in the queue first.
+        for distance in distances { NSApplication.shared.postEvent(try XCTUnwrap(window.mouse(.leftMouseDragged, at: at(distance))), atStart: false) }
+        NSApplication.shared.postEvent(try XCTUnwrap(window.mouse(.leftMouseUp, at: at(distances.last ?? 0))), atStart: false)
+        try XCTUnwrap(window.target(at: start)).mouseDown(with: try XCTUnwrap(window.mouse(.leftMouseDown, at: start)))
+        // A real session would take the rest of the drag.
+        while NSApp.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: nil, inMode: .default, dequeue: true) != nil {}
+        settle()
+    }
+
+    private func drag(_ row: Int, in table: NSTableView) throws -> [[URL]] {
+        RecordedDrags.folders = []
+        try RecordedDrags.swap()
+        defer { try? RecordedDrags.swap() }
+        try press(row, draggingDown: [4, 8, 16, 24], in: table)
+        return RecordedDrags.folders
+    }
+
+    private var lit: [String] { picked.lit.filter(\.value).keys.sorted() }
+
+    // SwiftUI passes on a move only when the pointer is somewhere new.
+    private func hover(_ row: Int, shiftedBy shift: CGFloat = 0, in table: NSTableView) {
+        let middle = middle(of: row, in: table)
+        window.hover(at: NSPoint(x: middle.x + shift, y: middle.y))
         settle()
     }
 
@@ -129,9 +181,61 @@ final class ListTableDragTests: XCTestCase {
 
     func testClickingARowThatDragsStillSelectsIt() throws {
         let table = try makeTable { URL(fileURLWithPath: "/code/\($0.name)", isDirectory: true) }
-        try click(1, in: table)
+        try press(1, in: table)
         XCTAssertEqual(picked.names, ["web-app"])
-        try click(0, in: table)
+        try press(0, in: table)
         XCTAssertEqual(picked.names, ["api"])
+    }
+
+    private func folder(_ name: String) -> URL { URL(fileURLWithPath: "/code/\(name)", isDirectory: true) }
+
+    func testDraggingOneOfSeveralSelectedRowsCarriesThemAllButAGoneFolder() throws {
+        picked.names = ["api", "web-app", "docs-site"]
+        let table = try makeTable { $0.name == "web-app" ? nil : self.folder($0.name) }
+        XCTAssertEqual(table.selectedRowIndexes, [0, 1, 2])
+        XCTAssertEqual(try drag(2, in: table), [[folder("api"), folder("docs-site")]])
+        let source: NSDraggingSource = table
+        XCTAssertEqual(source.draggingSession(Self.session, sourceOperationMaskFor: .outsideApplication), .copy)
+    }
+
+    func testDraggingARowOutsideTheSelectionCarriesOnlyThatRow() throws {
+        picked.names = ["api", "web-app"]
+        let table = try makeTable { self.folder($0.name) }
+        XCTAssertEqual(try drag(2, in: table), [[folder("docs-site")]])
+    }
+
+    func testARowEnteredWithoutLeavingTheLastOneIsTheOnlyOneLit() throws {
+        let table = try makeTable(dragURL: nil)
+        hover(0, in: table)
+        XCTAssertEqual(lit, ["api"])
+        hover(1, in: table)
+        XCTAssertEqual(lit, ["web-app"])
+        hover(1, shiftedBy: 10, in: table)
+        XCTAssertEqual(lit, ["web-app"])
+
+        window.leave(from: middle(of: 1, in: table))
+        settle()
+        XCTAssertEqual(lit, [])
+    }
+
+    func testARowGoesDarkWhenDraggedAndTheNextOnePointedAtLights() throws {
+        let table = try makeTable { self.folder($0.name) }
+        for next in [0, 1] {
+            hover(0, in: table)
+            XCTAssertEqual(lit, ["api"])
+            XCTAssertEqual(try drag(0, in: table), [[folder("api")]])
+            XCTAssertEqual(lit, [])
+            hover(next, shiftedBy: 10, in: table)
+            XCTAssertEqual(lit, [["api", "web-app"][next]])
+        }
+    }
+
+    func testAClickLeavesTheRowLit() throws {
+        let table = try makeTable { self.folder($0.name) }
+        hover(1, in: table)
+        for _ in 0..<2 {
+            try press(1, in: table)
+            XCTAssertEqual(lit, ["web-app"])
+        }
     }
 }

@@ -20,14 +20,17 @@ enum FolderDrag {
 
 // Goes in a row's background, before its fill and its contentShape, or SwiftUI keeps the mouse to itself.
 struct FolderDragSource: NSViewRepresentable {
+    @EnvironmentObject private var pointed: PointedRow
     let path: String
-    let onEnd: () -> Void
+    // For text in front that leaves the mouse to this view, since SwiftUI's own tooltip would take it.
+    var toolTip: String?
 
     func makeNSView(context: Context) -> Source { Source() }
 
     func updateNSView(_ view: Source, context: Context) {
         view.path = path
-        view.onEnd = onEnd
+        view.toolTip = toolTip
+        view.onEnd = { [pointed] in pointed.clear() }
     }
 
     final class Source: NSView, NSDraggingSource {

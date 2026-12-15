@@ -24,4 +24,26 @@ final class OffScreenWindow: NSPanel {
         guard let contentView, let frame = contentView.superview else { return nil }
         return contentView.hitTest(frame.convert(point, from: nil))
     }
+
+    // Tells the view at this point that the pointer came in and moved, and no other view that it left.
+    func hover(at point: NSPoint) {
+        guard let (view, entered) = crossing(.mouseEntered, at: point), let moved = mouse(.mouseMoved, at: point) else { return }
+        view.mouseEntered(with: entered)
+        view.mouseMoved(with: moved)
+    }
+
+    func leave(from point: NSPoint) {
+        guard let (view, exited) = crossing(.mouseExited, at: point) else { return }
+        view.mouseExited(with: exited)
+    }
+
+    private func crossing(_ type: NSEvent.EventType, at point: NSPoint) -> (NSView, NSEvent)? {
+        var view = target(at: point)
+        while let current = view, current.trackingAreas.isEmpty { view = current.superview }
+        guard let view, let area = view.trackingAreas.first, let event = NSEvent.enterExitEvent(
+            with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber, context: nil,
+            eventNumber: 0, trackingNumber: Int(bitPattern: ObjectIdentifier(area)), userData: nil
+        ) else { return nil }
+        return (view, event)
+    }
 }

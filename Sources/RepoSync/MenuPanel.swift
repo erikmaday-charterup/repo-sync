@@ -4,6 +4,7 @@ struct MenuPanel: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.panelClosings) private var closings
     @ObservedObject var highlight = MenuHighlight()
+    @State private var pointed = PointedRow()
 
     var body: some View {
         Group {
@@ -20,6 +21,7 @@ struct MenuPanel: View {
         .frame(width: Metric.menuWidth)
         .menuSurface()
         .environmentObject(highlight)
+        .environmentObject(pointed)
         .onChange(of: closings) { _ in highlight.clear() }
     }
 }
@@ -456,7 +458,6 @@ private struct RepoLists: View {
 
 // A name, what there is to know about it, and what can be done with it on the right.
 private struct MenuRow<Trailing: View>: View {
-    @EnvironmentObject private var highlight: MenuHighlight
     let name: Text
     var detail: Text?
     // The folder the row drags as; nil when it doesn't stand for one repo.
@@ -479,7 +480,7 @@ private struct MenuRow<Trailing: View>: View {
             .padding(.horizontal, Metric.rowInset)
             .padding(.vertical, detail == nil ? 0 : 4)
             .frame(minHeight: detail == nil ? Metric.row : Metric.twoLineRow)
-            .background { if let folder { FolderDragSource(path: folder, onEnd: highlight.dragEnded) } }
+            .background { if let folder { FolderDragSource(path: folder) } }
             .rowFill(lit)
             .contentShape(Rectangle())
             .padding(.horizontal, Metric.rowInset)
@@ -555,7 +556,9 @@ private struct RepoRow: View {
                 .disabled(model.isSyncing || model.isActing)
                 .help(MenuListCopy.disabledHelp(syncing: model.isSyncing, acting: model.isActing))
         case .blocked(let reason)?:
-            Text(reason).text(.small, .regular, Palette.ink2).lineLimit(1).truncationMode(.tail).help(reason)
+            Text(reason).text(.small, .regular, Palette.ink2).lineLimit(1).truncationMode(.tail)
+                .allowsHitTesting(false)
+                .background(FolderDragSource(path: repo.path, toolTip: reason))
             RowActions(path: repo.path)
         case .onDefault?, nil:
             RowActions(path: repo.path)

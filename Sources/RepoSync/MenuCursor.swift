@@ -107,7 +107,6 @@ extension AppModel {
 final class MenuHighlight: ObservableObject {
     @Published private(set) var row: MenuRowID?
     @Published private(set) var expanded: Set<MenuSection> = []
-    @Published private var isPointerAway = false
     private let pointer: () -> CGPoint
     private var pointerAtKey: CGPoint?
 
@@ -117,7 +116,7 @@ final class MenuHighlight: ObservableObject {
     }
 
     // Only one row is ever lit, so the pointer's waits while the keys have one.
-    var showsHover: Bool { row == nil && !isPointerAway }
+    var showsHover: Bool { row == nil }
 
     func expand(_ section: MenuSection) {
         expanded.insert(section)
@@ -130,14 +129,8 @@ final class MenuHighlight: ObservableObject {
 
     // A list scrolling under a resting pointer also reports hovers, so only a pointer that moved takes over.
     func pointed() {
-        if isPointerAway { isPointerAway = false }
         guard row != nil, pointer() != pointerAtKey else { return }
         row = nil
-    }
-
-    // The row a drag began on isn't told the pointer left it, so none is lit until the pointer is back.
-    func dragEnded() {
-        isPointerAway = true
     }
 
     // False leaves the key to whatever else wants it.
@@ -202,13 +195,14 @@ extension View {
 struct LitRow<Content: View>: View {
     @EnvironmentObject private var highlight: MenuHighlight
     @Environment(\.isRowHighlighted) private var isHighlighted
-    @State private var hovering = false
+    @EnvironmentObject private var pointed: PointedRow
+    @State private var id = UUID()
     @ViewBuilder let content: (Bool) -> Content
 
     var body: some View {
-        content(isHighlighted || (hovering && highlight.showsHover))
-            .onHover { hovering = $0 }
+        content(isHighlighted || (pointed.id == AnyHashable(id) && highlight.showsHover))
             .onContinuousHover { phase in
+                pointed.hover(id, phase)
                 if case .active = phase { highlight.pointed() }
             }
     }
