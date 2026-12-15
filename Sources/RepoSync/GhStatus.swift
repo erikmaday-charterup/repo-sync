@@ -421,7 +421,11 @@ struct AccessGuidance: Equatable {
 
     // One folder that can't be read, or several, with how to allow it.
     static func unreadable(_ folders: [String]) -> String {
-        folders.count == 1 ? OrganizationRows.unreadableFolder(folders[0]) : "Repo Sync can't read \(folders.count) folders. \(OrganizationRows.allowFolderAccess)"
+        folders.count == 1 ? OrganizationRows.unreadableFolder(folders[0]) : OrganizationRows.unreadable(Self.folders(folders.count))
+    }
+
+    static func folders(_ count: Int) -> String {
+        "\(count) folders"
     }
 
     // `unreadable` are configured folders that are there but can't be read; when none of the folders can be read, how to allow them is said.
@@ -584,17 +588,27 @@ enum ListingStopCopy {
     static let singleSignOnStep = "Nothing was cloned yet. Sign in through the organization's \(SSOText.phrase) on github.com, run gh auth refresh -h github.com, then press Try again."
 
     static func make(owners: [String], problems: [OrgProblem]) -> Copy {
-        let who = owners.count == 1 ? owners[0] : "\(owners.count) organizations"
+        let who = owners.count == 1 ? owners[0] : organizations(owners.count)
         let singleSignOn = !problems.isEmpty && problems.allSatisfy { if case .ssoRequired = $0 { return true } else { return false } }
         if singleSignOn {
-            let whose = owners.count == 1 ? "\(owners[0])'s" : "\(owners.count) organizations'"
-            let its = owners.count == 1 ? "its" : "their"
-            return Copy(problem: "GitHub hides \(whose) repos until gh's login is approved for \(its) \(SSOText.phrase).", nextStep: singleSignOnStep)
+            return Copy(problem: needsApproval(who, isOne: owners.count == 1), nextStep: singleSignOnStep)
         }
         let reason = problems.lazy.compactMap { problem -> String? in
             if case .accessRefused(let description) = problem { return description }
             return nil
         }.first
-        return Copy(problem: "GitHub didn't list the repos for \(who)\(reason.map { " (\($0))" } ?? "").", nextStep: nil)
+        return Copy(problem: notListed(who, detail: reason), nextStep: nil)
+    }
+
+    static func organizations(_ count: Int) -> String {
+        "\(count) organizations"
+    }
+
+    static func needsApproval(_ who: String, isOne: Bool) -> String {
+        "GitHub hides \(who)\(isOne ? "'s" : "'") repos until gh's login is approved for \(isOne ? "its" : "their") \(SSOText.phrase)."
+    }
+
+    static func notListed(_ who: String, detail: String?) -> String {
+        "GitHub didn't list the repos for \(who)\(detail.map { " (\($0))" } ?? "")."
     }
 }

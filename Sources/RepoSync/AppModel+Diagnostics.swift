@@ -25,7 +25,6 @@ extension AppModel {
                 return Diagnostics.text(facts, redactor: redactor, now: now)
             }.value
             copy(text)
-            log(Diagnostics.logLine)
             // An action shows its own result before it counts as over.
             if !isActing || actionResult == nil { showResult(Diagnostics.copied, failed: false) }
             diagnosticsTask = nil
@@ -64,7 +63,7 @@ extension AppModel {
         facts.archived = archivedPaths.count
         facts.deleted = pendingDeletionPaths.count
 
-        let lastRun = history.first { $0.started == lastSync }
+        let lastRun = history.first { $0.started == lastSync && $0.stopped == nil }
         facts.isSyncing = isSyncing
         facts.lastSync = lastSync
         facts.lastSyncHow = lastRun.map { ($0.trigger, $0.summary) }

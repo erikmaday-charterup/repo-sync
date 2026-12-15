@@ -8,10 +8,12 @@ struct Redactor {
     static let link = "[link]"
     static let account = "[account]"
     private static let plainBranches: Set<String> = ["main", "master"]
+    private static let longestNumber = 5
 
     private let repos: [String: String]
     private let organizations: [String: String]
     private let branches: [String: String]
+    private let account: String?
     private let known: [String: String]
     private let knownNames: NSRegularExpression?
 
@@ -20,15 +22,14 @@ struct Redactor {
         self.repos = Self.numbered(repos, "repo")
         self.organizations = Self.numbered(organizations, "organization")
         self.branches = Self.numbered(branches.filter { !Self.isPlain($0) }, "branch")
+        self.account = account?.lowercased()
         let login = account.map { [$0.lowercased(): Self.account] } ?? [:]
+        // Git doesn't say whether it means the repo or the organization when both have one name.
         known = [self.repos, self.organizations, self.branches]
-            .reduce(login) { $0.merging($1) { first, _ in first } }
+            .reduce([:]) { $0.merging($1) { _, _ in Self.name } }
+            .merging(login) { _, login in login }
             .filter { !$0.key.isEmpty && !Self.isPlain($0.key) }
         knownNames = Self.pattern(for: known.keys.sorted { $0.count > $1.count })
-    }
-
-    func clean(_ text: String) -> String {
-        Self.joined(pieces(text))
     }
 
     // Git and GitHub's own words with everything else cleaned away; nil when none of them is left.
@@ -36,9 +37,9 @@ struct Redactor {
     func gitText(_ text: String) -> String? {
         // On one line, so no line of the report starts with a placeholder and a colon, which Markdown would hide.
         let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        let masked = Self.replacing(pieces(line, keeping: GitWords.all), Pattern.word) { GitWords.all.contains($0.lowercased()) ? nil : Self.name }
+        let masked = Self.replacing(pieces(line), Pattern.word) { Self.stays($0) ? nil : Self.name }
         let keepsAWord = masked.contains { piece in
-            if case .text(let text) = piece { return Pattern.word.firstMatch(in: text, range: Self.range(of: text)) != nil }
+            if case .text(let text) = piece { return !GitWords.all.isDisjoint(with: Self.words(in: text)) }
             return false
         }
         return keepsAWord ? Self.joined(Self.mergingNames(masked)) : nil
@@ -49,7 +50,7 @@ struct Redactor {
     }
 
     func organization(_ name: String) -> String {
-        organizations[name.lowercased()] ?? repo(name)
+        organizations[name.lowercased()] ?? Self.name
     }
 
     func branch(_ name: String) -> String {
@@ -62,6 +63,15 @@ struct Redactor {
 
     private static func isPlain(_ branch: String) -> Bool {
         plainBranches.contains(branch.lowercased())
+    }
+
+    private static func stays(_ word: String) -> Bool {
+        GitWords.all.contains(word.lowercased()) || isPlain(word) || isShortNumber(word)
+    }
+
+    // A line, milliseconds or an HTTP status; seven digits or more can be a commit.
+    private static func isShortNumber(_ word: String) -> Bool {
+        word.count <= longestNumber && word.allSatisfy { $0.isASCII && $0.isNumber }
     }
 
     private static func numbered(_ names: [String], _ kind: String) -> [String: String] {
@@ -87,10 +97,18 @@ struct Redactor {
         static let quoted = make([
             "\(notInWord)'.*?(?:'\(endsWord)|$)", #""(?:\\.|[^"\\])*(?:"|$)"#, "`[^`]*(?:`|$)", "“[^”]*(?:”|$)", "‘.*?(?:’\(endsWord)|$)"
         ])
-        // Git and ssh write these two without quotes, so the word there is a name even when it reads like one of theirs.
-        static let refOrHost = make([#"(?<=\bref |\bhostname |\bhost |\bhost: )\S+?"# + beforePunctuation])
+        // Git, ssh and curl write these without quotes, so the word there is a name even when it reads like one of theirs.
+        // The words before it are matched too, so a host called "ref" isn't read as the start of the next place.
+        static let place = make([
+            #"\bref (\S+?)"# + beforePunctuation,
+            #"\bconnect to host (\S+)(?= port\b)"#,
+            #"\b(?:connect to|closed by|reset by|disconnect from|disconnected from) (\S+)(?= port\b)"#,
+            #"\b(?:hostname|host:?|proxy:|via|connection to|denied to) (?!key verification failed|could not be found)(\S+?)"# + beforePunctuation
+        ])
+        static let refGroup = 1
         static let link = make([#"[a-z][a-z0-9+.-]*://\S*?"# + beforePunctuation, #"\S*@\S*?"# + beforePunctuation])
-        static let path = make([#"(?<![\p{L}\p{N}_.-])[/~]\S*?"# + beforePunctuation])
+        // A folder's name can hold spaces, so a path runs to the colon after it, or to its last slash.
+        static let path = make([#"(?<![\p{L}\p{N}_.-])[/~](?:[^:,;()]*(?=:(?:\s|$))|(?:[^:,;()]*/)?\S*?"# + beforePunctuation + ")"])
         // Also Windows paths, percent-encoded text, host names and IP addresses.
         static let joinedWord = make([#"\S*[/@\\%]\S*"#, #"[\p{L}\p{N}_-]+(?:[.:]+[\p{L}\p{N}_-]+)+"#])
         // Anything but ASCII punctuation counts, so a name in any script or an emoji is a word.
@@ -118,28 +136,33 @@ struct Redactor {
         names.isEmpty ? nil : Pattern.names(names)
     }
 
-    private func pieces(_ text: String, keeping kept: Set<String> = []) -> [Piece] {
+    private func pieces(_ text: String) -> [Piece] {
         let unquoted = Self.replacing([.text(text)], Pattern.quoted) { _ in Self.name }
-        let unhosted = Self.replacing(unquoted, Pattern.refOrHost) { [branches] in Self.isPlain($0) ? nil : branches[$0.lowercased()] ?? Self.name }
-        let unlinked = Self.replacing(unhosted, Pattern.link) { _ in Self.link }
+        let unplaced = Self.replacingPlaces(unquoted, Pattern.place) { [branches, account] found, group in
+            if group == Pattern.refGroup { return Self.isPlain(found) ? nil : branches[found.lowercased()] ?? Self.name }
+            return found.lowercased() == account ? Self.account : Self.name
+        }
+        let unlinked = Self.replacing(unplaced, Pattern.link) { _ in Self.link }
         let pathless = Self.replacing(unlinked, Pattern.path) { _ in Self.path }
         let unnamed = knownNames.map { pattern in
-            Self.replacing(pathless, pattern) { [known] found in
-                let word = found.lowercased()
-                return Self.isPlain(word) || kept.contains(word) ? nil : known[word] ?? Self.name
-            }
+            Self.replacing(pathless, pattern) { [known] in Self.stays($0) ? nil : known[$0.lowercased()] ?? Self.name }
         } ?? pathless
         return Self.replacing(unnamed, Pattern.joinedWord) { _ in Self.name }
     }
 
-    // `label` answers nil for a match that stays.
     private static func replacing(_ pieces: [Piece], _ pattern: NSRegularExpression, with label: (String) -> String?) -> [Piece] {
+        replacingPlaces(pieces, pattern) { found, _ in label(found) }
+    }
+
+    // Replaces the group that matched, or the whole match without one. `label` answers nil for what stays.
+    private static func replacingPlaces(_ pieces: [Piece], _ pattern: NSRegularExpression, with label: (String, Int) -> String?) -> [Piece] {
         pieces.flatMap { piece -> [Piece] in
             guard case .text(let text) = piece else { return [piece] }
             var result: [Piece] = []
             var start = text.startIndex
             for match in pattern.matches(in: text, range: Self.range(of: text)) {
-                guard let found = Range(match.range, in: text), let label = label(String(text[found])) else { continue }
+                let group = (1..<max(match.numberOfRanges, 1)).first { match.range(at: $0).location != NSNotFound } ?? 0
+                guard let found = Range(match.range(at: group), in: text), let label = label(String(text[found]), group) else { continue }
                 result += [.text(String(text[start..<found.lowerBound])), .label(label)]
                 start = found.upperBound
             }
@@ -159,16 +182,16 @@ struct Redactor {
         }
     }
 
-    // With a space between them, Markdown shows both brackets instead of making a link.
-    private static let markdownLink = "]("
-    private static let plainBrackets = "] ("
+    // Markdown makes a link of "](" and drops a tag or a comment. With a space after the first sign, both show as they are.
+    private static let hidden = ["](": "] (", "<": "< "]
 
     private static func joined(_ pieces: [Piece]) -> String {
-        pieces.map { piece in
+        let text = pieces.map { piece in
             switch piece {
             case .text(let text), .label(let text): return text
             }
-        }.joined().replacingOccurrences(of: markdownLink, with: plainBrackets)
+        }.joined()
+        return Self.hidden.reduce(text) { $0.replacingOccurrences(of: $1.key, with: $1.value) }
     }
 
     private static func range(of text: String) -> NSRange {
@@ -176,10 +199,10 @@ struct Redactor {
     }
 }
 
-// The words git, ssh, curl, GitHub, macOS and Repo Sync use in their own messages. Anything else in a failure may be a name.
+// The words git, ssh, curl, GitHub and macOS use in their own messages. Anything else in their text may be a name.
 enum GitWords {
     private static let messages = [
-        "unable to access the requested url returned error 400 401 403 404 429 500 502 503 504",
+        "unable to access the requested url returned error",
         "cannot lock ref unable to create file exists is at but expected reference already exists",
         "unable to update local ref unable to resolve reference broken",
         "another git process seems to be running in this repository or the lock file may be stale",
@@ -194,7 +217,7 @@ enum GitWords {
         "detected dubious ownership in repository at unsafe repository",
         "bad object bad revision bad config line in file invalid object corrupt loose object is empty object file",
         "index file corrupt index file smaller than expected bad signature unable to write new index file",
-        "failed to read object failed to write failed to connect to port 22 443 after ms",
+        "failed to read object failed to write failed to connect to port via after ms",
         "could not resolve host could not resolve hostname nodename nor servname provided or not known",
         "could not resolve proxy temporary failure in name resolution",
         "connect to host port connection timed out connection refused connection reset by peer connection closed by remote host",
@@ -217,17 +240,7 @@ enum GitWords {
         "a server with the specified hostname could not be found could not connect to the server"
     ]
 
-    // Repo Sync's sentences that hold a name or end in git's own text, with nothing where the name goes.
-    private static let ownSentences = [
-        SyncEngine.couldNotFastForward(""),
-        ClonePlanner.clashReason(name: "", org: "", folder: "/"),
-        ListingStopCopy.make(owners: [""], problems: []).problem,
-        ListingStopCopy.make(owners: [""], problems: [.ssoRequired(nil)]).problem,
-        OrganizationRows.unreadableFolder("/"),
-        CloneCoordinator.couldNotList("")
-    ] + [GitHubError.unauthorized, .notFound, .ssoRequired(approvalURL: nil), .http(500), .malformed].map(CloneCoordinator.describe)
-
-    static let all = Set((messages + ownSentences).flatMap(Redactor.words))
+    static let all = Set(messages.flatMap(Redactor.words))
 }
 
 // What the report says for a stored reason, which is only text: a sentence of Repo Sync's own or a line of git's.
@@ -242,33 +255,106 @@ enum DiagnosticsReason {
         AppModel.StopReason.accessFailed, AppModel.StopReason.unreachableRepeatedly, AppModel.StopReason.listingFailed,
         AppModel.StopReason.loginRejected, AppModel.StopReason.gitMissing,
         OrgAccess.notPulled(OrgAccess.refusedReason, named: true), OrgAccess.notPulled(OrgAccess.refusedReason, named: false),
-        OrgAccess.notPulled(OrgAccess.unreachableReason, named: true), OrgAccess.notPulled(OrgAccess.unreachableReason, named: false)
+        OrgAccess.notPulled(OrgAccess.unreachableReason, named: true), OrgAccess.notPulled(OrgAccess.unreachableReason, named: false),
+        CloneCoordinator.describe(GitHubError.unauthorized), CloneCoordinator.describe(GitHubError.notFound),
+        CloneCoordinator.describe(GitHubError.ssoRequired(approvalURL: nil)), CloneCoordinator.describe(GitHubError.malformed)
     ]
 
     static func text(_ reason: String, redactor: Redactor) -> String {
-        if fixed.contains(reason) { return reason }
-        if let found = branchSentence(reason) { return found.sentence(redactor.branch(found.branch)) }
+        if isFixed(reason) { return reason }
+        if let found = match(reason) {
+            return found.sentence.make(zip(found.sentence.slots, found.parts).map { Self.label($1, in: $0, redactor: redactor) })
+        }
         return redactor.gitText(reason) ?? unrecognized
     }
 
     static func branch(in reason: String) -> String? {
-        branchSentence(reason)?.branch
+        guard !isFixed(reason), let found = match(reason), found.sentence.slots == [.branch] else { return nil }
+        return found.parts.first
     }
 
-    private static let placeholder = "\u{0}"
+    // A failure that isn't one repo's is filed under an organization, a folder, or the repo another one stood in the way of.
+    static func subject(_ name: String, reason: String, redactor: Redactor) -> String {
+        if name == OrganizationRows.otherReposLabel { return name }
+        if reason == OrgAccess.missingFolderReason || reason == OrgAccess.unreadableFolderReason { return Redactor.path }
+        return match(reason)?.sentence.slots.first == .repo ? redactor.repo(name) : redactor.organization(name)
+    }
 
-    // Whatever stands where the sentence has its branch is the branch, even one nothing else knows or one that reads like a word.
-    private static func branchSentence(_ reason: String) -> (sentence: (String) -> String, branch: String)? {
-        let commits = reason.split(separator: " ").compactMap { Int($0) }.last ?? 1
-        let sentences: [(String) -> String] = [
-            SyncEngine.uncommitted, SyncEngine.couldNotCompare, SyncEngine.couldNotRead,
-            { SyncEngine.notOnGitHub($0, commits: 1) }, { SyncEngine.notOnGitHub($0, commits: commits) }
-        ]
-        return sentences.compactMap { sentence in
-            let parts = sentence(Self.placeholder).components(separatedBy: Self.placeholder)
-            guard parts.count == 2, reason.count > parts[0].count + parts[1].count, reason.hasPrefix(parts[0]), reason.hasSuffix(parts[1]) else { return nil }
-            return (sentence, String(reason.dropFirst(parts[0].count).dropLast(parts[1].count)))
-        }.first
+    private static func isFixed(_ reason: String) -> Bool {
+        fixed.contains(reason) || lastNumber(in: reason).map { reason == CloneCoordinator.describe(GitHubError.http($0)) } ?? false
+    }
+
+    private static func lastNumber(in reason: String) -> Int? {
+        reason.split(separator: " ").compactMap { Int($0) }.last
+    }
+
+    // MARK: Sentences with a name in them
+
+    private enum Slot {
+        case repo, organization, branch, folder, detail
+    }
+
+    private struct Sentence {
+        let slots: [Slot]
+        let make: ([String]) -> String
+        private let pattern: NSRegularExpression?
+
+        // Private use characters, which no name has.
+        private static let markers = ["\u{E000}", "\u{E001}", "\u{E002}"]
+
+        // The slots come in the order the sentence has them.
+        init(_ slots: Slot..., make: @escaping ([String]) -> String) {
+            self.slots = slots
+            self.make = make
+            let template = NSRegularExpression.escapedPattern(for: make(Self.markers))
+            let pattern = Self.markers.reduce(template) { $0.replacingOccurrences(of: $1, with: "(.+?)") }
+            self.pattern = try? NSRegularExpression(pattern: "^\(pattern)$", options: .dotMatchesLineSeparators)
+        }
+
+        func parts(of reason: String) -> [String]? {
+            guard let match = pattern?.firstMatch(in: reason, range: NSRange(reason.startIndex..., in: reason)),
+                  match.numberOfRanges == slots.count + 1 else { return nil }
+            return (1...slots.count).compactMap { Range(match.range(at: $0), in: reason).map { String(reason[$0]) } }
+        }
+    }
+
+    private static let sentences = [
+        Sentence(.branch) { SyncEngine.uncommitted($0[0]) },
+        Sentence(.branch) { SyncEngine.couldNotCompare($0[0]) },
+        Sentence(.branch) { SyncEngine.couldNotRead($0[0]) },
+        Sentence(.branch) { SyncEngine.notOnGitHub($0[0], commits: 1) },
+        Sentence(.repo, .organization, .folder) { ClonePlanner.clashReason(name: $0[0], org: $0[1], path: $0[2]) },
+        Sentence(.organization, .detail) { ListingStopCopy.notListed($0[0], detail: $0[1]) },
+        Sentence(.organization) { ListingStopCopy.notListed($0[0], detail: nil) },
+        Sentence(.organization) { ListingStopCopy.needsApproval($0[0], isOne: true) },
+        Sentence(.organization) { ListingStopCopy.needsApproval($0[0], isOne: false) },
+        Sentence(.folder) { OrganizationRows.unreadable($0[0]) },
+        Sentence(.detail) { SyncEngine.couldNotFastForward($0[0]) },
+        Sentence(.detail) { CloneCoordinator.couldNotList($0[0]) }
+    ]
+
+    private static func match(_ reason: String) -> (sentence: Sentence, parts: [String])? {
+        let commits = lastNumber(in: reason).map { count in Sentence(.branch) { SyncEngine.notOnGitHub($0[0], commits: count) } }
+        for sentence in sentences + [commits].compactMap({ $0 }) {
+            if let parts = sentence.parts(of: reason) { return (sentence, parts) }
+        }
+        return nil
+    }
+
+    // Whatever stands in a name's place is a name, even one nothing else knows or one that reads like a word.
+    private static func label(_ part: String, in slot: Slot, redactor: Redactor) -> String {
+        switch slot {
+        case .repo: return redactor.repo(part)
+        case .organization: return isCount(part, ListingStopCopy.organizations) ? part : redactor.organization(part)
+        case .branch: return redactor.branch(part)
+        case .folder: return isCount(part, AccessGuidance.folders) ? part : Redactor.path
+        case .detail: return text(part, redactor: redactor)
+        }
+    }
+
+    // "3 organizations" stands where one name would, and no name has a space.
+    private static func isCount(_ part: String, _ words: (Int) -> String) -> Bool {
+        lastNumber(in: part).map { words($0) == part } ?? false
     }
 }
 
@@ -317,7 +403,6 @@ enum Diagnostics {
     static let menuTitle = "Copy diagnostics"
     static let copied = "Diagnostics copied. Repo, organization and branch names are left out."
     static let heading = "Repo Sync diagnostics"
-    static let logLine = "Copied diagnostics"
     static let failuresShown = 50
     private static let unknown = "unknown"
     private static let no = "No"
@@ -435,9 +520,8 @@ enum Diagnostics {
     }
 
     private static func problem(_ problem: (name: String, reason: String), _ redactor: Redactor) -> String {
-        let isOtherRepos = problem.name == OrganizationRows.otherReposLabel
-        let name = isOtherRepos ? problem.name : redactor.organization(problem.name)
-        return "\(name), failed: \(DiagnosticsReason.text(problem.reason, redactor: redactor))"
+        let subject = DiagnosticsReason.subject(problem.name, reason: problem.reason, redactor: redactor)
+        return "\(subject), failed: \(DiagnosticsReason.text(problem.reason, redactor: redactor))"
     }
 
     private static func onOff(_ on: Bool) -> String {

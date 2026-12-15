@@ -382,7 +382,11 @@ enum OrganizationRows {
     }
 
     static func unreadableFolder(_ folder: String) -> String {
-        "Repo Sync can't read \(RepoPaths.normalized(folder).abbreviatingHome). \(allowFolderAccess)"
+        unreadable(RepoPaths.normalized(folder).abbreviatingHome)
+    }
+
+    static func unreadable(_ what: String) -> String {
+        "Repo Sync can't read \(what). \(allowFolderAccess)"
     }
 
     static func leftFolderMissing(_ folder: String) -> String {

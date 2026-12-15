@@ -1,16 +1,21 @@
 import XCTest
 @testable import RepoSync
 
+// Text from git, cleaned the way the report cleans it.
 final class RedactorTests: XCTestCase {
     private let redactor = Redactor(
-        repos: ["acme-web", "web-app", "web", "api", "path"], organizations: ["acme"], branches: ["fix/rate-limits", "main", "master", "develop"],
-        account: "sam"
+        repos: ["acme-web", "web-app", "web", "api", "path", "shared"], organizations: ["acme", "shared"],
+        branches: ["fix/rate-limits", "main", "master", "develop"], account: "sam"
     )
 
+    private func text(_ reason: String) -> String {
+        DiagnosticsReason.text(reason, redactor: redactor)
+    }
+
     func testANameAlwaysGetsTheSameNumber() {
-        XCTAssertEqual(redactor.clean("api then ACME-WEB then Api"), "repo 4 then repo 1 then repo 4")
+        XCTAssertEqual(text("error: api and ACME-WEB and Api"), "error: repo 4 and repo 1 and repo 4")
         XCTAssertEqual(redactor.repo("API"), "repo 4")
-        XCTAssertEqual(redactor.clean("Acme on fix/rate-limits by sam"), "organization 1 on branch 1 by [account]")
+        XCTAssertEqual(text("error: Acme at fix/rate-limits by sam"), "error: organization 1 at branch 1 by [account]")
         XCTAssertEqual(redactor.branch("Fix/Rate-Limits"), "branch 1")
     }
 
@@ -19,50 +24,62 @@ final class RedactorTests: XCTestCase {
         XCTAssertEqual(twice.repo("docs-site"), "repo 2")
     }
 
+    func testARepoAndAnOrganizationWithOneNameAreKeptApart() {
+        XCTAssertEqual(redactor.repo("shared"), "repo 6")
+        XCTAssertEqual(redactor.organization("shared"), "organization 2")
+        XCTAssertEqual(redactor.organization("api"), "[name]")
+        XCTAssertEqual(redactor.repo("acme"), "[name]")
+        // Git doesn't say which one it means.
+        XCTAssertEqual(text("error: shared not found"), "error: [name] not found")
+    }
+
     func testOnlyWholeWordsAreNames() {
-        XCTAssertEqual(redactor.clean("rapid"), "rapid")
-        XCTAssertEqual(redactor.clean("web-app and web."), "repo 2 and repo 3.")
+        XCTAssertEqual(text("error: rapid"), "error: [name]")
+        XCTAssertEqual(text("error: web-app and web."), "error: repo 2 and repo 3.")
     }
 
     // "repo 4-secret" would still say "secret".
     func testAKnownNameInsideALongerOneTakesTheWholeWordWithIt() {
-        XCTAssertEqual(redactor.clean("api-secret secret-api acme/secret api.secret"), "[name] [name] [name] [name]")
-    }
-
-    func testPlainSentencesStayAsTheyAre() {
-        for sentence in ["Uncommitted changes on main", "Couldn't compare master with GitHub", "Your branch isn't up to date"] {
-            XCTAssertEqual(redactor.clean(sentence), sentence)
+        for word in ["api-secret", "secret-api", "acme/secret", "api.secret"] {
+            XCTAssertEqual(text("error: \(word) not found"), "error: [name] not found")
         }
     }
 
     // A repo called "path" must not be recognisable from the words of a placeholder.
     func testPlaceholdersAreNeverReadAsNames() {
-        XCTAssertEqual(redactor.clean("at /Users/sam/x path"), "at [path] repo 5")
+        XCTAssertEqual(text("error at /Users/sam/x: path"), "error at [path]: repo 5")
     }
 
     func testARepoNamedLikeAPlaceholderIsStillFoundAndNeverRereadInsideOne() {
         let named = Redactor(repos: ["name", "path", "link", "account"], organizations: [], branches: [], account: "sam")
         XCTAssertEqual(
-            named.clean("'x' /Users/sam/x https://example.com sam then name, path, link and account"),
-            "[name] [path] [link] [account] then repo 1, repo 2, repo 3 and repo 4"
+            DiagnosticsReason.text("error 'x' at /Users/sam/x: https://example.com or sam and path, link and account", redactor: named),
+            "error [name] at [path]: [link] or [account] and repo 2, repo 3 and repo 4"
         )
-        XCTAssertEqual(named.clean("[name] [link]"), "[repo 1] [repo 3]")
+        XCTAssertEqual(DiagnosticsReason.text("error [path] [link]", redactor: named), "error [repo 2] [repo 3]")
     }
 
     func testBracketsAlreadyInTheTextHideNothingAndLeakNothing() {
-        XCTAssertEqual(redactor.clean("[rejected] feature/x -> feature/x (fetch first)"), "[rejected] [name] -> [name] (fetch first)")
-        XCTAssertEqual(redactor.clean("[feature/secret] [/Users/sam/secret]"), "[name] [[path]")
+        XCTAssertEqual(text("! [rejected] feature/x -> feature/x (fetch first)"), "! [rejected] [name] -> [name] (fetch first)")
+        XCTAssertEqual(text("error [feature/secret] [/Users/sam/secret]"), "error [name] [[path]")
     }
 
     // "](" would make a link of what follows.
     func testAPlaceholderIsNeverTheTextOfALink() {
-        XCTAssertEqual(redactor.clean("'secret'(denied) [rejected](denied)"), "[name] (denied) [rejected] (denied)")
+        XCTAssertEqual(text("error 'secret'(denied) [secret](denied)"), "error [name] (denied) [[name]] (denied)")
+    }
+
+    // GitHub drops a tag or a comment, and everything in it.
+    func testATagIsWrittenSoThatItShows() {
+        XCTAssertEqual(text("error in <file> or <object>"), "error in < file> or < object>")
+        XCTAssertEqual(text("error <!-- file --> not found"), "error < !-- file --> not found")
+        XCTAssertEqual(text("error </secret> <secret>"), "error < [path] < [name]>")
     }
 
     func testQuotedPartsGo() {
-        XCTAssertEqual(redactor.clean("couldn't find 'it's secret' here"), "couldn't find [name] here")
-        XCTAssertEqual(redactor.clean("“secret” isn't \"secret two\" or `secret`"), "[name] isn't [name] or [name]")
-        XCTAssertEqual(redactor.clean("cut short 'secret and more"), "cut short [name]")
+        XCTAssertEqual(text("couldn't find 'it's secret' in file"), "couldn't find [name] in file")
+        XCTAssertEqual(text("“secret” does not \"secret two\" or `secret`"), "[name] does not [name] or [name]")
+        XCTAssertEqual(text("error 'secret and more"), "error [name]")
     }
 
     func testUnknownNamesInGitTextAreRemoved() {
@@ -83,14 +100,34 @@ final class RedactorTests: XCTestCase {
         ]
         let unaware = Redactor(repos: [], organizations: [], branches: [], account: nil)
         for text in texts {
-            for cleaned in [redactor.clean(text), unaware.clean(text)] {
+            for redactor in [redactor, unaware] {
+                let cleaned = DiagnosticsReason.text("error: \(text)", redactor: redactor)
+                XCTAssertTrue(cleaned.hasPrefix("error: ") || cleaned.hasPrefix("fatal: "), cleaned)
                 for name in ["secret", "acme", "sam", "example.com"] {
                     XCTAssertFalse(cleaned.lowercased().contains(name), "\(text) became \(cleaned)")
                 }
             }
         }
-        XCTAssertEqual(unaware.clean("git@github.com:acme/secret.git: denied"), "[link]: denied")
-        XCTAssertEqual(unaware.clean("connect to 10.20.30.40 or fe80::1"), "connect to [name] or [name]")
+        XCTAssertEqual(DiagnosticsReason.text("git@github.com:acme/secret.git: denied", redactor: unaware), "[link]: denied")
+        XCTAssertEqual(DiagnosticsReason.text("error at 10.20.30.40 or fe80::1", redactor: unaware), "error at [name] or [name]")
+    }
+
+    func testAFolderNameWithSpacesGoesWhole() {
+        XCTAssertEqual(text("bad config line 3 in file /Users/sam/My Server/secret/.git/config"), "bad config line 3 in file [path]")
+        XCTAssertEqual(text("error: /Users/sam/Client Server: not a directory"), "error: [path]: not a directory")
+        XCTAssertEqual(text("/Users/sam/My Server/secret: not a git repository"), "[path]: not a git repository")
+    }
+
+    // Lines, milliseconds and HTTP statuses. A commit's short hash can be all digits too, from seven up.
+    func testShortPlainNumbersStay() {
+        XCTAssertEqual(text("RPC failed; HTTP 418 curl 22"), "RPC failed; HTTP 418 curl 22")
+        XCTAssertEqual(text("connection timed out after 75002 ms"), "connection timed out after 75002 ms")
+        XCTAssertEqual(text("bad object 4815162"), "bad object [name]")
+        XCTAssertEqual(text("bad object 12ab"), "bad object [name]")
+        XCTAssertEqual(text("couldn't find remote ref 2026"), "couldn't find remote ref [name]")
+        XCTAssertEqual(text("secret 42"), DiagnosticsReason.unrecognized)
+        let numbered = Redactor(repos: ["2048"], organizations: [], branches: [], account: nil)
+        XCTAssertEqual(DiagnosticsReason.text("error 2048", redactor: numbered), "error 2048")
     }
 }
 
@@ -106,7 +143,7 @@ final class DiagnosticsReasonTests: XCTestCase {
     func testTheAppsOwnSentencesKeepTheirWords() {
         for reason in [
             SyncEngine.unreachableReason, SyncEngine.repoNotFoundReason, OrgAccess.refusedReason, OrgAccess.missingFolderReason,
-            Cloner.timedOutReason, AppModel.StopReason.loginRejected, SyncEngine.uncommitted("main")
+            Cloner.timedOutReason, AppModel.StopReason.loginRejected, SyncEngine.uncommitted("main"), SyncEngine.couldNotCompare("master")
         ] {
             XCTAssertEqual(text(reason), reason)
         }
@@ -114,6 +151,13 @@ final class DiagnosticsReasonTests: XCTestCase {
         XCTAssertEqual(text(SyncEngine.notOnGitHub("fix/rate-limits", commits: 12)), "branch 1 has 12 commits not on GitHub")
         XCTAssertEqual(text(SyncEngine.notOnGitHub("master", commits: 1)), "master has a commit not on GitHub")
         XCTAssertEqual(text(SyncEngine.notOnGitHub("2026", commits: 1)), "[name] has a commit not on GitHub")
+    }
+
+    func testMainAndMasterStayInGitText() {
+        XCTAssertEqual(text("couldn't find remote ref main"), "couldn't find remote ref main")
+        XCTAssertEqual(text("couldn't find remote ref master"), "couldn't find remote ref master")
+        XCTAssertEqual(text("refusing to merge main"), "refusing to merge main")
+        XCTAssertEqual(text("main"), DiagnosticsReason.unrecognized)
     }
 
     // Renamed or deleted since, so nothing knows them, and some read like ordinary words.
@@ -129,6 +173,41 @@ final class DiagnosticsReasonTests: XCTestCase {
         XCTAssertEqual(DiagnosticsReason.branch(in: SyncEngine.uncommitted("feature/login-form")), "feature/login-form")
         XCTAssertEqual(DiagnosticsReason.branch(in: SyncEngine.notOnGitHub("develop", commits: 2)), "develop")
         XCTAssertNil(DiagnosticsReason.branch(in: SyncEngine.unreachableReason))
+        XCTAssertNil(DiagnosticsReason.branch(in: ListingStopCopy.make(owners: ["acme"], problems: []).problem))
+    }
+
+    func testARepoNamedLikeItsOrganizationKeepsBothKinds() {
+        let twins = Redactor(repos: ["api", "acme"], organizations: ["acme"], branches: [], account: nil)
+        XCTAssertEqual(
+            DiagnosticsReason.text(ClonePlanner.clashReason(name: "acme", org: "acme", folder: "/Users/sam/Code"), redactor: twins),
+            "repo 2 from organization 1 wasn't cloned: [path] is a different repo with the same name. Give one of them its own folder in Settings."
+        )
+    }
+
+    func testAListingStopKeepsItsCountAndCleansItsDetail() {
+        let stop = { (owners: [String], problems: [OrgProblem]) in self.text(ListingStopCopy.make(owners: owners, problems: problems).problem) }
+        XCTAssertEqual(stop(["acme", "secret", "x"], []), "GitHub didn't list the repos for 3 organizations.")
+        XCTAssertEqual(
+            stop(["acme", "secret"], [.ssoRequired(nil), .ssoRequired(nil)]),
+            "GitHub hides 2 organizations' repos until gh's login is approved for their \(SSOText.phrase)."
+        )
+        XCTAssertEqual(
+            stop(["acme"], [.accessRefused("The file “secret” (secret) couldn’t be opened")]),
+            "GitHub didn't list the repos for organization 1 (The file [name] ([name]) couldn’t be opened)."
+        )
+        for error in [GitHubError.unauthorized, .ssoRequired(approvalURL: nil), .http(500), .malformed] {
+            let detail = CloneCoordinator.describe(error)
+            XCTAssertEqual(stop(["secret"], [.accessRefused(detail)]), "GitHub didn't list the repos for [name] (\(detail)).")
+            XCTAssertEqual(text(CloneCoordinator.couldNotList(detail)), "Couldn't list repos: \(detail)")
+        }
+    }
+
+    func testFoldersThatCannotBeReadAreCountedNotNamed() {
+        XCTAssertEqual(
+            text(AccessGuidance.unreadable(["/Users/sam/Client Server"])), "Repo Sync can't read [path]. \(OrganizationRows.allowFolderAccess)"
+        )
+        let two = AccessGuidance.unreadable(["/Users/sam/Client Server", "/Users/sam/Code"])
+        XCTAssertEqual(text(two), two)
     }
 
     func testGitsOwnWordsStayAndEverythingElseGoes() {
@@ -142,6 +221,8 @@ final class DiagnosticsReasonTests: XCTestCase {
             "connect to host proxy port 22: Connection refused": "connect to host [name] port 22: Connection refused",
             "unable to access 'https://github.com/acme/secret.git/': Could not resolve host: proxy":
                 "unable to access [name]: Could not resolve host: [name]",
+            "Host key verification failed.": "Host key verification failed.",
+            "A server with the specified hostname could not be found.": "A server with the specified hostname could not be found.",
             "'../secret' does not appear to be a git repository": "[name] does not appear to be a git repository",
             "Couldn't fast-forward: Your local changes to the following files would be overwritten by merge:":
                 "Couldn't fast-forward: Your local changes to the following files would be overwritten by merge:",
@@ -159,13 +240,6 @@ final class DiagnosticsReasonTests: XCTestCase {
         XCTAssertEqual(text("couldn't find remote ref access"), "couldn't find remote ref [name]")
     }
 
-    func testBracketsInGitTextComeOutSafe() {
-        XCTAssertEqual(
-            text("! [rejected] feature/x -> feature/x (fetch first)"), "! [rejected] [name] -> [name] (fetch first)"
-        )
-        XCTAssertEqual(text("error [secret](secret) 'secret'(failed)"), "error [[name]] ([name]) [name] (failed)")
-    }
-
     // A line of its own could start with a placeholder and a colon.
     func testAReasonIsAlwaysOneLine() {
         XCTAssertEqual(text("failed\n'secret': error\r\n  denied"), "failed [name]: error denied")
@@ -176,10 +250,93 @@ final class DiagnosticsReasonTests: XCTestCase {
             XCTAssertEqual(text(reason), DiagnosticsReason.unrecognized)
         }
     }
+}
 
-    func testGitsWordsHoldNoLikelyNames() {
-        let likely = ["api", "app", "web", "docs", "core", "site", "feature", "fix", "release", "develop", "infra", "data", "service", "test"]
-        XCTAssertEqual(GitWords.all.intersection(likely), [])
+// Any word of git's can be a name too, so one is put everywhere the app or git is known to write a name.
+final class DiagnosticsNamePositionTests: XCTestCase {
+    private let words = GitWords.all.sorted()
+    private let unaware = Redactor(repos: [], organizations: [], branches: [], account: nil)
+    private lazy var aware = Redactor(repos: ["api"] + words, organizations: ["acme"] + words, branches: ["develop"] + words, account: "sam")
+
+    func testTheWordsIncludeOrdinaryNames() {
+        for word in ["server", "config", "proxy", "remote", "object", "file", "host", "port"] { XCTAssertTrue(words.contains(word), word) }
+        for word in ["settings", "security", "privacy", "login", "main", "master", "500"] { XCTAssertFalse(words.contains(word), word) }
+    }
+
+    func testTheAppsSentencesNeverShowAName() {
+        for word in words {
+            for redactor in [unaware, aware] {
+                let repo = redactor.repo(word), organization = redactor.organization(word), branch = redactor.branch(word)
+                let cases: [(String, String)] = [
+                    (
+                        ClonePlanner.clashReason(name: word, org: word, folder: "/Users/sam/Client \(word)"),
+                        "\(repo) from \(organization) wasn't cloned: [path] is a different repo with the same name. Give one of them its own folder in Settings."
+                    ),
+                    (ListingStopCopy.make(owners: [word], problems: []).problem, "GitHub didn't list the repos for \(organization)."),
+                    (
+                        ListingStopCopy.make(owners: [word], problems: [.accessRefused("GitHub answered 500")]).problem,
+                        "GitHub didn't list the repos for \(organization) (GitHub answered 500)."
+                    ),
+                    (
+                        ListingStopCopy.make(owners: [word], problems: [.ssoRequired(nil)]).problem,
+                        "GitHub hides \(organization)'s repos until gh's login is approved for its \(SSOText.phrase)."
+                    ),
+                    (OrganizationRows.unreadableFolder("/Users/sam/Client \(word)"), "Repo Sync can't read [path]. \(OrganizationRows.allowFolderAccess)"),
+                    (SyncEngine.uncommitted(word), "Uncommitted changes on \(branch)"),
+                    (SyncEngine.couldNotCompare(word), "Couldn't compare \(branch) with GitHub"),
+                    (SyncEngine.couldNotRead(word), "Couldn't read \(branch)"),
+                    (SyncEngine.notOnGitHub(word, commits: 1), "\(branch) has a commit not on GitHub"),
+                    (SyncEngine.notOnGitHub(word, commits: 7), "\(branch) has 7 commits not on GitHub")
+                ]
+                for (reason, expected) in cases { XCTAssertEqual(DiagnosticsReason.text(reason, redactor: redactor), expected, word) }
+            }
+        }
+        XCTAssertEqual(unaware.repo("server"), "[name]")
+        XCTAssertTrue(aware.repo("server").hasPrefix("repo "))
+        XCTAssertTrue(aware.organization("server").hasPrefix("organization "))
+    }
+
+    func testGitTextNeverShowsANameWhereOneAlwaysSits() {
+        let places: [(reason: (String) -> String, expected: String)] = [
+            ({ "unable to access '\($0)': error" }, "unable to access [name]: error"),
+            ({ "the file “\($0)” doesn’t exist" }, "the file [name] doesn’t exist"),
+            ({ "Could not resolve hostname \($0): error" }, "Could not resolve hostname [name]: error"),
+            ({ "Could not resolve host: \($0)" }, "Could not resolve host: [name]"),
+            ({ "connect to host \($0) port 22: error" }, "connect to host [name] port 22: error"),
+            ({ "Could not resolve proxy: \($0)" }, "Could not resolve proxy: [name]"),
+            ({ "Failed to connect to \($0) port 443 after 12 ms: error" }, "Failed to connect to [name] port 443 after 12 ms: error"),
+            ({ "Failed to connect to github.com port 443 via \($0) after 12 ms" }, "Failed to connect to [name] port 443 via [name] after 12 ms"),
+            ({ "Connection closed by \($0) port 22" }, "Connection closed by [name] port 22"),
+            ({ "Connection reset by \($0) port 22" }, "Connection reset by [name] port 22"),
+            ({ "Connection to \($0) closed by remote host." }, "Connection to [name] closed by remote host."),
+            ({ "remote: Permission to acme/secret.git denied to \($0)." }, "remote: Permission to [name] denied to [name].")
+        ]
+        for word in words {
+            for redactor in [unaware, aware] {
+                for place in places { XCTAssertEqual(DiagnosticsReason.text(place.reason(word), redactor: redactor), place.expected, word) }
+                XCTAssertEqual(
+                    DiagnosticsReason.text("couldn't find remote ref \(word)", redactor: redactor), "couldn't find remote ref \(redactor.branch(word))"
+                )
+            }
+        }
+    }
+
+    func testTheReportsOwnLinesNeverShowAName() {
+        for word in words {
+            var facts = DiagnosticsFacts(macOSVersion: "15.6.1", setup: .ready)
+            facts.failures = [(word, .failed(reason: OrgAccess.refusedReason))]
+            facts.problems = [
+                (word, OrgAccess.notPulled(OrgAccess.refusedReason, named: true)), ("~/\(word)", OrgAccess.missingFolderReason),
+                (word, ClonePlanner.clashReason(name: word, org: word, folder: "/Users/sam/Code"))
+            ]
+            for redactor in [unaware, aware] {
+                let lines = Diagnostics.text(facts, redactor: redactor, now: Date()).components(separatedBy: "\n")
+                XCTAssertTrue(lines.contains("\(redactor.repo(word)), failed: GitHub refused access"), word)
+                XCTAssertEqual(lines.suffix(3).map { $0.components(separatedBy: ", failed: ")[0] }, [
+                    redactor.organization(word), "[path]", redactor.repo(word)
+                ], word)
+            }
+        }
     }
 }
 
@@ -303,7 +460,7 @@ final class DiagnosticsTextTests: XCTestCase {
         XCTAssertTrue(cleaned.hasSuffix("""
         Other problems in the last sync: 3
         organization 1, failed: Couldn't list repos: GitHub answered 500
-        [name], failed: This folder is missing, so its repos weren't pulled
+        [path], failed: This folder is missing, so its repos weren't pulled
         Other GitHub repos, failed: GitHub refused access, so they weren't pulled
         """), cleaned)
         XCTAssertFalse(cleaned.contains("secret"))
@@ -315,7 +472,8 @@ final class DiagnosticsMarkdownTests: XCTestCase {
     func testNothingIsHiddenWhenPastedInAnIssue() throws {
         let raw = [
             "'secret': error", "[secret]: failed", "'secret'(failed)", "[secret](failed)", "! [rejected] feature/x -> feature/x (fetch first)",
-            "unable to access 'https://github.com/acme/secret.git/': failed", "failed\n\n'secret': error", "/Users/sam/secret: denied", "sam@example.com denied"
+            "unable to access 'https://github.com/acme/secret.git/': failed", "failed\n\n'secret': error", "/Users/sam/secret: denied", "sam@example.com denied",
+            "error in <file> <object> <!-- file -->", "<file>", "</file> <secret>", "error <https://example.com/secret>"
         ]
         var facts = DiagnosticsFacts(macOSVersion: "15.6.1", setup: .ready)
         facts.failures = raw.map { ("secret", .failed(reason: $0)) }
@@ -423,6 +581,7 @@ final class CopyDiagnosticsTests: XCTestCase {
         let model = try await launched()
         XCTAssertEqual(model.githubLogin, SandboxGitHub.login)
         XCTAssertEqual(model.needsAttention.count, 2)
+        let log = try Data(contentsOf: model.logURL)
 
         let text = try await copied(from: model)
 
@@ -437,9 +596,7 @@ final class CopyDiagnosticsTests: XCTestCase {
         XCTAssertEqual(model.actionResult, Diagnostics.copied)
         XCTAssertFalse(model.actionResultFailed)
         XCTAssertEqual(model.actionHistory, [])
-        let log = try String(contentsOf: model.logURL, encoding: .utf8)
-        XCTAssertTrue(log.contains(Diagnostics.logLine))
-        XCTAssertFalse(log.contains(Diagnostics.heading))
+        XCTAssertEqual(try Data(contentsOf: model.logURL), log)
     }
 
     // Names from the folders, then ones that are only in what the app saved: deleted, archived, renamed, moved and never cloned.
