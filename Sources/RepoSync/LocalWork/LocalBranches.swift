@@ -27,7 +27,7 @@ enum LocalBranches {
     ].joined(separator: formatSeparator)
     private static let fieldCount = 5
     static let remoteRefsPrefix = "refs/remotes/"
-    private static let localRefsPrefix = "refs/heads/"
+    static let localRefsPrefix = "refs/heads/"
     private static let goneTrack = "[gone]"
     private static let aheadMarker = "ahead"
     private static let behindMarker = "behind"
@@ -37,7 +37,16 @@ enum LocalBranches {
         let result = await Git.run(["for-each-ref", "--format=\(format)", localRefsPrefix], in: repo, timeout: 10)
         if result.timedOut { return .unreadable(timedOutReason) }
         guard result.ok else { return .unreadable(SyncEngine.firstLine(result.stderr)) }
-        return .listed(result.stdout.split(separator: "\n").compactMap { parse(String($0)) })
+        return listing(from: result.stdout)
+    }
+
+    static func listing(from output: String) -> Listing {
+        var branches: [LocalBranch] = []
+        for line in output.split(separator: "\n") {
+            guard let branch = parse(String(line)) else { return .unreadable(LocalWorkCopy.branchUnreadable) }
+            branches.append(branch)
+        }
+        return .listed(branches)
     }
 
     private static func parse(_ line: String) -> LocalBranch? {

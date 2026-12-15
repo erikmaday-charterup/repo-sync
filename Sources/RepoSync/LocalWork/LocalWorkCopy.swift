@@ -6,6 +6,11 @@ enum LocalWorkCopy {
     static let emptyTitle = "Nothing only on this Mac"
     static let emptyNote = "Every commit is on GitHub, and there are no uncommitted files or stashes."
     static let stashesPlace = "Stashes"
+    static let worktreesUnlisted = "Couldn't list the worktrees"
+    static let commitsUncounted = "Couldn't count the commits"
+    static let commitsUnread = "Couldn't read the commits"
+    static let remotesUnread = "Couldn't read the remotes"
+    static let branchUnreadable = "Couldn't read a branch"
 
     private static let day: TimeInterval = 86_400
     private static let weekDays = 7, monthDays = 30, yearDays = 365

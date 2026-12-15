@@ -44,4 +44,14 @@ final class LocalBranchesTests: XCTestCase {
         guard case .unreadable(let reason) = await LocalBranches.list(in: plain) else { return XCTFail("listed") }
         XCTAssertFalse(reason.isEmpty)
     }
+
+    func testALineThatCannotBeReadMakesTheListingUnreadable() {
+        let fields = ["feature/login-form", String(repeating: "a", count: 40), "", "", "1797000000"]
+        let good = fields.joined(separator: "\u{1F}")
+        XCTAssertEqual(LocalBranches.listing(from: good + "\n"), .listed([
+            LocalBranch(name: "feature/login-form", tip: String(repeating: "a", count: 40), upstream: "", state: .none,
+                        tipDate: Date(timeIntervalSince1970: 1_797_000_000))
+        ]))
+        XCTAssertEqual(LocalBranches.listing(from: good + "\nspike/new-cache\n"), .unreadable(LocalWorkCopy.branchUnreadable))
+    }
 }

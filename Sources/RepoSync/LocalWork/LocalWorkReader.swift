@@ -9,7 +9,6 @@ enum LocalWorkReader {
     private static let remoteNames = ["remote"]
     private static let remoteSeparator = "/"
     private static let timeout: TimeInterval = 20
-    private static let countFailureReason = "Couldn't count the commits"
 
     static func commitsOffRemotes(tip: String, in repo: URL, excluding heads: [String] = []) async -> Int? {
         var known: [String] = []
@@ -34,19 +33,22 @@ enum LocalWorkReader {
         repoName: String, repo: URL, branches: [LocalBranch], proofs: [String: MergedProof]
     ) async -> LocalWork {
         var work = LocalWork()
-        var remotes: RemoteBranches?
+        var remotes = RemoteRead.notRead
+        func fail(_ reason: String) {
+            if work.failures.isEmpty { work.failures.append(failure(repoName, repo, reason)) }
+        }
         for branch in branches where branch.mayHaveLocalCommits && proofs[branch.name]?.merged != true {
             let heads = branch.state == .gone ? proofs[branch.name]?.mergedHeads ?? [] : []
             guard let count = await commitsOffRemotes(tip: branch.tip, in: repo, excluding: heads) else {
-                if work.failures.isEmpty { work.failures.append(failure(repoName, repo, countFailureReason)) }
+                fail(LocalWorkCopy.commitsUncounted)
                 continue
             }
             guard count > 0 else { continue }
-            if branch.state != .gone, branch.state != .ahead, remotes == nil {
-                remotes = await remoteBranches(in: repo)
+            if branch.state != .gone, branch.state != .ahead, case .notRead = remotes {
+                remotes = await remoteBranches(in: repo).map(RemoteRead.read) ?? .failed
             }
             guard let kind = kind(for: branch, count: count, remotes: remotes) else {
-                if work.failures.isEmpty { work.failures.append(failure(repoName, repo, countFailureReason)) }
+                fail(LocalWorkCopy.remotesUnread)
                 continue
             }
             work.items.append(LocalWorkItem(
@@ -57,14 +59,18 @@ enum LocalWorkReader {
         return work
     }
 
-    private static func kind(for branch: LocalBranch, count: Int, remotes: RemoteBranches?) -> LocalWorkKind? {
+    private static func kind(for branch: LocalBranch, count: Int, remotes: RemoteRead) -> LocalWorkKind? {
         switch branch.state {
         case .gone: return .goneOnGitHub(count)
         case .none, .local:
-            guard let remotes else { return nil }
-            return remotes.hasBranch(named: branch.name) ? .commits(count) : .neverPushed(count)
+            guard case .read(let found) = remotes else { return nil }
+            return found.hasBranch(named: branch.name) ? .commits(count) : .neverPushed(count)
         case .inStep, .behind, .ahead: return .commits(count)
         }
+    }
+
+    private enum RemoteRead {
+        case notRead, read(RemoteBranches), failed
     }
 
     private struct RemoteBranches {
@@ -111,7 +117,7 @@ extension LocalWorkReader {
     private static let adminFolders = "worktrees"
     private static let adminPointer = "gitdir"
     private static let dotGit = ".git"
-    private static let readFailureReason = "Couldn't read the commits"
+    private static let rebaseHeadNames = ["rebase-merge/head-name", "rebase-apply/head-name"]
 
     private struct Checkout {
         let path: String
@@ -136,10 +142,10 @@ extension LocalWorkReader {
 
     static func checkoutWork(
         repoName: String, repo: URL, entry: RepoLive, inspect: @Sendable (String) -> Bool,
-        modified: @Sendable (String) -> Date? = LocalWorkReader.modificationDate
+        modified: @Sendable (String) -> Date? = { LocalWorkReader.modificationDate($0) }
     ) async -> LocalWork {
         guard entry.worktreesListed else {
-            return LocalWork(items: [], failures: [failure(repoName, repo, .worktrees, "Couldn't list the worktrees")])
+            return LocalWork(items: [], failures: [failure(repoName, repo, .worktrees, LocalWorkCopy.worktreesUnlisted)])
         }
         var work = LocalWork()
         let checkouts = await checkouts(repo: repo, entry: entry, inspect: inspect)
@@ -182,23 +188,27 @@ extension LocalWorkReader {
 
     private static func detachedWork(repoName: String, repo: URL, checkout: Checkout) async -> LocalWork {
         func failed(_ reason: String) -> LocalWork { LocalWork(items: [], failures: [failure(repoName, repo, .worktrees, reason)]) }
-        guard let head = checkout.head else { return checkout.worktreeName == nil ? failed(readFailureReason) : LocalWork() }
-        if await operationInProgress(checkout, in: repo) { return LocalWork() }
+        guard let head = checkout.head else { return failed(LocalWorkCopy.commitsUnread) }
+        if await isRebasingABranch(checkout, in: repo) { return LocalWork() }
         let kept = await Git.run(keepingRefs + [head] + keepingRefsLimit, in: repo, timeout: timeout)
         guard kept.ok else { return failed(RepoInspector.failureMessage(kept)) }
         guard kept.trimmed.isEmpty else { return LocalWork() }
         let count = await Git.run(commitsOnNoRef + [head] + noRefs, in: repo, timeout: timeout)
         guard count.ok else { return failed(RepoInspector.failureMessage(count)) }
-        guard let commits = Int(count.trimmed) else { return failed(readFailureReason) }
+        guard let commits = Int(count.trimmed) else { return failed(LocalWorkCopy.commitsUnread) }
         guard commits > 0 else { return LocalWork() }
         let date = await Git.run(commitDate + [head], in: repo, timeout: timeout)
         let touched = date.ok ? TimeInterval(date.trimmed).map { Date(timeIntervalSince1970: $0) } : nil
         return LocalWork(items: [item(repoName, repo, checkout, .detached(commits), touched)], failures: [])
     }
 
-    private static func operationInProgress(_ checkout: Checkout, in repo: URL) async -> Bool {
+    // Only a rebase of a branch leaves the work to that branch's own row.
+    private static func isRebasingABranch(_ checkout: Checkout, in repo: URL) async -> Bool {
         guard let gitDir = await gitDirectory(of: checkout, in: repo) else { return false }
-        return RepoInspector.operation(gitDir: gitDir) != nil
+        return rebaseHeadNames.contains { name in
+            let text = try? String(contentsOf: gitDir.appendingPathComponent(name), encoding: .utf8)
+            return text?.hasPrefix(LocalBranches.localRefsPrefix) == true
+        }
     }
 
     private static func gitDirectory(of checkout: Checkout, in repo: URL) async -> URL? {

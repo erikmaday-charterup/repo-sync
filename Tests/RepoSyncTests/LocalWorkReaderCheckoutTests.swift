@@ -28,7 +28,7 @@ final class LocalWorkReaderCheckoutTests: XCTestCase {
 
     private func work(
         inspect: @escaping @Sendable (String) -> Bool = { _ in true },
-        modified: @escaping @Sendable (String) -> Date? = LocalWorkReader.modificationDate
+        modified: @escaping @Sendable (String) -> Date? = { LocalWorkReader.modificationDate($0) }
     ) async -> LocalWork {
         let entry = await SyncEngine.live(RepoRef(name: "api", url: clone, owner: "acme-web", folder: clone.deletingLastPathComponent().path))
         return await LocalWorkReader.checkoutWork(repoName: "api", repo: clone, entry: entry, inspect: inspect, modified: modified)
@@ -89,31 +89,70 @@ final class LocalWorkReaderCheckoutTests: XCTestCase {
         XCTAssertEqual(tagged.items, [])
     }
 
-    func testARebaseInProgressAddsNoDetachedRow() async throws {
-        try world.git(["switch", "-c", "feature/login-form"], in: clone)
-        try write("a", to: "a.txt", in: clone)
-        try world.git(["add", "a.txt"], in: clone); try world.git(["commit", "-m", "branch side"], in: clone)
-        try world.git(["switch", "main"], in: clone)
+    private func isDetached(_ item: LocalWorkItem) -> Bool {
+        if case .detached = item.kind { return true } else { return false }
+    }
+
+    // The first commit replays cleanly and the second conflicts, so the rebase stops on a commit no branch keeps.
+    private func commitTwoThenConflict(in folder: URL) throws {
+        try write("x", to: "b.txt", in: folder)
+        try world.git(["add", "b.txt"], in: folder); try world.git(["commit", "-m", "clean side"], in: folder)
+        try write("a", to: "a.txt", in: folder)
+        try world.git(["add", "a.txt"], in: folder); try world.git(["commit", "-m", "conflicting side"], in: folder)
+    }
+
+    private func commitConflictOnMain() throws {
         try write("b", to: "a.txt", in: clone)
         try world.git(["add", "a.txt"], in: clone); try world.git(["commit", "-m", "main side"], in: clone)
+    }
+
+    func testARebaseInProgressAddsNoDetachedRow() async throws {
+        try world.git(["switch", "-c", "feature/login-form"], in: clone)
+        try commitTwoThenConflict(in: clone)
+        try world.git(["switch", "main"], in: clone)
+        try commitConflictOnMain()
         try world.git(["switch", "feature/login-form"], in: clone)
         _ = try? world.git(["rebase", "main"], in: clone)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: clone.path + "/.git/rebase-merge"))
         let found = await work()
-        XCTAssertFalse(found.items.contains { if case .detached = $0.kind { return true } else { return false } })
+        XCTAssertFalse(found.items.contains(where: isDetached))
     }
 
     func testAMidRebaseLinkedWorktreeAddsNoDetachedRowEvenWhenItsFolderIsNotRead() async throws {
         let tree = try world.folder("Elsewhere").appendingPathComponent("api-rebase")
         try world.git(["worktree", "add", "-b", "feature/login-form", tree.path], in: clone)
-        try write("a", to: "a.txt", in: tree)
-        try world.git(["add", "a.txt"], in: tree); try world.git(["commit", "-m", "branch side"], in: tree)
-        try write("b", to: "a.txt", in: clone)
-        try world.git(["add", "a.txt"], in: clone); try world.git(["commit", "-m", "main side"], in: clone)
+        try commitTwoThenConflict(in: tree)
+        try commitConflictOnMain()
         _ = try? world.git(["rebase", "main"], in: tree)
         XCTAssertTrue(FileManager.default.fileExists(atPath: tree.path + "/.git"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: clone.path + "/.git/worktrees/api-rebase/rebase-merge"))
         let found = await work(inspect: { _ in false })
         XCTAssertEqual(found.items, [])
         XCTAssertEqual(found.failures, [])
+    }
+
+    func testDetachedCommitsStayListedDuringAConflictingCherryPick() async throws {
+        try world.git(["switch", "-c", "feature/login-form"], in: clone)
+        try write("a", to: "a.txt", in: clone)
+        try world.git(["add", "a.txt"], in: clone); try world.git(["commit", "-m", "branch side"], in: clone)
+        try world.git(["switch", "--detach", "main"], in: clone)
+        try commitConflictOnMain()
+        try world.git(["commit", "--allow-empty", "-m", "loose"], in: clone)
+        _ = try? world.git(["cherry-pick", "feature/login-form"], in: clone)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: clone.path + "/.git/CHERRY_PICK_HEAD"))
+        let found = await work()
+        XCTAssertEqual(found.items.filter(isDetached).map(\.kind), [.detached(2)])
+    }
+
+    func testARebaseOfADetachedCheckoutStoppedMidwayIsStillListed() async throws {
+        try world.git(["switch", "-c", "feature/login-form"], in: clone)
+        try commitConflictOnMain()
+        try world.git(["switch", "--detach", "main"], in: clone)
+        try commitTwoThenConflict(in: clone)
+        _ = try? world.git(["rebase", "feature/login-form"], in: clone)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: clone.path + "/.git/rebase-merge"))
+        let found = await work()
+        XCTAssertEqual(found.items.filter(isDetached).map(\.kind), [.detached(1)])
     }
 
     func testADetachedLinkedWorktreeIsListedWithoutReadingItsFolder() async throws {
@@ -124,6 +163,14 @@ final class LocalWorkReaderCheckoutTests: XCTestCase {
         let found = await work(inspect: { _ in false })
         XCTAssertEqual(found.items.map(\.kind), [.detached(1)])
         XCTAssertEqual(found.items.first?.worktreeName, "api-detached")
+    }
+
+    func testADetachedLinkedWorktreeWithNoHeadIsAFailure() async throws {
+        let tree = Worktree(path: try world.folder("Elsewhere").appendingPathComponent("api-detached").path, branch: BackToMainItem.detachedLabel, head: "")
+        let entry = RepoLive(name: "api", path: clone.path, branch: "main", defaultBranch: "main", worktrees: [tree])
+        let found = await LocalWorkReader.checkoutWork(repoName: "api", repo: clone, entry: entry, inspect: { _ in false })
+        XCTAssertEqual(found.items, [])
+        XCTAssertEqual(found.failures.map(\.part), [.worktrees])
     }
 
     func testEveryStashIsCountedAndDatedByTheOldest() async throws {

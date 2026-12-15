@@ -125,4 +125,23 @@ final class LocalWorkReaderBranchTests: XCTestCase {
             LocalWorkFailure(name: "api", path: clone.path, part: .branches, reason: "fatal: not a git repository")
         ]))
     }
+
+    func testUnreadableRemotesAreTheirOwnFailureOncePerRepo() async throws {
+        for branch in ["spike/new-cache", "old/experiment"] {
+            try world.git(["switch", "-c", branch, "main"], in: clone)
+            try world.git(["commit", "--allow-empty", "-m", branch], in: clone)
+        }
+        let listing = await LocalBranches.list(in: clone)
+        try world.git(["config", "--add", "remote.origin.fetch", "::"], in: clone)   // an invalid refspec stops `git remote` but not the count
+        let found = await LocalWorkReader.branchWork(repoName: "api", repo: clone, listing: listing, proofs: [:])
+        XCTAssertEqual(found.items, [])
+        XCTAssertEqual(found.failures, [LocalWorkFailure(name: "api", path: clone.path, part: .branches, reason: LocalWorkCopy.remotesUnread)])
+    }
+
+    func testACommitCountThatCannotBeReadIsABranchesFailure() async throws {
+        let missing = LocalBranch(name: "spike/new-cache", tip: String(repeating: "f", count: 40), upstream: "", state: .none, tipDate: nil)
+        let found = await LocalWorkReader.branchWork(repoName: "api", repo: clone, listing: .listed([missing, missing]), proofs: [:])
+        XCTAssertEqual(found.items, [])
+        XCTAssertEqual(found.failures, [LocalWorkFailure(name: "api", path: clone.path, part: .branches, reason: LocalWorkCopy.commitsUncounted)])
+    }
 }
