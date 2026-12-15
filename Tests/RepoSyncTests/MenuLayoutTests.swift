@@ -76,3 +76,46 @@ final class MenuLayoutTests: XCTestCase {
         XCTAssertEqual(MenuRowAction.worktree(repoPath: "/code/acme-api").map(\.title), ["Open in Terminal", "Show in Finder", "Remove worktree…"])
     }
 }
+
+// The status line shares its row with the Sync button, so a hold line must fit the space left at normal text size.
+@MainActor
+final class StatusLineFitTests: XCTestCase {
+    private let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    private let rowSpacing: CGFloat = 10
+    private let resumeSpacing: CGFloat = 6
+
+    private var available: CGFloat {
+        let sync = NSHostingView(rootView: SyncButton().environmentObject(AppModel(mode: .preview))).fittingSize.width
+        return Metric.menuWidth - 2 * Metric.menuInset - rowSpacing - sync
+    }
+
+    private func width(_ text: String) -> CGFloat {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: TextSize.small.rawValue, weight: .regular)
+        return ceil((text as NSString).size(withAttributes: [.font: font]).width)
+    }
+
+    private func state(_ hold: SyncHold, ago: TimeInterval) -> StatusLine.State {
+        StatusLine.State(tally: RepoTally(current: 86), lastSync: now.addingTimeInterval(-ago), hold: hold)
+    }
+
+    func testEveryHoldLineFitsBesideTheSyncButtonAtItsLongest() {
+        let ages: [TimeInterval] = [59 * 60, 23 * 3600, 10 * 86_400]
+        for hold in [SyncHold.hotspot, .lowData, .lowPower] {
+            for age in ages {
+                let text = StatusLine.detail(state(hold, ago: age), now: now)
+                XCTAssertLessThanOrEqual(width(text), available, "\(text): \(width(text)) of \(available)")
+            }
+        }
+    }
+
+    func testThePauseLineFitsBesideResumeAndSyncAtItsLongest() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let noon = Date(timeIntervalSince1970: 1_699_963_200)
+        let end = noon.addingTimeInterval(12.5 * 3600)
+        let text = SyncHoldCopy.paused(.until(end), now: noon, calendar: calendar, locale: Locale(identifier: "en_US"))
+        XCTAssertEqual(text, "Paused until 12:30 AM tomorrow")
+        let resume = width(SyncHoldCopy.resume)
+        XCTAssertLessThanOrEqual(width(text) + resumeSpacing + resume, available, "\(width(text) + resumeSpacing + resume) of \(available)")
+    }
+}

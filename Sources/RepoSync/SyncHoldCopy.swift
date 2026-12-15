@@ -14,8 +14,8 @@ enum SyncHoldCopy {
     static let historyPaused = "Scheduled syncs are paused."
     private static let pausedPrefix = "Paused until"
     private static let hotspotReason = "paused on a hotspot"
-    private static let lowDataReason = "paused by Low Data Mode"
-    private static let lowPowerReason = "paused by Low Power Mode"
+    private static let lowDataReason = "paused on low data"
+    private static let lowPowerReason = "paused on low power"
     private static let noBreakSpaces = CharacterSet(charactersIn: "\u{202F}\u{00A0}")
 
     static func paused(_ pause: SyncPause, now: Date, calendar: Calendar, locale: Locale) -> String {

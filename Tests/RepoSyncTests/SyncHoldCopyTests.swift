@@ -34,8 +34,8 @@ final class SyncHoldCopyTests: XCTestCase {
 
     func testOtherHoldsGiveTheirReasonAndAPauseGivesNone() {
         XCTAssertEqual(SyncHoldCopy.reason(.hotspot), "paused on a hotspot")
-        XCTAssertEqual(SyncHoldCopy.reason(.lowData), "paused by Low Data Mode")
-        XCTAssertEqual(SyncHoldCopy.reason(.lowPower), "paused by Low Power Mode")
+        XCTAssertEqual(SyncHoldCopy.reason(.lowData), "paused on low data")
+        XCTAssertEqual(SyncHoldCopy.reason(.lowPower), "paused on low power")
         XCTAssertNil(SyncHoldCopy.reason(.paused(.untilResumed)))
     }
 

@@ -156,8 +156,8 @@ final class StatusLineTests: XCTestCase {
     }
 
     func testLowDataAndLowPowerSayWhy() {
-        XCTAssertEqual(detail(held(.lowData)), "Synced 4 min ago, paused by Low Data Mode")
-        XCTAssertEqual(detail(held(.lowPower)), "Synced 4 min ago, paused by Low Power Mode")
+        XCTAssertEqual(detail(held(.lowData)), "Synced 4 min ago, paused on low data")
+        XCTAssertEqual(detail(held(.lowPower)), "Synced 4 min ago, paused on low power")
     }
 
     func testAHoldBeforeTheFirstSyncStartsTheSentence() {
