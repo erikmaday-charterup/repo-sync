@@ -37,7 +37,7 @@ extension AppModel {
     // Detached rows and the other kinds don't come from the branch listing, so they stay as they were read.
     func refreshBranchWork(repoKeys: Set<String>) async {
         guard !isPreview, !repoKeys.isEmpty else { return }
-        let begun = localWorkReadsBegun
+        let shown = localWorkShownFromRead
         let targets = repos.filter { repoKeys.contains(RepoPaths.key($0.url.path)) }
         let listings = await concurrentMap(targets, limit: Self.inspectionConcurrency) { await LocalBranches.list(in: $0.url) }
         let reads = zip(targets, listings).map { repo, listing in
@@ -46,7 +46,7 @@ extension AppModel {
         let found = await concurrentMap(reads, limit: Self.inspectionConcurrency) { read in
             await LocalWorkReader.branchWork(repoName: read.repo.name, repo: read.repo.url, listing: read.listing, proofs: read.proofs)
         }
-        guard localWorkShownFromRead <= begun else { return }
+        guard localWorkShownFromRead == shown else { return }
         let refreshed = Set(targets.map { RepoPaths.key($0.url.path) })
         let keptItems = localWork.items.filter { !(refreshed.contains(RepoPaths.key($0.repoPath)) && Self.isBranchRow($0.kind)) }
         let keptFailures = localWork.failures.filter { !(refreshed.contains(RepoPaths.key($0.path)) && $0.part == .branches) }

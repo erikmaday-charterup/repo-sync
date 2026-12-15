@@ -128,7 +128,6 @@ Local work only reads. It runs no git command that writes, and it never pushes, 
 - Build output that isn't ignored counts as uncommitted files.
 - Submodules and unpushed tags aren't looked at.
 - A branch that tracks a remote other than `origin` can't be shown as merged, so it stays listed until it's pushed or deleted.
-- A linked worktree created with git's relative-paths option can show a "Detached" row while it's in the middle of a rebase, until the rebase ends.
 - While a rebase of a detached checkout is stopped partway, its "Detached" row counts both the original commits and the ones already replayed.
 
 ## Build from source

@@ -120,6 +120,10 @@ extension LocalWorkReader {
     private static let rebaseHeadNames = ["rebase-merge/head-name", "rebase-apply/head-name"]
     private static let originalTipNames = ["rebase-merge/orig-head", "rebase-apply/orig-head", "BISECT_START"]
     private static let commitIDLengths: Set<Int> = [40, 64]
+    private static let hexDigits = Set("0123456789abcdefABCDEF".utf8)
+    private static let pathSeparator: Character = "/"
+    private static let currentFolder = "."
+    private static let parentFolder = ".."
 
     private struct Checkout {
         let path: String
@@ -127,6 +131,18 @@ extension LocalWorkReader {
         let head: String?
         let worktreeName: String?
         let isRead: Bool
+    }
+
+    static func isCommitID(_ text: String) -> Bool {
+        commitIDLengths.contains(text.utf8.count) && text.utf8.allSatisfy(hexDigits.contains)
+    }
+
+    private enum OriginalTips {
+        case leftToBranch, read([String], complete: Bool)
+    }
+
+    private enum GitFile {
+        case text(String), missing, unreadable
     }
 
     static func modificationDate(_ path: String) -> Date? {
@@ -191,17 +207,18 @@ extension LocalWorkReader {
     private static func detachedWork(repoName: String, repo: URL, checkout: Checkout) async -> LocalWork {
         func failed(_ reason: String) -> LocalWork { LocalWork(items: [], failures: [failure(repoName, repo, .worktrees, reason)]) }
         guard let head = checkout.head else { return failed(LocalWorkCopy.commitsUnread) }
-        guard let original = await originalTips(of: checkout, in: repo) else { return LocalWork() }
+        guard case .read(let original, let complete) = await originalTips(of: checkout, in: repo) else { return LocalWork() }
+        let nothingToList = complete ? LocalWork() : failed(LocalWorkCopy.gitFolderUnread)
         let tips = [head] + original.filter { $0 != head }
         if tips.count == 1 {
             let kept = await Git.run(keepingRefs + [head] + keepingRefsLimit, in: repo, timeout: timeout)
             guard kept.ok else { return failed(RepoInspector.failureMessage(kept)) }
-            guard kept.trimmed.isEmpty else { return LocalWork() }
+            guard kept.trimmed.isEmpty else { return nothingToList }
         }
         let count = await Git.run(commitsOnNoRef + tips + noRefs, in: repo, timeout: timeout)
         guard count.ok else { return failed(RepoInspector.failureMessage(count)) }
         guard let commits = Int(count.trimmed) else { return failed(LocalWorkCopy.commitsUnread) }
-        guard commits > 0 else { return LocalWork() }
+        guard commits > 0 else { return nothingToList }
         var touched: Date?
         for tip in tips {
             let date = await Git.run(commitDate + [tip], in: repo, timeout: timeout)
@@ -211,19 +228,36 @@ extension LocalWorkReader {
         return LocalWork(items: [item(repoName, repo, checkout, .detached(commits), touched)], failures: [])
     }
 
-    // The commits a stopped rebase or a bisect moved HEAD off; nil when a rebase of a branch leaves them to that branch's own row.
-    private static func originalTips(of checkout: Checkout, in repo: URL) async -> [String]? {
-        guard let gitDir = await gitDirectory(of: checkout, in: repo) else { return [] }
-        func text(_ name: String) -> String? {
-            (try? String(contentsOf: gitDir.appendingPathComponent(name), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+    // The commits a stopped rebase or a bisect moved HEAD off, unless a rebase of a branch leaves them to that branch's own row.
+    private static func originalTips(of checkout: Checkout, in repo: URL) async -> OriginalTips {
+        guard let gitDir = await gitDirectory(of: checkout, in: repo) else { return .read([], complete: false) }
+        let headNames = rebaseHeadNames.map { gitFile(gitDir, $0) }
+        if headNames.contains(where: { if case .text(let name) = $0 { return name.hasPrefix(LocalBranches.localRefsPrefix) } else { return false } }) {
+            return .leftToBranch
         }
-        if rebaseHeadNames.contains(where: { text($0)?.hasPrefix(LocalBranches.localRefsPrefix) == true }) { return nil }
+        var unreadable = headNames.contains { if case .unreadable = $0 { return true } else { return false } }
         var tips: [String] = []
         for name in originalTipNames {
-            guard let tip = text(name), commitIDLengths.contains(tip.count), tip.allSatisfy(\.isHexDigit), await commitExists(tip, in: repo) else { continue }
-            tips.append(tip)
+            switch gitFile(gitDir, name) {
+            case .missing: continue
+            case .unreadable: unreadable = true
+            case .text(let tip):
+                guard isCommitID(tip), await commitExists(tip, in: repo) else { continue }
+                tips.append(tip)
+            }
         }
-        return tips
+        return .read(tips, complete: !unreadable)
+    }
+
+    private static func gitFile(_ gitDir: URL, _ name: String) -> GitFile {
+        do {
+            let text = try String(contentsOf: gitDir.appendingPathComponent(name), encoding: .utf8)
+            return .text(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return .missing
+        } catch {
+            return .unreadable
+        }
     }
 
     private static func gitDirectory(of checkout: Checkout, in repo: URL) async -> URL? {
@@ -235,11 +269,25 @@ extension LocalWorkReader {
         guard common.ok else { return nil }
         let admin = URL(fileURLWithPath: common.trimmed).appendingPathComponent(adminFolders, isDirectory: true)
         let folders = (try? FileManager.default.contentsOfDirectory(at: admin, includingPropertiesForKeys: nil)) ?? []
-        let target = checkout.path + "/" + dotGit
+        let target = lexicallyNormalized(checkout.path + String(pathSeparator) + dotGit)
         return folders.first { folder in
-            let text = try? String(contentsOf: folder.appendingPathComponent(adminPointer), encoding: .utf8)
-            return text?.trimmingCharacters(in: .whitespacesAndNewlines) == target
+            guard let text = try? String(contentsOf: folder.appendingPathComponent(adminPointer), encoding: .utf8) else { return false }
+            let pointer = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let absolute = pointer.first == pathSeparator ? pointer : folder.path + String(pathSeparator) + pointer
+            return lexicallyNormalized(absolute) == target
         }
+    }
+
+    // Folds `.` and `..` as text, so nothing under a worktree outside the chosen folders is touched.
+    private static func lexicallyNormalized(_ path: String) -> String {
+        let folded = path.split(separator: pathSeparator).reduce(into: [Substring]()) { parts, part in
+            switch part {
+            case Substring(currentFolder): break
+            case Substring(parentFolder): _ = parts.popLast()
+            default: parts.append(part)
+            }
+        }
+        return String(pathSeparator) + folded.joined(separator: String(pathSeparator))
     }
 
     private static func stashWork(repoName: String, repo: URL) async -> LocalWork {

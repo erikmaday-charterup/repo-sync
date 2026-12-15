@@ -177,7 +177,7 @@ final class AppModel: ObservableObject {
         return localWorkReadsBegun
     }
 
-    // A branch refresh begun before `read` began drops its rows, which are older.
+    // A branch refresh drops its rows when any read publishes while it runs.
     func publishLocalWork(_ work: LocalWork, from read: Int) {
         localWork = work
         localWorkShownFromRead = read

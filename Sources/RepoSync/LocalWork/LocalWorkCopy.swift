@@ -9,6 +9,7 @@ enum LocalWorkCopy {
     static let worktreesUnlisted = "Couldn't list the worktrees"
     static let commitsUncounted = "Couldn't count the commits"
     static let commitsUnread = "Couldn't read the commits"
+    static let gitFolderUnread = "Couldn't read a detached checkout's git folder"
     static let remotesUnread = "Couldn't read the remotes"
     static let branchUnreadable = "Couldn't read a branch"
 

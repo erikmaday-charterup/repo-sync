@@ -193,6 +193,53 @@ final class LocalWorkReaderCheckoutTests: XCTestCase {
         XCTAssertEqual(found.items.filter(isDetached).map(\.kind), [.detached(3)])
     }
 
+    func testAMidRebaseLinkedWorktreeMadeWithRelativePathsAddsNoDetachedRow() async throws {
+        let tree = try world.folder("Elsewhere").appendingPathComponent("api-rebase")
+        try world.git(["worktree", "add", "--relative-paths", "-b", "feature/login-form", tree.path], in: clone)
+        try commitTwoThenConflict(in: tree)
+        try commitConflictOnMain()
+        _ = try? world.git(["rebase", "main"], in: tree)
+        let admin = clone.path + "/.git/worktrees/api-rebase"
+        XCTAssertTrue(FileManager.default.fileExists(atPath: admin + "/rebase-merge"))
+        let pointer = try String(contentsOfFile: admin + "/gitdir", encoding: .utf8)
+        XCTAssertFalse(pointer.hasPrefix("/"))
+        let found = await work(inspect: { _ in false })
+        XCTAssertFalse(found.items.contains(where: isDetached))
+        XCTAssertEqual(found.failures, [])
+    }
+
+    private func unmatchedDetachedCheckout(head: String) throws -> RepoLive {
+        let path = try world.folder("Elsewhere").appendingPathComponent("api-unknown").path
+        let tree = Worktree(path: path, branch: BackToMainItem.detachedLabel, head: head)
+        return RepoLive(name: "api", path: clone.path, branch: "main", defaultBranch: "main", worktrees: [tree])
+    }
+
+    func testADetachedCheckoutWhoseGitFolderIsNotFoundAndWhoseHeadIsKeptIsAFailure() async throws {
+        let entry = try unmatchedDetachedCheckout(head: try world.git(["rev-parse", "main"], in: clone))
+        let found = await LocalWorkReader.checkoutWork(repoName: "api", repo: clone, entry: entry, inspect: { _ in false })
+        XCTAssertEqual(found.items, [])
+        XCTAssertEqual(found.failures.map(\.part), [.worktrees])
+        XCTAssertEqual(found.failures.map(\.reason), [LocalWorkCopy.gitFolderUnread])
+    }
+
+    func testADetachedCheckoutWhoseGitFolderIsNotFoundStillListsCommitsNothingKeeps() async throws {
+        let loose = try world.git(["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "loose"], in: clone)
+        let entry = try unmatchedDetachedCheckout(head: loose)
+        let found = await LocalWorkReader.checkoutWork(repoName: "api", repo: clone, entry: entry, inspect: { _ in false })
+        XCTAssertEqual(found.items.map(\.kind), [.detached(1)])
+        XCTAssertEqual(found.failures, [])
+    }
+
+    func testOnlyAnASCIICommitIDOfAnAllowedLengthIsAccepted() {
+        let ascii = String(repeating: "a1B2", count: 10)
+        XCTAssertTrue(LocalWorkReader.isCommitID(ascii))
+        XCTAssertTrue(LocalWorkReader.isCommitID(String(repeating: "f", count: 64)))
+        XCTAssertFalse(LocalWorkReader.isCommitID(String(repeating: "\u{FF41}", count: 40)))
+        XCTAssertFalse(LocalWorkReader.isCommitID("-" + String(repeating: "a", count: 39)))
+        XCTAssertFalse(LocalWorkReader.isCommitID(""))
+        XCTAssertFalse(LocalWorkReader.isCommitID(String(repeating: "a", count: 39)))
+    }
+
     func testADetachedLinkedWorktreeWithNoHeadIsAFailure() async throws {
         let tree = Worktree(path: try world.folder("Elsewhere").appendingPathComponent("api-detached").path, branch: BackToMainItem.detachedLabel, head: "")
         let entry = RepoLive(name: "api", path: clone.path, branch: "main", defaultBranch: "main", worktrees: [tree])

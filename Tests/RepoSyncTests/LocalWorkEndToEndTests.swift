@@ -227,6 +227,24 @@ final class LocalWorkEndToEndTests: XCTestCase {
         XCTAssertEqual(after.failures, before.failures)
     }
 
+    func testABranchRefreshDropsItsRowsWhenAReadPublishesWhileItRuns() async throws {
+        let api = try world.folder("Code").appendingPathComponent("api")
+        try world.git(["switch", "-c", "feature/login-form"], in: api)
+        try world.git(["commit", "--allow-empty", "-m", "one"], in: api)
+        world.setOffline(true)
+        let model = try await world.launch()
+        await world.settle(model)
+        XCTAssertEqual(model.localWork.items.map(\.kind), [.neverPushed(1)])
+
+        let earlier = model.beginLocalWorkRead()
+        let refresh = Task { await model.refreshBranchWork(repoKeys: [RepoPaths.key(api.path)]) }
+        await Task.yield()
+        let newer = LocalWork(items: [], failures: [LocalWorkFailure(name: "api", path: api.path, part: .stashes, reason: LocalWorkCopy.commitsUnread)])
+        model.publishLocalWork(newer, from: earlier)
+        await refresh.value
+        XCTAssertEqual(model.localWork, newer)
+    }
+
     func testOneCommitAfterAMergedPullRequestReadsAsOneCommit() async throws {
         let api = try world.folder("Code").appendingPathComponent("api")
         let tip = try world.makeLeftoverBranch("feature/login-form", in: api, org: "acme-web", name: "api", merged: .squash)
