@@ -29,6 +29,7 @@ From then on it keeps the default branch current on a schedule. It never deletes
 - It never clones a repo you didn't choose. Cloning starts only after you've looked through an organization's repos in Choose repos and pressed the button.
 - It never deletes a repo folder, and it never stashes unless you ask.
 - It never deletes a branch unless you click, and only a local branch whose commits are already on GitHub. Nothing is ever deleted on GitHub.
+- It never pushes or commits. Local work only shows what's there.
 
 ## Organizations and folders
 
@@ -98,6 +99,36 @@ git branch fix/rate-limits a1b2c3d
 Git keeps a deleted branch's commits for a while, not forever. A branch that was merged into the default branch is always there. For one merged by pull request, GitHub keeps its commits on the pull request.
 
 A branch that was pushed without tracking set up looks like it was never pushed, so it isn't listed.
+
+## Local work
+
+**Local work** in All repos lists everything that exists only on this Mac, across every repo Repo Sync knows, including excluded ones. It's an inventory to check before you replace a laptop or delete a clone, not an alarm, so someone mid-task will usually see rows. It lists:
+
+- Commits on a branch that no branch on GitHub has yet, as "3 commits not on GitHub".
+- A branch that was never pushed, as "Never pushed, 5 commits".
+- A branch whose GitHub branch is gone and that still has commits GitHub doesn't, as "3 commits not on GitHub. Its GitHub branch is gone." A branch GitHub recorded as merged isn't listed, and if you merged a pull request and then added more, only the commits after it count.
+- Commits on a detached checkout that no branch or tag keeps, as "Detached, 2 commits no branch or tag keeps".
+- Uncommitted files, including untracked ones, in a repo folder or in a worktree inside your chosen folders, as "2 uncommitted files". Ignored files aren't counted.
+- Stashes, including the ones Repo Sync made, as "2 stashes".
+
+The list is oldest first, so forgotten work is at the top and today's work is at the bottom. Age is how long it has sat: the branch's latest commit, the newest changed file, or the oldest stash. Each row gives a count, not the files or commits themselves. Right-click a row to open the repo in Terminal, Finder or your editor, or on GitHub.
+
+Anything Repo Sync can't read is listed as "Couldn't check" at the top, with the reason, never skipped. A chosen folder that is missing or that macOS won't let it read gets a row too. The empty state, "Nothing only on this Mac", appears only when nothing was found and everything was read. The filter field matches repo and branch names.
+
+The menu shows one quiet row, "3 branches have had work off GitHub for over a week" (or "1 branch has"), when at least one branch has had commits off GitHub for more than seven days. It opens the tab. Uncommitted files and stashes never trigger it, it doesn't change the menu bar icon, and it stays for as long as the branch is parked with unpushed commits.
+
+**Back to main** now says when the branch it's leaving has commits that aren't on GitHub, for example "feature/login-form has 3 commits that aren't on GitHub. They stay on that branch." Repos that move at once, with nothing to ask about, say it in the result line and in History. Back to main never moves or deletes those commits. If the count can't be read, the note is left out and the repo still moves.
+
+Local work only reads. It runs no git command that writes, and it never pushes, commits, stashes or deletes anything.
+
+### Local work limits
+
+- Whether a deleted branch was merged is as of the last sync.
+- A commit pushed to any remote counts as on GitHub, whether or not that remote is GitHub.
+- Build output that isn't ignored counts as uncommitted files.
+- Submodules and unpushed tags aren't looked at.
+- A branch that tracks a remote other than `origin` can't be shown as merged, so it stays listed until it's pushed or deleted.
+- A linked worktree created with git's relative-paths option can show a "Detached" row while it's in the middle of a rebase, until the rebase ends.
 
 ## Build from source
 
