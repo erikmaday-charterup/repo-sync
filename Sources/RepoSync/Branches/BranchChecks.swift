@@ -12,6 +12,10 @@ enum BranchChecks {
         return .neverPushed
     }
 
+    static func mergedHeads(_ pulls: [PullRequestRef]) -> [String] {
+        pulls.filter(\.merged).map(\.headSHA)
+    }
+
     static func isBehind(_ tip: String, _ head: String, in repo: URL) async -> Bool {
         guard await Git.run(["cat-file", "-e", "\(head)^{commit}"], in: repo, timeout: 10).ok else { return false }
         return await Git.run(["merge-base", "--is-ancestor", tip, head], in: repo, timeout: 10).ok
@@ -43,6 +47,7 @@ struct BranchCheck: Codable, Equatable {
     let tip: String
     let verdict: SavedVerdict
     let checked: Date
+    var mergedHeads: [String]? = nil
 }
 
 enum BranchCheckCache {

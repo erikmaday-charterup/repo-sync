@@ -23,9 +23,33 @@ extension AppModel {
             guard let check = branchChecks[BranchCheckCache.key(repoPath: repoPath, branch: branch.name)], check.tip == branch.tip else { return nil }
             let merged: Bool
             if case .merged = check.verdict { merged = true } else { merged = false }
-            return (branch.name, MergedProof(merged: merged, mergedHeads: []))
+            let heads = check.mergedHeads ?? []
+            guard merged || !heads.isEmpty else { return nil }
+            return (branch.name, MergedProof(merged: merged, mergedHeads: heads))
         }
         return Dictionary(proofs, uniquingKeysWith: { first, _ in first })
+    }
+
+    // Detached rows and the other kinds don't come from the branch listing, so they stay as they were read.
+    func refreshBranchWork(repoKeys: Set<String>) async {
+        guard !isPreview, !repoKeys.isEmpty else { return }
+        let targets = repos.filter { repoKeys.contains(RepoPaths.key($0.url.path)) }
+        let listings = await concurrentMap(targets, limit: Self.inspectionConcurrency) { await LocalBranches.list(in: $0.url) }
+        let reads = zip(targets, listings).map { repo, listing in
+            (repo: repo, listing: listing, proofs: mergedProofs(repoPath: repo.url.path, branches: Self.branches(in: listing)))
+        }
+        let found = await concurrentMap(reads, limit: Self.inspectionConcurrency) { read in
+            await LocalWorkReader.branchWork(repoName: read.repo.name, repo: read.repo.url, listing: read.listing, proofs: read.proofs)
+        }
+        let refreshed = Set(targets.map { RepoPaths.key($0.url.path) })
+        let keptItems = localWork.items.filter { !(refreshed.contains(RepoPaths.key($0.repoPath)) && Self.isBranchRow($0.kind)) }
+        let keptFailures = localWork.failures.filter { !(refreshed.contains(RepoPaths.key($0.path)) && $0.part == .branches) }
+        localWork = LocalWork(items: keptItems + found.flatMap(\.items), failures: keptFailures + found.flatMap(\.failures))
+    }
+
+    private static func isBranchRow(_ kind: LocalWorkKind) -> Bool {
+        if case .detached = kind { return false }
+        return kind.isCommits
     }
 
     private func folderFailures(_ folders: [String]) -> [LocalWorkFailure] {

@@ -123,49 +123,76 @@ extension AppModel {
     func checkLeftoverBranches(now: Date = Date()) async {
         guard !isPreview else { return }
         let synced = Dictionary(repos.filter { !$0.excluded }.map { (RepoPaths.key($0.url.path), $0) }, uniquingKeysWith: { first, _ in first })
+        let committed = Set(localWork.items.filter(\.kind.isCommits).compactMap { item in
+            item.branch.map { BranchCheckCache.key(repoPath: item.repoPath, branch: $0) }
+        })
+        let cache = branchChecks
         let asking = leftoverBranches.compactMap { branch -> (LeftoverBranch, RepoRef)? in
             let key = RepoPaths.key(branch.repoPath)
-            guard branch.verdict == .notChecked || branch.verdict == .couldNotCheck, !unlistedWorktreeRepos.contains(key),
-                  let repo = synced[key] else { return nil }
+            guard !unlistedWorktreeRepos.contains(key), let repo = synced[key] else { return nil }
+            if Self.isSettledByAnswer(branch.verdict) { return (branch, repo) }
+            guard Self.isKeptWhateverTheAnswer(branch.verdict), committed.contains(BranchCheckCache.key(branch)),
+                  BranchCheckCache.verdict(for: branch, in: cache, now: now) == nil else { return nil }
             return (branch, repo)
         }
         let answers = asking.isEmpty ? [] : await ask(about: asking)
         var updated = branchChecks
-        for (branch, verdict) in answers {
-            guard let saved = SavedVerdict(verdict) else { continue }
-            updated[BranchCheckCache.key(branch)] = BranchCheck(tip: branch.tip, verdict: saved, checked: now)
+        for answer in answers {
+            guard let saved = SavedVerdict(answer.verdict) else { continue }
+            updated[BranchCheckCache.key(answer.branch)] = BranchCheck(tip: answer.branch.tip, verdict: saved, checked: now, mergedHeads: answer.mergedHeads)
         }
-        let answered = Dictionary(answers.map { (BranchCheckCache.key($0.0), $0) }, uniquingKeysWith: { first, _ in first })
+        let settling = answers.filter { Self.isSettledByAnswer($0.branch.verdict) }
+        let answered = Dictionary(settling.map { (BranchCheckCache.key($0.branch), $0) }, uniquingKeysWith: { first, _ in first })
         // A branch not asked about this sync keeps the failure it had.
         let unasked = failedBranchTips.filter { answered[$0.key] == nil }
         failedBranchTips = unasked.merging(
-            answers.filter { $0.1 == .couldNotCheck }.map { (BranchCheckCache.key($0.0), $0.0.tip) }, uniquingKeysWith: { _, new in new }
+            settling.filter { $0.verdict == .couldNotCheck }.map { (BranchCheckCache.key($0.branch), $0.branch.tip) }, uniquingKeysWith: { _, new in new }
         )
         leftoverBranches = leftoverBranches.map { branch in
-            guard let answer = answered[BranchCheckCache.key(branch)], answer.0.tip == branch.tip else { return branch }
+            guard Self.isSettledByAnswer(branch.verdict), let answer = answered[BranchCheckCache.key(branch)], answer.branch.tip == branch.tip else {
+                return branch
+            }
             var settled = branch
-            settled.verdict = answer.1
+            settled.verdict = answer.verdict
             return settled
         }
         let kept = BranchCheckCache.pruned(updated, keeping: leftoverBranches)
         guard kept != branchChecks else { return }
         branchChecks = kept
         branchCheckStore.save(kept)
+        let savedRepos = answers.filter { SavedVerdict($0.verdict) != nil }.map { RepoPaths.key($0.branch.repoPath) }
+        await refreshBranchWork(repoKeys: Set(savedRepos))
+    }
+
+    private static func isSettledByAnswer(_ verdict: BranchVerdict) -> Bool {
+        verdict == .notChecked || verdict == .couldNotCheck
+    }
+
+    // Asked about only so local work can leave merged work out; no answer ever makes such a branch deletable.
+    private static func isKeptWhateverTheAnswer(_ verdict: BranchVerdict) -> Bool {
+        verdict == .checkedOut || verdict == .inWorktree || verdict == .hasStash
+    }
+
+    private struct BranchAnswer {
+        let branch: LeftoverBranch
+        let verdict: BranchVerdict
+        let mergedHeads: [String]
     }
 
     // With no token it asks nothing. Once GitHub can't be reached, no further lookup starts; the branches left are asked at the next sync.
-    private func ask(about asking: [(LeftoverBranch, RepoRef)]) async -> [(LeftoverBranch, BranchVerdict)] {
+    private func ask(about asking: [(LeftoverBranch, RepoRef)]) async -> [BranchAnswer] {
         guard let client = await githubClient() else { return [] }
         let reach = ReachLost()
-        let answers = await concurrentMap(asking, limit: Self.pullRequestConcurrency) { branch, repo -> (LeftoverBranch, BranchVerdict)? in
+        let answers = await concurrentMap(asking, limit: Self.pullRequestConcurrency) { branch, repo -> BranchAnswer? in
             guard !reach.lost else { return nil }
             do {
                 let pulls = try await client.closedPullRequests(owner: repo.movedTo ?? repo.owner, repo: repo.renamedTo ?? repo.githubName, head: branch.upstream)
-                return (branch, await BranchChecks.verdict(tip: branch.tip, pulls: pulls) { await BranchChecks.isBehind($0, $1, in: repo.url) })
+                let verdict = await BranchChecks.verdict(tip: branch.tip, pulls: pulls) { await BranchChecks.isBehind($0, $1, in: repo.url) }
+                return BranchAnswer(branch: branch, verdict: verdict, mergedHeads: BranchChecks.mergedHeads(pulls))
             } catch {
                 if error is URLError { reach.lost = true }
                 self.log("Couldn't check \(branch.name) in \(branch.repoName) with GitHub: \(Self.describe(error))")
-                return (branch, .couldNotCheck)
+                return BranchAnswer(branch: branch, verdict: .couldNotCheck, mergedHeads: [])
             }
         }
         return answers.compactMap { $0 }

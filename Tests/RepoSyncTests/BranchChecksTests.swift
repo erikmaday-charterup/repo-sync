@@ -101,4 +101,25 @@ final class BranchChecksTests: XCTestCase {
         XCTAssertEqual(BranchCheckCache.settled([branch], worktreesListed: true, cache: [:], failedTips: [key: a], now: now).map(\.verdict), [.couldNotCheck])
         XCTAssertEqual(BranchCheckCache.settled([branch], worktreesListed: true, cache: [:], failedTips: [key: b], now: now).map(\.verdict), [.notChecked])
     }
+
+    func testAnAnswerSavedBeforeMergedHeadsExistedStillLoads() throws {
+        let old = #"{"/code/api\nfeature/x":{"tip":"aaaa","verdict":{"merged":{"_0":88}},"checked":0}}"#
+        let decoded = try JSONDecoder().decode([String: BranchCheck].self, from: Data(old.utf8))
+        XCTAssertEqual(decoded.values.first?.mergedHeads, nil)
+        XCTAssertEqual(decoded.values.first?.verdict, .merged(88))
+    }
+
+    func testAnAnswerWithMergedHeadsStillLoadsInTheOlderShape() throws {
+        struct OlderCheck: Decodable, Equatable { let tip: String; let verdict: SavedVerdict; let checked: Date }
+        let saved = BranchCheck(tip: a, verdict: .neverPushed, checked: Date(timeIntervalSinceReferenceDate: 0), mergedHeads: [b])
+        let data = try JSONEncoder().encode(["key": saved])
+        let older = try JSONDecoder().decode([String: OlderCheck].self, from: data)
+        XCTAssertEqual(older["key"], OlderCheck(tip: a, verdict: .neverPushed, checked: Date(timeIntervalSinceReferenceDate: 0)))
+    }
+
+    func testMergedHeadsAreTheLastCommitOfEveryMergedPullRequest() {
+        let unmerged = PullRequestRef(number: 12, headSHA: c, merged: false)
+        XCTAssertEqual(BranchChecks.mergedHeads([merged(40, a), unmerged, merged(57, b)]), [a, b])
+        XCTAssertEqual(BranchChecks.mergedHeads([unmerged]), [])
+    }
 }

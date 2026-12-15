@@ -22,6 +22,11 @@ final class LocalWorkEndToEndTests: XCTestCase {
         try await super.tearDown()
     }
 
+    private func sync(_ model: AppModel) async {
+        await model.syncNow()?.value
+        await world.settle(model)
+    }
+
     private func org(leftIn: [String]) -> OrgFolder {
         OrgFolder(owner: "acme-web", folderPath: world.path("Code"), enabled: true, clones: true, leftIn: leftIn)
     }
@@ -80,5 +85,58 @@ final class LocalWorkEndToEndTests: XCTestCase {
         let model = try await world.launch()
         await world.settle(model)
         XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.mergedIntoDefault("main")])
+    }
+
+    func testASquashMergedBranchStillCheckedOutLeavesLocalWorkAndStaysUndeletable() async throws {
+        let api = try world.folder("Code").appendingPathComponent("api")
+        let tip = try world.makeLeftoverBranch("feature/login-form", in: api, org: "acme-web", name: "api", merged: .squash)
+        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, merged: true)
+        try world.git(["switch", "feature/login-form"], in: api)
+        world.setOffline(true)
+        let model = try await world.launch()
+        await world.settle(model)
+        XCTAssertEqual(model.localWork.items.map(\.kind), [.goneOnGitHub(1)])
+        world.setOffline(false)
+        await sync(model)
+        XCTAssertEqual(model.localWork.items, [])
+        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.checkedOut])
+        XCTAssertEqual(model.deletableBranches, [])
+        let asked = world.pullRequestLookups
+        await sync(model)
+        XCTAssertEqual(world.pullRequestLookups, asked)
+    }
+
+    func testOneCommitAfterAMergedPullRequestReadsAsOneCommit() async throws {
+        let api = try world.folder("Code").appendingPathComponent("api")
+        let tip = try world.makeLeftoverBranch("feature/login-form", in: api, org: "acme-web", name: "api", merged: .squash)
+        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, merged: true)
+        try world.git(["switch", "feature/login-form"], in: api)
+        try world.git(["commit", "--allow-empty", "-m", "after the merge"], in: api)
+        let model = try await world.launch()
+        await sync(model)
+        XCTAssertEqual(model.localWork.items.map(\.kind), [.goneOnGitHub(1)])
+        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.checkedOut])
+    }
+
+    func testOfflineAGoneBranchStaysListed() async throws {
+        let api = try world.folder("Code").appendingPathComponent("api")
+        let tip = try world.makeLeftoverBranch("feature/login-form", in: api, org: "acme-web", name: "api", merged: .squash)
+        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, merged: true)
+        try world.git(["switch", "feature/login-form"], in: api)
+        world.setOffline(true)
+        let model = try await world.launch()
+        await sync(model)
+        XCTAssertEqual(model.localWork.items.count, 1)
+        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.checkedOut])
+    }
+
+    func testALeftoverThatCleanupCanDeleteIsNotInLocalWork() async throws {
+        let api = try world.folder("Code").appendingPathComponent("api")
+        let tip = try world.makeLeftoverBranch("feature/login-form", in: api, org: "acme-web", name: "api", merged: .squash)
+        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, merged: true)
+        let model = try await world.launch()
+        await sync(model)
+        XCTAssertEqual(model.deletableBranches.map(\.name), ["feature/login-form"])
+        XCTAssertEqual(model.localWork.items, [])
     }
 }
