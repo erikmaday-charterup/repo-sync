@@ -10,7 +10,7 @@ final class ScopeTabsTests: XCTestCase {
 
     func testTheTabsReadInOrderWithTheirOwnCounts() {
         let tabs = ScopeTabCopy.tabs(
-            ScopeCounts(all: 86, notPulled: 2, offMain: 3, worktrees: 4, branches: 5, localWork: 6, archived: 7), offTitle: "Off main"
+            ScopeCounts(all: 86, notPulled: 2, offMain: 3, worktrees: 4, branches: 5, localWork: 6, archived: 7), defaultBranches: ["main"]
         )
 
         XCTAssertEqual(tabs.map(\.scope), [.all, .notPulled, .offMain, .worktrees, .branches, .localWork, .archived])
@@ -19,8 +19,8 @@ final class ScopeTabsTests: XCTestCase {
     }
 
     func testTheArchivedTabShowsOnlyWhileSomethingIsArchived() {
-        XCTAssertFalse(ScopeTabCopy.tabs(counts(archived: 0), offTitle: "Off main").contains { $0.scope == .archived })
-        XCTAssertTrue(ScopeTabCopy.tabs(counts(archived: 1), offTitle: "Off main").contains { $0.scope == .archived })
+        XCTAssertFalse(ScopeTabCopy.tabs(counts(archived: 0), defaultBranches: ["main"]).contains { $0.scope == .archived })
+        XCTAssertTrue(ScopeTabCopy.tabs(counts(archived: 1), defaultBranches: ["main"]).contains { $0.scope == .archived })
     }
 
     func testVoiceOverReadsTheTitleThenTheCount() {
@@ -28,10 +28,20 @@ final class ScopeTabsTests: XCTestCase {
         XCTAssertEqual(ScopeTabCopy.accessibilityLabel(ScopeTabItem(scope: .all, title: "All", count: 0)), "All, 0")
     }
 
+    func testTheOffTabIsShortWhenDefaultBranchesDifferButSpeaksInFull() {
+        let mixed = ScopeTabCopy.offTab(defaultBranches: ["main", "master"], count: 120)
+        XCTAssertEqual(mixed.title, "Off default")
+        XCTAssertEqual(ScopeTabCopy.accessibilityLabel(mixed), "Off the default branch, 120")
+
+        let shared = ScopeTabCopy.offTab(defaultBranches: ["main", "main"], count: 3)
+        XCTAssertEqual(shared.title, "Off main")
+        XCTAssertEqual(ScopeTabCopy.accessibilityLabel(shared), "Off main, 3")
+        XCTAssertEqual(BackToMainLabel.offTitle(defaultBranches: ["main", "master"]), "Off the default branch")
+    }
+
     @MainActor
     func testTheMinimumWidthFitsSevenTabsWithThreeDigitCountsAndTheSmallestFilter() {
-        let widest = BackToMainLabel.offTitle(defaultBranches: ["main", "master"])
-        let tabs = ScopeTabCopy.tabs(counts(archived: 888, each: 888), offTitle: widest)
+        let tabs = ScopeTabCopy.tabs(counts(archived: 888, each: 888), defaultBranches: ["main", "master"])
         XCTAssertEqual(tabs.count, RepoScope.allCases.count)
 
         let tabsWidth = NSHostingView(rootView: ScopeTabs(selection: .constant(.all), tabs: tabs)).fittingSize.width

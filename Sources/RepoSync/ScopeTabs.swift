@@ -4,6 +4,14 @@ struct ScopeTabItem: Equatable {
     let scope: RepoScope
     let title: String
     let count: Int
+    let spokenTitle: String
+
+    init(scope: RepoScope, title: String, count: Int, spokenTitle: String? = nil) {
+        self.scope = scope
+        self.title = title
+        self.count = count
+        self.spokenTitle = spokenTitle ?? title
+    }
 }
 
 struct ScopeCounts {
@@ -20,16 +28,24 @@ enum ScopeTabCopy {
     static let all = "All"
     static let notPulled = "Not pulled"
     static let worktrees = "Worktrees"
+    static let offDefault = "Off default"
 
     static func accessibilityLabel(_ tab: ScopeTabItem) -> String {
-        "\(tab.title), \(tab.count)"
+        "\(tab.spokenTitle), \(tab.count)"
     }
 
-    static func tabs(_ counts: ScopeCounts, offTitle: String) -> [ScopeTabItem] {
+    // Only the tab is shortened; VoiceOver and the menu keep the full title.
+    static func offTab(defaultBranches: [String], count: Int) -> ScopeTabItem {
+        let full = BackToMainLabel.offTitle(defaultBranches: defaultBranches)
+        let shared = Set(defaultBranches).count == 1
+        return ScopeTabItem(scope: .offMain, title: shared ? full : offDefault, count: count, spokenTitle: full)
+    }
+
+    static func tabs(_ counts: ScopeCounts, defaultBranches: [String]) -> [ScopeTabItem] {
         let always = [
             ScopeTabItem(scope: .all, title: all, count: counts.all),
             ScopeTabItem(scope: .notPulled, title: notPulled, count: counts.notPulled),
-            ScopeTabItem(scope: .offMain, title: offTitle, count: counts.offMain),
+            offTab(defaultBranches: defaultBranches, count: counts.offMain),
             ScopeTabItem(scope: .worktrees, title: worktrees, count: counts.worktrees),
             ScopeTabItem(scope: .branches, title: BranchCopy.scopeTitle, count: counts.branches),
             ScopeTabItem(scope: .localWork, title: LocalWorkCopy.scopeTitle, count: counts.localWork)

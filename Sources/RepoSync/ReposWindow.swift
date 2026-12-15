@@ -218,7 +218,7 @@ enum RepoScope: String, CaseIterable, Identifiable {
 }
 
 struct ReposView: View {
-    static let minimumWidth: CGFloat = 910
+    static let minimumWidth: CGFloat = 840
     @EnvironmentObject private var model: AppModel
     @State private var scope: RepoScope
     @State private var query: String
@@ -237,7 +237,7 @@ struct ReposView: View {
 
         VStack(spacing: 0) {
             HStack(spacing: Toolbar.spacing) {
-                ScopeTabs(selection: $scope, tabs: ScopeTabCopy.tabs(counts(all), offTitle: offTitle))
+                ScopeTabs(selection: $scope, tabs: ScopeTabCopy.tabs(counts(all), defaultBranches: offDefaultBranches))
 
                 Spacer(minLength: 0)
 
@@ -431,9 +431,9 @@ struct ReposView: View {
         .width(min: widths.worktrees.min, ideal: widths.worktrees.ideal, max: widths.worktrees.max)
     }
 
-    private var offTitle: String {
+    private var offDefaultBranches: [String] {
         let off = model.live.filter(\.isOffDefault)
-        return BackToMainLabel.offTitle(defaultBranches: (off.isEmpty ? model.live : off).map(\.defaultBranch))
+        return (off.isEmpty ? model.live : off).map(\.defaultBranch)
     }
 
     private var rows: [RepoTableRow] {
