@@ -48,11 +48,20 @@ Settings has one row per organization, with a switch and a folder.
 
 The update keeps everything as it was until you choose: the same repos sync from the same folder and nothing moves. If you're in two or more organizations, Repo Sync shows the new choice once. Nothing changes until you press Continue, and Not now leaves it for Settings.
 
-## Offline and asleep
+## When it waits
 
 With no network, Repo Sync goes quiet instead of reporting errors. It retries on its own and catches up when the connection returns.
 
 The same goes for a sync that loses GitHub partway or that your Mac sleeps through. The repos it couldn't reach keep what the last full sync said, and it tries again soon. A repo that alone couldn't reach GitHub gets a second try before it's listed. Scheduled syncs wait while your Mac is asleep, including the short wakes macOS makes on its own with the display off.
+
+You can also hold scheduled syncs back yourself. Open the **...** menu and choose **Pause syncing**: for 1 hour, until 8 AM tomorrow, or until you resume. While paused, the line under the headline says when it ends, with a **Resume** button, and the cards in the menu bar icon are drawn faint. A pause survives a restart. When it ends, or when you resume, a sync that is due starts.
+
+Two things wait on their own, and both are on by default after updating. Turn them off in Settings, under Schedule.
+
+- **Wait in Low Power Mode** holds scheduled syncs until 24 hours after the last one that worked, so repos still sync once a day. The menu says "paused on low power".
+- **Wait on hotspots** holds scheduled syncs while macOS marks the connection as an iPhone or iPad hotspot, or as Low Data Mode. The menu says "paused on a hotspot" or "paused on low data". A due sync starts a few seconds after the Mac joins another network. Some other phones' hotspots look like ordinary Wi-Fi to macOS, so Repo Sync can't tell and keeps syncing on them. Pause by hand there.
+
+A hold stops scheduled syncs only. The Sync button, **Sync this repo**, and the sync that follows a change in Settings always run. A sync that is already running finishes.
 
 ## The window
 
@@ -73,6 +82,16 @@ A repo moved to an organization you haven't added keeps syncing and says where i
 ## Opening a repo
 
 Right-click a repo or worktree to open it in Terminal, Finder, your editor, or on GitHub. Repo Sync finds the common editors installed on your Mac. If you have more than one, pick which in Settings under **Open repos in**.
+
+## Syncing one repo
+
+Right-click a repo, in the menu or in the window, and choose **Sync this repo** to pull just that one. It follows the same rules as a scheduled sync, and the result line says what happened, such as "acme-web pulled 3 commits". It works while syncing is paused. It doesn't change the schedule or the last sync time. It isn't offered for excluded or deleted repos, worktrees, or several repos at once.
+
+## Arrow keys and dragging
+
+In the menu, the up and down arrows move through repos, worktrees, stashes and Show all rows. Return opens the highlighted repo or worktree in your chosen editor, or in Terminal when there is none, opens Restore for a stash, and expands a Show all row.
+
+Drag a repo from the menu or the All repos window onto Terminal, an editor or a file dialog to hand it that folder. In the window, dragging from several selected repos carries all of them, and Shift-click selects a range. Dropping always makes a copy, including in Finder. A repo's folder is never moved.
 
 ## Updates
 
@@ -167,7 +186,11 @@ Repo Sync never changes your git or gh setup on its own; it only tells you what 
 "~/Applications/Repo Sync.app/Contents/MacOS/RepoSync" --sync-once ~/Code
 ```
 
-The log is at `~/Library/Logs/RepoSync.log`.
+The log is at `~/Library/Logs/RepoSync.log`. **Open log** in the **...** menu opens it.
+
+## Reporting a problem
+
+**Copy diagnostics**, next to Open log in the **...** menu, copies a plain-text summary you can paste into an issue: versions of the app, macOS, git and gh, whether gh and git are signed in, your schedule and any pause or hold, counts of repos by state, and the reason for each failure. Repo, organization and branch names are replaced with "repo 1", "organization 1" and "branch 1". Links, folder paths and anything in quotes in a git error are replaced too. It has no log lines, account name or Mac name. Names are left out, but a git error can still carry an ordinary word from a folder or server name, so give it a glance before you post it.
 
 ## Trying changes safely
 
