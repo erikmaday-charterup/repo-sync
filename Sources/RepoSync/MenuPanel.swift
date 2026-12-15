@@ -156,7 +156,7 @@ private struct StatusHeader: View {
                     }
                     .lineLimit(1)
                     .monospacedDigit()
-                    Spacer(minLength: 0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     SyncButton()
                 }
                 .frame(minHeight: Glass.controlHeight)

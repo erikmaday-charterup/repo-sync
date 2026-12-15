@@ -56,14 +56,12 @@ extension ButtonStyle where Self == PillButtonStyle {
     static func pill(_ kind: PillButtonStyle.Kind) -> PillButtonStyle { PillButtonStyle(kind: kind) }
 }
 
-// An inline action: plain blue text, underlined when pointed at or focused.
+// An inline action: plain blue text that fills with a light tint of its own colour when pointed at, pressed or focused.
 struct TextButton: View {
     let title: String
     var truncates = false
     var destructive = false
     let action: () -> Void
-    @State private var hovering = false
-    @Environment(\.isEnabled) private var isEnabled
     @FocusState private var isFocused: Bool
 
     init(title: String, truncates: Bool = false, destructive: Bool = false, action: @escaping () -> Void) {
@@ -81,19 +79,57 @@ struct TextButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .underline((hovering || isFocused) && isEnabled)
-                .font(.ui(.small, .medium))
-                .foregroundStyle(Self.color(enabled: isEnabled, destructive: destructive))
                 .lineLimit(1)
                 // A title built from repo and branch names truncates instead of widening the panel past its edges.
                 .fixedSize(horizontal: !truncates, vertical: false)
-                .frame(height: Metric.textAction)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TextButtonStyle(destructive: destructive, isFocused: isFocused))
         .layoutPriority(truncates ? 1 : 0)
         .focused($isFocused)
-        .onHover { hovering = $0 }
+    }
+}
+
+private struct TextButtonStyle: ButtonStyle {
+    let destructive: Bool
+    let isFocused: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        Fill(destructive: destructive, isFocused: isFocused, configuration: configuration)
+    }
+
+    private struct Fill: View {
+        // Buttons side by side are 12 apart, so two fills never touch.
+        private static let overhang: CGFloat = 5
+        private static let pointedOpacity = 0.12
+        private static let pressedOpacity = 0.20
+
+        let destructive: Bool
+        let isFocused: Bool
+        let configuration: Configuration
+        @Environment(\.isEnabled) private var isEnabled
+        @State private var hovering = false
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: Radius.s)
+            let color = TextButton.color(enabled: isEnabled, destructive: destructive)
+            configuration.label
+                .font(.ui(.small, .medium))
+                .foregroundStyle(color)
+                .padding(.horizontal, Self.overhang)
+                .frame(height: Metric.textAction)
+                .background(shape.fill(color.opacity(fillOpacity)))
+                .contentShape(shape)
+                .contentShape(.focusEffect, shape)
+                .onHover { hovering = $0 }
+                // The fill reaches past the text, which stays lined up with what's around it.
+                .padding(.horizontal, -Self.overhang)
+        }
+
+        private var fillOpacity: Double {
+            guard isEnabled else { return 0 }
+            if configuration.isPressed { return Self.pressedOpacity }
+            return hovering || isFocused ? Self.pointedOpacity : 0
+        }
     }
 }
 
