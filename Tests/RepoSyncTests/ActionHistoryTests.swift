@@ -137,8 +137,8 @@ final class ActionHistoryTests: XCTestCase {
         XCTAssertEqual(ActionSummary.deletedStash(branch: "fix/a", repo: "api"), "Deleted the stash from fix/a in api.")
         XCTAssertEqual(ActionSummary.worktreeChanged(folder: "api-fix"), "api-fix changed while this was open, so nothing was removed.")
         XCTAssertEqual(
-            ActionSummary.worktreeNotRemoved(branch: "fix/a", repo: "api", reason: WorktreeRemoval.holdsRepo),
-            "Couldn't remove the fix/a worktree from api. Another repo is inside its folder."
+            ActionSummary.worktreeNotRemoved(branch: "fix/a", repo: "api", reason: WorktreeRemoval.repoInside(at: ".claude/worktrees/fix")),
+            "Couldn't remove the fix/a worktree from api. Another repo is inside its folder, at .claude/worktrees/fix."
         )
         XCTAssertEqual(
             ActionSummary.worktreeNotRemoved(branch: "fix/a", repo: "api", reason: WorktreeRemoval.notSearched),

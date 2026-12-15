@@ -3,7 +3,6 @@ import XCTest
 
 final class NestedReposTests: XCTestCase {
     private static let hidden = ".claude"
-    private static let ignored = [hidden + "/"]
 
     private var sandbox: TestRepos!
     private var repo: URL!
@@ -27,9 +26,9 @@ final class NestedReposTests: XCTestCase {
     private func inside(_ relative: String) -> URL { folder.appendingPathComponent(relative) }
 
     private func check(
-        _ ignored: [String] = NestedReposTests.ignored, others: [String] = [], timeLimit: TimeInterval = NestedRepos.timeLimit
+        others: [String] = [], timeLimit: TimeInterval = NestedRepos.timeLimit
     ) async -> NestedRepos.Finding {
-        await NestedRepos.check(folder: folder, ignored: ignored, otherWorktrees: others, timeLimit: timeLimit)
+        await NestedRepos.check(folder: folder, otherWorktrees: others, timeLimit: timeLimit)
     }
 
     @discardableResult
@@ -67,14 +66,14 @@ final class NestedReposTests: XCTestCase {
     func testAListedWorktreeIsFoundByItsPathAlone() async throws {
         try sandbox.git(["worktree", "add", "-q", "-b", "inner", inside("trees/inner").path], in: repo)
         let others = await SyncEngine.worktrees(in: repo).map(\.path).filter { !$0.hasSuffix("/api-fix") }
-        let found = await check([], others: others)
+        let found = await check(others: others)
         XCTAssertEqual(found, .worktree("trees/inner"))
     }
 
     func testAListedWorktreeWhoseFolderIsGoneOrThatOnlySharesTheStartOfTheNameIsNotInside() async throws {
         let beside = folder.path + "-2"
         try FileManager.default.createDirectory(atPath: beside, withIntermediateDirectories: true)
-        let found = await check([], others: [folder.appendingPathComponent("gone").path, beside, repo.path])
+        let found = await check(others: [folder.appendingPathComponent("gone").path, beside, repo.path])
         XCTAssertEqual(found, .none)
     }
 
@@ -167,15 +166,147 @@ final class NestedReposTests: XCTestCase {
         XCTAssertEqual(unpushed, .work(".claude/api/lib"))
     }
 
+    // MARK: Branches, tags and shallow clones
+
+    func testATagOnlyOnThisMacDoesNotExcuseABranch() async throws {
+        let nested = try nestedClone(".claude/api")
+        try sandbox.git(["commit", "-q", "--allow-empty", "-m", "only here"], in: nested)
+        try sandbox.git(["tag", "before-cleanup"], in: nested)
+        let found = await check()
+        XCTAssertEqual(found, .work(".claude/api"))
+    }
+
+    func testAShallowCloneOfATagIsNotInTheWay() async throws {
+        try sandbox.git(["tag", "v1"], in: repo)
+        try sandbox.git(["push", "-q", "origin", "v1"], in: repo)
+        let source = "file://" + sandbox.remotes.appendingPathComponent("api.git").path
+        let nested = inside(".claude/api")
+        try sandbox.git(["-c", "advice.detachedHead=false", "clone", "-q", "--depth", "1", "--branch", "v1", source, nested.path], in: sandbox.root)
+        XCTAssertEqual(try sandbox.git(["rev-parse", "--is-shallow-repository"], in: nested), "true")
+        XCTAssertEqual(try sandbox.git(["for-each-ref", "--format=%(refname)"], in: nested), "refs/tags/v1")
+        let found = await check()
+        XCTAssertEqual(found, .none)
+    }
+
+    // MARK: Worktrees of a repo inside
+
+    func testARepoInsideWithAWorktreeElsewhereIsWork() async throws {
+        let nested = try nestedClone(".claude/api")
+        let elsewhere = sandbox.root.appendingPathComponent("elsewhere")
+        try sandbox.git(["worktree", "add", "-q", "--detach", elsewhere.path], in: nested)
+        let found = await check()
+        XCTAssertEqual(found, .work(".claude/api"))
+
+        try FileManager.default.removeItem(at: elsewhere)
+        let gone = await check()
+        XCTAssertEqual(gone, .none)
+    }
+
+    func testAWorktreeInsideAFoundReposGitFolderIsFound() async throws {
+        let nested = try nestedClone(".claude/api")
+        try sandbox.git(["worktree", "add", "-q", "--detach", nested.appendingPathComponent(".git/trees/fix").path], in: nested)
+        let found = await check()
+        XCTAssertEqual(found, .worktree(".claude/api/.git/trees/fix"))
+    }
+
     // MARK: Bare repos
 
-    func testABareCopyOfARemoteIsNotInTheWayButOneWithNoRemoteIs() async throws {
-        try sandbox.git(["clone", "-q", "--mirror", "\(TestRepos.remoteURLPrefix)api.git", inside(".claude/api.git").path], in: sandbox.root)
+    private func bareClone(_ relative: String, _ option: String) throws -> URL {
+        let url = inside(relative)
+        try sandbox.git(["clone", "-q", option, "\(TestRepos.remoteURLPrefix)api.git", url.path], in: sandbox.root)
+        return url
+    }
+
+    func testAMirrorOfARemoteIsNotInTheWayButABareRepoWithNoRemoteIs() async throws {
+        _ = try bareClone(".claude/api.git", "--mirror")
         let mirror = await check()
         XCTAssertEqual(mirror, .none)
         try sandbox.git(["init", "-q", "--bare", inside(".claude/mine.git").path], in: sandbox.root)
         let own = await check()
         XCTAssertEqual(own, .work(".claude/mine.git"))
+    }
+
+    func testAWorktreeInsideABareRepoIsFound() async throws {
+        let bare = try bareClone(".claude/proj", "--bare")
+        try sandbox.git(["worktree", "add", "-q", "-b", "feat", bare.appendingPathComponent("feat").path], in: bare)
+        let found = await check()
+        XCTAssertEqual(found, .worktree(".claude/proj/feat"))
+    }
+
+    func testAMirrorWithAWorktreeElsewhereIsWork() async throws {
+        let mirror = try bareClone(".claude/api.git", "--mirror")
+        try sandbox.git(["worktree", "add", "-q", "--detach", sandbox.root.appendingPathComponent("elsewhere").path], in: mirror)
+        let found = await check()
+        XCTAssertEqual(found, .work(".claude/api.git"))
+    }
+
+    func testABareRepoWithARemoteIsWorkWhenItsCommitsAreOnNoRemote() async throws {
+        let bare = try bareClone(".claude/api.git", "--bare")
+        try sandbox.git(["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"], in: bare)
+        try sandbox.git(["fetch", "-q"], in: bare)
+        let pushed = await check()
+        XCTAssertEqual(pushed, .none)
+
+        let commit = try sandbox.git(["commit-tree", "-p", "main", "-m", "only here", "main^{tree}"], in: bare)
+        try sandbox.git(["update-ref", "refs/heads/spike", commit], in: bare)
+        let unpushed = await check()
+        XCTAssertEqual(unpushed, .work(".claude/api.git"))
+    }
+
+    // MARK: Folders git tracks
+
+    private func trackFolder(_ name: String) throws -> URL {
+        let url = inside(name)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        try write("tracked", to: url.appendingPathComponent("readme.txt"))
+        try sandbox.git(["add", name], in: folder)
+        try sandbox.git(["commit", "-q", "-m", "Track \(name)"], in: folder)
+        return url
+    }
+
+    func testARepoMadeInATrackedFolderIsFound() async throws {
+        let tools = try trackFolder("tools")
+        try sandbox.git(["init", "-q"], in: tools)
+        try sandbox.git(["add", "."], in: tools)
+        try sandbox.git(["commit", "-q", "-m", "only here"], in: tools)
+        XCTAssertEqual(try sandbox.git(["status", "--porcelain", "--ignored"], in: folder), "")
+        let found = await check()
+        XCTAssertEqual(found, .work("tools"))
+    }
+
+    func testARepoAddedAsALinkIsFound() async throws {
+        let nested = try nestedClone("lib")
+        try sandbox.git(["-c", "advice.addEmbeddedRepo=false", "add", "lib"], in: folder)
+        try sandbox.git(["commit", "-q", "-m", "Add lib"], in: folder)
+        let clean = await check()
+        XCTAssertEqual(clean, .none)
+        try write("draft", to: nested.appendingPathComponent("notes.txt"))
+        let found = await check()
+        XCTAssertEqual(found, .work("lib"))
+    }
+
+    func testTheFoldersOwnSubmodulesAreSkippedButAWorktreeInsideOneIsNot() async throws {
+        try sandbox.git(["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", "\(TestRepos.remoteURLPrefix)api.git", "lib"], in: folder)
+        try sandbox.git(["commit", "-q", "-m", "Add lib"], in: folder)
+        let lib = inside("lib")
+        try write("draft", to: lib.appendingPathComponent("notes.txt"))
+        let own = await check()
+        XCTAssertEqual(own, .none)
+
+        try sandbox.git(["worktree", "add", "-q", "--detach", lib.appendingPathComponent("trees/fix").path], in: lib)
+        let withWorktree = await check()
+        XCTAssertEqual(withWorktree, .worktree("lib/trees/fix"))
+    }
+
+    func testARepoWhoseGitFolderIsKeptElsewhereIsASeparateRepo() async throws {
+        let nested = try nestedClone("lib")
+        let kept = sandbox.root.appendingPathComponent("kept/modules/lib")
+        try FileManager.default.createDirectory(at: kept.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: nested.appendingPathComponent(".git"), to: kept)
+        try write("gitdir: \(kept.path)\n", to: nested.appendingPathComponent(".git"))
+        try write("draft", to: nested.appendingPathComponent("notes.txt"))
+        let found = await check()
+        XCTAssertEqual(found, .work("lib"))
     }
 
     // MARK: Can't tell
@@ -222,14 +353,14 @@ final class NestedReposTests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: inside(".claude/linked"), withDestinationURL: outside)
         try FileManager.default.createSymbolicLink(at: inside(".claude/loop"), withDestinationURL: inside(".claude"))
         try FileManager.default.createSymbolicLink(at: inside("top"), withDestinationURL: outside)
-        let found = await check([".claude/", "top"])
+        let found = await check()
         XCTAssertEqual(found, .none)
     }
 
     func testPlainFilesAndFoldersAreNotInTheWay() async throws {
         try write("SECRET=1", to: inside(".env"))
         try FileManager.default.createDirectory(at: inside(".claude/node_modules/left-pad"), withIntermediateDirectories: true)
-        let found = await check([".env", ".claude/"])
+        let found = await check()
         XCTAssertEqual(found, .none)
     }
 

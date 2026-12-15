@@ -60,14 +60,14 @@ final class MenuRowPolishTests: XCTestCase {
 
     func testAWorktreeThatIsKeptSaysWhatToDoFirst() {
         XCTAssertEqual(
-            ActionPaneCopy.blockedWorktree(reason: WorktreeRemoval.holdsRepo).plain,
-            "Another repo is inside its folder. Removing this folder would delete that one too, so move it out or remove it first."
+            ActionPaneCopy.blockedWorktree(reason: WorktreeRemoval.holdsRepo, worktreeInside: ".claude/worktrees/fix").plain,
+            "Another repo is inside its folder, at .claude/worktrees/fix. Removing this folder would delete that one too, so move it out or remove it first."
         )
         XCTAssertEqual(
-            ActionPaneCopy.blockedWorktree(reason: WorktreeRemoval.rebasing).plain,
+            ActionPaneCopy.blockedWorktree(reason: WorktreeRemoval.rebasing, worktreeInside: nil).plain,
             "In the middle of a rebase. Finish or stop it, then remove this folder."
         )
-        XCTAssertEqual(ActionPaneCopy.blockedWorktree(reason: WorktreeRemoval.checking).plain, WorktreeRemoval.checking)
+        XCTAssertEqual(ActionPaneCopy.blockedWorktree(reason: WorktreeRemoval.checking, worktreeInside: nil).plain, WorktreeRemoval.checking)
     }
 
     func testTheListingRowExplainsWhyItHasNotBeenChecked() {

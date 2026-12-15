@@ -26,7 +26,7 @@ final class WorktreeActionsTests: XCTestCase {
         driveConnected: Bool = true,
         repoPath: String = "/repo",
         folderCheck: FolderCheck = .gone,
-        holdsWorktree: Bool = false,
+        worktreeInside: String? = nil,
         isRebasing: Bool = false
     ) -> WorktreeDetails {
         WorktreeDetails(
@@ -42,7 +42,7 @@ final class WorktreeActionsTests: XCTestCase {
             driveConnected: driveConnected,
             readError: readError,
             folderCheck: prunable ? folderCheck : nil,
-            holdsWorktree: holdsWorktree,
+            worktreeInside: worktreeInside,
             isRebasing: isRebasing
         )
     }
@@ -83,10 +83,10 @@ final class WorktreeActionsTests: XCTestCase {
             .blocked(reason: "In the middle of a rebase")
         )
         XCTAssertEqual(
-            WorktreeActions.removal(for: details(changes: change, readError: "boom", holdsWorktree: true)),
+            WorktreeActions.removal(for: details(changes: change, readError: "boom", worktreeInside: "trees/fix")),
             .blocked(reason: "Another repo is inside its folder")
         )
-        XCTAssertEqual(WorktreeActions.removal(for: details(locked: "", holdsWorktree: true, isRebasing: true)), .blocked(reason: "Locked"))
+        XCTAssertEqual(WorktreeActions.removal(for: details(locked: "", worktreeInside: "trees/fix", isRebasing: true)), .blocked(reason: "Locked"))
     }
 
     func testRemovalOfAnAbsentFolderSaysWhichKind() {
@@ -298,10 +298,10 @@ final class WorktreeActionsTests: XCTestCase {
 
         let found = try await confirmed(repo, folder)
         XCTAssertEqual(found.changes, [])
-        XCTAssertTrue(found.holdsWorktree)
+        XCTAssertEqual(found.worktreeInside, ".claude/worktrees/inner")
         XCTAssertEqual(WorktreeActions.removal(for: found), .blocked(reason: WorktreeRemoval.holdsRepo))
         let result = await WorktreeActions.remove(confirmed: found)
-        XCTAssertEqual(result, .failed(reason: WorktreeRemoval.holdsRepo))
+        XCTAssertEqual(result, .failed(reason: "Another repo is inside its folder, at .claude/worktrees/inner"))
         XCTAssertEqual(try String(contentsOf: draft, encoding: .utf8), "draft")
 
         let innerDetails = try await confirmed(repo, inner)
@@ -346,7 +346,7 @@ final class WorktreeActionsTests: XCTestCase {
         let found = try await confirmed(repo, folder)
         XCTAssertEqual(WorktreeActions.removal(for: found), .clean)
         let result = await WorktreeActions.remove(confirmed: found)
-        XCTAssertEqual(result, .failed(reason: WorktreeRemoval.holdsRepo))
+        XCTAssertEqual(result, .failed(reason: "Another repo is inside its folder, at my tools/app"))
         XCTAssertEqual(try String(contentsOf: draft, encoding: .utf8), "draft")
 
         try FileManager.default.removeItem(at: draft)
@@ -366,7 +366,7 @@ final class WorktreeActionsTests: XCTestCase {
         let found = try await confirmed(repo, folder)
         XCTAssertEqual(WorktreeActions.removal(for: found), .withChanges)
         let result = await WorktreeActions.remove(confirmed: found)
-        XCTAssertEqual(result, .failed(reason: WorktreeRemoval.holdsRepo))
+        XCTAssertEqual(result, .failed(reason: "Another repo is inside its folder, at .claude/app"))
         XCTAssertEqual(try sandbox.git(["rev-parse", "HEAD"], in: clone), tip)
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("new.txt").path))
     }
@@ -381,8 +381,36 @@ final class WorktreeActionsTests: XCTestCase {
         let found = try await confirmed(repo, folder)
         XCTAssertEqual(found.changes.map(\.path), ["tools/app/"])
         let result = await WorktreeActions.remove(confirmed: found)
-        XCTAssertEqual(result, .failed(reason: WorktreeRemoval.holdsRepo))
+        XCTAssertEqual(result, .failed(reason: "Another repo is inside its folder, at tools/app"))
         XCTAssertEqual(try String(contentsOf: draft, encoding: .utf8), "draft")
+    }
+
+    func testARepoMadeInAFolderGitTracksKeepsTheFolder() async throws {
+        let (repo, folder) = try makeWorktree()
+        let tools = folder.appendingPathComponent("tools")
+        try FileManager.default.createDirectory(at: tools, withIntermediateDirectories: true)
+        let file = tools.appendingPathComponent("build.sh")
+        try "true".write(to: file, atomically: true, encoding: .utf8)
+        try sandbox.git(["add", "."], in: folder)
+        try sandbox.git(["commit", "-q", "-m", "Add tools"], in: folder)
+        try sandbox.git(["init", "-q"], in: tools)
+        let found = try await confirmed(repo, folder)
+        XCTAssertEqual(WorktreeActions.removal(for: found), .clean)
+        let result = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(result, .failed(reason: "Another repo is inside its folder, at tools"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    // The search doesn't need git status, so a folder whose changes can't be listed can still go when the person says so.
+    func testRemoveAnywayStillWorksWhenTheChangesCantBeListed() async throws {
+        let (repo, folder) = try makeWorktree()
+        try "broken".write(to: repo.appendingPathComponent(".git/worktrees/wt-wip/index"), atomically: true, encoding: .utf8)
+        let found = try await confirmed(repo, folder)
+        XCTAssertNotNil(found.readError)
+        XCTAssertEqual(WorktreeActions.removal(for: found), .withChanges)
+        let result = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(result, .removed)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
     }
 
     func testARepoThatCantBeReadKeepsTheFolderAndSaysSo() async throws {

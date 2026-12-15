@@ -3,7 +3,6 @@ import Foundation
 enum BranchDelete {
     enum Outcome: Equatable { case deleted, changed, inUse, failed(String) }
 
-    private static let headsPrefix = "refs/heads/"
     private static let configSectionPrefix = "branch."
     private static let commitIdLengths: Set<Int> = [40, 64]
     private static let commitIdCharacters = Set("0123456789abcdef")
@@ -16,7 +15,7 @@ enum BranchDelete {
         guard let rebases = await RebaseState.read(in: repo) else { return .failed(ActionSummary.worktreeStateUnreadable) }
         if rebases.branches.contains(branch.name) { return .inUse }
 
-        let ref = headsPrefix + branch.name
+        let ref = LocalBranches.localRefsPrefix + branch.name
         let deleted = await Git.run(["update-ref", "--no-deref", "-d", ref, branch.tip], in: repo, timeout: 10)
         guard deleted.ok else {
             let current = await Git.run(["rev-parse", "--verify", "--quiet", ref], in: repo, timeout: 10)

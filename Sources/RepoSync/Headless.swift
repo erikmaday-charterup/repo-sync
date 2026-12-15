@@ -994,11 +994,11 @@ enum Headless {
 
         private func details(_ repo: String, _ tree: Worktree, changes: [ChangedFile] = [], ignored: Int = 0, firstIgnored: String? = nil,
                              readError: String? = nil, driveConnected: Bool = true, headIsKept: Bool = true,
-                             folderCheck: FolderCheck = .gone, holdsWorktree: Bool = false, isRebasing: Bool = false) -> WorktreeDetails {
+                             folderCheck: FolderCheck = .gone, worktreeInside: String? = nil, isRebasing: Bool = false) -> WorktreeDetails {
             WorktreeDetails(
                 repoName: repo, repoPath: path(repo), worktree: tree, changes: changes, ignoredCount: ignored, firstIgnored: firstIgnored,
                 hasSubmodules: false, headIsKept: headIsKept, lastCommit: now.addingTimeInterval(-7200), driveConnected: driveConnected,
-                readError: readError, folderCheck: tree.prunable ? folderCheck : nil, holdsWorktree: holdsWorktree, isRebasing: isRebasing
+                readError: readError, folderCheck: tree.prunable ? folderCheck : nil, worktreeInside: worktreeInside, isRebasing: isRebasing
             )
         }
 
@@ -1014,7 +1014,7 @@ enum Headless {
                 WorktreeEntry(name: "locked", details: details("mobile-app", Worktree(path: path("mobile-app-release"), branch: "release/2.4", head: "5a2c8f1",
                                                                                       locked: "kept for the release build"))),
                 WorktreeEntry(name: "holds-repo", details: details("core-api", Worktree(path: path("core-api-limits"), branch: "fix/rate-limits", head: "4be17d2"),
-                                                                  holdsWorktree: true)),
+                                                                  worktreeInside: ".claude/worktrees/fix")),
                 WorktreeEntry(name: "rebasing", details: details("docs-site", Worktree(path: path("docs-site-nav"), branch: "detached", head: "d81f0a3"),
                                                                 isRebasing: true)),
                 WorktreeEntry(name: "gone", details: details("docs-site", Worktree(path: path("docs-site-search"), branch: "feature/search", head: "c3d9e04",

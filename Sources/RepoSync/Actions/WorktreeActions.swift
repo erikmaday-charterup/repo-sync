@@ -16,12 +16,13 @@ struct WorktreeDetails: Equatable, Identifiable {
     var inspected = true
     // Read only for an entry git can't find; nil reads as unsure.
     var folderCheck: FolderCheck? = nil
-    // Another worktree git lists is inside this folder.
-    var holdsWorktree = false
+    // Another worktree git lists for the repo, as its path inside this folder.
+    var worktreeInside: String? = nil
     var isRebasing = false
     // True when git's record of a rebase couldn't be read, so one may be running here.
     var isRebaseUnknown = false
 
+    var holdsWorktree: Bool { worktreeInside != nil }
     var key: WorktreeKey { WorktreeKey(repoPath: repoPath, path: worktree.path) }
     // Two repos can each have had a worktree at the same path, so the repo is part of what names one.
     var id: WorktreeKey { key }
@@ -63,13 +64,16 @@ enum WorktreeRemoval: Equatable {
     static let rebasing = "In the middle of a rebase"
     static let rebaseUnknown = "Couldn't tell if it's in the middle of a rebase"
     static let notSearched = "Couldn't check its folder for other repos"
+
+    static func repoInside(at path: String?) -> String {
+        path.map { "\(holdsRepo), at \($0)" } ?? holdsRepo
+    }
 }
 
 enum WorktreeActions {
     static let detached = "detached"
 
-    private static let untracked = "?"
-    private static let ignored = "!"
+    private static let ignoredStatus = "!"
 
     // `others` is what git lists for the repo, when the caller already has it.
     static func details(
@@ -95,19 +99,23 @@ enum WorktreeActions {
         let isRebasing = rebases?.isBusy(worktree.path) ?? false
         let listed: [Worktree]
         if let others { listed = others } else { listed = await SyncEngine.worktrees(in: repo) }
-        let holdsWorktree = NestedRepos.worktree(among: listed.filter { !$0.prunable }.map(\.path), inside: worktree.path) != nil
+        let worktreeInside = NestedRepos.worktree(among: listed.filter { !$0.prunable }.map(\.path), inside: worktree.path)
 
         guard inspect else {
-            return WorktreeDetails(repoName: repoName, repoPath: repo.path, worktree: worktree, changes: [], ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: headIsKept, lastCommit: lastCommit, driveConnected: connected, readError: nil, inspected: false, holdsWorktree: holdsWorktree, isRebasing: isRebasing, isRebaseUnknown: rebases == nil)
+            return WorktreeDetails(repoName: repoName, repoPath: repo.path, worktree: worktree, changes: [], ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: headIsKept, lastCommit: lastCommit, driveConnected: connected, readError: nil, inspected: false, worktreeInside: worktreeInside, isRebasing: isRebasing, isRebaseUnknown: rebases == nil)
         }
 
         var readError: String?
         let changed = await RepoInspector.changedFilesResult(in: folder, includeUntracked: true)
         readError = changed.failure
 
-        let unsaved = await unsavedFiles(in: folder)
-        readError = readError ?? unsaved.failure
-        let ignoredPaths = unsaved.files.filter { $0.status == ignored }.map(\.path)
+        var ignored: [String] = []
+        let ignoredResult = await Git.run(["status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=all"], in: folder, timeout: 30)
+        if ignoredResult.ok {
+            ignored = RepoInspector.parseStatus(ignoredResult.stdout).filter { $0.status == ignoredStatus }.map(\.path)
+        } else if readError == nil {
+            readError = failureText(ignoredResult)
+        }
 
         var hasSubmodules = false
         if FileManager.default.fileExists(atPath: folder.appendingPathComponent(".gitmodules").path) {
@@ -119,14 +127,7 @@ enum WorktreeActions {
             }
         }
 
-        return WorktreeDetails(repoName: repoName, repoPath: repo.path, worktree: worktree, changes: changed.files, ignoredCount: ignoredPaths.count, firstIgnored: ignoredPaths.first, hasSubmodules: hasSubmodules, headIsKept: headIsKept, lastCommit: lastCommit, driveConnected: connected, readError: readError, holdsWorktree: holdsWorktree, isRebasing: isRebasing, isRebaseUnknown: rebases == nil)
-    }
-
-    // Everything git status lists, ignored files with the rest; a whole ignored folder, or an untracked repo, is one path ending in a slash.
-    private static func unsavedFiles(in folder: URL) async -> (files: [ChangedFile], failure: String?) {
-        let result = await Git.run(["status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=all"], in: folder, timeout: 30)
-        guard result.ok else { return ([], failureText(result)) }
-        return (RepoInspector.parseStatus(result.stdout), nil)
+        return WorktreeDetails(repoName: repoName, repoPath: repo.path, worktree: worktree, changes: changed.files, ignoredCount: ignored.count, firstIgnored: ignored.first, hasSubmodules: hasSubmodules, headIsKept: headIsKept, lastCommit: lastCommit, driveConnected: connected, readError: readError, worktreeInside: worktreeInside, isRebasing: isRebasing, isRebaseUnknown: rebases == nil)
     }
 
     static func removal(for details: WorktreeDetails) -> WorktreeRemoval {
@@ -190,6 +191,7 @@ enum WorktreeActions {
         guard !decisionChanged(from: confirmed, to: fresh) else { return .changed }
         let force: [String]
         switch removal(for: fresh) {
+        case .blocked(WorktreeRemoval.holdsRepo): return .failed(reason: WorktreeRemoval.repoInside(at: fresh.worktreeInside))
         case .blocked(let reason): return .failed(reason: reason)
         case .absent(let absence): return .failed(reason: absence.text)
         case .withChanges:
@@ -197,22 +199,13 @@ enum WorktreeActions {
             force = ["--force"]
         case .clean: force = []
         }
-        switch await nestedRepos(in: current, others: others) {
+        switch await NestedRepos.check(folder: URL(fileURLWithPath: current.path), otherWorktrees: others.map(\.path)) {
         case .none: break
-        case .worktree, .work: return .failed(reason: WorktreeRemoval.holdsRepo)
+        case .worktree(let path), .work(let path): return .failed(reason: WorktreeRemoval.repoInside(at: path))
         case .unsure: return .failed(reason: WorktreeRemoval.notSearched)
         }
         let result = await Git.run(["worktree", "remove"] + force + [fresh.worktree.path], in: repo, timeout: 60)
         return result.ok ? .removed : .failed(reason: failureText(result))
-    }
-
-    // Untracked paths are searched too, since git lists a repo among them as one folder without saying what's in it.
-    private static func nestedRepos(in worktree: Worktree, others: [Worktree]) async -> NestedRepos.Finding {
-        let folder = URL(fileURLWithPath: worktree.path)
-        let unsaved = await unsavedFiles(in: folder)
-        guard unsaved.failure == nil else { return .unsure }
-        let paths = unsaved.files.filter { [untracked, ignored].contains($0.status) }.map(\.path)
-        return await NestedRepos.check(folder: folder, ignored: paths, otherWorktrees: others.map(\.path))
     }
 
     static func decisionChanged(from confirmed: WorktreeDetails, to fresh: WorktreeDetails) -> Bool {
