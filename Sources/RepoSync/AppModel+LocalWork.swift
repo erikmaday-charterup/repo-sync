@@ -8,7 +8,8 @@ extension AppModel {
     ) async -> LocalWork {
         guard !isPreview else { return LocalWork() }
         let reads = zip(zip(repos, live), listings).map { pair, listing in
-            (repo: pair.0, entry: pair.1, listing: listing, proofs: mergedProofs(repoPath: pair.0.url.path, branches: Self.branches(in: listing)))
+            let proofs = mergedProofs(repoPath: pair.0.url.path, defaultBranch: pair.1.defaultBranch, branches: Self.branches(in: listing))
+            return (repo: pair.0, entry: pair.1, listing: listing, proofs: proofs)
         }
         let found = await concurrentMap(reads, limit: Self.inspectionConcurrency) { read in
             await LocalWorkReader.read(
@@ -22,14 +23,13 @@ extension AppModel {
         LocalWorkRules.staleBranchCount(localWork.items, now: now)
     }
 
-    func mergedProofs(repoPath: String, branches: [LocalBranch]) -> [String: MergedProof] {
+    // Any merge counts, whatever branch it went into, since those commits are on GitHub.
+    func mergedProofs(repoPath: String, defaultBranch: String, branches: [LocalBranch]) -> [String: MergedProof] {
         let proofs = branches.compactMap { branch -> (String, MergedProof)? in
-            guard let check = branchChecks[BranchCheckCache.key(repoPath: repoPath, branch: branch.name)], check.tip == branch.tip else { return nil }
-            let merged: Bool
-            if case .merged = check.verdict { merged = true } else { merged = false }
-            let heads = check.mergedHeads ?? []
-            guard merged || !heads.isEmpty else { return nil }
-            return (branch.name, MergedProof(merged: merged, mergedHeads: heads))
+            guard let check = BranchCheckCache.check(repoPath: repoPath, for: branch, defaultBranch: defaultBranch, in: branchChecks) else { return nil }
+            let merged = check.pulls.filter { $0.ref.state == .merged }
+            guard !merged.isEmpty else { return nil }
+            return (branch.name, MergedProof(merged: merged.contains(where: \.containsTip), mergedHeads: merged.map(\.ref.headSHA)))
         }
         return Dictionary(proofs, uniquingKeysWith: { first, _ in first })
     }
@@ -41,7 +41,8 @@ extension AppModel {
         let targets = repos.filter { repoKeys.contains(RepoPaths.key($0.url.path)) }
         let listings = await concurrentMap(targets, limit: Self.inspectionConcurrency) { await LocalBranches.list(in: $0.url) }
         let reads = zip(targets, listings).map { repo, listing in
-            (repo: repo, listing: listing, proofs: mergedProofs(repoPath: repo.url.path, branches: Self.branches(in: listing)))
+            let proofs = defaultBranch(ofRepoAt: repo.url.path).map { mergedProofs(repoPath: repo.url.path, defaultBranch: $0, branches: Self.branches(in: listing)) }
+            return (repo: repo, listing: listing, proofs: proofs ?? [:])
         }
         let found = await concurrentMap(reads, limit: Self.inspectionConcurrency) { read in
             await LocalWorkReader.branchWork(repoName: read.repo.name, repo: read.repo.url, listing: read.listing, proofs: read.proofs)

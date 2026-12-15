@@ -56,30 +56,41 @@ final class GitHubClientTests: XCTestCase {
         GitHubClient(token: token, transport: stub.transport)
     }
 
-    private func pullsURL(_ head: String) -> String { "https://api.github.com/repos/acme-web/api/pulls?state=closed&head=\(head)&per_page=100" }
+    private func pullsURL(_ head: String) -> String { "https://api.github.com/repos/acme-web/api/pulls?state=all&head=\(head)&per_page=100" }
 
     func testASquashMergedPullRequestGivesTheBranchsOwnLastCommit() async throws {
         try stub.stub(pullsURL("acme-web:feature/login-form"), fixture: "pulls_squash_merged")
-        let pulls = try await client().closedPullRequests(owner: "acme-web", repo: "api", head: "feature/login-form")
-        XCTAssertEqual(pulls, [PullRequestRef(number: 88, headSHA: String(repeating: "1", count: 40), merged: true)])
+        let pulls = try await client().pullRequests(owner: "acme-web", repo: "api", head: "feature/login-form")
+        XCTAssertEqual(pulls, [PullRequestRef(number: 88, headSHA: String(repeating: "1", count: 40), state: .merged, base: "main")])
     }
 
     func testAClosedPullRequestThatWasNotMergedSaysSo() async throws {
         try stub.stub(pullsURL("acme-web:spike/new-cache"), fixture: "pulls_closed_unmerged")
-        let pulls = try await client().closedPullRequests(owner: "acme-web", repo: "api", head: "spike/new-cache")
-        XCTAssertEqual(pulls.map(\.merged), [false])
+        let pulls = try await client().pullRequests(owner: "acme-web", repo: "api", head: "spike/new-cache")
+        XCTAssertEqual(pulls.map(\.state), [.closed])
+    }
+
+    func testOpenMergedAndClosedPullRequestsComeBackWithTheirBase() async throws {
+        try stub.stub(pullsURL("acme-web:feature/login-form"), fixture: "pulls_all_states")
+        let pulls = try await client().pullRequests(owner: "acme-web", repo: "api", head: "feature/login-form")
+        let sha = { (character: String) in String(repeating: character, count: 40) }
+        XCTAssertEqual(pulls, [
+            PullRequestRef(number: 61, headSHA: sha("c"), state: .open, base: "main"),
+            PullRequestRef(number: 57, headSHA: sha("b"), state: .merged, base: "release/2.4"),
+            PullRequestRef(number: 40, headSHA: sha("a"), state: .closed, base: "main"),
+        ])
     }
 
     func testTwoMergedPullRequestsForOneBranchBothComeBack() async throws {
         try stub.stub(pullsURL("acme-web:feature/login-form"), fixture: "pulls_two_merged")
-        let pulls = try await client().closedPullRequests(owner: "acme-web", repo: "api", head: "feature/login-form")
+        let pulls = try await client().pullRequests(owner: "acme-web", repo: "api", head: "feature/login-form")
         XCTAssertEqual(Set(pulls.map(\.number)), [40, 57])
     }
 
     func testAFailedPullRequestLookupThrowsInsteadOfAnsweringNone() async throws {
         stub.stub(pullsURL("acme-web:feature/login-form"), body: Data("{}".utf8), status: 500)
         do {
-            _ = try await client().closedPullRequests(owner: "acme-web", repo: "api", head: "feature/login-form")
+            _ = try await client().pullRequests(owner: "acme-web", repo: "api", head: "feature/login-form")
             XCTFail("a failed request must throw")
         } catch {
             XCTAssertEqual(error as? GitHubError, .http(500))
@@ -89,7 +100,7 @@ final class GitHubClientTests: XCTestCase {
     func testBranchNamesWithUrlCharactersAreEncoded() async throws {
         for (branch, encoded) in [("fix/a+b", "fix/a%2Bb"), ("feat/50%", "feat/50%25"), ("fix&go", "fix%26go"), ("a#b", "a%23b")] {
             stub.stub(pullsURL("acme-web:\(encoded)"), body: Data("[]".utf8))
-            let pulls = try await client().closedPullRequests(owner: "acme-web", repo: "api", head: branch)
+            let pulls = try await client().pullRequests(owner: "acme-web", repo: "api", head: branch)
             XCTAssertEqual(pulls, [], branch)
         }
     }

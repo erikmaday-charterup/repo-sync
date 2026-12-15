@@ -28,7 +28,7 @@ final class BranchCleanupEndToEndTests: XCTestCase {
     func testASquashMergedBranchIsProvenAtTheNextSync() async throws {
         let clone = try world.folder("Code").appendingPathComponent("api")
         let tip = try world.makeLeftoverBranch("feature/login-form", in: clone, org: "acme-web", name: "api", merged: .squash)
-        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, merged: true)
+        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, state: .merged)
         let model = try await world.launch()
         await sync(model)
         XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.mergedInPullRequest(88)])
@@ -60,7 +60,7 @@ final class BranchCleanupEndToEndTests: XCTestCase {
         let names = (1...10).map { "feature/task-\($0)" }
         for name in names {
             let tip = try world.makeLeftoverBranch(name, in: clone, org: "acme-web", name: "api", merged: .squash)
-            try world.recordPullRequest("acme-web", "api", number: 100 + names.firstIndex(of: name)!, head: name, headSHA: tip, merged: true)
+            try world.recordPullRequest("acme-web", "api", number: 100 + names.firstIndex(of: name)!, head: name, headSHA: tip, state: .merged)
         }
         world.setOffline(true)
         let model = try await world.launch()
@@ -89,10 +89,41 @@ final class BranchCleanupEndToEndTests: XCTestCase {
         XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.notChecked])
     }
 
+    func testAPullRequestMergedIntoAnotherBranchDoesNotMakeTheBranchDeletable() async throws {
+        let clone = try world.folder("Code").appendingPathComponent("api")
+        let tip = try world.makeLeftoverBranch("feature/login-form", in: clone, org: "acme-web", name: "api", merged: .squash)
+        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, state: .merged, base: "release/2.4")
+        let model = try await world.launch()
+        await sync(model)
+        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.notMerged])
+        XCTAssertEqual(model.deletableBranches, [])
+    }
+
+    func testADueAnswerIsStillUsedAndIsAskedAgainAtTheNextSync() async throws {
+        let clone = try world.folder("Code").appendingPathComponent("api")
+        let tip = try world.makeLeftoverBranch("feature/login-form", in: clone, org: "acme-web", name: "api", merged: .squash)
+        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, state: .merged)
+        let model = try await world.launch()
+        await sync(model)
+        let asked = world.pullRequestLookups
+        await sync(model)
+        XCTAssertEqual(world.pullRequestLookups, asked, "a merged answer under a day old is not asked again")
+
+        let later = Date().addingTimeInterval(2 * 86_400)
+        world.setOffline(true)
+        await model.checkLeftoverBranches(now: later)
+        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.mergedInPullRequest(88)])
+
+        world.setOffline(false)
+        await model.checkLeftoverBranches(now: later)
+        XCTAssertEqual(world.pullRequestLookups, asked + 1)
+        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.mergedInPullRequest(88)])
+    }
+
     func testABranchWithAnExtraLocalCommitIsKept() async throws {
         let clone = try world.folder("Code").appendingPathComponent("api")
         let pushed = try world.makeLeftoverBranch("feature/login-form", in: clone, org: "acme-web", name: "api", merged: .squash)
-        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: pushed, merged: true)
+        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: pushed, state: .merged)
         try world.git(["switch", "feature/login-form"], in: clone)
         try world.git(["commit", "--allow-empty", "-m", "one more"], in: clone)
         try world.git(["switch", "main"], in: clone)
@@ -106,7 +137,7 @@ final class BranchCleanupEndToEndTests: XCTestCase {
         try world.clone("acme-web", "web-app", into: "Code")
         let clone = try world.folder("Code").appendingPathComponent("api")
         let tip = try world.makeLeftoverBranch("feature/login-form", in: clone, org: "acme-web", name: "api", merged: .squash)
-        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, merged: true)
+        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, state: .merged)
         SourcesStorage.saveExclusions([clone.path], defaults: world.defaults)
         let model = try await world.launch()
         await sync(model)
@@ -123,7 +154,7 @@ final class BranchCleanupEndToEndTests: XCTestCase {
     func testARepoWhoseWorktreesCantBeListedIsNotAskedAbout() async throws {
         let clone = try world.folder("Code").appendingPathComponent("api")
         let tip = try world.makeLeftoverBranch("feature/login-form", in: clone, org: "acme-web", name: "api", merged: .squash)
-        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, merged: true)
+        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, state: .merged)
         try world.git(["config", "core.bare", "true"], in: clone)
         let model = try await world.launch()
         await sync(model)
@@ -136,7 +167,7 @@ final class BranchCleanupEndToEndTests: XCTestCase {
         let clone = try world.folder("Code").appendingPathComponent("api")
         let tip = try world.makeLeftoverBranch("feature/login-form", in: clone, org: "acme-web", name: "api", merged: .squash)
         try world.moveOrigin("acme-web", "api", to: "other-org")
-        try world.recordPullRequest("other-org", "api", number: 88, head: "feature/login-form", headSHA: tip, merged: true)
+        try world.recordPullRequest("other-org", "api", number: 88, head: "feature/login-form", headSHA: tip, state: .merged)
         let model = try await world.launch()
         await sync(model)
         XCTAssertEqual(model.repos.map(\.movedTo), ["other-org"])
@@ -154,7 +185,7 @@ final class BranchCleanupEndToEndTests: XCTestCase {
         try FileManager.default.removeItem(at: world.folder("seeds/acme-web/api"))
         try world.makeOrigin("acme-web", "api")
         let tip = try world.makeLeftoverBranch("feature/login-form", in: clone, org: "acme-web", name: "api", merged: .none)
-        try world.recordPullRequest("acme-web", "core-api", number: 88, head: "feature/login-form", headSHA: tip, merged: true)
+        try world.recordPullRequest("acme-web", "core-api", number: 88, head: "feature/login-form", headSHA: tip, state: .merged)
         await sync(model)
         XCTAssertEqual(model.repos.map(\.renamedTo), ["core-api"])
         XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.mergedInPullRequest(88)])
@@ -172,7 +203,7 @@ final class BranchCleanupEndToEndTests: XCTestCase {
 
         let elsewhere = try world.clone("acme-web", "api", into: "Elsewhere")
         try world.git(["push", "-q", "origin", "--delete", "feature/login-form"], in: elsewhere)
-        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, merged: true)
+        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, state: .merged)
         await sync(model)
         XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.mergedInPullRequest(88)])
     }
@@ -192,7 +223,7 @@ final class BranchCleanupEndToEndTests: XCTestCase {
         let clone = try world.folder("Code").appendingPathComponent("api")
         try world.makeLeftoverBranch("chore/typos", in: clone, org: "acme-web", name: "api", merged: .mergeCommit)
         let squashed = try world.makeLeftoverBranch("feature/login-form", in: clone, org: "acme-web", name: "api", merged: .squash)
-        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: squashed, merged: true)
+        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: squashed, state: .merged)
         let model = try await world.launch()
         await sync(model)
         XCTAssertEqual(model.deletableBranches.map(\.name), ["chore/typos", "feature/login-form"])

@@ -1,2 +1,2 @@
-[{"number":57,"state":"closed","merged_at":"2026-12-03T10:00:00Z","head":{"ref":"feature/login-form","sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},
- {"number":40,"state":"closed","merged_at":"2026-11-20T10:00:00Z","head":{"ref":"feature/login-form","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]
+[{"number":57,"state":"closed","merged_at":"2026-12-03T10:00:00Z","head":{"ref":"feature/login-form","sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"base":{"ref":"main"}},
+ {"number":40,"state":"closed","merged_at":"2026-11-20T10:00:00Z","head":{"ref":"feature/login-form","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"base":{"ref":"main"}}]

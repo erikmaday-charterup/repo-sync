@@ -29,24 +29,34 @@ final class SandboxGitHubTests: XCTestCase {
         let world = try SandboxWorld()
         addTeardownBlock { await world.cleanup() }
         try world.makeOrigin("acme-web", "api")
-        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: String(repeating: "1", count: 40), merged: true)
+        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: String(repeating: "1", count: 40), state: .merged)
         let client = GitHubClient(token: SandboxGitHub.token, transport: SandboxGitHub.transport(root: world.root))
-        let found = try await client.closedPullRequests(owner: "acme-web", repo: "api", head: "feature/login-form")
-        XCTAssertEqual(found, [PullRequestRef(number: 88, headSHA: String(repeating: "1", count: 40), merged: true)])
-        let other = try await client.closedPullRequests(owner: "acme-web", repo: "api", head: "feature/other")
+        let found = try await client.pullRequests(owner: "acme-web", repo: "api", head: "feature/login-form")
+        XCTAssertEqual(found, [PullRequestRef(number: 88, headSHA: String(repeating: "1", count: 40), state: .merged, base: "main")])
+        let other = try await client.pullRequests(owner: "acme-web", repo: "api", head: "feature/other")
         XCTAssertEqual(other, [])
-        let anotherOwner = try await client.closedPullRequests(owner: "other-org", repo: "api", head: "feature/login-form")
+        let anotherOwner = try await client.pullRequests(owner: "other-org", repo: "api", head: "feature/login-form")
         XCTAssertEqual(anotherOwner, [])
+    }
+
+    func testAnOpenPullRequestAndItsBaseAreAnswered() async throws {
+        let world = try SandboxWorld()
+        addTeardownBlock { await world.cleanup() }
+        try world.makeOrigin("acme-web", "api")
+        try world.recordPullRequest("acme-web", "api", number: 90, head: "fix/rate-limits", headSHA: String(repeating: "2", count: 40), state: .open, base: "release/2.4")
+        let client = GitHubClient(token: SandboxGitHub.token, transport: SandboxGitHub.transport(root: world.root))
+        let found = try await client.pullRequests(owner: "acme-web", repo: "api", head: "fix/rate-limits")
+        XCTAssertEqual(found, [PullRequestRef(number: 90, headSHA: String(repeating: "2", count: 40), state: .open, base: "release/2.4")])
     }
 
     func testARenamedRepoAnswersItsPullRequestsUnderTheOldName() async throws {
         let world = try SandboxWorld()
         addTeardownBlock { await world.cleanup() }
         try world.makeOrigin("acme-web", "api")
-        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: String(repeating: "1", count: 40), merged: true)
+        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: String(repeating: "1", count: 40), state: .merged)
         try world.renameOrigin("acme-web", "api", to: "core-api")
         let client = GitHubClient(token: SandboxGitHub.token, transport: SandboxGitHub.transport(root: world.root))
-        let found = try await client.closedPullRequests(owner: "acme-web", repo: "api", head: "feature/login-form")
+        let found = try await client.pullRequests(owner: "acme-web", repo: "api", head: "feature/login-form")
         XCTAssertEqual(found.map(\.number), [88])
     }
 
@@ -57,7 +67,7 @@ final class SandboxGitHubTests: XCTestCase {
         world.setLookupDown(true)
         let client = GitHubClient(token: SandboxGitHub.token, transport: SandboxGitHub.transport(root: world.root))
         do {
-            _ = try await client.closedPullRequests(owner: "acme-web", repo: "api", head: "feature/login-form")
+            _ = try await client.pullRequests(owner: "acme-web", repo: "api", head: "feature/login-form")
             XCTFail("lookups are down, so the request must fail")
         } catch {
             XCTAssertEqual(error as? GitHubError, .http(500))

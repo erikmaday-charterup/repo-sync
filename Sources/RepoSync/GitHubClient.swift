@@ -46,10 +46,14 @@ struct GitHubRepo: Codable, Hashable {
     let owner: String
 }
 
-struct PullRequestRef: Equatable {
+struct PullRequestRef: Codable, Equatable {
+    enum State: String, Codable { case open, merged, closed }
+
     let number: Int
     let headSHA: String
-    let merged: Bool
+    let state: State
+    // The branch it merges into.
+    let base: String
 }
 
 struct Release: Equatable {
@@ -197,9 +201,9 @@ struct GitHubClient {
     }
 
     // GitHub reads a raw `+` in a query as a space, so only characters a branch name can keep unchanged go through as they are.
-    func closedPullRequests(owner: String, repo: String, head branch: String) async throws -> [PullRequestRef] {
+    func pullRequests(owner: String, repo: String, head branch: String) async throws -> [PullRequestRef] {
         guard let head = "\(owner):\(branch)".addingPercentEncoding(withAllowedCharacters: Self.headQueryAllowed) else { throw GitHubError.malformed }
-        let query = "state=closed&head=\(head)&per_page=\(Self.pullsPageSize)"
+        let query = "state=all&head=\(head)&per_page=\(Self.pullsPageSize)"
         let (data, _) = try await send(apiRequest(path: "/repos/\(owner)/\(repo)/pulls?\(query)"))
         let pulls: [PullRequestWire] = try Self.decode(data)
         return pulls.map(\.ref)
@@ -317,17 +321,25 @@ private struct PullRequestWire: Decodable {
         let sha: String
     }
 
+    struct Base: Decodable {
+        let ref: String
+    }
+
+    private static let openState = "open"
+
     let number: Int
+    let state: String
     let mergedAt: String?
     let head: Head
+    let base: Base
 
     enum CodingKeys: String, CodingKey {
-        case number
+        case number, state, head, base
         case mergedAt = "merged_at"
-        case head
     }
 
     var ref: PullRequestRef {
-        PullRequestRef(number: number, headSHA: head.sha, merged: mergedAt != nil)
+        let resolved: PullRequestRef.State = mergedAt != nil ? .merged : (state == Self.openState ? .open : .closed)
+        return PullRequestRef(number: number, headSHA: head.sha, state: resolved, base: base.ref)
     }
 }
