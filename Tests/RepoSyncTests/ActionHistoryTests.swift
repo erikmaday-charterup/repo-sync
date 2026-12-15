@@ -224,4 +224,37 @@ final class ActionHistoryTests: XCTestCase {
     private func syncRun(_ seconds: TimeInterval) -> SyncRun {
         SyncRun(started: Date(timeIntervalSince1970: seconds), duration: 1, trigger: .schedule, repoCount: 1)
     }
+
+    func testTheSummarySaysWhatStaysOnTheBranch() {
+        let one = ActionSummary.backToMain(moved: ["api"], defaultBranches: ["main"], stashed: [], skipped: [], notPulled: [], failed: [],
+                                           leftUnpushed: [UnpushedBranch(repo: "api", branch: "feature/login-form", commits: 3)])
+        XCTAssertEqual(one, "Moved api back to main. feature/login-form in api keeps 3 commits that aren't on GitHub.")
+    }
+
+    func testTheSummarySaysOneCommitInTheSingular() {
+        let one = ActionSummary.backToMain(moved: ["api"], defaultBranches: ["main"], stashed: [], skipped: [], notPulled: [], failed: [],
+                                           leftUnpushed: [UnpushedBranch(repo: "api", branch: "feature/login-form", commits: 1)])
+        XCTAssertEqual(one, "Moved api back to main. feature/login-form in api keeps 1 commit that isn't on GitHub.")
+    }
+
+    func testTheSummaryCountsSeveralBranchesLeftWithWork() {
+        let left = [UnpushedBranch(repo: "api", branch: "feature/login-form", commits: 3),
+                    UnpushedBranch(repo: "web-app", branch: "spike/new-cache", commits: 1),
+                    UnpushedBranch(repo: "docs-site", branch: "chore/typos", commits: 2)]
+        let several = ActionSummary.backToMain(moved: ["api", "web-app", "docs-site"], defaultBranches: ["main", "main", "main"],
+                                               stashed: [], skipped: [], notPulled: [], failed: [], leftUnpushed: left)
+        XCTAssertEqual(several, "Moved 3 repos back to main. 3 branches keep commits that aren't on GitHub.")
+    }
+
+    func testTheUnpushedSentenceComesAfterStashedAndBeforeAFailure() {
+        let text = ActionSummary.backToMain(
+            moved: ["api", "web-app"], defaultBranches: ["main", "main"], stashed: ["web-app"], skipped: ["core-api"], notPulled: [],
+            failed: [FailedRepo(name: "docs-site", reason: "boom")],
+            leftUnpushed: [UnpushedBranch(repo: "api", branch: "feature/login-form", commits: 2)]
+        )
+        XCTAssertEqual(
+            text,
+            "Moved 2 repos back to main. Stashed web-app, skipped core-api. feature/login-form in api keeps 2 commits that aren't on GitHub. docs-site failed: boom."
+        )
+    }
 }

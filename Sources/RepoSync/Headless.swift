@@ -355,6 +355,18 @@ enum Headless {
         render("back-to-main-all-running", AllBackToMainPane(stashing: [sample.path("mobile-app")]))
         model.showPreviewIdle()
         render("back-to-main-one", .backToMainOne(path: sample.path("web-app")))
+        model.showPreviewActions(
+            live: sample.live, repoCount: 86, lastSync: sample.lastSync, stashes: sample.paneStashes.map(\.stash),
+            restoreModes: Dictionary(uniqueKeysWithValues: sample.paneStashes.map { ($0.stash.hash, $0.mode) }),
+            worktrees: sample.worktrees.map(\.details), plan: sample.planUnpushed, result: nil
+        )
+        render("back-to-main-one-unpushed", .backToMainOne(path: sample.path("mobile-app")))
+        render("back-to-main-all-unpushed", .backToMainAll)
+        model.showPreviewActions(
+            live: sample.live, repoCount: 86, lastSync: sample.lastSync, stashes: sample.paneStashes.map(\.stash),
+            restoreModes: Dictionary(uniqueKeysWithValues: sample.paneStashes.map { ($0.stash.hash, $0.mode) }),
+            worktrees: sample.worktrees.map(\.details), plan: sample.plan, result: nil
+        )
         for entry in sample.paneStashes {
             render("restore-\(entry.name)", .restore(hash: entry.stash.hash))
         }
@@ -815,6 +827,18 @@ enum Headless {
             }
             let ready = names.map { BackToMainItem(name: $0, path: path($0), branch: "feature/\($0)-cleanup", defaultBranch: "main", status: .ready) }
             return (live, stashes, statuses, BackToMainPlan(ready: ready, needsChoice: [], blocked: []))
+        }
+
+        var planUnpushed: BackToMainPlan {
+            let commits = ["api": 2, "mobile-app": 3]
+            func counted(_ items: [BackToMainItem]) -> [BackToMainItem] {
+                items.map { item in
+                    var copy = item
+                    copy.unpushedCommits = commits[item.name] ?? 0
+                    return copy
+                }
+            }
+            return BackToMainPlan(ready: counted(plan.ready), needsChoice: counted(plan.needsChoice), blocked: plan.blocked)
         }
 
         var planAfterRun: BackToMainPlan {

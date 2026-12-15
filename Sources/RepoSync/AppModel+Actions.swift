@@ -239,7 +239,10 @@ extension AppModel {
         }
         let summary = ActionSummary.backToMain(
             moved: moved.map(\.name), defaultBranches: moved.map(\.defaultBranch), stashed: stashed, skipped: skipped,
-            notPulled: notPulled, failed: failed
+            notPulled: notPulled, failed: failed,
+            leftUnpushed: moved.filter { $0.unpushedCommits > 0 }.map {
+                UnpushedBranch(repo: $0.name, branch: $0.branchLabel, commits: $0.unpushedCommits)
+            }
         )
         return (summary, !failed.isEmpty)
     }

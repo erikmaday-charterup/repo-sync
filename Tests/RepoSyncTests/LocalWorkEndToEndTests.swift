@@ -139,4 +139,32 @@ final class LocalWorkEndToEndTests: XCTestCase {
         XCTAssertEqual(model.deletableBranches.map(\.name), ["feature/login-form"])
         XCTAssertEqual(model.localWork.items, [])
     }
+
+    func testMovingBackFromABranchWithUnpushedCommitsSaysSoAndKeepsThem() async throws {
+        let api = try world.folder("Code").appendingPathComponent("api")
+        try world.git(["switch", "-c", "feature/login-form"], in: api)
+        try world.git(["commit", "--allow-empty", "-m", "one"], in: api)
+        try world.git(["commit", "--allow-empty", "-m", "two"], in: api)
+        let model = try await world.launch()
+        await world.settle(model)
+        XCTAssertEqual(model.backToMainPlan?.ready.map(\.unpushedCommits), [2])
+        model.backToMain(path: api.path)
+        await waitUntil("the move back to finish") { !model.isActing && !model.actionHistory.isEmpty }
+        XCTAssertTrue(model.actionHistory.first?.summary.contains("keeps 2 commits that aren't on GitHub") == true)
+        XCTAssertEqual(try world.git(["rev-list", "--count", "main..feature/login-form"], in: api).trimmingCharacters(in: .whitespacesAndNewlines), "2")
+    }
+
+    func testAMergedBranchGetsNoUnpushedNote() async throws {
+        let api = try world.folder("Code").appendingPathComponent("api")
+        let tip = try world.makeLeftoverBranch("feature/login-form", in: api, org: "acme-web", name: "api", merged: .squash)
+        try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, merged: true)
+        try world.git(["switch", "feature/login-form"], in: api)
+        world.setOffline(true)
+        let model = try await world.launch()
+        await world.settle(model)
+        XCTAssertEqual(model.backToMainPlan?.ready.map(\.unpushedCommits), [1])
+        world.setOffline(false)
+        await sync(model)
+        XCTAssertEqual(model.backToMainPlan?.ready.map(\.unpushedCommits), [0])
+    }
 }

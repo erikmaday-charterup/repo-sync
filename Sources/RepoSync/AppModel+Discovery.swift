@@ -99,7 +99,24 @@ extension AppModel {
         let checkouts = await concurrentMap(targets, limit: Self.inspectionConcurrency) { repo -> (name: String, checkout: RepoCheckout) in
             (repo.name, await RepoInspector.inspect(repo.url))
         }
-        return BackToMainPlanner.plan(checkouts, excludedPaths: exclusions)
+        let unpushed = await unpushedCommits(checkouts.map(\.checkout))
+        return BackToMainPlanner.plan(checkouts, excludedPaths: exclusions, unpushed: unpushed)
+    }
+
+    // The count is only a note on the move, so one that can't be read counts as none; Local work reports the failure.
+    private func unpushedCommits(_ checkouts: [RepoCheckout]) async -> [String: Int] {
+        let reads = checkouts.compactMap { checkout -> (path: String, tip: String, mergedHeads: [String])? in
+            guard let branch = checkout.branch, branch != checkout.defaultBranch else { return nil }
+            let tip = LocalBranch(name: branch, tip: checkout.head, upstream: "", state: .none, tipDate: nil)
+            let proof = mergedProofs(repoPath: checkout.path, branches: [tip])[branch]
+            guard proof?.merged != true else { return nil }
+            return (checkout.path, checkout.head, proof?.mergedHeads ?? [])
+        }
+        let counts = await concurrentMap(reads, limit: Self.inspectionConcurrency) { read -> (String, Int) in
+            let count = await LocalWorkReader.commitsOffRemotes(tip: read.tip, in: URL(fileURLWithPath: read.path), excluding: read.mergedHeads)
+            return (read.path, count ?? 0)
+        }
+        return Dictionary(counts, uniquingKeysWith: { first, _ in first })
     }
 
     func refreshLive() {

@@ -38,4 +38,10 @@ final class BackToMainLabelTests: XCTestCase {
         XCTAssertEqual(two.title, "All 2 back to main")
         XCTAssertNil(two.onlyPath)
     }
+
+    func testTheUnpushedNoteCountsBranchesWithWork() {
+        XCTAssertNil(BackToMainLabel.unpushedNote(0))
+        XCTAssertEqual(BackToMainLabel.unpushedNote(1), "1 of these branches has commits that aren't on GitHub. They stay on that branch.")
+        XCTAssertEqual(BackToMainLabel.unpushedNote(3), "3 of these branches have commits that aren't on GitHub. They stay on those branches.")
+    }
 }

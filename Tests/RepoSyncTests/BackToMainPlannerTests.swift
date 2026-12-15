@@ -274,4 +274,11 @@ final class BackToMainPlannerTests: XCTestCase {
         XCTAssertEqual(list.blocked, [blockedA])
         XCTAssertEqual(list.skipped, ["b"])
     }
+
+    func testThePlanCarriesEachCheckoutsUnpushedCount() {
+        let plan = BackToMainPlanner.plan([("api", checkout(path: "/code/api", branch: "feature/login-form")),
+                                           ("web-app", checkout(path: "/code/web-app", branch: "spike/new-cache"))],
+                                          excludedPaths: [], unpushed: ["/code/api": 3])
+        XCTAssertEqual(plan.ready.map(\.unpushedCommits), [3, 0])
+    }
 }

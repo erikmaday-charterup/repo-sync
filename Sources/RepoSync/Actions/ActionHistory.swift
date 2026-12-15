@@ -41,6 +41,12 @@ enum HistoryEntry: Identifiable {
     }
 }
 
+struct UnpushedBranch: Equatable {
+    let repo: String
+    let branch: String
+    let commits: Int
+}
+
 enum ActionSummary {
     static func newAddress(repo: String, name: String) -> String { "Pointed \(repo) at \(name) on GitHub" }
     static func couldNotUseNewAddress(repo: String, name: String) -> String { "Couldn't point \(repo) at \(name) on GitHub" }
@@ -48,7 +54,7 @@ enum ActionSummary {
     // `defaultBranches` are the moved repos' own default branches, so a mixed set reads "the default branch".
     static func backToMain(
         moved: [String], defaultBranches: [String], stashed: [String], skipped: [String],
-        notPulled: [String], failed: [FailedRepo]
+        notPulled: [String], failed: [FailedRepo], leftUnpushed: [UnpushedBranch] = []
     ) -> String {
         var sentences: [String] = []
         let failedSentence = failureSentence(failed)
@@ -72,9 +78,17 @@ enum ActionSummary {
             let text = held.joined(separator: ", ")
             sentences.append(text.prefix(1).uppercased() + text.dropFirst() + ".")
         }
+        if let unpushed = unpushedSentence(leftUnpushed) { sentences.append(unpushed) }
 
         if !moved.isEmpty, let failedSentence { sentences.append(failedSentence) }
         return sentences.isEmpty ? "Nothing to move." : sentences.joined(separator: " ")
+    }
+
+    private static func unpushedSentence(_ left: [UnpushedBranch]) -> String? {
+        guard let first = left.first else { return nil }
+        guard left.count == 1 else { return "\(left.count) branches keep commits that aren't on GitHub." }
+        let commits = first.commits == 1 ? "1 commit that isn't" : "\(first.commits) commits that aren't"
+        return "\(first.branch) in \(first.repo) keeps \(commits) on GitHub."
     }
 
     private static func failureSentence(_ failed: [FailedRepo]) -> String? {

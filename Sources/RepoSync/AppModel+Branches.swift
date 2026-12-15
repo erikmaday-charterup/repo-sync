@@ -160,8 +160,11 @@ extension AppModel {
         guard kept != branchChecks else { return }
         branchChecks = kept
         branchCheckStore.save(kept)
-        let savedRepos = answers.filter { SavedVerdict($0.verdict) != nil }.map { RepoPaths.key($0.branch.repoPath) }
-        await refreshBranchWork(repoKeys: Set(savedRepos))
+        let saved = answers.filter { SavedVerdict($0.verdict) != nil }
+        await refreshBranchWork(repoKeys: Set(saved.map { RepoPaths.key($0.branch.repoPath) }))
+        if saved.contains(where: { $0.branch.verdict == .checkedOut }) {
+            backToMainPlan = await inspectedPlan(paths: BackToMainPlanner.inspectionPaths(live))
+        }
     }
 
     private static func isSettledByAnswer(_ verdict: BranchVerdict) -> Bool {

@@ -511,6 +511,14 @@ enum BackToMainLabel {
         "Each repo's folder goes back to \(sharedName(defaultBranches)) and gets pulled. Worktrees stay as they are."
     }
 
+    static func unpushedNote(_ branches: Int) -> String? {
+        switch branches {
+        case ..<1: return nil
+        case 1: return "1 of these branches has commits that aren't on GitHub. They stay on that branch."
+        default: return "\(branches) of these branches have commits that aren't on GitHub. They stay on those branches."
+        }
+    }
+
     static func offTitle(defaultBranches: [String]) -> String {
         "Off \(sharedName(defaultBranches))"
     }

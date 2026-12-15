@@ -55,6 +55,12 @@ enum ActionPaneCopy {
         Phrase(.text("Stashing keeps them in the Stashed list. Restore puts them back on "), .code(branch), .text("."))
     }
 
+    static func backToMainUnpushed(branch: String, commits: Int) -> String {
+        commits == 1
+            ? "\(branch) has 1 commit that isn't on GitHub. It stays on that branch."
+            : "\(branch) has \(commits) commits that aren't on GitHub. They stay on that branch."
+    }
+
     static func restoreLead(_ mode: RestoreMode, stash: RepoSyncStash) -> Phrase {
         let count = stash.files.count
         let stashedBranch = stash.branch ?? "detached"
@@ -325,6 +331,9 @@ struct AllBackToMainPane: View {
         VStack(alignment: .leading, spacing: 0) {
             PaneHeader(title: BackToMainLabel.paneTitle(defaultBranches: branches), backTitle: "Back", back: .main)
             PaneLead(Phrase(.text(BackToMainLabel.lead(defaultBranches: branches))))
+            if let note = BackToMainLabel.unpushedNote((plan.ready + plan.needsChoice).filter { $0.unpushedCommits > 0 }.count) {
+                PaneHint(Phrase(.text(note)))
+            }
             FittedScroll {
                 VStack(alignment: .leading, spacing: 0) {
                     if !plan.ready.isEmpty {
@@ -497,6 +506,9 @@ struct BackToMainPane: View {
                 PaneLead(ActionPaneCopy.backToMainLead(repo: item.name, branch: item.branchLabel))
                 FileList(files: files)
                 PaneHint(ActionPaneCopy.backToMainHint(branch: item.branchLabel))
+                if item.unpushedCommits > 0 {
+                    PaneHint(Phrase(.text(ActionPaneCopy.backToMainUnpushed(branch: item.branchLabel, commits: item.unpushedCommits))))
+                }
                 PaneButtons {
                     Button(ActionPaneCopy.keepButton) { model.pane = .main }
                     Button(ActionPaneCopy.stashAndMoveBack) { model.backToMain(path: path, stash: true) }
