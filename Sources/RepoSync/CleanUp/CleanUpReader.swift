@@ -1,0 +1,209 @@
+import Foundation
+
+enum CleanUpReader {
+    // What one read of the repo tells about all its branches.
+    private struct RepoFacts {
+        let merged: MergedBranches?
+        let originBranches: Set<String>?
+        let rebases: RebaseState?
+    }
+
+    private struct MergedBranches {
+        let defaultTip: String
+        // Branch name to the commit git found merged.
+        let tips: [String: String]
+    }
+
+    private static let timeout: TimeInterval = 20
+    private static let quickTimeout: TimeInterval = 10
+    // A ref name can't contain a space.
+    private static let fieldSeparator: Character = " "
+    private static let mergedFormat = "--format=%(objectname)\(fieldSeparator)%(refname)"
+    // `git cherry` starts a commit with a plus when its changes are missing.
+    private static let onDefaultMark = "- "
+    private static let reflogDateStart = "@{"
+    private static let reflogDateEnd: Character = "}"
+    // What an unreadable count reads as, so the page still asks and warns before deleting.
+    private static let unreadCount = 1
+
+    static func items(
+        repo: RepoRef, entry: RepoLive, branches: [LocalBranch], worktrees: [WorktreeDetails], stashed: Set<String>,
+        checks: [String: BranchCheck], failedTips: [String: String], same: SameChangesCache, now: Date
+    ) async -> [CleanUpItem] {
+        guard entry.worktreesListed else { return [] }
+        let onNoBranch = worktrees.filter { $0.worktree.branch == WorktreeActions.detached && $0.headIsKept && !WorktreeListing.canClear($0) }
+        var items = onNoBranch.map { Self.folderItem($0, repo: repo, entry: entry) }
+
+        // A worktree listed but not read says nothing about its folder, so its branch is left out.
+        let read = Set(worktrees.map(\.worktree.path))
+        let unread = Set(entry.worktrees.filter { !read.contains($0.path) }.map(\.branch))
+        // A branch that is really named "detached" can't be told from a folder on no branch.
+        let leftOut = unread.union([WorktreeActions.detached])
+        let listed = branches.count == 1 ? [] : branches.filter {
+            !CleanUpRules.isLongLived($0.name, defaultBranch: entry.defaultBranch) && !leftOut.contains($0.name)
+        }
+        guard !listed.isEmpty else { return CleanUpRules.ordered(items) }
+
+        let shared = RepoFacts(
+            merged: await mergedBranches(defaultBranch: entry.defaultBranch, in: repo.url), originBranches: await originBranches(in: repo.url),
+            rebases: await RebaseState.read(in: repo.url)
+        )
+        for branch in listed {
+            let own = worktrees.filter { $0.worktree.branch == branch.name }
+            let present = own.filter { !WorktreeListing.canClear($0) }
+            var facts = CleanUpFacts(branch: branch.name, defaultBranch: entry.defaultBranch)
+            // With two folders, the one that keeps the branch is the one to show.
+            facts.folder = present.first { WorktreeActions.removal(for: $0) != .clean } ?? present.first
+            facts.isCheckedOut = entry.branch == branch.name
+            facts.isRebasing = shared.rebases?.branches.contains(branch.name) ?? false
+            facts.isRebaseUnknown = shared.rebases == nil
+            facts.isStashed = stashed.contains(branch.name)
+            facts.pulls = BranchCheckCache.check(repoPath: repo.url.path, for: branch, defaultBranch: entry.defaultBranch, in: checks)?.pulls
+            facts.hasAskFailed = failedTips[BranchCheckCache.key(repoPath: repo.url.path, branch: branch.name)] == branch.tip
+            facts.isMergedIntoDefault = shared.merged.map { $0.tips[branch.name] == branch.tip }
+            facts.onlyHereCommits = await onlyHereCommits(branch, facts: facts, in: repo.url)
+            facts.isGoneFromGitHub = branch.state == .gone
+            facts.isNeverPushed = isNeverPushed(branch, defaultBranch: entry.defaultBranch, originBranches: shared.originBranches)
+            facts.lastMoved = await lastMoved(branch, in: repo.url)
+            if CleanUpRules.reasonWithoutComparing(facts) == nil, let merged = shared.merged {
+                facts.hasSameChanges = await same.hasSameChanges(tip: branch.tip, defaultTip: merged.defaultTip, in: repo.url) ?? false
+            }
+            let reason = CleanUpRules.reason(facts)
+            let unmerged = await unmergedCommits(branch, facts: facts, reason: reason, defaultTip: shared.merged?.defaultTip, in: repo.url)
+            items.append(CleanUpItem(
+                repoName: repo.name, repoPath: repo.url.path, branch: branch.name, tip: branch.tip,
+                tracking: branch.upstream.isEmpty ? nil : branch.upstream, folder: facts.folder, missingEntry: own.first(where: WorktreeListing.canClear),
+                reason: reason, startsTicked: CleanUpRules.startsTicked(facts, reason: reason, now: now), unmergedCommits: unmerged,
+                onlyHereCommits: facts.onlyHereCommits ?? unreadCount, lastMoved: facts.lastMoved
+            ))
+        }
+        return CleanUpRules.ordered(items)
+    }
+
+    private static func folderItem(_ details: WorktreeDetails, repo: RepoRef, entry: RepoLive) -> CleanUpItem {
+        CleanUpItem(
+            repoName: repo.name, repoPath: repo.url.path, branch: nil, tip: details.worktree.head, tracking: nil, folder: details, missingEntry: nil,
+            reason: CleanUpRules.reason(CleanUpFacts(branch: nil, defaultBranch: entry.defaultBranch, folder: details)), startsTicked: false,
+            unmergedCommits: 0, onlyHereCommits: 0, lastMoved: details.lastCommit
+        )
+    }
+
+    // The newest commits that aren't on the default branch.
+    static func subjects(of item: CleanUpItem, limit: Int = 5) async -> [String] {
+        guard item.branch != nil else { return [] }
+        let repo = URL(fileURLWithPath: item.repoPath)
+        let base = BranchAskName.originPrefix + (await SyncEngine.defaultBranch(of: repo))
+        let log = await Git.run(
+            ["log", "--no-show-signature", "--max-count=\(limit)", "--format=%s", item.tip, "^" + base, "--"], in: repo, timeout: timeout
+        )
+        guard log.ok else { return [] }
+        return log.stdout.split(separator: "\n", omittingEmptySubsequences: false).dropLast().map(String.init)
+    }
+
+    // MARK: Reading the repo
+
+    // Nil when git couldn't say, or origin's default branch isn't here. That branch is listed too, being merged into itself, so both come from one read.
+    private static func mergedBranches(defaultBranch: String, in repo: URL) async -> MergedBranches? {
+        let defaultRef = BranchAskName.originPrefix + defaultBranch
+        let result = await Git.run(
+            ["for-each-ref", "--merged=\(defaultRef)", mergedFormat, LocalBranches.localRefsPrefix, defaultRef], in: repo, timeout: timeout
+        )
+        guard result.ok else { return nil }
+        let refs = result.stdout.split(separator: "\n").compactMap { line -> (ref: String, tip: String)? in
+            let fields = line.split(separator: fieldSeparator, maxSplits: 1).map(String.init)
+            return fields.count == 2 ? (fields[1], fields[0]) : nil
+        }
+        guard let defaultTip = refs.first(where: { $0.ref == defaultRef })?.tip else { return nil }
+        let local = refs.filter { $0.ref.hasPrefix(LocalBranches.localRefsPrefix) }
+            .map { (String($0.ref.dropFirst(LocalBranches.localRefsPrefix.count)), $0.tip) }
+        return MergedBranches(defaultTip: defaultTip, tips: Dictionary(local, uniquingKeysWith: { first, _ in first }))
+    }
+
+    private static func originBranches(in repo: URL) async -> Set<String>? {
+        let result = await Git.run(["for-each-ref", "--format=%(refname:lstrip=3)", BranchAskName.originPrefix], in: repo, timeout: quickTimeout)
+        return result.ok ? Set(result.stdout.split(separator: "\n").map(String.init)) : nil
+    }
+
+    // MARK: Reading a branch
+
+    private static func isNeverPushed(_ branch: LocalBranch, defaultBranch: String, originBranches: Set<String>?) -> Bool {
+        guard let originBranches, branch.state != .gone else { return false }
+        return !originBranches.contains(BranchAskName.name(for: branch, defaultBranch: defaultBranch))
+    }
+
+    private static func onlyHereCommits(_ branch: LocalBranch, facts: CleanUpFacts, in repo: URL) async -> Int? {
+        let merged = facts.pulls?.filter { $0.ref.state == .merged } ?? []
+        if facts.isMergedIntoDefault == true || !branch.mayHaveLocalCommits || merged.contains(where: \.containsTip) { return 0 }
+        return await LocalWorkReader.commitsOffRemotes(tip: branch.tip, in: repo, excluding: merged.map(\.ref.headSHA))
+    }
+
+    private static func unmergedCommits(
+        _ branch: LocalBranch, facts: CleanUpFacts, reason: CleanUpReason, defaultTip: String?, in repo: URL
+    ) async -> Int {
+        if reason.group == .ready || facts.isMergedIntoDefault == true { return 0 }
+        guard let defaultTip else { return unreadCount }
+        return await count([range(from: defaultTip, to: branch.tip)], in: repo) ?? unreadCount
+    }
+
+    // When the branch last moved, or its last commit's date with no reflog. Nil when git couldn't say.
+    private static func lastMoved(_ branch: LocalBranch, in repo: URL) async -> Date? {
+        let result = await Git.run(
+            ["reflog", "show", "-1", "--date=unix", "--format=%gd", LocalBranches.localRefsPrefix + branch.name, "--"], in: repo, timeout: quickTimeout
+        )
+        guard result.ok else { return nil }
+        let entry = result.trimmed
+        if entry.isEmpty { return branch.tipDate }
+        guard let start = entry.range(of: reflogDateStart, options: .backwards) else { return nil }
+        return TimeInterval(entry[start.upperBound...].prefix { $0 != reflogDateEnd }).map { Date(timeIntervalSince1970: $0) }
+    }
+
+    // Nil when git couldn't say. It skips merge commits, so a branch with its own is never the same.
+    static func compareChanges(tip: String, defaultTip: String, in repo: URL) async -> Bool? {
+        guard let merges = await count(["--merges", range(from: defaultTip, to: tip)], in: repo) else { return nil }
+        guard merges == 0 else { return false }
+        let cherry = await Git.run(["cherry", defaultTip, tip], in: repo, timeout: timeout)
+        guard cherry.ok else { return nil }
+        let commits = cherry.stdout.split(separator: "\n")
+        return !commits.isEmpty && commits.allSatisfy { $0.hasPrefix(onDefaultMark) }
+    }
+
+    private static func range(from base: String, to tip: String) -> String {
+        "\(base)..\(tip)"
+    }
+
+    private static func count(_ arguments: [String], in repo: URL) async -> Int? {
+        let result = await Git.run(["rev-list", "--count"] + arguments + ["--"], in: repo, timeout: timeout)
+        return result.ok ? Int(result.trimmed) : nil
+    }
+}
+
+// `git cherry` can take seconds on a long history, so an answer is kept until the branch or the default branch moves.
+actor SameChangesCache {
+    typealias Comparison = @Sendable (_ tip: String, _ defaultTip: String, _ repo: URL) async -> Bool?
+
+    private struct Answers {
+        let defaultTip: String
+        let byTip: [String: Bool]
+    }
+
+    private let compare: Comparison
+    private var answers: [String: Answers] = [:]
+
+    init(compare: @escaping Comparison = { await CleanUpReader.compareChanges(tip: $0, defaultTip: $1, in: $2) }) {
+        self.compare = compare
+    }
+
+    // Nil when the comparison failed or timed out, which is never kept.
+    func hasSameChanges(tip: String, defaultTip: String, in repo: URL) async -> Bool? {
+        if let known = known(defaultTip, in: repo)[tip] { return known }
+        guard let answer = await compare(tip, defaultTip, repo) else { return nil }
+        let byTip = known(defaultTip, in: repo).merging([tip: answer]) { _, new in new }
+        answers[RepoPaths.key(repo.path)] = Answers(defaultTip: defaultTip, byTip: byTip)
+        return answer
+    }
+
+    private func known(_ defaultTip: String, in repo: URL) -> [String: Bool] {
+        guard let saved = answers[RepoPaths.key(repo.path)], saved.defaultTip == defaultTip else { return [:] }
+        return saved.byTip
+    }
+}

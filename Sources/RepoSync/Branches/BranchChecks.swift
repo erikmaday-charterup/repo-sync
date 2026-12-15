@@ -24,7 +24,7 @@ enum BranchChecks {
 }
 
 enum BranchAskName {
-    private static let originPrefix = LocalBranches.remoteRefsPrefix + "origin/"
+    static let originPrefix = LocalBranches.remoteRefsPrefix + "origin/"
 
     // The tracked name on origin, else the branch's own when it tracks nothing, another remote, or the default branch.
     static func name(for branch: LocalBranch, defaultBranch: String) -> String {

@@ -1,0 +1,289 @@
+import XCTest
+@testable import RepoSync
+
+final class CleanUpRulesTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_797_000_000)
+    private let hour: TimeInterval = 60 * 60
+
+    private func pull(_ number: Int, _ state: PullRequestRef.State, into base: String = "main", containsTip: Bool = true) -> BranchCheck.Pull {
+        BranchCheck.Pull(ref: PullRequestRef(number: number, headSHA: "abc", state: state, base: base), containsTip: containsTip)
+    }
+
+    private func folder(
+        branch: String = "fix/rate-limits", changed: Int = 0, locked: String? = nil, prunable: Bool = false, driveConnected: Bool = true,
+        readError: String? = nil, hasSubmodules: Bool = false, inspected: Bool = true, folderCheck: FolderCheck? = nil,
+        worktreeInside: String? = nil, isRebasing: Bool = false, isRebaseUnknown: Bool = false
+    ) -> WorktreeDetails {
+        WorktreeDetails(
+            repoName: "api", repoPath: "/code/api", worktree: Worktree(path: "/code/api-fix", branch: branch, head: "abc", locked: locked, prunable: prunable),
+            changes: (0..<changed).map { ChangedFile(status: "M", path: "\($0).txt") }, ignoredCount: 0, firstIgnored: nil,
+            hasSubmodules: hasSubmodules, headIsKept: true, lastCommit: nil, driveConnected: driveConnected, readError: readError, inspected: inspected,
+            folderCheck: folderCheck, worktreeInside: worktreeInside, isRebasing: isRebasing, isRebaseUnknown: isRebaseUnknown
+        )
+    }
+
+    // A branch git and GitHub both looked at, with nothing found.
+    private func facts(_ change: (inout CleanUpFacts) -> Void = { _ in }) -> CleanUpFacts {
+        var facts = CleanUpFacts(branch: "fix/rate-limits", defaultBranch: "main", folder: nil)
+        facts.pulls = []
+        facts.isMergedIntoDefault = false
+        facts.onlyHereCommits = 0
+        change(&facts)
+        return facts
+    }
+
+    private func reason(_ change: (inout CleanUpFacts) -> Void) -> CleanUpReason {
+        CleanUpRules.reason(facts(change))
+    }
+
+    private func reason(_ folder: WorktreeDetails) -> CleanUpReason {
+        reason { $0.folder = folder; $0.isMergedIntoDefault = true }
+    }
+
+    // MARK: One row of the table each
+
+    func testCheckedOutInTheMainFolder() {
+        XCTAssertEqual(reason { $0.isCheckedOut = true; $0.isMergedIntoDefault = true }, .checkedOut)
+    }
+
+    func testARebaseOfTheBranchOrInItsFolder() {
+        XCTAssertEqual(reason { $0.isRebasing = true; $0.isMergedIntoDefault = true }, .rebasing)
+        XCTAssertEqual(reason(folder(isRebasing: true)), .rebasing)
+    }
+
+    func testARebaseRecordThatCantBeRead() {
+        XCTAssertEqual(reason { $0.isRebaseUnknown = true; $0.isMergedIntoDefault = true }, .rebaseUnknown)
+        XCTAssertEqual(reason(folder(isRebaseUnknown: true)), .rebaseUnknown)
+    }
+
+    func testAFolderThatKeepsItsBranch() {
+        XCTAssertEqual(reason(folder(changed: 2)), .changedFiles(2))
+        XCTAssertEqual(reason(folder(locked: "")), .locked)
+        XCTAssertEqual(reason(folder(locked: "on a stick")), .locked)
+        XCTAssertEqual(reason(folder(hasSubmodules: true)), .hasSubmodules)
+        XCTAssertEqual(reason(folder(worktreeInside: "trees/fix")), .holdsRepo)
+    }
+
+    func testAFolderThatIsAwayOrCantBeRead() {
+        XCTAssertEqual(reason(folder(driveConnected: false)), .driveNotConnected)
+        XCTAssertEqual(reason(folder(prunable: true, driveConnected: false, folderCheck: .unsure)), .driveNotConnected)
+        XCTAssertEqual(reason(folder(readError: "Timed out")), .folderUnreadable)
+        XCTAssertEqual(reason(folder(prunable: true, folderCheck: .unsure)), .folderUnreadable)
+        XCTAssertEqual(reason(folder(prunable: true)), .folderUnreadable)
+    }
+
+    func testStashedChanges() {
+        XCTAssertEqual(reason { $0.isStashed = true; $0.isMergedIntoDefault = true }, .stashed)
+    }
+
+    func testAnOpenPullRequestEvenWithoutTheTip() {
+        XCTAssertEqual(
+            reason { $0.pulls = [self.pull(420, .open, containsTip: false), self.pull(412, .merged)]; $0.isMergedIntoDefault = true }, .openPullRequest(420)
+        )
+        XCTAssertEqual(reason { $0.pulls = [self.pull(420, .open), self.pull(431, .open), self.pull(440, .closed)] }, .openPullRequest(431))
+    }
+
+    func testAFolderThatWasntInspectedHasNoKnownChanges() {
+        XCTAssertEqual(reason(folder(inspected: false)), .folderNotChecked)
+    }
+
+    func testWhatGitListsDecidesBeforeAnUninspectedFolder() {
+        XCTAssertEqual(reason(folder(locked: "", inspected: false)), .locked)
+        XCTAssertEqual(reason(folder(driveConnected: false, inspected: false)), .driveNotConnected)
+        XCTAssertEqual(reason(folder(inspected: false, worktreeInside: "trees/fix")), .holdsRepo)
+        XCTAssertEqual(reason(folder(inspected: false, isRebasing: true)), .rebasing)
+    }
+
+    func testMergedByGitNamesThePullRequestWhenOneHasTheTip() {
+        XCTAssertEqual(reason { $0.isMergedIntoDefault = true }, .mergedInto("main"))
+        XCTAssertEqual(reason { $0.isMergedIntoDefault = true; $0.pulls = nil }, .mergedInto("main"))
+        XCTAssertEqual(reason { $0.isMergedIntoDefault = true; $0.pulls = [self.pull(91, .merged), self.pull(412, .merged)] }, .mergedInPullRequest(412))
+        let others = [pull(412, .merged, containsTip: false), pull(413, .merged, into: "release/2.4"), pull(414, .closed)]
+        XCTAssertEqual(reason { $0.isMergedIntoDefault = true; $0.pulls = others }, .mergedInto("main"))
+    }
+
+    func testAPullRequestMergedIntoTheDefaultBranchWithTheTip() {
+        XCTAssertEqual(reason { $0.pulls = [self.pull(98, .merged)] }, .mergedInPullRequest(98))
+        XCTAssertEqual(reason { $0.pulls = [self.pull(98, .merged, containsTip: false)] }, .notMerged)
+    }
+
+    func testTheSameChangesOnTheDefaultBranch() {
+        XCTAssertEqual(reason { $0.hasSameChanges = true }, .sameChanges("main"))
+    }
+
+    func testNothingIsReadyWhenGitCouldntListTheMergedBranches() {
+        for pulls in [nil, [], [pull(98, .merged)]] as [[BranchCheck.Pull]?] {
+            let found = reason { $0.isMergedIntoDefault = nil; $0.hasSameChanges = true; $0.pulls = pulls }
+            XCTAssertEqual(found.group, .lookFirst, "\(found)")
+        }
+    }
+
+    func testBeforeTheFirstAnswerNothingIsClaimedAboutTheCommits() {
+        XCTAssertEqual(reason { $0.pulls = nil; $0.onlyHereCommits = 2 }, .notAskedYet)
+    }
+
+    func testCommitsOnNoRemoteBranch() {
+        XCTAssertEqual(reason { $0.onlyHereCommits = 2 }, .onlyHere(2))
+        XCTAssertEqual(reason { $0.onlyHereCommits = 2; $0.pulls = nil; $0.hasAskFailed = true }, .onlyHere(2))
+    }
+
+    func testGitHubCouldntBeAsked() {
+        XCTAssertEqual(reason { $0.pulls = nil; $0.hasAskFailed = true }, .couldNotAsk)
+    }
+
+    func testAPullRequestMergedIntoAnotherBranch() {
+        XCTAssertEqual(
+            reason { $0.pulls = [self.pull(64, .closed), self.pull(70, .merged, into: "develop"), self.pull(71, .merged, into: "release/2.4")] },
+            .mergedElsewhere(number: 71, base: "release/2.4", defaultBranch: "main")
+        )
+        XCTAssertEqual(reason { $0.pulls = [self.pull(71, .merged, into: "release/2.4", containsTip: false)] }, .notMerged)
+    }
+
+    func testEveryPullRequestClosedUnmerged() {
+        XCTAssertEqual(reason { $0.pulls = [self.pull(60, .closed), self.pull(64, .closed, containsTip: false)] }, .closedUnmerged(64))
+        XCTAssertEqual(reason { $0.pulls = [self.pull(64, .closed), self.pull(50, .merged, containsTip: false)] }, .notMerged)
+    }
+
+    func testAnythingElseIsNotMerged() {
+        XCTAssertEqual(reason { _ in }, .notMerged)
+        XCTAssertEqual(reason { $0.onlyHereCommits = nil }, .notMerged)
+    }
+
+    func testAFolderOnNoBranchFollowsTheFolderRules() {
+        func reason(_ details: WorktreeDetails) -> CleanUpReason {
+            CleanUpRules.reason(CleanUpFacts(branch: nil, defaultBranch: "main", folder: details))
+        }
+        XCTAssertEqual(reason(folder(branch: WorktreeActions.detached)), .noBranch)
+        XCTAssertEqual(reason(folder(branch: WorktreeActions.detached, changed: 1)), .changedFiles(1))
+        XCTAssertEqual(reason(folder(branch: WorktreeActions.detached, inspected: false)), .folderNotChecked)
+    }
+
+    // MARK: Order
+
+    func testEachRuleWinsOverEveryRuleBelowIt() {
+        var all = facts()
+        all.isCheckedOut = true
+        all.isRebasing = true
+        all.isRebaseUnknown = true
+        all.isStashed = true
+        all.isMergedIntoDefault = true
+        all.hasSameChanges = true
+        all.hasAskFailed = true
+        all.onlyHereCommits = 2
+        all.pulls = [pull(420, .open), pull(98, .merged), pull(71, .merged, into: "release/2.4"), pull(64, .closed)]
+        func inFolder(
+            changed: Int = 0, locked: String? = nil, driveConnected: Bool = true, readError: String? = "Timed out", hasSubmodules: Bool = true,
+            worktreeInside: String? = "trees/fix"
+        ) -> WorktreeDetails {
+            folder(
+                changed: changed, locked: locked, driveConnected: driveConnected, readError: readError, hasSubmodules: hasSubmodules, inspected: false,
+                worktreeInside: worktreeInside
+            )
+        }
+        all.folder = inFolder(changed: 2, locked: "", driveConnected: false)
+
+        let steps: [(CleanUpReason, (inout CleanUpFacts) -> Void)] = [
+            (.checkedOut, { $0.isCheckedOut = false }),
+            (.rebasing, { $0.isRebasing = false }),
+            (.rebaseUnknown, { $0.isRebaseUnknown = false }),
+            (.changedFiles(2), { $0.folder = inFolder(locked: "", driveConnected: false) }),
+            (.locked, { $0.folder = inFolder(driveConnected: false) }),
+            (.driveNotConnected, { $0.folder = inFolder() }),
+            (.folderUnreadable, { $0.folder = inFolder(readError: nil) }),
+            (.hasSubmodules, { $0.folder = inFolder(readError: nil, hasSubmodules: false) }),
+            (.holdsRepo, { $0.folder = inFolder(readError: nil, hasSubmodules: false, worktreeInside: nil) }),
+            (.stashed, { $0.isStashed = false }),
+            (.openPullRequest(420), { $0.pulls?.removeFirst() }),
+            (.folderNotChecked, { $0.folder = nil }),
+            (.mergedInPullRequest(98), { $0.pulls?.removeFirst() }),
+            (.mergedInto("main"), { $0.isMergedIntoDefault = false }),
+            (.sameChanges("main"), { $0.hasSameChanges = false; $0.pulls = nil; $0.hasAskFailed = false }),
+            (.notAskedYet, { $0.hasAskFailed = true }),
+            (.onlyHere(2), { $0.onlyHereCommits = 0 }),
+            (.couldNotAsk, { $0.pulls = [self.pull(71, .merged, into: "release/2.4"), self.pull(64, .closed)] }),
+            (.mergedElsewhere(number: 71, base: "release/2.4", defaultBranch: "main"), { $0.pulls?.removeFirst() }),
+            (.closedUnmerged(64), { $0.pulls = [] }),
+            (.notMerged, { _ in }),
+        ]
+        for (expected, peel) in steps {
+            XCTAssertEqual(CleanUpRules.reason(all), expected)
+            peel(&all)
+        }
+    }
+
+    func testEveryReasonIsInItsGroup() {
+        let inUse: [CleanUpReason] = [
+            .checkedOut, .rebasing, .rebaseUnknown, .changedFiles(1), .locked, .driveNotConnected, .folderUnreadable, .hasSubmodules, .holdsRepo,
+            .stashed, .openPullRequest(1),
+        ]
+        XCTAssertEqual(Set(inUse.map(\.group)), [.inUse])
+        XCTAssertEqual(Set(ready.map(\.group)), [.ready])
+        XCTAssertEqual(Set(lookFirst.map(\.group)), [.lookFirst])
+        XCTAssertEqual(CleanUpGroup.allCases, [.ready, .lookFirst, .inUse])
+    }
+
+    private let ready: [CleanUpReason] = [.mergedInto("main"), .mergedInPullRequest(98), .sameChanges("main")]
+    private let lookFirst: [CleanUpReason] = [
+        .folderNotChecked, .onlyHere(1), .notAskedYet, .couldNotAsk, .mergedElsewhere(number: 71, base: "release/2.4", defaultBranch: "main"),
+        .closedUnmerged(64), .notMerged, .noBranch,
+    ]
+
+    // MARK: What starts ticked
+
+    // Finished, answered and quiet, so each test takes one of those away.
+    private func finished(_ change: (inout CleanUpFacts) -> Void = { _ in }) -> CleanUpFacts {
+        facts {
+            $0.isMergedIntoDefault = true
+            $0.pulls = [self.pull(98, .merged)]
+            $0.isGoneFromGitHub = true
+            $0.lastMoved = self.now.addingTimeInterval(-25 * self.hour)
+            change(&$0)
+        }
+    }
+
+    private func startsTicked(_ facts: CleanUpFacts, _ reason: CleanUpReason? = nil) -> Bool {
+        CleanUpRules.startsTicked(facts, reason: reason ?? CleanUpRules.reason(facts), now: now)
+    }
+
+    func testAFinishedBranchStartsTicked() {
+        XCTAssertTrue(startsTicked(finished()))
+        XCTAssertTrue(startsTicked(finished { $0.folder = self.folder() }))
+    }
+
+    func testNothingStartsTickedUntilGitHubAnswers() {
+        XCTAssertFalse(startsTicked(finished { $0.pulls = nil }))
+        XCTAssertFalse(startsTicked(finished { $0.pulls = nil; $0.hasAskFailed = true }))
+        XCTAssertFalse(startsTicked(finished { $0.pulls = [self.pull(99, .open), self.pull(98, .merged)] }, .mergedInPullRequest(98)))
+    }
+
+    func testOnlyAFinishedBranchStartsTicked() {
+        let level = finished { $0.pulls = []; $0.isGoneFromGitHub = false }
+        XCTAssertEqual(CleanUpRules.reason(level), .mergedInto("main"))
+        XCTAssertFalse(startsTicked(level))
+        XCTAssertTrue(startsTicked(finished { $0.isGoneFromGitHub = false }))
+        XCTAssertTrue(startsTicked(finished { $0.pulls = [] }))
+        XCTAssertTrue(startsTicked(finished { $0.pulls = []; $0.isGoneFromGitHub = false; $0.isNeverPushed = true }))
+        XCTAssertFalse(startsTicked(finished { $0.pulls = [self.pull(71, .merged, into: "release/2.4")]; $0.isGoneFromGitHub = false }))
+    }
+
+    func testSameChangesAloneDoesNotStartTicked() {
+        let same = finished { $0.isMergedIntoDefault = false; $0.pulls = []; $0.hasSameChanges = true }
+        XCTAssertEqual(CleanUpRules.reason(same), .sameChanges("main"))
+        XCTAssertFalse(startsTicked(same))
+        XCTAssertFalse(startsTicked(finished { $0.pulls = [self.pull(71, .merged, into: "release/2.4")] }, .sameChanges("main")))
+        XCTAssertTrue(startsTicked(finished(), .sameChanges("main")))
+    }
+
+    func testABranchThatMovedInTheLastDayDoesNotStartTicked() {
+        XCTAssertFalse(startsTicked(finished { $0.lastMoved = self.now.addingTimeInterval(-23 * self.hour) }))
+        XCTAssertFalse(startsTicked(finished { $0.lastMoved = self.now.addingTimeInterval(-24 * self.hour) }))
+        XCTAssertFalse(startsTicked(finished { $0.lastMoved = self.now.addingTimeInterval(self.hour) }))
+        XCTAssertFalse(startsTicked(finished { $0.lastMoved = nil }))
+    }
+
+    func testNoReasonOutsideReadyStartsTicked() {
+        for reason in lookFirst + [.checkedOut, .rebaseUnknown, .changedFiles(1), .stashed, .openPullRequest(98)] {
+            XCTAssertFalse(startsTicked(finished(), reason), "\(reason)")
+        }
+    }
+}
