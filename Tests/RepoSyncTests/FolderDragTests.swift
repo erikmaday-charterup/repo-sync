@@ -269,7 +269,7 @@ final class FolderDragTests: XCTestCase {
         let menu = autoreleasepool { makeMenu { show($0, offMain: [repo("api")]) } }
         weak var dragged: FolderDragSource.Source?
         try autoreleasepool {
-            let source = try source("api", in: menu)
+            let source = try self.source("api", in: menu)
             dragged = source
             try drag(from: point(emptyPart, across: source), by: [40], in: menu)
         }
