@@ -9,7 +9,7 @@ set -euo pipefail
 EMPTY=0
 LEGACY=0
 if [ "${1:-}" = "--empty" ]; then EMPTY=1; shift; elif [ "${1:-}" = "--legacy" ]; then LEGACY=1; shift; fi
-[ $# -eq 1 ] || { echo "Usage: make-sandbox.sh [--empty | --legacy] <folder>" >&2; exit 2; }
+[ $# -eq 1 ] && [ -n "$1" ] || { echo "Usage: make-sandbox.sh [--empty | --legacy] <folder>" >&2; exit 2; }
 SANDBOX_SETTINGS="com.erikmaday.RepoSync.sandbox"  # RunMode.sandboxSettingsSuite in Swift
 ROOT="$1"
 MARKER=".repo-sync-sandbox"
@@ -50,7 +50,7 @@ land() {
     if [ "$how" = merge ]; then
       git merge -q --no-ff -m "Merge $branch" "origin/$branch"
     else
-      git merge -q --squash "origin/$branch" > /dev/null
+      said="$(git merge -q --squash "origin/$branch" 2>&1)" || { echo "$said" >&2; exit 1; }  # -q still says it stopped before committing
       git commit -q -m "Squash $branch"
     fi
     git push -q origin main
@@ -167,7 +167,7 @@ git switch -q main
 git worktree add -q "$ROOT/worktrees/api-old-layout" fix/old-layout
 land sandbox-web api fix/old-layout merge
 git merge -q --ff-only origin/main
-# chore/cache-headers: cut a minute ago, so it's ready but not ticked.
+# chore/cache-headers: cut now, so it's ready but stays unticked for a day.
 git branch -q chore/cache-headers main
 # staging: nothing to add to main, but still on GitHub, so it's ready but not ticked.
 git push -q origin main:refs/heads/staging

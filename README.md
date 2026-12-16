@@ -111,7 +111,7 @@ A linked worktree is shown under its repo, never as a repo of its own. The Workt
 
 ## Clean up
 
-The **Clean up** page lists finished branches and their worktree folders in three groups, with the reason on each row. The menu shows "6 branches ready to clean up" for the rows that start ticked.
+The **Clean up** page lists finished branches and their worktree folders in three groups, with the reason on each row. The menu shows a row like "6 branches ready to clean up" for the rows that start ticked.
 
 - **Ready to delete**: all of the branch's work is already on the default branch, or GitHub says its pull request was merged. Its folder, if any, has no changes and isn't locked.
 - **Look first**: the branch may hold the only copy of some work, or Repo Sync couldn't tell, such as "2 commits only on this Mac". Click a row to see its newest commits, up to five. These rows are ticked one at a time.
@@ -119,9 +119,11 @@ The **Clean up** page lists finished branches and their worktree folders in thre
 
 A Ready row starts ticked when GitHub has answered about its pull requests and none is open, GitHub no longer has the branch or it was never pushed, and it last moved over a day ago. A branch still on GitHub, like `staging`, stays unticked, and so does one that only says "Same changes are on main".
 
-Delete asks first when a folder would go or commits exist only on this Mac. A folder goes for good, with the files git ignores in it, such as `.env`. A folder with changed files is never removed here, and neither is one with another worktree inside it, or a separate repo that holds work found nowhere else. Folders outside your chosen folders are read only when you ask, by ticking one or with the button on the Look first heading, because macOS may ask for access. Each item is read again right before it goes, and kept if it changed.
+Delete asks first when a folder would go, or when a branch has commits that aren't merged, including commits that exist only on this Mac. It also asks when a branch's folder is missing, because git's record of that folder goes too, and a folder you had only moved would stop working with git. A folder goes for good, with the files git ignores in it, such as `.env`. Commits you made while the folder was on no branch, and that no branch or tag has, go with it too. A folder that's still on commits like that isn't offered.
 
-**Put branches back** on the result line, or right-click the branch in History, brings one back for 30 days. Before a branch goes, its last commit is saved under a hidden name in the same repo, so git's tidy-up can't drop it. If that fails, the branch stays. The first sync after 30 days removes the name. By hand:
+A folder with changed files is never removed here, and neither is one with another worktree inside it, or a separate repo that holds work found nowhere else. If a delete finds one of those inside, its row moves to Look first. Folders outside your chosen folders are read only when you ask, by ticking one or with the button on the Look first heading, because macOS may ask for access. Each item is read again right before it goes, and kept if it changed.
+
+**Put branches back** on the result line, or right-click the branch in History, brings one back for 30 days. Before a branch goes, its last commit is saved under a hidden name in the same repo, so git's tidy-up can't drop it. If that fails, the branch stays. The first sync after 30 days removes the name. To do it by hand, list the saved names, then use the one printed for your branch:
 
 ```
 git for-each-ref refs/repo-sync/deleted/
@@ -134,7 +136,7 @@ That brings back the commits only, not the folder or what the branch tracked.
 
 - A repo set to copy every ref from a remote can't have branches deleted here, because a fetch would erase the saved commit.
 - git can stop partway through a folder, for example while a dev server writes to it. The result says some files are left and where.
-- A pull request answer can be up to an hour old when a delete starts.
+- A pull request answer can be up to an hour old when a delete starts, and older if GitHub can't be reached.
 - Edits hidden with `skip-worktree` or `assume-unchanged` count as changes here and on Worktrees, but not on Local work.
 
 ## Local work
@@ -217,8 +219,8 @@ scripts/build-app.sh --no-install && open -n ".build/Repo Sync.app" --args --san
 
 `make-sandbox.sh` builds three organizations and a `Code` folder with a repo for each back to main, stash and worktree case. `api`, `web-app` and `docs-site` also have branches to try on Clean up, with their pull requests in each origin's `repo-sync-pulls.json`:
 
-- `api`: `fix/rate-limits` was merged with a merge commit, and `feature/login-form` was squashed in by pull request 98. `fix/nav-focus` has a clean folder, `fix/env-config` a folder holding an ignored `.env`, and `fix/old-layout` a folder outside `Code`. `chore/cache-headers` was cut a minute ago, and `staging` is still on GitHub.
+- `api`: `fix/rate-limits` was merged with a merge commit, and `feature/login-form` was squashed in by pull request 98. `fix/nav-focus` has a clean folder, `fix/env-config` a folder holding an ignored `.env`, and `fix/old-layout` a folder outside `Code`. `chore/cache-headers` was cut when the script ran, so it stays unticked for a day, and `staging` is still on GitHub.
 - `web-app`: `spike/new-cache` has two commits never pushed and `spike/long-history` has twelve, for "and 7 more". `feature/offline` has a closed pull request and `feature/checkout-v2` an open one.
 - `docs-site`: `fix/footer-links` has changes in its folder and `fix/search-box` a locked folder. `feature/previews` has another worktree inside its folder, and `feature/vendor-copy` a separate repo with unsaved work.
 
-Filter by `docs-site` and the button says how many ticked rows the filter hides. `--empty` leaves the folder empty so you can walk through setup, and `--legacy` seeds settings from 1.0.1 so you can try the update. A sandbox run never reads your settings, never reaches GitHub and never touches the installed app.
+Filter by `docs-site` and the bar says how many ticked rows the filter hides. `--empty` leaves the folder empty so you can walk through setup, and `--legacy` seeds settings from 1.0.1 so you can try the update. A sandbox run never reads your settings, never reaches GitHub and never touches the installed app.
