@@ -45,6 +45,42 @@ final class NotPulledTests: XCTestCase {
         XCTAssertEqual(rows, [.repo(refused)])
     }
 
+    // Syncing one of its repos answers for that repo only, so the rest still wait behind the refusal together.
+    func testARefusedOrgStaysOneLineWhenOneOfItsReposWasSyncedAlone() {
+        let held = ["vpc", "dns"].map { status($0, .failed(reason: OrgAccess.refusedReason)) }
+        let owners = owners(Dictionary(uniqueKeysWithValues: ["vpc", "dns", "edge"].map { ($0, "acme-infrastructure") }))
+        let line = NotPulledRow.org(owner: "Acme-Infrastructure", count: 2, reason: "GitHub refused access")
+        func rows(_ alone: RepoOutcome) -> [NotPulledRow] {
+            NotPulled.rows(held + [status("edge", alone)], owners: owners, orgs: orgs, refused: ["acme-infrastructure"])
+        }
+
+        XCTAssertEqual(rows(.current), [line])
+        for outcome in [RepoOutcome.failed(reason: SyncEngine.repoNotFoundReason), .skipped(reason: "Uncommitted changes on main", behind: 1)] {
+            XCTAssertEqual(rows(outcome), [line, .repo(status("edge", outcome))])
+        }
+    }
+
+    // The login was found refused before any repo was judged again, so the older reasons still stand.
+    func testARefusedOrgIsOneLineWhateverAccessReasonItsReposHave() {
+        let statuses = [status("vpc", .failed(reason: OrgAccess.refusedReason)), status("dns", .failed(reason: OrgAccess.unreachableReason))]
+
+        let rows = NotPulled.rows(
+            statuses, owners: owners(["vpc": "acme-infrastructure", "dns": "acme-infrastructure"]), orgs: orgs, refused: ["acme-infrastructure"]
+        )
+
+        XCTAssertEqual(rows, [.org(owner: "Acme-Infrastructure", count: 2, reason: "GitHub refused access")])
+    }
+
+    func testARefusedOrgWithNoRepoWaitingHasNoLine() {
+        let statuses = [status("vpc", .current), status("dns", .failed(reason: "Timed out"))]
+
+        let rows = NotPulled.rows(
+            statuses, owners: owners(["vpc": "acme-infrastructure", "dns": "acme-infrastructure"]), orgs: orgs, refused: ["acme-infrastructure"]
+        )
+
+        XCTAssertEqual(rows, [.repo(statuses[1])])
+    }
+
     func testReposThatFailedForOtherReasonsStayRows() {
         let statuses = [status("vpc", .failed(reason: "Timed out")), status("dns", .failed(reason: "Timed out"))]
 

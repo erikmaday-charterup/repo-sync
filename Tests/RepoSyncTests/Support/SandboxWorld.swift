@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import XCTest
 @testable import RepoSync
@@ -65,11 +66,16 @@ final class SandboxWorld {
         try relink(bare(org, name), to: bare(newOrg, name))
     }
 
-    // The stand-in GitHub lists it among the repo's closed pull requests, for the branch it came from.
-    func recordPullRequest(_ org: String, _ name: String, number: Int, head branch: String, headSHA: String, merged: Bool) throws {
+    // The stand-in GitHub lists it among the repo's pull requests, for the branch it came from.
+    func recordPullRequest(
+        _ org: String, _ name: String, number: Int, head branch: String, headSHA: String, state: PullRequestRef.State, base: String = "main"
+    ) throws {
         let file = bare(org, name).resolvingSymlinksInPath().appendingPathComponent(SandboxGitHub.pullsFileName)
         var pulls = (FileManager.default.contents(atPath: file.path).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [[String: Any]]) ?? []
-        pulls.append(["number": number, "merged_at": merged ? "2026-12-01T00:00:00Z" : NSNull(), "head": ["ref": branch, "sha": headSHA]])
+        pulls.append([
+            "number": number, "state": state == .open ? "open" : "closed", "merged_at": state == .merged ? "2026-12-01T00:00:00Z" : NSNull(),
+            "head": ["ref": branch, "sha": headSHA], "base": ["ref": base],
+        ])
         try JSONSerialization.data(withJSONObject: pulls, options: [.sortedKeys]).write(to: file)
     }
 
@@ -129,11 +135,27 @@ final class SandboxWorld {
         setMarker(SandboxGitHub.pullsUnreachableMarker, on)
     }
 
-    var pullRequestLookups: Int {
-        (try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(SandboxGitHub.pullsRequestsFolderName).path))?.count ?? 0
+    // Pull request lookups in the org need single sign-on approval.
+    func requirePullsApproval(_ org: String) {
+        let marker = SandboxGitHub.origins(in: root).appendingPathComponent(org).appendingPathComponent(SandboxGitHub.pullsNeedApprovalMarker)
+        FileManager.default.createFile(atPath: marker.path, contents: nil)
     }
 
-    // GitHub's API answers with an HTTP status ("500", "401") or asks for single sign-on ("sso"); nil answers normally.
+    // gh has no saved login.
+    func setSignedOut(_ on: Bool) {
+        setMarker(SandboxGitHub.signedOutMarker, on)
+    }
+
+    var pullRequestLookups: Int { pullRequestURLs.count }
+
+    // The address of each pull request lookup the stand-in GitHub received.
+    var pullRequestURLs: [String] {
+        let folder = root.appendingPathComponent(SandboxGitHub.pullsRequestsFolderName)
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        return files.compactMap { try? String(contentsOf: $0, encoding: .utf8) }
+    }
+
+    // GitHub's API answers with an HTTP status ("500", "401") asks for single sign-on ("sso") or for fewer requests ("rate-limited"); nil answers normally.
     func setGitHubError(_ answer: String?) {
         setMarker(SandboxGitHub.githubErrorMarker, answer != nil, contents: answer ?? "")
     }
@@ -174,7 +196,7 @@ final class SandboxWorld {
 
     // Merges inside a scratch clone of the origin, so the clone only learns of it through the fetch.
     @discardableResult
-    func makeLeftoverBranch(_ branch: String, in clone: URL, org: String, name: String, merged: OriginMerge) throws -> String {
+    func makeBranchDeletedOnGitHub(_ branch: String, in clone: URL, org: String, name: String, merged: OriginMerge) throws -> String {
         let file = branch.replacingOccurrences(of: "/", with: "-") + ".txt"
         try git(["switch", "-q", "-c", branch, "main"], in: clone)
         try Data(branch.utf8).write(to: clone.appendingPathComponent(file))
@@ -223,21 +245,25 @@ final class SandboxWorld {
     // The support folder is made first, as make-sandbox.sh does, so the launch keeps the settings seeded here.
     // No real tick, sleep or wake reaches the model; a test that needs one calls timerTicked or macDidWake.
     func launch(
+        openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
         cloneRepo: @escaping (GitHubRepo, URL) async -> CloneOutcome = { await Cloner.clone($0, into: $1) },
         moveRepo: @escaping (MoveItem, URL) async -> MoveOutcome = { await RepoMover.move($0, to: $1) },
         syncRepo: @escaping (RepoRef) async -> SyncResult = { await SyncEngine.sync($0) },
         probeAccess: ((RepoRef) async -> AccessState)? = nil,
         awakeTime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         isDisplayAwake: @escaping () -> Bool = { true },
-        notifier: Notifier = .silent
+        notifier: Notifier = .silent,
+        firstNetworkReport: (() async -> Void)? = nil,
+        onCreate: (AppModel) -> Void = { _ in }
     ) async throws -> AppModel {
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         // Checks after wake or a network return run at once, so none is left waiting on the real clock after a test.
         let model = AppModel(
-            mode: .sandbox(root: root), sandboxSettingsSuite: settings.name, wait: { _ in }, cloneRepo: cloneRepo, moveRepo: moveRepo,
+            mode: .sandbox(root: root), sandboxSettingsSuite: settings.name, wait: { _ in }, openURL: openURL, cloneRepo: cloneRepo, moveRepo: moveRepo,
             syncRepo: syncRepo, probeAccess: probeAccess, awakeTime: awakeTime, isDisplayAwake: isDisplayAwake, notifier: notifier, locateApp: { _ in nil },
-            watchesSystem: false
+            watchesSystem: false, firstNetworkReport: firstNetworkReport
         )
+        onCreate(model)
         return await started(model)
     }
 

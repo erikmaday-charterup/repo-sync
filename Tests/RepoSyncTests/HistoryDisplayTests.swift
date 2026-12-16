@@ -47,30 +47,55 @@ final class HistoryDisplayTests: XCTestCase {
         XCTAssertEqual(HistoryDay.group(sync: [], actions: []) { _ in "Today" }, [])
     }
 
-    private func run(stopped: String? = nil, skipped: [SkippedRepo] = [], failed: [FailedRepo] = []) -> SyncRun {
-        SyncRun(started: Date(), duration: 5, trigger: .schedule, repoCount: 4, stopped: stopped, skipped: skipped, failed: failed)
+    private func run(
+        stopped: String? = nil, pulled: [PulledRepo] = [], skipped: [SkippedRepo] = [], failed: [FailedRepo] = [], cloned: [String] = [],
+        notes: [String] = [], trigger: SyncTrigger = .schedule
+    ) -> SyncRun {
+        SyncRun(started: Date(), duration: 5, trigger: trigger, repoCount: 4, stopped: stopped, pulled: pulled, skipped: skipped, failed: failed, cloned: cloned, notes: notes)
     }
+
+    private let skipped = [SkippedRepo(name: "web-app", reason: "Uncommitted changes", behind: 2)]
+    private let failed = [FailedRepo(name: "acme", reason: "Couldn't list repos")]
+    private let pulled = [PulledRepo(name: "api", count: 1, commits: []), PulledRepo(name: "docs", count: 3, commits: [])]
 
     func testRunMarksFollowTheWorstResult() {
-        let skipped = [SkippedRepo(name: "web-app", reason: "Uncommitted changes", behind: 2)]
-        let failed = [FailedRepo(name: "acme", reason: "Couldn't list repos")]
-
-        XCTAssertEqual(HistoryRunMark.symbol(for: run()), StatusSymbol(name: "checkmark.circle", tone: .secondary))
-        XCTAssertEqual(HistoryRunMark.symbol(for: run(skipped: skipped)), StatusSymbol(name: "exclamationmark.triangle.fill", tone: .orange))
-        XCTAssertEqual(HistoryRunMark.symbol(for: run(skipped: skipped, failed: failed)), StatusSymbol(name: "xmark.circle.fill", tone: .red))
-        XCTAssertEqual(HistoryRunMark.symbol(for: run(stopped: "Token expired")), StatusSymbol(name: "xmark.circle.fill", tone: .red))
-        XCTAssertEqual(HistoryRunMark.symbol(for: run(stopped: AppModel.StopReason.unreachable)), StatusSymbol(name: "wifi.slash", tone: .secondary))
+        XCTAssertNil(HistoryMark.mark(for: run(pulled: pulled)))
+        XCTAssertEqual(HistoryMark.mark(for: run(skipped: skipped)), .attention)
+        XCTAssertEqual(HistoryMark.mark(for: run(skipped: skipped, failed: failed)), .failure)
+        XCTAssertEqual(HistoryMark.mark(for: run(stopped: "Token expired")), .failure)
+        XCTAssertNil(HistoryMark.mark(for: run(stopped: AppModel.StopReason.unreachable)))
     }
 
-    func testIssuesListFailuresBeforeSkipsWithTheirReasons() {
-        let issues = HistoryRunMark.issues(in: run(
-            skipped: [SkippedRepo(name: "web-app", reason: "Uncommitted changes", behind: 2), SkippedRepo(name: "api", reason: "Diverged", behind: 0)],
-            failed: [FailedRepo(name: "acme", reason: "Couldn't list repos")]
-        ))
+    func testARunIsNamedForTheMostPressingThingThatHappened() {
+        XCTAssertEqual(HistoryCopy.title(run(stopped: "Token expired", failed: failed)), "Didn't sync")
+        XCTAssertEqual(HistoryCopy.title(run(pulled: pulled, failed: failed, cloned: ["web"])), "1 repo failed")
+        XCTAssertEqual(HistoryCopy.title(run(pulled: pulled, cloned: ["web"])), "Cloned 1 repo")
+        XCTAssertEqual(HistoryCopy.title(run(pulled: pulled, skipped: skipped)), "Pulled 2 repos")
+        XCTAssertEqual(HistoryCopy.title(run(skipped: skipped)), "Skipped 1 repo")
+        XCTAssertEqual(HistoryCopy.title(run()), "Nothing new")
+    }
 
-        XCTAssertEqual(issues.map(\.name), ["acme", "web-app", "api"])
-        XCTAssertEqual(issues.map(\.reason), ["Couldn't list repos", "Uncommitted changes, 2 behind", "Diverged"])
-        XCTAssertEqual(issues.map(\.isFailure), [true, false, false])
-        XCTAssertEqual(HistoryRunMark.issues(in: run()), [])
+    func testTheDetailNamesWhatTheTitleCountsThenCountsTheRest() {
+        XCTAssertEqual(HistoryCopy.detail(run(stopped: "Token expired", failed: failed)), "Token expired")
+        XCTAssertEqual(HistoryCopy.detail(run(pulled: pulled)), "api 1 commit, docs 3 commits")
+        XCTAssertEqual(HistoryCopy.detail(run(pulled: pulled, skipped: skipped)), "api 1 commit, docs 3 commits, 1 skipped")
+        XCTAssertEqual(HistoryCopy.detail(run(pulled: pulled, skipped: skipped, failed: failed)), "acme: Couldn't list repos, 2 pulled, 1 skipped")
+        XCTAssertEqual(HistoryCopy.detail(run(cloned: ["a", "b", "c", "d"])), "a, b and 2 more")
+        XCTAssertEqual(HistoryCopy.detail(run()), "")
+        XCTAssertEqual(HistoryCopy.detail(run(notes: ["web-app is archived on GitHub."])), "web-app is archived on GitHub.")
+        XCTAssertEqual(HistoryCopy.detail(run(pulled: pulled, notes: ["web-app is archived on GitHub."])), "api 1 commit, docs 3 commits, 1 change on GitHub")
+    }
+
+    func testARunSaysWhatItCheckedAndHowItStarted() {
+        XCTAssertEqual(HistoryCopy.checked(run()), "Checked 4 repos. Ran on schedule.")
+        XCTAssertEqual(HistoryCopy.checked(run(trigger: .manual)), "Checked 4 repos. Started with Sync.")
+        XCTAssertEqual(HistoryCopy.checked(run(stopped: "Token expired")), "Token expired. Ran on schedule.")
+        XCTAssertEqual(HistoryCopy.checked(run(stopped: "Couldn't read /code.")), "Couldn't read /code. Ran on schedule.")
+    }
+
+    func testDurationsAndQuietRunsReadNaturally() {
+        XCTAssertEqual([0.4, 8, 59.4, 60, 150].map(HistoryCopy.duration), ["0 sec", "8 sec", "59 sec", "1 min", "2 min"])
+        XCTAssertEqual(HistoryCopy.quiet(1), "1 run with nothing new")
+        XCTAssertEqual(HistoryCopy.quiet(4), "4 runs with nothing new")
     }
 }

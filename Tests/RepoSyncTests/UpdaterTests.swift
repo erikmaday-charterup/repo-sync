@@ -114,6 +114,12 @@ final class UpdaterTests: XCTestCase {
         }
     }
 
+    func testTheReleasePageIsBuiltFromTheRepositoryTheUpdaterChecks() throws {
+        let version = try XCTUnwrap(Version("1.3.0"))
+
+        XCTAssertEqual(Updater.releasePage(version)?.absoluteString, "https://github.com/\(Updater.owner)/\(Updater.repo)/releases/tag/v1.3.0")
+    }
+
     func testCheckReportsNewerRelease() async throws {
         stub.releaseJSON = try releaseJSON(tag: "v1.1.0")
         let result = try await updater().check()

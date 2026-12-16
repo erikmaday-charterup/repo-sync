@@ -27,6 +27,11 @@ final class AppModel: ObservableObject {
         static let notifiesUpdates = "notifiesUpdates"
         static let lastNotifiedUpdate = "lastNotifiedUpdate"
         static let editor = "editorBundleIdentifier"
+        static let syncPause = "syncPause"
+        static let waitsInLowPower = "waitsInLowPower"
+        static let waitsOnHotspots = "waitsOnHotspots"
+        static let lastRunVersion = "lastRunVersion"
+        static let updatedTo = "updatedTo"
     }
 
     enum StopReason {
@@ -97,6 +102,16 @@ final class AppModel: ObservableObject {
         didSet { if !isPreview { defaults.set(editorChoice, forKey: Key.editor) } }
     }
     @Published var installedEditors: [Editor] = []
+    // Can be over already; `hold(at:)` says whether it still keeps syncs waiting.
+    @Published var pause: SyncPause? {
+        didSet { savePause() }
+    }
+    @Published var waitsInLowPower: Bool {
+        didSet { if !isPreview { defaults.set(waitsInLowPower, forKey: Key.waitsInLowPower) } }
+    }
+    @Published var waitsOnHotspots: Bool {
+        didSet { if !isPreview { defaults.set(waitsOnHotspots, forKey: Key.waitsOnHotspots) } }
+    }
     @Published var updateCheck: UpdateCheckStatus?
 
     // The last run that pulled or checked something; a run that stopped doesn't move it.
@@ -104,6 +119,8 @@ final class AppModel: ObservableObject {
     @Published var schedule = SyncSchedule()
     // Whether the Mac has a network path at all, from NWPathMonitor; the sandbox reads its offline marker instead.
     @Published var networkPathUp = true
+    @Published var networkCost = NetworkCost.normal
+    @Published var isLowPower = false
     @Published var isSyncing = false
     @Published var progress = (done: 0, total: 0)
     @Published var statuses: [RepoStatus] = []
@@ -158,6 +175,10 @@ final class AppModel: ObservableObject {
     @Published var availableUpdate: AvailableUpdate?
     @Published var isInstallingUpdate = false
     @Published var updateFailed = false
+    // The version this launch is the first of, until the line saying so is opened or closed.
+    @Published var updatedTo: Version? {
+        didSet { saveUpdatedTo() }
+    }
     @Published var stashes: [RepoSyncStash] = []
     @Published var restoreModes: [String: RestoreMode] = [:]
     @Published var settlingStash: SettlingStash?
@@ -165,12 +186,38 @@ final class AppModel: ObservableObject {
     @Published var worktreeDetails: [WorktreeDetails] = []
     @Published var liveLoaded = false
     @Published var backToMainPlan: BackToMainPlan?
-    @Published var leftoverBranches: [LeftoverBranch] = []
+    // By repo path, the branches GitHub had once and no longer has.
+    var goneBranches: [String: Set<String>] = [:]
+    @Published var cleanUpItems: [CleanUpItem] = []
+    // The folder checks the person asked for that are still running.
+    @Published var folderChecks = 0
+    // True once every repo has been read.
+    @Published var cleanUpLoaded = false
+    @Published var localWork = LocalWork()
+    private(set) var localWorkReadsBegun = 0
+    private(set) var localWorkShownFromRead = 0
     // Brings the menu panel up for an action started from another window; tests replace it.
     private(set) var revealPanel: () -> Void = { PanelControl.show() }
+    // Tells VoiceOver how an action ended; tests replace it.
+    private(set) var speak: (String) -> Void = { VoiceOver.announce($0) }
+
+    func beginLocalWorkRead() -> Int {
+        localWorkReadsBegun += 1
+        return localWorkReadsBegun
+    }
+
+    // A branch refresh drops its rows when any read publishes while it runs.
+    func publishLocalWork(_ work: LocalWork, from read: Int) {
+        localWork = work
+        localWorkShownFromRead = read
+    }
 
     func onRevealPanel(_ reveal: @escaping () -> Void) {
         revealPanel = reveal
+    }
+
+    func onSpeak(_ speak: @escaping (String) -> Void) {
+        self.speak = speak
     }
 
     // Tests hold the restored row's check on a clock they move by hand.
@@ -180,9 +227,15 @@ final class AppModel: ObservableObject {
     }
     @Published var isActing = false
     @Published var movingPaths: Set<String> = []
+    // The repo being synced on its own.
+    @Published var singleSyncPath: String?
     @Published var actionProgress = (done: 0, total: 0)
+    // The delete or put back under way, until its result shows.
+    @Published var countedRun: CountedRun?
     @Published var actionResult: String?
     @Published var actionResultFailed = false
+    // What the result shown can put back, so it goes with that result.
+    @Published var lastDeleted: [DeletedBranch] = []
     @Published var actionHistory: [ActionRun] = []
     @Published var pane: Pane = .main {
         didSet {
@@ -208,10 +261,14 @@ final class AppModel: ObservableObject {
     var sleptWhilePulling = false
     // The repos being moved, which Quit waits for.
     var moveTask: Task<[MoveResult], Never>?
+    // The branches and folders being deleted, which Quit waits for.
+    var cleanUpTask: Task<[(item: CleanUpItem, outcome: CleanUpOutcome)], Never>?
     var discoveryTask: Task<Void, Never>?
+    var diagnosticsTask: Task<Void, Never>?
     private var timer: Timer?
     private var networkMonitor: NWPathMonitor?
     private var systemObservers: [NSObjectProtocol] = []
+    private var powerObserver: NSObjectProtocol?
     private var lastTick: Date?
     // When the schedule was last put to sleep, so a tick right after isn't taken for the wake.
     private var sleepNoted: Date?
@@ -219,12 +276,24 @@ final class AppModel: ObservableObject {
     private var darkSince: Date?
     // Repos the last sync never got to judge, which go first in the next one.
     var unjudgedPaths: Set<String> = []
-    // GitHub's saved answers about leftover branches, by `BranchCheckCache.key`.
+    // GitHub's saved answers about local branches, by `BranchCheckCache.key`.
     var branchChecks: [String: BranchCheck] = [:]
     // The tip each failed pull request lookup was for, kept only until the next sync asks again.
     var failedBranchTips: [String: String] = [:]
-    // Keys of repos whose worktrees couldn't be listed, so none of their leftovers is asked about.
-    var unlistedWorktreeRepos: Set<String> = []
+    // The last read of each repo that syncs, by its path.
+    var cleanUpReads: [String: CleanUpRead] = [:]
+    // Whether GitHub could be asked when the items were made.
+    var cleanUpReach = GitHubReach.reachable
+    var cleanUpBuild: Task<Void, Never>?
+    // The number of the read `cleanUpReads` came from.
+    var cleanUpShownFromRead = 0
+    // What was found in folders outside the repos folders, read only when the person asked.
+    var checkedFolders: [WorktreeKey: WorktreeDetails] = [:]
+    // The folders a delete found another repo inside, and how often, until the app quits or the worktree changes.
+    var refusedFolders: [WorktreeKey: RefusedFolder] = [:]
+    let sameChanges = SameChangesCache()
+    let cleanUpMemory = CleanUpMemory()
+    let cleanUpReadLimit = ReadLimit(cleanUpReadsAtOnce)
     static let tickInterval: TimeInterval = 30
     static let sleepGap: TimeInterval = tickInterval * 3
     // A dark wake is over in a minute or two; awake longer than this with the display off, the Mac is being kept awake.
@@ -269,6 +338,8 @@ final class AppModel: ObservableObject {
     let wait: (TimeInterval) async -> Void
     // Tests pass one that records the URL, so nothing opens a real browser.
     let openURL: (URL) -> Void
+    // The same for a folder, which opens in the app at the second URL.
+    let openFolder: (URL, URL) -> Void
     // Tests wrap these to act at a chosen moment of a real clone or move.
     let cloneRepo: (GitHubRepo, URL) async -> CloneOutcome
     let moveRepo: (MoveItem, URL) async -> MoveOutcome
@@ -284,6 +355,9 @@ final class AppModel: ObservableObject {
     let isDisplayAwake: () -> Bool
     // Off in tests, which call timerTicked and macDidWake themselves, so no real tick or wake lands in the middle of one.
     private let watchesSystem: Bool
+    // The launch's sync waits for it, so a Mac that starts on a hotspot doesn't sync before that's known.
+    private var firstNetworkReport: (() async -> Void)?
+    private static let networkReportLimit: UInt64 = 2_000_000_000
     var isPreview: Bool { mode == .preview }
 
     // Preview and sandbox keep their state, history, log and repos apart from the real ones and never reach GitHub, check for updates or register at login.
@@ -291,6 +365,9 @@ final class AppModel: ObservableObject {
         mode: RunMode = .live, sandboxSettingsSuite: String = RunMode.sandboxSettingsSuite,
         wait: @escaping (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) },
         openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
+        openFolder: @escaping (URL, URL) -> Void = {
+            NSWorkspace.shared.open([$0], withApplicationAt: $1, configuration: NSWorkspace.OpenConfiguration())
+        },
         cloneRepo: @escaping (GitHubRepo, URL) async -> CloneOutcome = { await Cloner.clone($0, into: $1) },
         moveRepo: @escaping (MoveItem, URL) async -> MoveOutcome = { await RepoMover.move($0, to: $1) },
         syncRepo: @escaping (RepoRef) async -> SyncResult = { await SyncEngine.sync($0) },
@@ -299,12 +376,14 @@ final class AppModel: ObservableObject {
         isDisplayAwake: (() -> Bool)? = nil,
         notifier: Notifier? = nil,
         locateApp: ((String) -> URL?)? = nil,
-        watchesSystem: Bool = true
+        watchesSystem: Bool = true,
+        firstNetworkReport: (() async -> Void)? = nil
     ) {
         let fileManager = FileManager.default
         self.mode = mode
         self.wait = wait
         self.openURL = openURL
+        self.openFolder = openFolder
         self.cloneRepo = cloneRepo
         self.moveRepo = moveRepo
         self.syncRepo = syncRepo
@@ -319,6 +398,7 @@ final class AppModel: ObservableObject {
         // Notification Center needs the real app's bundle, which only the live app has.
         self.notifier = notifier ?? (mode.isLive && Bundle.main.bundleIdentifier != nil ? .notificationCenter : .silent)
         self.watchesSystem = watchesSystem
+        self.firstNetworkReport = firstNetworkReport
         let folders = mode.folders(
             applicationSupport: fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0],
             home: fileManager.homeDirectoryForCurrentUser,
@@ -343,7 +423,7 @@ final class AppModel: ObservableObject {
                 UserDefaults.standard.removePersistentDomain(forName: sandboxSettingsSuite)
             }
             defaults = UserDefaults(suiteName: sandboxSettingsSuite)!
-            ghStatus = SandboxGitHub.ghStatus
+            ghStatus = SandboxGitHub.ghStatus(root: root)
             githubTransport = SandboxGitHub.transport(root: root)
             Git.environment = SandboxGitHub.gitEnvironment(Git.environment, root: root)
         }
@@ -367,10 +447,14 @@ final class AppModel: ObservableObject {
         notifiesFailures = defaults.bool(forKey: Key.notifiesFailures)
         notifiesUpdates = defaults.object(forKey: Key.notifiesUpdates) as? Bool ?? true
         editorChoice = defaults.string(forKey: Key.editor)
+        pause = Self.savedPause(in: defaults)
+        waitsInLowPower = defaults.object(forKey: Key.waitsInLowPower) as? Bool ?? true
+        waitsOnHotspots = defaults.object(forKey: Key.waitsOnHotspots) as? Bool ?? true
         let storedInterval = defaults.integer(forKey: Key.intervalMinutes)
         intervalMinutes = Self.intervalChoices.contains(storedInterval) ? storedInterval : 60
         // Read before loading, which migrates 1.0.1's settings and saves them.
         let sourcesWereSaved = mode != .preview && defaults.data(forKey: Key.repoSources) != nil
+        let wasSetUp = Self.wasSetUp(in: defaults, isPreview: mode == .preview)
         let stored = mode == .preview ? nil : SourcesStorage.load(defaults: defaults)
         let initialSources = stored ?? SourcesStorage.derived(from: legacy) ?? Self.noSources
         let sourcesRefused = !mode.allowsSources(initialSources)
@@ -385,7 +469,7 @@ final class AppModel: ObservableObject {
         loadState(sourcesWereSaved: sourcesWereSaved)
         // A saved state that couldn't reach GitHub gets a sync at launch, rather than a promise of one in a few minutes.
         if case .unreachable = access { schedule = schedule.attempted(at: .distantPast, outcome: .unreachable) }
-        actionHistory = actionHistoryStore.load()
+        loadActionHistory()
         if !isPreview { branchChecks = branchCheckStore.load() }
         if sourcesRefused { log("Sandbox: refused the saved repo sources, which have a folder outside the sandbox folder") }
 
@@ -403,6 +487,7 @@ final class AppModel: ObservableObject {
             defaults.set(true, forKey: Key.openAtLoginDefaulted)
             setOpenAtLogin(true)
         }
+        noteLaunch(of: Updater.currentVersion(), wasSetUp: wasSetUp)
         start()
     }
 
@@ -413,12 +498,13 @@ final class AppModel: ObservableObject {
         startup = Task {
             await launchSweep?.value
             await refreshRepos()
+            await firstNetworkReport?()
             syncIfDue()
         }
         Task { await checkForUpdate() }
     }
 
-    // The repeating tick, sleep and wake, and the network path.
+    // The repeating tick, sleep and wake, and in the live app the network path and Low Power Mode.
     private func watchSystem() {
         timer = Timer.scheduledTimer(withTimeInterval: Self.tickInterval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
@@ -435,15 +521,41 @@ final class AppModel: ObservableObject {
                 Task { @MainActor [weak self] in self?.macDidWake() }
             }
         ]
-        // The sandbox's GitHub is a folder, so only the live app watches the network.
+        // The sandbox's GitHub is a folder, so only the live app watches the network and the power.
         if mode.isLive {
-            let monitor = NWPathMonitor()
-            monitor.pathUpdateHandler = { [weak self] path in
-                let up = path.status == .satisfied
-                Task { @MainActor [weak self] in self?.noteNetworkPath(up: up) }
+            watchNetwork()
+            watchPower()
+        }
+    }
+
+    private func watchNetwork() {
+        let (reports, report) = AsyncStream.makeStream(of: Void.self)
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let up = path.status == .satisfied
+            let cost = NetworkCost.of(expensive: path.isExpensive, constrained: path.isConstrained)
+            Task { @MainActor [weak self] in
+                self?.noteNetworkPath(up: up, cost: cost)
+                report.finish()
             }
-            monitor.start(queue: .main)
-            networkMonitor = monitor
+        }
+        monitor.start(queue: .main)
+        networkMonitor = monitor
+        Task {
+            try? await Task.sleep(nanoseconds: Self.networkReportLimit)
+            report.finish()
+        }
+        if firstNetworkReport == nil { firstNetworkReport = { for await _ in reports {} } }
+    }
+
+    private func watchPower() {
+        // macOS only posts the change to an app that has read the setting.
+        noteLowPower(ProcessInfo.processInfo.isLowPowerModeEnabled)
+        powerObserver = NotificationCenter.default.addObserver(
+            forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            let on = ProcessInfo.processInfo.isLowPowerModeEnabled
+            Task { @MainActor [weak self] in self?.noteLowPower(on) }
         }
     }
 
@@ -454,12 +566,15 @@ final class AppModel: ObservableObject {
         timer = nil
         for observer in systemObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
         systemObservers = []
+        if let powerObserver { NotificationCenter.default.removeObserver(powerObserver) }
+        powerObserver = nil
         networkMonitor?.cancel()
         networkMonitor = nil
     }
 
     // A long gap since the last tick means the Mac slept, even if the wake notification hasn't come yet.
     func timerTicked(at now: Date = Date()) {
+        clearPauseIfOver(at: now)
         let previous = lastTick
         lastTick = now
         let gap = previous.map { now.timeIntervalSince($0) > Self.sleepGap } ?? false
@@ -498,18 +613,13 @@ final class AppModel: ObservableObject {
         return CGDisplayIsAsleep(CGMainDisplayID()) == 0
     }
 
-    func noteNetworkPath(up: Bool) {
-        if networkPathUp != up { networkPathUp = up }
-        if up { networkBecameAvailable() }
-    }
-
     func networkBecameAvailable(at now: Date = Date()) {
         guard schedule.isRetrying else { return }
         schedule = schedule.networkCameBack(at: now)
         checkSyncDue(after: SyncSchedule.networkSettleDelay)
     }
 
-    private func checkSyncDue(after seconds: TimeInterval) {
+    func checkSyncDue(after seconds: TimeInterval) {
         Task { [weak self, wait] in
             await wait(seconds)
             self?.syncIfDue()
@@ -543,7 +653,8 @@ final class AppModel: ObservableObject {
 
     func nextSync(at now: Date) -> Date? {
         guard !sources.folders.isEmpty else { return nil }
-        return schedule.next(lastSync: lastSync, interval: TimeInterval(intervalMinutes * 60), now: now)
+        let scheduled = schedule.next(lastSync: lastSync, interval: TimeInterval(intervalMinutes * 60), now: now)
+        return max(scheduled, hold(at: now)?.earliest(lastSync: lastSync) ?? .distantPast)
     }
 
     var needsAttention: [RepoStatus] {
@@ -599,15 +710,16 @@ final class AppModel: ObservableObject {
     var reachability: Reachability {
         guard case .unreachable = access else { return .reachable }
         if !isNetworkPathUp { return .offline }
-        // Quiet only while a quick retry is really on its way; otherwise not reaching GitHub is a failure.
-        return !schedule.reachFailing && schedule.quickRetryPending ? .retrying : .failing
+        // Quiet only while a quick retry is really on its way or a hold is what stops it; otherwise not reaching GitHub is a failure.
+        return !schedule.reachFailing && (schedule.quickRetryPending || hold(at: Date()) != nil) ? .retrying : .failing
     }
 
     // What the menu says above the lists when something keeps Repo Sync from syncing or cloning.
     var accessGuidance: AccessGuidance? {
         AccessGuidance.make(
             folderMissing: folderMissing, folderCount: sources.distinctFolderCount, folder: sources.folders.first, unreadable: allUnreadableFolders,
-            access: access, problem: setupProblem, overHTTPS: accessCheckedOverHTTPS, reachability: reachability
+            access: access, problem: setupProblem, overHTTPS: accessCheckedOverHTTPS, reachability: reachability,
+            isHeld: hold(at: Date()) != nil, isPaused: activePause(at: Date()) != nil
         )
     }
 
@@ -624,8 +736,6 @@ final class AppModel: ObservableObject {
 
     var menuNotices: [String] { menuNoticeItems.map(\.message) }
 
-    var problemSummary: String? { ProblemSummary.text(notices: menuNoticeItems, guidance: accessGuidance) }
-
     var troubledOrgs: [String] { OrgAccess.troubledOrgs(orgProblems, in: sources) }
 
     // Missing folders a row can choose again; the icon, the menu notice and the history line all read this one list.
@@ -640,7 +750,7 @@ final class AppModel: ObservableObject {
 
     var notPulledRows: [NotPulledRow] {
         let owners = Dictionary(repos.map { (RepoPaths.key($0.url.path), $0.owner) }, uniquingKeysWith: { first, _ in first })
-        return NotPulled.rows(statuses, owners: owners, orgs: syncedOrgs)
+        return NotPulled.rows(statuses, owners: owners, orgs: syncedOrgs, refused: OrgAccess.refused(orgProblems))
     }
 
     // Every repo the menu lists, deleted ones included, so a repeated name reads the same in every section.
@@ -673,9 +783,7 @@ final class AppModel: ObservableObject {
 
     func openInTerminal(_ path: String) {
         let terminal = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
-        NSWorkspace.shared.open(
-            [URL(fileURLWithPath: path)], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration()
-        )
+        openFolder(URL(fileURLWithPath: path), terminal)
     }
 
     func showInFinder(_ path: String) {

@@ -84,10 +84,16 @@ struct TestRepos {
     }
 
     @discardableResult
-    func clone(_ name: String) throws -> URL {
+    func clone(_ name: String, of remote: String? = nil) throws -> URL {
         let destination = folder.appendingPathComponent(name)
-        try git(["clone", "-q", "\(Self.remoteURLPrefix)\(name).git", destination.path], in: root)
+        try git(["clone", "-q", "\(Self.remoteURLPrefix)\(remote ?? name).git", destination.path], in: root)
         return destination
+    }
+
+    // Stops a rebase halfway with nothing uncommitted, so the folder reads as detached and clean.
+    func pauseRebase(in folder: URL) throws {
+        try git(["commit", "-q", "--allow-empty", "-m", "rebased"], in: folder)
+        try git(["-c", "sequence.editor=printf 'break\\n' >", "rebase", "-q", "-i", "HEAD~1"], in: folder)
     }
 
     @discardableResult

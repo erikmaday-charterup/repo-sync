@@ -66,6 +66,11 @@ enum OrgAccess {
         }
     }
 
+    // Keys of the organizations GitHub refuses, whose repos a full sync doesn't pull.
+    static func refused(_ problems: [String: OrgProblem]) -> Set<String> {
+        Set(problems.filter { if case .accessRefused = $0.value { return true } else { return false } }.keys)
+    }
+
     static func problem(listing error: Error, description: String) -> OrgProblem {
         if case GitHubError.ssoRequired(let url) = error { return .ssoRequired(url) }
         if error is URLError { return .unreachable }
@@ -114,6 +119,10 @@ extension OrgAccess {
     static let missingFolderReason = "This folder is missing, so its repos weren't pulled"
     static let unreadableFolderReason = "Repo Sync can't read this folder, so its repos weren't pulled"
 
+    static func notPulled(_ reason: String, named: Bool) -> String {
+        "\(reason), so \(named ? "its repos" : "they") weren't pulled"
+    }
+
     static func reason(for state: AccessState) -> String? {
         switch state {
         case .working: return nil
@@ -141,7 +150,7 @@ extension OrgAccess {
                 )
             }
             let failure = FailedRepo(
-                name: owner ?? OrganizationRows.otherReposLabel, reason: "\(reason), so \(owner == nil ? "they" : "its repos") weren't pulled"
+                name: owner ?? OrganizationRows.otherReposLabel, reason: notPulled(reason, named: owner != nil)
             )
             return BlockedRepos(statuses: result.statuses + statuses, failures: result.failures + [failure])
         }

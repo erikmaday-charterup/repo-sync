@@ -13,6 +13,7 @@ extension AppModel {
         } else {
             githubLogin = nil
         }
+        noteGitHubReach()
         // Reading the account can find GitHub rejecting gh's token, which the report alone doesn't show.
         return setup ?? report
     }
@@ -30,6 +31,7 @@ extension AppModel {
     func githubRejectedLogin() {
         setup = (setup ?? .ready).rejectingGitHubLogin()
         githubLogin = nil
+        noteGitHubReach()
     }
 
     private func loadGitHubLogin() async {

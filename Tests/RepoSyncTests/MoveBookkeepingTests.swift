@@ -64,6 +64,24 @@ final class MoveBookkeepingTests: XCTestCase {
         XCTAssertEqual(updated.githubNames, ["/new/backend": "core-api", "/old/web": "web-app"])
     }
 
+    func testDeletedBranchesFollowTheirRepoAndOneThatDidntMoveStays() {
+        func run(_ path: String) -> ActionRun {
+            ActionRun(started: Date(timeIntervalSince1970: 1_797_000_000), summary: path, deleted: DeletedBranch(
+                repoPath: path, repoName: "deploy", branch: "fix/rate-limits", tip: "abc", ref: "refs/repo-sync/deleted/1797000000-abcd/fix/rate-limits",
+                remote: "origin", merge: nil, deleted: Date(timeIntervalSince1970: 1_797_000_000)
+            ))
+        }
+        let plain = ActionRun(started: Date(timeIntervalSince1970: 1), summary: "Plain")
+        let before = [run(code + "/deploy"), plain, run(code + "/Deploy"), run(code + "/web"), run(work + "/deploy")]
+        func paths(_ outcome: MoveOutcome) -> [String?] {
+            MoveBookkeeping.following(MoveResult(item: item("deploy"), outcome: outcome), in: before).map { $0.deleted?.repoPath }
+        }
+        let moved = [infra + "/deploy", nil, infra + "/deploy", code + "/web", work + "/deploy"]
+        XCTAssertEqual(paths(.moved(newPath: infra + "/deploy")), moved)
+        XCTAssertEqual(paths(.movedWithoutRepair(newPath: infra + "/deploy", reason: "Timed out")), moved)
+        XCTAssertEqual(paths(.failed(reason: "Permission denied")), before.map { $0.deleted?.repoPath })
+    }
+
     func testAMovedRepoTakesItsArchivedMarkToTheNewPath() {
         let before = MovePathState(
             statuses: [], knownPaths: nil, pendingDeletionPaths: [], exclusions: [], resolvedOwners: [:], githubNames: [:],

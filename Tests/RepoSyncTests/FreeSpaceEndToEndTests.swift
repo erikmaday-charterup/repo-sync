@@ -33,7 +33,7 @@ final class FreeSpaceEndToEndTests: XCTestCase {
         onboarding.begin()
         await waitUntil("the free space warning") { onboarding.freeSpaceWarning != nil }
 
-        XCTAssertEqual(ChooseRepos.summary(onboarding.orgRepos), "2 of 2 ticked · about 262 KB")
+        XCTAssertEqual(ChooseRepos.summary(onboarding.orgRepos), "2 of 2 ticked, about 262 KB")
         XCTAssertEqual(onboarding.freeSpaceWarning, "Only 410 KB free on this Mac. Checked out, these may need about 524 KB.")
         XCTAssertEqual(reads.folders, [world.path("Code")])
         XCTAssertFalse(reads.onMainThread, "free space was read on the main thread")

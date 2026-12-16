@@ -11,7 +11,7 @@ final class WorktreeListingTests: XCTestCase {
             repoName: repo, repoPath: repoPath ?? "/Users/someone/Code/\(repo)",
             worktree: Worktree(path: path, branch: branch, locked: locked, prunable: prunable),
             changes: (0..<changes).map { ChangedFile(status: "M", path: "f\($0)") },
-            ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: headIsKept,
+            ignored: [], hasSubmodules: false, headIsKept: headIsKept,
             lastCommit: nil, driveConnected: connected, readError: readError, folderCheck: prunable ? folderCheck : nil
         )
     }
@@ -37,27 +37,9 @@ final class WorktreeListingTests: XCTestCase {
         XCTAssertFalse(WorktreeListing.matches(entry, query: "refunds"))
     }
 
-    func testFooterCountsWorktreesAndRepos() {
-        let all = [details(repo: "api"), details(repo: "api", path: "/x/2"), details(repo: "web")]
-        XCTAssertEqual(WorktreeListing.footer(shown: 3, all: all), "3 worktrees in 2 repos")
-        XCTAssertEqual(WorktreeListing.footer(shown: 1, all: all), "Showing 1 of 3 worktrees")
-    }
-
-    func testFooterSingular() {
-        XCTAssertEqual(WorktreeListing.footer(shown: 1, all: [details()]), "1 worktree in 1 repo")
-    }
-
-    func testFooterMentionsGoneFolders() {
-        let one = [details(), details(path: "/x/gone", prunable: true)]
-        XCTAssertEqual(WorktreeListing.footer(shown: 2, all: one), "2 worktrees in 1 repo · 1 folder is gone")
-        let two = one + [details(path: "/x/gone2", prunable: true)]
-        XCTAssertEqual(WorktreeListing.footer(shown: 3, all: two), "3 worktrees in 1 repo · 2 folders are gone")
-    }
-
     func testStaleCountSkipsUnmountedDrives() {
         let all = [details(path: "/x/a", prunable: true), details(repo: "web", path: "/Volumes/Off/b", prunable: true, connected: false)]
         XCTAssertEqual(WorktreeListing.staleCount(all), 1)
-        XCTAssertEqual(WorktreeListing.footer(shown: 2, all: all), "2 worktrees in 2 repos · 1 folder is gone")
     }
 
     func testStaleCountCountsEachGoneFolderEvenInARepoWithAnUnmountedEntry() {
@@ -84,8 +66,7 @@ final class WorktreeListingTests: XCTestCase {
         XCTAssertEqual(WorktreeAbsence(details(prunable: true, folderCheck: .unsure)), .cantTell)
         XCTAssertEqual(WorktreeChanges(details(prunable: true, folderCheck: .unsure)).text, "Folder not found")
         let unchecked = WorktreeDetails(
-            repoName: "api", repoPath: "/r", worktree: Worktree(path: "/x/a", branch: "b", prunable: true), changes: [], ignoredCount: 0,
-            firstIgnored: nil, hasSubmodules: false, headIsKept: true, lastCommit: nil, driveConnected: true, readError: nil
+            repoName: "api", repoPath: "/r", worktree: Worktree(path: "/x/a", branch: "b", prunable: true), changes: [], ignored: [], hasSubmodules: false, headIsKept: true, lastCommit: nil, driveConnected: true, readError: nil
         )
         XCTAssertEqual(WorktreeAbsence(unchecked), .cantTell, "an entry nobody checked is never read as gone")
         XCTAssertNil(WorktreeAbsence(details()))
@@ -106,7 +87,6 @@ final class WorktreeListingTests: XCTestCase {
         ]
         XCTAssertEqual(WorktreeListing.keptCount(all), 1)
         XCTAssertEqual(WorktreeListing.staleCount(all), 1)
-        XCTAssertEqual(WorktreeListing.footer(shown: 4, all: all), "4 worktrees in 1 repo · 2 folders are gone")
     }
 
     func testStaleCountLeavesOutLockedEntriesBecausePruneKeepsThem() {
@@ -120,9 +100,8 @@ final class WorktreeListingTests: XCTestCase {
         XCTAssertNil(WorktreeListing.singlePath(["/a", "/b"]))
     }
 
-    func testCleanUpTitleSingular() {
-        XCTAssertEqual(WorktreeListing.cleanUpTitle(stale: 1), "Clear 1 entry whose folder is gone")
-        XCTAssertEqual(WorktreeListing.cleanUpTitle(stale: 3), "Clear 3 entries whose folders are gone")
+    func testTheClearButtonSaysHowMany() {
+        XCTAssertEqual(WorktreeListing.clearTitle(3), "Clear 3 missing")
     }
 
     func testASingleWorktreeTargetIgnoresSelectedOnesThatAreHidden() {

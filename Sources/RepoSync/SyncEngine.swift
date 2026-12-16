@@ -17,6 +17,14 @@ enum SyncEngine {
     static let unreachableReason = "Couldn't reach GitHub"
     static let repoNotFoundReason = "GitHub says this repo doesn't exist or you can't see it. Right-click to exclude it if you no longer need it."
 
+    static func uncommitted(_ branch: String) -> String { "Uncommitted changes on \(branch)" }
+    static func couldNotCompare(_ branch: String) -> String { "Couldn't compare \(branch) with GitHub" }
+    static func couldNotRead(_ branch: String) -> String { "Couldn't read \(branch)" }
+    static func couldNotFastForward(_ detail: String) -> String { "Couldn't fast-forward: \(detail)" }
+    static func notOnGitHub(_ branch: String, commits: Int) -> String {
+        "\(branch) has \(commits == 1 ? "a commit" : "\(commits) commits") not on GitHub"
+    }
+
     enum FailureKind {
         case auth, network, other
     }
@@ -223,32 +231,31 @@ enum SyncEngine {
 
         let counts = await Git.run(["rev-list", "--left-right", "--count", "\(local)...\(remote)"], in: repo.url, timeout: 30)
         let parts = counts.trimmed.split(whereSeparator: \.isWhitespace).compactMap { Int($0) }
-        guard counts.ok, parts.count == 2 else { return .failed(reason: "Couldn't compare \(branch) with GitHub") }
+        guard counts.ok, parts.count == 2 else { return .failed(reason: couldNotCompare(branch)) }
         let ahead = parts[0]
         let behind = parts[1]
 
         if behind == 0 { return .current }
         if ahead > 0 {
-            let noun = ahead == 1 ? "a commit" : "\(ahead) commits"
-            return .skipped(reason: "\(branch) has \(noun) not on GitHub", behind: behind)
+            return .skipped(reason: notOnGitHub(branch, commits: ahead), behind: behind)
         }
 
         if let checkout = await worktreePath(checkingOut: branch, in: repo.url) {
             let status = await Git.run(["status", "--porcelain", "--untracked-files=no"], in: checkout, timeout: 30)
             if !status.ok { return .skipped(reason: firstLine(status.stderr), behind: behind) }
             if !status.trimmed.isEmpty {
-                return .skipped(reason: "Uncommitted changes on \(branch)", behind: behind)
+                return .skipped(reason: uncommitted(branch), behind: behind)
             }
             let merge = await Git.run(["merge", "--ff-only", "--quiet", remote], in: checkout, timeout: 60)
             if !merge.ok {
-                return .skipped(reason: "Couldn't fast-forward: \(firstLine(merge.stderr))", behind: behind)
+                return .skipped(reason: couldNotFastForward(firstLine(merge.stderr)), behind: behind)
             }
             return .pulled(commits: behind)
         }
 
         let old = await Git.run(["rev-parse", local], in: repo.url, timeout: 10)
         let new = await Git.run(["rev-parse", remote], in: repo.url, timeout: 10)
-        guard old.ok, new.ok else { return .failed(reason: "Couldn't read \(branch)") }
+        guard old.ok, new.ok else { return .failed(reason: couldNotRead(branch)) }
         let update = await Git.run(
             ["update-ref", "-m", "repo-sync: fast-forward to origin/\(branch)", local, new.trimmed, old.trimmed],
             in: repo.url, timeout: 10
@@ -314,8 +321,16 @@ enum SyncEngine {
             branch: main?.branch ?? "detached",
             defaultBranch: defaultBranch,
             worktrees: extras,
-            worktreesListed: main != nil
+            worktreesListed: main != nil,
+            lastCommit: await lastCommit(main?.head, in: repo.url)
         )
+    }
+
+    static func lastCommit(_ head: String?, in repo: URL) async -> Date? {
+        guard let head, !head.isEmpty else { return nil }
+        let log = await Git.run(["log", "-1", "--format=%ct", head], in: repo, timeout: 10)
+        guard log.ok, let seconds = TimeInterval(log.trimmed) else { return nil }
+        return Date(timeIntervalSince1970: seconds)
     }
 }
 

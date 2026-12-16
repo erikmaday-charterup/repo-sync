@@ -201,7 +201,7 @@ extension AppModel {
         guard let move = pendingMove else { return }
         pendingMove = nil
         leave(move.plan)
-        pane = .settings
+        pane = .main
     }
 
     @discardableResult
@@ -235,6 +235,7 @@ extension AppModel {
                         if case .failed(let reason) = result.outcome { log("Couldn't move \(result.item.repo.url.path): \(reason)") }
                         adopt(MoveBookkeeping.applying([result], to: pathState))
                         saveState()
+                        followMove(result)
                         done += 1
                         advanceActionProgress(done: done, total: total)
                     }

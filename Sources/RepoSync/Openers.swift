@@ -91,7 +91,12 @@ extension AppModel {
 
     func openInEditor(_ path: String) {
         guard let editor, let app = locateApp(editor.bundleIdentifier) else { return }
-        NSWorkspace.shared.open([URL(fileURLWithPath: path)], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+        openFolder(URL(fileURLWithPath: path), app)
+    }
+
+    // The editor, or Terminal when there is none.
+    func openPreferred(_ path: String) {
+        if let editor, locateApp(editor.bundleIdentifier) != nil { openInEditor(path) } else { openInTerminal(path) }
     }
 
     @discardableResult

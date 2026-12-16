@@ -31,7 +31,7 @@ final class WhatsNewTests: XCTestCase {
     func testBodyCountsTheOrganizations() {
         XCTAssertEqual(
             WhatsNew.body(organizations: 3),
-            "You're in 3 organizations on GitHub. Tick the ones to sync and pick a folder for each. They can all share one folder."
+            "You're in 3 organizations on GitHub. Turn on the ones to sync and pick a folder for each. They can all share one folder."
         )
     }
 
@@ -217,7 +217,7 @@ final class WhatsNewTests: XCTestCase {
         XCTAssertEqual(NewInstall.title, "Which organizations, and where?")
         XCTAssertEqual(
             NewInstall.body,
-            "Pick the organizations to sync and a folder for each. Repo Sync never moves or deletes repos that are already there."
+            "Pick a folder for each. Repos that are already there stay where they are."
         )
     }
 
@@ -297,8 +297,8 @@ final class WhatsNewTests: XCTestCase {
     func testAnUntickedRepoThatsHereSaysItWontSync() {
         let repos = org("eng", [choice("a"), choice("here", selected: false, here: true), choice("kept", here: true)])
 
-        XCTAssertEqual(ChooseRepos.meta(repos), "1 of 1 ticked · 102 KB · 2 already here, 1 won't sync")
-        XCTAssertEqual(ChooseRepos.summary([repos]), "1 of 1 ticked · about 102 KB · 2 already here, 1 won't sync")
+        XCTAssertEqual(ChooseRepos.meta(repos), "1 of 1 ticked, 102 KB, 2 already here, 1 won't sync")
+        XCTAssertEqual(ChooseRepos.summary([repos]), "1 of 1 ticked, about 102 KB, 2 already here, 1 won't sync")
         XCTAssertEqual(repos.choices.map(ChooseRepos.trailing), ["102 KB", "Won't sync", "Already here"])
         XCTAssertEqual(ChooseRepos.meta(org("eng", [choice("here", selected: false, here: true)])), "Already here, won't sync")
     }
@@ -313,7 +313,7 @@ final class WhatsNewTests: XCTestCase {
         XCTAssertEqual(repos.cloneCount, 1)
         XCTAssertEqual(repos.cloneSize, 100)
         XCTAssertEqual(repos.hereCount, 1)
-        XCTAssertEqual(ChooseRepos.meta(repos), "1 of 2 ticked · 102 KB · 1 already here")
+        XCTAssertEqual(ChooseRepos.meta(repos), "1 of 2 ticked, 102 KB, 1 already here")
     }
 
     func testTheTopLineCountsEveryLoadedOrgAndSetsReposAlreadyHereApart() {
@@ -323,7 +323,7 @@ final class WhatsNewTests: XCTestCase {
             org("data", [], state: .failed("nope"))
         ]
 
-        XCTAssertEqual(ChooseRepos.summary(orgs), "2 of 3 ticked · about 666 MB · 1 already here")
+        XCTAssertEqual(ChooseRepos.summary(orgs), "2 of 3 ticked, about 666 MB, 1 already here")
         XCTAssertEqual(ChooseRepos.summary([org("eng", [choice("a", selected: false)])]), "0 of 1 ticked")
     }
 
@@ -343,12 +343,12 @@ final class WhatsNewTests: XCTestCase {
         XCTAssertNil(ChooseRepos.summary([org("eng", [], state: .loading), org("web", [], state: .failed("nope"))]))
     }
 
-    func testTheScreenSaysTickEverywhere() {
+    func testReposAreTickedAndOrganizationsAreTurnedOn() {
         XCTAssertEqual(ChooseRepos.tickAll, "Tick all")
         XCTAssertEqual(ChooseRepos.untickAll, "Untick all")
         XCTAssertEqual(ChooseRepos.introFromSettings, "Untick anything you don't want to clone.")
-        XCTAssertEqual(ChooseRepos.nothingTicked(inSettings: true), "No organizations are ticked in Settings, so there's nothing to clone.")
-        XCTAssertEqual(ChooseRepos.nothingTicked(inSettings: false), "No organizations are ticked, so there's nothing to clone.")
+        XCTAssertEqual(ChooseRepos.nothingTicked(inSettings: true), "No organizations are turned on in Settings, so there's nothing to clone.")
+        XCTAssertEqual(ChooseRepos.nothingTicked(inSettings: false), "No organizations are turned on, so there's nothing to clone.")
     }
 
     func testOrgsThatCouldntLoadAreNamedUnlessTheyCloneAlready() {

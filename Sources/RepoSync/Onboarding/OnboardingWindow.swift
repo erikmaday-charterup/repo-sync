@@ -22,11 +22,11 @@ enum OnboardingWindow {
         )
         let hosting = NSHostingController(rootView: OnboardingView().environmentObject(onboarding).environmentObject(model))
         // Letting the window follow SwiftUI's preferred size loops inside AppKit's constraint pass and crashes
-        // builds linked against some SDKs, so measure once and keep the window fixed.
+        // builds linked against some SDKs, so the window keeps one fixed size.
         hosting.sizingOptions = []
         let window = self.window ?? makeWindow()
         window.contentViewController = hosting
-        window.setContentSize(hosting.view.fittingSize)
+        window.setContentSize(Metric.setup)
         window.center()
         self.window = window
         self.onboarding = onboarding
@@ -54,14 +54,13 @@ enum OnboardingWindow {
 
     private static func makeWindow() -> NSWindow {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: OnboardingLayout.width, height: 400),
+            contentRect: NSRect(origin: .zero, size: Metric.setup),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
         )
         window.title = "Repo Sync"
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
+        window.makeGlassReady()
         window.isReleasedWhenClosed = false
         window.delegate = delegate
         return window

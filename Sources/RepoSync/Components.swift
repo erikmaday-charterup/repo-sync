@@ -1,138 +1,32 @@
 import SwiftUI
 
-// Views both the menu and the onboarding window use.
+// Views both the window and the setup screens use.
 
-// One device pixel tall, so it shows on a 1x display as well as a Retina one.
-struct HairlineRule: View {
-    let opacity: Double
-    @Environment(\.displayScale) private var displayScale
-
-    var body: some View {
-        Rectangle().fill(Color.primary.opacity(opacity)).frame(height: 1 / max(displayScale, 1))
-    }
-}
-
-// Between rows in a card, inset to line up with the card's rows.
-struct RowDivider: View {
-    var inset: CGFloat = 10
-
-    var body: some View {
-        HairlineRule(opacity: 0.07).padding(.horizontal, inset)
-    }
-}
-
-extension View {
-    // Replace-style symbol change on macOS 14; macOS 13 and Reduce Motion swap without animating.
-    @ViewBuilder func symbolReplace() -> some View {
-        if #available(macOS 14, *) {
-            contentTransition(.symbolEffect(.replace))
-        } else {
-            self
-        }
-    }
-
-    // A short cross-fade when a row's mark changes between a spinner and a symbol, and a plain swap with Reduce Motion on.
-    func statusCrossfade() -> some View {
-        transition(.opacity)
-    }
-
-    func animatingStatus<Value: Equatable>(on value: Value) -> some View {
-        modifier(StatusAnimation(value: value))
-    }
-
-    // Hierarchical draws a filled symbol at its secondary layer's opacity, which pales red, so problem marks keep the default rendering.
-    func statusSymbolRendering(problem: Bool) -> some View {
-        symbolRenderingMode(problem ? .monochrome : .hierarchical)
-    }
-
-    @ViewBuilder func pulsing(_ active: Bool) -> some View {
-        if #available(macOS 14, *) {
-            symbolEffect(.pulse, isActive: active)
-        } else {
-            self
-        }
-    }
-}
-
-struct StatusAnimation<Value: Equatable>: ViewModifier {
-    let value: Value
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    static func animates(reduceMotion: Bool) -> Bool {
-        guard #available(macOS 14, *) else { return false }
-        return !reduceMotion
-    }
-
-    func body(content: Content) -> some View {
-        content.animation(Self.animates(reduceMotion: reduceMotion) ? .easeInOut(duration: 0.15) : nil, value: value)
-    }
-}
-
-struct FailureMark: View {
-    var color: Color = .orange
-    var size: CGFloat = 11
-
-    static func isProblem(_ color: Color) -> Bool { color == .red }
-
-    var body: some View {
-        Image(systemName: "exclamationmark.triangle.fill")
-            .statusSymbolRendering(problem: Self.isProblem(color))
-            .font(.system(size: size))
-            .foregroundStyle(color)
-            .accessibilityLabel("Warning")
-    }
-}
-
-// A warning reads in the normal text color; the mark beside it carries the color, so color is never the only sign.
 struct WarningText: View {
     let text: String
-    var color: Color = .orange
-    var size: CGFloat = 12
+    var mark = RowMark.attention
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            FailureMark(color: color, size: size - 1)
-            Text(text).font(.system(size: size)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
+            KeySquare(color: mark.color)
+            Text(text).text(.small, .regular, mark.textColor).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
 
-// The menu's move pane lines rows up at 16 with a fixed height; the onboarding window's move list sits in a card.
+// One repo in the list of what a folder change moves.
 struct MoveRow: View {
-    enum Style {
-        case pane, card
-    }
-
     let name: String
     let detail: String?
     var quiet = false
-    var style = Style.pane
 
     var body: some View {
-        switch style {
-        case .pane: row.frame(minHeight: 18).padding(.horizontal, 16).padding(.vertical, 3)
-        case .card: row.padding(.horizontal, 12).padding(.vertical, 3)
-        }
-    }
-
-    private var row: some View {
         HStack(spacing: 8) {
-            Text(name)
-                .font(.system(size: 13))
-                .foregroundStyle(quiet ? .secondary : .primary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .layoutPriority(1)
+            Text(name).text(.body, .regular, quiet ? Palette.ink3 : Palette.ink).lineLimit(1).truncationMode(.middle).layoutPriority(1)
             Spacer(minLength: 8)
-            if let detail {
-                Text(detail)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .help(detail)
-            }
+            if let detail { Text(detail).text(.small, .regular, Palette.ink3).lineLimit(1).truncationMode(.tail).help(detail) }
         }
+        .frame(minHeight: 24)
     }
 }
 
@@ -150,13 +44,11 @@ extension EnvironmentValues {
 
 // GitHub's steps for approving gh's login for an organization, with the command under the step that runs it.
 struct SingleSignOnSteps: View {
-    let size: CGFloat
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 3) {
             ForEach(OrganizationRows.ssoSteps, id: \.self) { step in
-                Text(step).font(.system(size: size)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if step == OrganizationRows.ssoSteps[2] { CopyableCommand(command: OrganizationRows.ssoCommand).padding(.vertical, 2) }
+                Text(step).text(.small, .regular, Palette.ink2).fixedSize(horizontal: false, vertical: true)
+                if step == OrganizationRows.ssoSteps[2] { CopyableCommand(command: OrganizationRows.ssoCommand).padding(.vertical, 3) }
             }
         }
     }

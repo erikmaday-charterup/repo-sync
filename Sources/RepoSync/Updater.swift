@@ -2,7 +2,7 @@ import AppKit
 
 struct Version: Comparable, CustomStringConvertible {
     private static let maxComponents = 3
-    private static let prefix = "v"
+    fileprivate static let prefix = "v"
 
     let major: Int
     let minor: Int
@@ -43,6 +43,9 @@ struct Updater {
     static let repo = "repo-sync"
     static let checkInterval: TimeInterval = 60 * 60
 
+    private static let releaseHost = "github.com"
+    private static let releaseTagPath = "releases/tag"
+
     private static let bundleIdentifier = "com.erikmaday.RepoSync"
     private static let identifierKey = "CFBundleIdentifier"
     private static let shortVersionKey = "CFBundleShortVersionString"
@@ -58,6 +61,14 @@ struct Updater {
 
     static func currentVersion(of bundle: Bundle = .main) -> Version? {
         (bundle.object(forInfoDictionaryKey: shortVersionKey) as? String).flatMap(Version.init)
+    }
+
+    static func releasePage(_ version: Version) -> URL? {
+        var page = URLComponents()
+        page.scheme = "https"
+        page.host = releaseHost
+        page.path = "/\(owner)/\(repo)/\(releaseTagPath)/\(Version.prefix)\(version)"
+        return page.url
     }
 
     static func isCheckDue(lastAttempt: Date?, now: Date, asleep: Bool = false) -> Bool {

@@ -6,14 +6,14 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-swift "$ROOT/scripts/make-icon.swift" "$WORK/icon.png"
+swiftc -o "$WORK/make-icon" "$ROOT/scripts/make-icon.swift"
 
 ICONSET="$WORK/AppIcon.iconset"
 mkdir "$ICONSET"
 for size in 16 32 128 256 512; do
-  sips -z $size $size "$WORK/icon.png" --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
+  "$WORK/make-icon" "$ICONSET/icon_${size}x${size}.png" $size
   double=$((size * 2))
-  sips -z $double $double "$WORK/icon.png" --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
+  "$WORK/make-icon" "$ICONSET/icon_${size}x${size}@2x.png" $double
 done
 
 mkdir -p "$ROOT/Resources"

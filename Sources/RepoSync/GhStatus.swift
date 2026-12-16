@@ -126,6 +126,8 @@ struct GhStatus {
     private static let timeout: TimeInterval = 20
     private static let env = URL(fileURLWithPath: "/usr/bin/env")
     private static let executableName = "gh"
+    private static let versionFlag = "--version"
+    private static let versionPrefix = "gh version "
 
     static let environment: [String: String] = Git.environment.merging(
         ["GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"]
@@ -145,12 +147,20 @@ struct GhStatus {
         guard let git = await gitInstallation() else { return report }
         report.gitInstalled = true
         report.gitVersion = git.version
-        guard await runGh(["--version"]).ok else { return report }
+        guard await runGh([Self.versionFlag]).ok else { return report }
         report.ghInstalled = true
         guard await token() != nil else { return report }
         report.ghSignedIn = true
         report.gitUsesLogin = probingGitLogin ? await gitHasLogin() : nil
         return report
+    }
+
+    // nil when gh isn't there or its answer holds no version, like the sandbox's.
+    func version() async -> String? {
+        let result = await runGh([Self.versionFlag])
+        guard result.ok, result.stdout.hasPrefix(Self.versionPrefix) else { return nil }
+        let number = result.stdout.dropFirst(Self.versionPrefix.count).prefix { $0.isASCII && ($0.isNumber || $0 == ".") }
+        return Version(String(number))?.description
     }
 
     func token() async -> String? {
@@ -260,11 +270,6 @@ enum GitHubSettingsRows {
         static let unknown = Mark(symbol: "questionmark.circle", tone: .unknown)
     }
 
-    // The status reads in the secondary color unless its mark says it is broken.
-    static func emphasizesText(_ mark: Mark?) -> Bool {
-        mark?.isProblem ?? false
-    }
-
     // gh lists the repos, git pulls them; each problem shows on the row whose tool it is about.
     static func row(of problem: SetupItem) -> Row {
         switch problem {
@@ -363,19 +368,6 @@ struct MenuNotice: Equatable, Hashable {
     let action: ProblemAction
 }
 
-// The line above the stats that leads to the red notices further down, which may have scrolled out of view.
-// One notice is already in view as its own red box, so the summary appears only for two or more.
-enum ProblemSummary {
-    static let help = "Show the problems below"
-
-    static func text(notices: [MenuNotice], guidance: AccessGuidance?) -> String? {
-        // A red box above the stats already leads with the one thing to fix.
-        if let guidance, guidance.syncStopped, !guidance.isQuiet { return nil }
-        guard notices.count >= 2 else { return nil }
-        return "\(notices.count) problems need your attention"
-    }
-}
-
 // What the panel says above the repo list when something keeps Repo Sync from syncing or cloning.
 struct AccessGuidance: Equatable {
     static let stoppedPulling = "so nothing was pulled"
@@ -383,7 +375,9 @@ struct AccessGuidance: Equatable {
     static let thenSync = "then sync again"
     static let thenTryAgain = "then press Try again"
     static let offline = "Offline. Repo Sync will sync when it can reach GitHub."
+    static let offlinePaused = "Offline. Scheduled syncs are paused."
     static let unreachableRetrying = "Couldn't reach GitHub, \(stoppedPulling). Repo Sync tries again in a few minutes."
+    static let unreachableHeld = "Couldn't reach GitHub, \(stoppedPulling). Repo Sync tries again when scheduled syncs resume."
     static let unreachableFailing = "Couldn't reach GitHub, \(stoppedPulling). Check your network and GitHub's status page, then sync again."
     static let refusedKey = "GitHub refused git's SSH key, \(stoppedPulling). Check that your key is added to GitHub, then sync again."
     static let refusedKeyInSettings = "GitHub refused git's SSH key, \(stoppedPulling). Check that your key is added to GitHub, then press Check again."
@@ -427,14 +421,19 @@ struct AccessGuidance: Equatable {
 
     // One folder that can't be read, or several, with how to allow it.
     static func unreadable(_ folders: [String]) -> String {
-        folders.count == 1 ? OrganizationRows.unreadableFolder(folders[0]) : "Repo Sync can't read \(folders.count) folders. \(OrganizationRows.allowFolderAccess)"
+        folders.count == 1 ? OrganizationRows.unreadableFolder(folders[0]) : OrganizationRows.unreadable(Self.folders(folders.count))
+    }
+
+    static func folders(_ count: Int) -> String {
+        "\(count) folders"
     }
 
     // `unreadable` are configured folders that are there but can't be read; when none of the folders can be read, how to allow them is said.
     // `reachability` says what unreachable access means: offline, retrying quietly, or failing after the retries.
+    // `isHeld` means scheduled syncs are waiting, so no retry is minutes away; `isPaused` is the person's own pause.
     static func make(
         folderMissing: Bool, folderCount: Int = 1, folder: String? = nil, unreadable: [String] = [], access: AccessState, problem: SetupItem?,
-        overHTTPS: Bool, reachability: Reachability = .offline
+        overHTTPS: Bool, reachability: Reachability = .offline, isHeld: Bool = false, isPaused: Bool = false
     ) -> AccessGuidance? {
         if folderMissing {
             let message = unreadable.isEmpty ? Self.folderMissing(count: folderCount, folder: folder) : Self.unreadable(unreadable)
@@ -449,9 +448,9 @@ struct AccessGuidance: Equatable {
         case .unreachable:
             switch reachability {
             case .offline, .reachable:
-                return AccessGuidance(message: offline, command: nil, offersSetup: false, syncStopped: true, isQuiet: true, isOffline: true)
+                return AccessGuidance(message: isPaused ? offlinePaused : offline, command: nil, offersSetup: false, syncStopped: true, isQuiet: true, isOffline: true)
             case .retrying:
-                return AccessGuidance(message: unreachableRetrying, command: nil, offersSetup: false, syncStopped: true, isQuiet: true)
+                return AccessGuidance(message: isHeld ? unreachableHeld : unreachableRetrying, command: nil, offersSetup: false, syncStopped: true, isQuiet: true)
             case .failing:
                 return AccessGuidance(
                     message: unreachableFailing, command: overHTTPS ? nil : sshCheckCommand, offersSetup: false, syncStopped: true, isReachFailure: true
@@ -496,8 +495,8 @@ struct AccessGuidance: Equatable {
     static func goneNotice(_ owners: [String]) -> String? {
         guard let owner = owners.first else { return nil }
         return owners.count == 1
-            ? "GitHub can't find \(owner) anymore. If it was renamed, tick its new name in Settings."
-            : "GitHub can't find \(owners.count) organizations anymore. If they were renamed, tick their new names in Settings."
+            ? "GitHub can't find \(owner) anymore. If it was renamed, turn on its new name in Settings."
+            : "GitHub can't find \(owners.count) organizations anymore. If they were renamed, turn on their new names in Settings."
     }
 
     // The short reason an organization isn't syncing, in the owner's name; `problem` nil when it isn't known.
@@ -589,17 +588,27 @@ enum ListingStopCopy {
     static let singleSignOnStep = "Nothing was cloned yet. Sign in through the organization's \(SSOText.phrase) on github.com, run gh auth refresh -h github.com, then press Try again."
 
     static func make(owners: [String], problems: [OrgProblem]) -> Copy {
-        let who = owners.count == 1 ? owners[0] : "\(owners.count) organizations"
+        let who = owners.count == 1 ? owners[0] : organizations(owners.count)
         let singleSignOn = !problems.isEmpty && problems.allSatisfy { if case .ssoRequired = $0 { return true } else { return false } }
         if singleSignOn {
-            let whose = owners.count == 1 ? "\(owners[0])'s" : "\(owners.count) organizations'"
-            let its = owners.count == 1 ? "its" : "their"
-            return Copy(problem: "GitHub hides \(whose) repos until gh's login is approved for \(its) \(SSOText.phrase).", nextStep: singleSignOnStep)
+            return Copy(problem: needsApproval(who, isOne: owners.count == 1), nextStep: singleSignOnStep)
         }
         let reason = problems.lazy.compactMap { problem -> String? in
             if case .accessRefused(let description) = problem { return description }
             return nil
         }.first
-        return Copy(problem: "GitHub didn't list the repos for \(who)\(reason.map { " (\($0))" } ?? "").", nextStep: nil)
+        return Copy(problem: notListed(who, detail: reason), nextStep: nil)
+    }
+
+    static func organizations(_ count: Int) -> String {
+        "\(count) organizations"
+    }
+
+    static func needsApproval(_ who: String, isOne: Bool) -> String {
+        "GitHub hides \(who)\(isOne ? "'s" : "'") repos until gh's login is approved for \(isOne ? "its" : "their") \(SSOText.phrase)."
+    }
+
+    static func notListed(_ who: String, detail: String?) -> String {
+        "GitHub didn't list the repos for \(who)\(detail.map { " (\($0))" } ?? "")."
     }
 }

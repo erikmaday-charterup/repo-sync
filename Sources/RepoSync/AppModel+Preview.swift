@@ -8,18 +8,37 @@ extension AppModel {
         progress = (done, total)
     }
 
+    func showPreviewHold(pause: SyncPause? = nil, networkCost: NetworkCost = .normal, isLowPower: Bool = false) {
+        self.pause = pause
+        self.networkCost = networkCost
+        self.isLowPower = isLowPower
+    }
+
+    func showPreviewWaits(lowPower: Bool, hotspots: Bool) {
+        waitsInLowPower = lowPower
+        waitsOnHotspots = hotspots
+    }
+
     func showPreviewIdle() {
         isSyncing = false
         isCloning = false
         isActing = false
+        countedRun = nil
     }
 
     func showPreviewMoving(_ paths: Set<String>) {
         movingPaths = paths
     }
 
-    func showPreviewActing(done: Int, total: Int) {
+    func showPreviewSingleSync(_ path: String?) {
+        isActing = path != nil
+        singleSyncPath = path
+        movingPaths = Set([path].compactMap { $0 })
+    }
+
+    func showPreviewActing(done: Int, total: Int, counting run: CountedRun? = nil) {
         isActing = true
+        countedRun = run
         actionProgress = (done, total)
     }
 
@@ -39,18 +58,26 @@ extension AppModel {
         actionResultFailed = resultFailed
     }
 
-    func showPreviewBranches(_ branches: [LeftoverBranch]) {
-        leftoverBranches = branches
+    func showPreviewCleanUp(_ items: [CleanUpItem], loaded: Bool = true) {
+        cleanUpItems = items
+        cleanUpLoaded = loaded
+    }
+
+    func showPreviewLocalWork(_ work: LocalWork) {
+        localWork = work
     }
 
     func showPreviewSettling(_ settling: SettlingStash?) {
         settlingStash = settling
     }
 
-    func showPreviewStatuses(_ statuses: [RepoStatus], pendingDeletionPaths: [String] = [], repos: [RepoRef] = []) {
+    func showPreviewStatuses(_ statuses: [RepoStatus], pendingDeletionPaths: [String] = [], repos: [RepoRef]? = nil) {
         self.statuses = statuses
         self.pendingDeletionPaths = pendingDeletionPaths
-        self.repos = repos
+        self.repos = repos ?? statuses.map {
+            let url = URL(fileURLWithPath: $0.path)
+            return RepoRef(name: $0.name, url: url, owner: "acme-engineering", folder: url.deletingLastPathComponent().path)
+        }
     }
 
     func showPreviewGitHubChanges(repos: [RepoRef], archived: Set<String>) {
@@ -107,6 +134,10 @@ extension AppModel {
         updateFailed = failed
     }
 
+    func showPreviewUpdated(_ version: Version?) {
+        updatedTo = version
+    }
+
     func showPreviewSetup(_ report: SetupReport?, login: String?) {
         setup = report
         githubLogin = login
@@ -155,14 +186,20 @@ extension AppModel {
         cloneHold = held ? CloneHold(heldOwners: owners) : nil
     }
 
-    func showPreviewResult(_ result: String?, failed: Bool = false) {
+    func showPreviewResult(_ result: String?, failed: Bool = false, offering deleted: [DeletedBranch] = []) {
         actionResult = result
         actionResultFailed = failed
+        lastDeleted = deleted
     }
 
     func loadPreviewHistory(_ runs: [SyncRun], actions: [ActionRun] = []) {
         history = runs
         actionHistory = actions
+    }
+
+    // As if the last scan had looked through these folders.
+    func showPreviewScan(_ folders: [String]) {
+        scannedFolders = folders
     }
 
     func loadPreviewState(from url: URL) {

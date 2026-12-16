@@ -79,7 +79,8 @@ enum GitHubChangeCopy {
 
     static func renamedStatus(to name: String) -> String { "Renamed to \(name) on GitHub" }
     static func movedStatus(to owner: String) -> String { "Moved to \(owner) on GitHub" }
-    static func archivedScope(_ count: Int) -> String { "Archived \(count)" }
+    static let archivedScopeTitle = "Archived"
+    static let archivedNote = "Archived on GitHub, so nothing new arrives. The folders stay on this Mac until you delete them."
 
     static func archivedNote(_ name: String) -> String {
         "\(name) was archived on GitHub."

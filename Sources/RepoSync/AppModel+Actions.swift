@@ -109,11 +109,27 @@ extension AppModel {
                 return (ActionSummary.removedWorktree(branch: branch, repo: confirmed.repoName), false)
             case .changed:
                 return (ActionSummary.worktreeChanged(folder: confirmed.worktree.folderName), true)
-            case .failed(let reason):
-                log("Couldn't remove the worktree at \(confirmed.worktree.path): \(reason)")
-                return ("Couldn't remove the \(branch) worktree from \(confirmed.repoName)", true)
+            case .failed(let reason): return worktreeKept(confirmed, reason: reason)
+            case .holdsRepo(let path): return worktreeKept(confirmed, reason: WorktreeRemoval.repoInside(at: path))
+            case .refused(let gitSaid):
+                log("git wouldn't remove the worktree at \(confirmed.worktree.path): \(gitSaid)")
+                return (ActionSummary.worktreeRefused(branch: branch, repo: confirmed.repoName), true)
+            case .filesLeft(let gitSaid):
+                log("Some files are left of the worktree at \(confirmed.worktree.path): \(gitSaid)")
+                return (ActionSummary.worktreeFilesLeft(branch: branch, repo: confirmed.repoName, path: confirmed.worktree.path), true)
+            case .entryLeft(let gitSaid):
+                log("git still lists the removed worktree at \(confirmed.worktree.path): \(gitSaid)")
+                return (ActionSummary.worktreeStillListed(branch: branch, repo: confirmed.repoName), true)
+            case .unfinished(let gitSaid):
+                log("git didn't finish removing the worktree at \(confirmed.worktree.path): \(gitSaid)")
+                return (ActionSummary.worktreeUnfinished(branch: branch, repo: confirmed.repoName, path: confirmed.worktree.path), true)
             }
         }
+    }
+
+    private func worktreeKept(_ confirmed: WorktreeDetails, reason: String) -> (summary: String, failed: Bool) {
+        log("Couldn't remove the worktree at \(confirmed.worktree.path): \(reason)")
+        return (ActionSummary.worktreeNotRemoved(branch: confirmed.worktree.branch, repo: confirmed.repoName, reason: reason), true)
     }
 
     func clearWorktreeEntry(_ confirmed: WorktreeDetails) {
@@ -144,23 +160,16 @@ extension AppModel {
 
     // Opening a worktree outside the repos folder is the person asking, so its folder is read now, never in the background.
     func inspectWorktree(_ key: WorktreeKey) async {
-        guard let current = WorktreeListing.entry(key, in: worktreeDetails), !current.inspected else { return }
-        let fresh = await WorktreeActions.details(
-            repoName: current.repoName, repo: URL(fileURLWithPath: current.repoPath), worktree: current.worktree
-        )
-        worktreeDetails = worktreeDetails.map { $0.key == key ? fresh : $0 }
+        guard let current = WorktreeListing.entry(key, in: worktreeDetails), !current.inspected || checkedFolders[key] != nil else { return }
+        await readFolders([current])
     }
 
     // The row's check stands in for the banner; the row leaves with a short ease once the list has reloaded and the check has had its second.
     func showSettled(_ settling: SettlingStash) {
         settlingStash = settling
-        let announcement: String = ActionSummary.restored(
+        speak(ActionSummary.restored(
             files: settling.stash.files.count, branch: settling.stash.branch ?? "detached", repo: settling.stash.repoName
-        )
-        NSAccessibility.post(
-            element: NSApp as Any, notification: .announcementRequested,
-            userInfo: [.announcement: announcement, .priority: NSAccessibilityPriorityLevel.high.rawValue]
-        )
+        ))
         stashSettler.begin(settling) { [weak self] in
             guard let self, settlingStash == settling else { return }
             if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
@@ -177,13 +186,16 @@ extension AppModel {
 
     func dismissActionResult() {
         actionResult = nil
+        lastDeleted = []
     }
 
     // The result line shows it until the second menu open after this.
-    func showResult(_ summary: String, failed: Bool) {
+    func showResult(_ summary: String, failed: Bool, offering deleted: [DeletedBranch] = []) {
         actionResult = summary
         actionResultFailed = failed
+        lastDeleted = deleted
         menuOpensSinceResult = 0
+        speak(summary)
     }
 
     // The result stays through the first menu open after it was set and clears on the second.
@@ -192,7 +204,7 @@ extension AppModel {
         checkForUpdateIfDue()
         guard actionResult != nil else { return }
         menuOpensSinceResult += 1
-        if menuOpensSinceResult >= Self.resultMenuOpens { actionResult = nil }
+        if menuOpensSinceResult >= Self.resultMenuOpens { dismissActionResult() }
     }
 
     private func startBackToMain(_ entries: [(item: BackToMainItem, stash: Bool)], skipped: [String], blocked: [BackToMainItem] = []) {
@@ -239,14 +251,17 @@ extension AppModel {
         }
         let summary = ActionSummary.backToMain(
             moved: moved.map(\.name), defaultBranches: moved.map(\.defaultBranch), stashed: stashed, skipped: skipped,
-            notPulled: notPulled, failed: failed
+            notPulled: notPulled, failed: failed,
+            leftUnpushed: moved.filter { $0.unpushedCommits > 0 }.map {
+                UnpushedBranch(repo: $0.name, branch: $0.branchLabel, commits: $0.unpushedCommits)
+            }
         )
         return (summary, !failed.isEmpty)
     }
 
     func recordAction(_ run: ActionRun) {
         actionHistory = actionHistoryStore.appending(run, to: actionHistory, limit: Self.historyLimit)
-        actionHistoryStore.save(actionHistory)
+        saveActionHistory()
     }
 
     // Progress callbacks hop to the main actor out of order, so only a higher count is taken.
@@ -266,9 +281,9 @@ extension AppModel {
     // An action that records its own History lines passes recordsSummary false, so its summary is only shown.
     @discardableResult
     func runAction(
-        total: Int = 0, moving: Set<String> = [], recordsSummary: Bool = true, _ work: @escaping () async -> (summary: String, failed: Bool)
+        total: Int = 0, counting kind: CountedRun.Kind? = nil, moving: Set<String> = [], recordsSummary: Bool = true, _ work: @escaping () async -> (summary: String, failed: Bool)
     ) -> Task<Void, Never>? {
-        runSettlingAction(total: total, moving: moving, recordsSummary: recordsSummary) {
+        runSettlingAction(total: total, counting: kind, moving: moving, recordsSummary: recordsSummary) {
             let (summary, failed) = await work()
             return (summary, failed, nil)
         }
@@ -277,7 +292,7 @@ extension AppModel {
     // A settling result shows its check at once and holds it until the list below has reloaded.
     @discardableResult
     func runSettlingAction(
-        total: Int = 0, moving: Set<String> = [], recordsSummary: Bool = true, _ work: @escaping () async -> (summary: String, failed: Bool, settling: SettlingStash?)
+        total: Int = 0, counting kind: CountedRun.Kind? = nil, moving: Set<String> = [], recordsSummary: Bool = true, _ work: @escaping () async -> (summary: String, failed: Bool, settling: SettlingStash?)
     ) -> Task<Void, Never>? {
         guard !isActing else { return nil }
         guard actionGate.requestAction(isSyncing: isSyncing) else {
@@ -287,24 +302,30 @@ extension AppModel {
         isActing = true
         movingPaths = moving
         actionProgress = (0, total)
-        actionResult = nil
+        let started = Date()
+        countedRun = kind.map { CountedRun(kind: $0, started: started) }
+        dismissActionResult()
         // The bulk pane shows the run's progress, so it returns to the menu only when the run ends.
         if pane != .backToMainAll { pane = .main }
-        let started = Date()
         return Task {
             let (summary, failed, settling) = await work()
             if recordsSummary { recordAction(ActionRun(started: started, summary: summary, failed: failed)) }
             let settled = failed ? nil : settling
-            if let settled { showSettled(settled) } else { showResult(summary, failed: failed) }
+            countedRun = nil
+            if let settled { showSettled(settled) } else { showResult(summary, failed: failed, offering: lastDeleted) }
             if pane == .backToMainAll { pane = .main }
             if actionGate.takeDeferredDiscovery() { await refreshRepos() } else { await loadLive() }
             if let settled { stashSettler.reloadFinished(settled) }
             movingPaths = []
             isActing = false
             let after = actionGate.afterAction()
-            if let trigger = after.sync {
-                syncNow(trigger: trigger)
-            } else if after.discover {
+            switch after.sync {
+            case .schedule?: syncIfDue()
+            case .manual?: syncNow()
+            case nil: break
+            }
+            // A scheduled sync that no longer starts leaves its scan of the folders to do.
+            if after.discover || (after.sync == .schedule && !isSyncing) {
                 discoveryTask?.cancel()
                 discoveryTask = Task { await refreshRepos() }
             }

@@ -54,4 +54,29 @@ final class RepoStatusesTests: XCTestCase {
         XCTAssertFalse(RepoStatuses.allUnreachable([unreachable, .failed(reason: "GitHub refused access")]))
         XCTAssertFalse(RepoStatuses.allUnreachable([]))
     }
+
+    func testAStatusKeepsWhenItWasLastPulledUnlessThisSyncPulled() {
+        let started = Date(timeIntervalSince1970: 100), now = Date(timeIntervalSince1970: 130)
+        let before = status("docs", in: eng, pulled: 1)
+        func made(_ outcome: RepoOutcome) -> RepoStatus {
+            RepoStatuses.status(of: repo("docs", in: eng), outcome: outcome, before: before, started: started, now: now)
+        }
+
+        XCTAssertEqual(made(.current).lastPulled, now)
+        XCTAssertEqual(made(.pulled(commits: 2)).lastPulled, now)
+        XCTAssertEqual(made(.skipped(reason: "Dirty", behind: 1)).lastPulled, before.lastPulled)
+        let failed = made(.failed(reason: "Timed out"))
+        XCTAssertEqual(
+            failed, RepoStatus(name: "docs", path: "\(eng)/docs", outcome: .failed(reason: "Timed out"), lastPulled: before.lastPulled, failingSince: started)
+        )
+    }
+
+    func testReplacingChangesOnlyThatPathAndAddsAMissingOne() {
+        let statuses = [status("api", in: eng, pulled: 1), status("docs", in: eng, pulled: 2), status("docs", in: revops, pulled: 3)]
+        let newer = status("docs", in: revops, pulled: 9)
+
+        XCTAssertEqual(RepoStatuses.replacing(newer, in: statuses), [statuses[0], statuses[1], newer])
+        XCTAssertEqual(RepoStatuses.replacing(status("core-api", in: eng, pulled: 4), in: statuses).map(\.name), ["api", "core-api", "docs", "docs"])
+        XCTAssertEqual(RepoStatuses.replacing(newer, in: []), [newer])
+    }
 }

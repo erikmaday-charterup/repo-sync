@@ -74,7 +74,7 @@ final class ActionPaneCopyTests: XCTestCase {
             ActionPaneCopy.restoreLead(branch: "feature/search", absence: .folderGone).plain,
             "This was stashed from feature/search, which is checked out in a worktree folder that no longer exists."
         )
-        XCTAssertEqual(ActionPaneCopy.restoreNextStep(.folderGone), "Clear the entry in All repos > Worktrees, then restore here.")
+        XCTAssertEqual(ActionPaneCopy.restoreNextStep(.folderGone), "Clear the entry under Worktrees in the Repo Sync window, then restore here.")
         XCTAssertEqual(
             ActionPaneCopy.restoreLead(branch: "old/experiment", absence: .driveNotConnected(drive: "Backup")).plain,
             "This was stashed from old/experiment, which is checked out in a worktree on Backup. That drive isn't connected."
@@ -193,7 +193,7 @@ final class ActionPaneCopyTests: XCTestCase {
         WorktreeDetails(
             repoName: "web-app", repoPath: "/Users/jdoe/Code/web-app",
             worktree: Worktree(path: "/Users/jdoe/Code/team-share/web-app-demo", branch: branch, head: head, locked: locked, prunable: true),
-            changes: [], ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: headIsKept, lastCommit: nil,
+            changes: [], ignored: [], hasSubmodules: false, headIsKept: headIsKept, lastCommit: nil,
             driveConnected: connected, readError: nil, folderCheck: folderCheck
         )
     }
@@ -280,5 +280,13 @@ final class ActionPaneCopyTests: XCTestCase {
         XCTAssertEqual(PaneCommandCopy.copied, "Copied")
         XCTAssertEqual(PaneCommandCopy.show, "Show command")
         XCTAssertEqual(PaneCommandCopy.hide, "Hide command")
+    }
+
+    func testTheUnpushedHintSaysTheCommitsStayOnTheBranch() {
+        XCTAssertEqual(ActionPaneCopy.backToMainUnpushed(branch: "feature/login-form", commits: 1).plain,
+                       "feature/login-form has 1 commit that isn't on GitHub. It stays on that branch.")
+        XCTAssertEqual(ActionPaneCopy.backToMainUnpushed(branch: "feature/login-form", commits: 3).plain,
+                       "feature/login-form has 3 commits that aren't on GitHub. They stay on that branch.")
+        XCTAssertEqual(ActionPaneCopy.backToMainUnpushed(branch: "feature/login-form", commits: 3).parts.first, .code("feature/login-form"))
     }
 }

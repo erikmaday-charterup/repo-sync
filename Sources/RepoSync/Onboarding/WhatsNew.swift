@@ -31,7 +31,7 @@ enum WhatsNew {
     private static let minimumOrganizations = 2
 
     static func body(organizations: Int) -> String {
-        "You're in \(organizations) organizations on GitHub. Tick the ones to sync and pick a folder for each. They can all share one folder."
+        "You're in \(organizations) organizations on GitHub. Turn on the ones to sync and pick a folder for each. They can all share one folder."
     }
 
     // nil memberships means the listing failed, so it waits for a launch where it works.
@@ -152,7 +152,7 @@ enum OrgDraft {
 
 enum NewInstall {
     static let title = "Which organizations, and where?"
-    static let body = "Pick the organizations to sync and a folder for each. Repo Sync never moves or deletes repos that are already there."
+    static let body = "Pick a folder for each. Repos that are already there stay where they are."
 
     // With one org there's nothing to choose, so it starts ticked; with none, other repos are all there is.
     static func draft(memberships: Memberships, folder: String) -> RepoSources {
@@ -169,7 +169,7 @@ enum NewInstall {
 
     // Shown ticked or not, since it's the one choice here a new person can't make without knowing what it is.
     static let otherReposLine = "Personal repos and forks already in this folder. Kept pulled, never cloned."
-    static let tickHint = "Tick at least one to continue."
+    static let tickHint = "Turn on at least one to continue."
 
     static func hint(_ draft: RepoSources) -> String? {
         canContinue(draft) ? nil : tickHint

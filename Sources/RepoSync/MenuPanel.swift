@@ -2,15 +2,15 @@ import SwiftUI
 
 struct MenuPanel: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.panelClosings) private var closings
+    @ObservedObject var highlight = MenuHighlight()
+    @State private var pointed = PointedRow()
 
     var body: some View {
         Group {
             switch model.pane {
-            case .main: MainPane()
-            case .history: HistoryPane()
-            case .run(let id): RunDetailPane(id: id)
-            case .settings: SettingsPane()
-            case .moveRepos(let org): MoveReposPane(org: org)
+            // Moving an organization's repos is a sheet over the window's Settings.
+            case .main, .moveRepos: MainPane()
             case .backToMainAll: AllBackToMainPane()
             case .backToMainOne(let path): BackToMainPane(path: path)
             case .restore(let hash): RestorePane(hash: hash)
@@ -18,49 +18,20 @@ struct MenuPanel: View {
             case .removeWorktree(let key): RemoveWorktreePane(key: key)
             }
         }
-        .modifier(MenuPanelFrame())
-    }
-}
-
-struct MenuPanelFrame: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .padding(.top, 14)
-            .padding(.bottom, 8)
-            .frame(width: 360)
-    }
-}
-
-// The main pane fits the screen it opens on: the lists scroll, and the header and footer stay in view.
-enum PanelHeight {
-    // The popover's arrow and a gap above the bottom of the screen.
-    static let screenMargin: CGFloat = 24
-    static let minimumList: CGFloat = 120
-    // MenuPanelFrame's top and bottom padding.
-    static let framePadding: CGFloat = 22
-
-    // From the bottom of the menu bar button down to the bottom of the usable screen, so a hidden menu bar or the Dock don't count.
-    static func limit(buttonBottom: CGFloat, screenBottom: CGFloat) -> CGFloat {
-        buttonBottom - screenBottom - screenMargin
+        .frame(width: Metric.menuWidth)
+        .menuSurface()
+        .environmentObject(highlight)
+        .environmentObject(pointed)
+        .onChange(of: closings) { _ in
+            highlight.clear()
+            pointed.clear()
+        }
+        .onChange(of: shownRows) { rows in if let rows { highlight.keep(in: rows) } }
     }
 
-    // nil when nothing limits the panel, so the lists don't scroll.
-    static func listCap(limit: CGFloat?, fixed: CGFloat) -> CGFloat? {
-        limit.map { max(minimumList, $0 - fixed) }
-    }
-}
-
-// Stashed and Off main show their first rows, then a link to the rest; what needs the person is never capped.
-enum SectionCap {
-    static let rows = 5
-    static let capped: Set<MenuSection> = [.stashed, .offMain]
-
-    static func shown(count: Int, expanded: Bool) -> Int {
-        expanded ? count : min(count, rows)
-    }
-
-    static func showAll(count: Int, expanded: Bool) -> String? {
-        expanded || count <= rows ? nil : "Show all \(count)"
+    // Nil while another pane is open, since its rows come back with the lists.
+    private var shownRows: [MenuRowID]? {
+        model.showsMenuLists ? MenuCursor.rows(model.menuLists.cursor, expanded: highlight.expanded) : nil
     }
 }
 
@@ -73,7 +44,7 @@ private struct PanelHeightLimitKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    // Counts the panel's closings, so what was expanded collapses again for the next opening.
+    // Counts the panel's closings, so what was expanded or highlighted is forgotten for the next opening.
     var panelClosings: Int {
         get { self[PanelClosingsKey.self] }
         set { self[PanelClosingsKey.self] = newValue }
@@ -95,38 +66,37 @@ private extension View {
         background(GeometryReader { Color.clear.preference(key: MeasuredHeightKey.self, value: $0.size.height) })
             .onPreferenceChange(MeasuredHeightKey.self, perform: update)
     }
+
+    // Every block of the menu after the first starts with a line across the panel.
+    func menuBlock() -> some View {
+        overlay(alignment: .top) { LineRule() }
+    }
 }
 
 private struct MainPane: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.panelHeightLimit) private var heightLimit
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var headerHeight: CGFloat = 0
     @State private var footerHeight: CGFloat = 0
 
     var body: some View {
-        ScrollViewReader { scroller in
+        if model.hasSources {
             VStack(alignment: .leading, spacing: 0) {
-                if !model.hasSources {
-                    FinishSetupPrompt()
-                } else {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ProblemSummaryLine {
-                            withAnimation(.easeOut(duration: 0.25)) { scroller.scrollTo(MenuNotices.problemsID, anchor: .top) }
-                        }
-                        AccessBanner()
-                        SyncHeader()
-                        RestingLineView()
-                        ResultLine()
-                    }
-                    .readingHeight { headerHeight = $0 }
-                    lists
-                }
                 VStack(alignment: .leading, spacing: 0) {
-                    Hairline()
+                    StatusHeader()
+                    ResultLine()
+                }
+                .readingHeight { headerHeight = $0 }
+                lists
+                VStack(spacing: 0) {
+                    UpdateOffer()
                     Footer()
                 }
                 .readingHeight { footerHeight = $0 }
             }
+        } else {
+            FinishSetupPane()
         }
     }
 
@@ -135,10 +105,11 @@ private struct MainPane: View {
         let content = VStack(alignment: .leading, spacing: 0) {
             MenuNotices()
             RepoLists()
+            Tips()
         }
-        .animation(.easeOut(duration: 0.2), value: model.offDefault.map(\.id))
-        if let cap = PanelHeight.listCap(limit: heightLimit, fixed: headerHeight + footerHeight + PanelHeight.framePadding) {
-            FittedScroll(maxHeight: cap) { content }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: model.offDefault.map(\.id))
+        if let cap = PanelHeight.listCap(limit: heightLimit, fixed: headerHeight + footerHeight) {
+            CursorScroll { FittedScroll(maxHeight: cap) { content } }
         } else {
             content
         }
@@ -147,532 +118,190 @@ private struct MainPane: View {
 
 // MARK: Header
 
-private struct SyncHeader: View {
+extension AppModel {
+    var shownStashes: [RepoSyncStash] { StashSettling.rows(stashes, settling: settlingStash) }
+
+    var statusLineState: StatusLine.State {
+        StatusLine.State(
+            isSyncing: isSyncing, isCloning: isCloning, isStoppingClones: isCloning && cloneActivity.stopped,
+            done: progress.done, total: progress.total, tally: repoTally,
+            access: access, reachability: reachability, overHTTPS: accessCheckedOverHTTPS,
+            lastSync: lastSync, nextSync: nextSync, hold: hold(at: Date())
+        )
+    }
+
+    private var repoTally: RepoTally {
+        RepoTally.count(paths: repos.filter { !$0.excluded }.map(\.url.path), statuses: statuses, live: live)
+    }
+}
+
+private struct StatusHeader: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 15)) { context in
+            let state = model.statusLineState
+            let headline = StatusLine.headline(state)
+            let detail = StatusLine.detail(state, now: context.date)
             VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center, spacing: 24) {
-                    Stat(label: "Last sync", value: model.isSyncing ? "In progress" : RelativeTime.ago(model.lastSync, now: context.date))
-                    Stat(
-                        label: "Next sync",
-                        value: model.isSyncing ? "–" : NextSyncText.text(next: model.nextSync, now: context.date, reachability: model.reachability)
-                    )
-                    Stat(label: "GitHub", value: AccessStatusText.header(model.access, reachability: model.reachability, overHTTPS: model.accessCheckedOverHTTPS), tint: githubTint)
-                    Spacer(minLength: 0)
+                HStack(spacing: Metric.statusSpacing) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(headline).text(.title, .semibold)
+                            .accessibilityLabel("\(headline), \(detail)")
+                        HStack(spacing: Metric.resumeSpacing) {
+                            Text(detail).text(.small, .regular, Palette.ink2).accessibilityHidden(true)
+                            if state.isPaused { TextButton(title: SyncHoldCopy.resume) { model.resumeSyncing() } }
+                        }
+                        .frame(height: Metric.detailLine)
+                    }
+                    .lineLimit(1)
+                    .monospacedDigit()
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     SyncButton()
                 }
-                if model.isSyncing {
-                    SyncProgress(
-                        done: model.progress.done, total: model.progress.total, cloning: model.isCloning,
-                        stopping: model.isCloning && model.cloneActivity.stopped, stop: model.canStopCloning ? { model.stopCloning() } : nil
-                    )
-                }
+                .frame(minHeight: Glass.controlHeight)
+                RepoBar(parts: StatusLine.parts(state))
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 4)
+            .padding(.horizontal, Metric.menuInset)
+            .padding(.top, 13)
+            .padding(.bottom, 14)
         }
     }
-
-    private var githubTint: Color {
-        model.accessRefused || model.reachability == .failing ? .red : .primary
-    }
 }
 
-extension AppModel {
-    var shownStashes: [RepoSyncStash] { StashSettling.rows(stashes, settling: settlingStash) }
-}
-
-private extension AppModel {
-    var restingLineState: RestingLine.State {
-        let syncedRepos: [RepoRef] = repos.filter { !$0.excluded }
-        let statusKeys = Set(statuses.map { RepoPaths.key($0.path) })
-        return RestingLine.State(
-            repoCount: syncedRepos.count, outcomes: statuses.map(\.outcome),
-            unsyncedCount: syncedRepos.filter { !statusKeys.contains(RepoPaths.key($0.url.path)) }.count,
-            liveLoaded: liveLoaded,
-            lastRunClean: history.first.map { $0.stopped == nil && !$0.stoppedCloning && $0.failed.isEmpty && $0.skipped.isEmpty } ?? true,
-            hasProblemNotices: !menuNoticeItems.isEmpty,
-            hasCalmNotices: AccessGuidance.goneNotice(goneOrganizations) != nil || showsCloneHoldNote,
-            hasAccessBanner: accessGuidance != nil,
-            hasResult: actionResult != nil,
-            hasOffMain: live.contains { $0.branch != $0.defaultBranch },
-            hasStashes: !shownStashes.isEmpty,
-            hasWorktrees: live.contains { !$0.worktrees.isEmpty },
-            hasAttention: !notPulledRows.isEmpty,
-            hasDeleted: !pendingDeletionPaths.isEmpty,
-            isBusy: isSyncing || isCloning || isActing,
-            isReachable: reachability == .reachable
-        )
-    }
-}
-
-private struct RestingLineView: View {
+// While a sync runs there's nothing to press, except Stop while it clones.
+struct SyncButton: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        if let text = RestingLine.text(model.restingLineState) {
-            HStack(spacing: 6) {
-                Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.hierarchical).font(.system(size: 11)).foregroundStyle(.green).accessibilityHidden(true)
-                Text(text).font(.system(size: 12)).foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 6)
-            .accessibilityElement(children: .combine)
-        }
-    }
-}
-
-private struct SyncButton: View {
-    @EnvironmentObject private var model: AppModel
-    @State private var hovering = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var pulses: Bool {
-        if #available(macOS 14, *) { return !reduceMotion }
-        return false
-    }
-
-    var body: some View {
-        Button {
-            model.syncNow()
-        } label: {
-            ZStack {
-                if model.isSyncing && !pulses {
-                    ProgressView().controlSize(.mini).statusCrossfade()
-                } else {
-                    Image(systemName: model.isSyncing ? "arrow.triangle.2.circlepath" : "arrow.clockwise")
-                        .symbolRenderingMode(.hierarchical)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(hovering && !model.isSyncing ? .primary : .secondary)
-                        .symbolReplace()
-                        .pulsing(model.isSyncing && pulses)
-                        .statusCrossfade()
+        if !model.isSyncing {
+            Button { model.syncNow() } label: {
+                HStack(spacing: 5) {
+                    GlyphIcon(.sync)
+                    Text("Sync")
                 }
             }
-            .animatingStatus(on: model.isSyncing)
-            .frame(width: 26, height: 26)
-            .background(Circle().fill(Color.primary.opacity(hovering && !model.isSyncing ? 0.1 : 0.05)))
-            .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .help(model.isSyncing ? "Syncing" : "Sync now (⌘R)")
-        .accessibilityLabel(model.isSyncing ? "Syncing" : "Sync now")
-        .keyboardShortcut("r", modifiers: .command)
-        .onHover { hovering = $0 }
-    }
-}
-
-private struct SyncProgress: View {
-    let done: Int
-    let total: Int
-    var cloning = false
-    var stopping = false
-    var stop: (() -> Void)?
-
-    var body: some View {
-        HStack(spacing: 10) {
-            if total == 0 {
-                ProgressView().progressViewStyle(.linear)
-                Text("Checking GitHub")
-            } else {
-                ProgressView(value: Double(done), total: Double(total)).progressViewStyle(.linear)
-                Text(label)
-            }
-            if let stop {
-                TextButton(title: StoppedCloningCopy.stop, action: stop)
-                    .help(StoppedCloningCopy.stopHelp)
-                    .padding(.trailing, -6)
-            }
-        }
-        .font(.system(size: 11))
-        .foregroundStyle(.secondary)
-        .monospacedDigit()
-        .controlSize(.small)
-    }
-
-    private var label: String {
-        if stopping { return StoppedCloningCopy.stopping }
-        return cloning ? "Cloning \(done) of \(total)" : "\(done) of \(total)"
-    }
-}
-
-private struct Stat: View {
-    let label: String
-    let value: String
-    var tint: Color = .primary
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(label).font(.system(size: 11)).foregroundStyle(.secondary)
-            Text(value).font(.system(size: 13)).foregroundStyle(tint).monospacedDigit()
+            .buttonStyle(.pill)
+            .keyboardShortcut("r", modifiers: .command)
+            .help("Sync now (⌘R)")
+            .accessibilityLabel("Sync now")
+        } else if model.canStopCloning {
+            Button(StoppedCloningCopy.stop) { model.stopCloning() }
+                .buttonStyle(.pill)
+                .help(StoppedCloningCopy.stopHelp)
         }
     }
 }
 
-// What keeps Repo Sync from syncing, above the sync line, since it's the one thing to fix first.
-private struct AccessBanner: View {
+// MARK: Notices
+
+// What keeps something from syncing, one block each, right under the header.
+private struct MenuNotices: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
         if let guidance = model.accessGuidance {
-            let stopped = guidance.syncStopped && !guidance.isQuiet
-            BannerBox(stopped: stopped) {
-                if guidance.command == nil && !guidance.offersSetup {
-                    ProblemNote(text: guidance.message, warning: stopped, action: guidance.action)
-                } else if stopped {
-                    WarningText(text: guidance.message, color: .red)
-                } else {
-                    Text(guidance.message).font(.system(size: 12)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
-                }
-                if guidance.command != nil || guidance.offersSetup {
-                    HStack(spacing: 8) {
-                        if let command = guidance.command { CopyableCommand(command: command) }
-                        if guidance.offersSetup {
-                            Button("Open setup") { OnboardingWindow.openSetup(model: model) }
-                                .controlSize(.small)
-                                .fixedSize()
-                        }
-                    }
-                }
-                if (guidance.command != nil || guidance.offersSetup), let action = guidance.action { ProblemButton(action: action) }
+            Notice(text: guidance.message, mark: guidance.syncStopped && !guidance.isQuiet ? Palette.failure : nil) {
+                if let command = guidance.command { CopyableCommand(command: command) }
+                if guidance.offersSetup { TextButton(title: "Open setup") { OnboardingWindow.openSetup(model: model) } }
+                if let action = guidance.action { ProblemButton(action: action) }
             }
         }
-    }
-}
-
-// One line at the top of the panel naming the red notices, which can sit below the fold; clicking it scrolls to them.
-private struct ProblemSummaryLine: View {
-    @EnvironmentObject private var model: AppModel
-    let showProblems: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        if let summary = model.problemSummary {
-            Button(action: showProblems) {
-                // WarningText's look, held to one line so it never pushes the stats down.
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    FailureMark(color: .red)
-                    Text(summary).font(.system(size: 12)).foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(hovering ? 0.06 : 0)))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .onHover { hovering = $0 }
-            .help(ProblemSummary.help)
-            .accessibilityHint(ProblemSummary.help)
-            .padding(.horizontal, 10)
-            .padding(.bottom, 6)
-        }
-    }
-}
-
-// The parts of what's configured that aren't syncing or cloning, at the top of the lists.
-private struct MenuNotices: View {
-    static let problemsID = "menu-problems"
-    @EnvironmentObject private var model: AppModel
-
-    var body: some View {
-        if !model.menuNoticeItems.isEmpty {
-            BannerBox(stopped: true) {
-                ForEach(model.menuNoticeItems, id: \.self) { notice in
-                    ProblemNote(text: notice.message, warning: true, action: notice.action)
-                }
-            }
-            .id(Self.problemsID)
+        ForEach(model.menuNoticeItems, id: \.self) { notice in
+            Notice(text: notice.message, mark: Palette.failure) { ProblemButton(action: notice.action) }
         }
         if let gone = AccessGuidance.goneNotice(model.goneOrganizations) {
-            BannerBox(stopped: false) {
-                Text(gone).font(.system(size: 12)).foregroundStyle(Color.primary).fixedSize(horizontal: false, vertical: true)
-            }
+            Notice(text: gone, mark: Palette.amber) { EmptyView() }
         }
         if model.showsCloneHoldNote {
-            BannerBox(stopped: false) {
-                Text(CloneHoldCopy.note(owners: model.heldCloneOwners)).font(.system(size: 12)).foregroundStyle(Color.primary).fixedSize(horizontal: false, vertical: true)
+            Notice(text: CloneHoldCopy.note(owners: model.heldCloneOwners), mark: Palette.amber) {
                 TextButton(title: CloneHoldCopy.chooseRepos) {
                     PanelControl.close()
                     OnboardingWindow.show(model: model, start: .repos, choosing: model.heldCloneOwners)
                 }
-                .padding(.leading, -6)
             }
         }
     }
 }
 
-// The action trails the text on one line when both fit, and sits below it otherwise.
-private struct ProblemNote: View {
+private struct Notice<Actions: View>: View {
     let text: String
-    let warning: Bool
-    let action: ProblemAction?
+    let mark: Color?
+    @ViewBuilder let actions: Actions
 
     var body: some View {
-        if let action {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    message
-                    Spacer(minLength: 8)
-                    ProblemButton(action: action, inline: true)
-                }
-                VStack(alignment: .leading, spacing: 7) {
-                    message
-                    ProblemButton(action: action)
-                }
+        HStack(alignment: .top, spacing: 8) {
+            if let mark { GlyphIcon(.warning).foregroundStyle(mark) }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(text).text(.body).fixedSize(horizontal: false, vertical: true)
+                actions
             }
-        } else {
-            message
         }
-    }
-
-    @ViewBuilder private var message: some View {
-        if warning {
-            WarningText(text: text, color: .red)
-        } else {
-            Text(text).font(.system(size: 12)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
-        }
+        .padding(.horizontal, Metric.menuInset)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .menuBlock()
     }
 }
 
-// Left-aligned with the text above, since a text button carries its own padding.
 private struct ProblemButton: View {
     @EnvironmentObject private var model: AppModel
     let action: ProblemAction
-    var inline = false
 
     var body: some View {
         TextButton(title: action.title) {
-            action.perform(showSettings: { model.pane = .settings }, open: { NSWorkspace.shared.open($0) })
+            action.perform(showSettings: { ReposWindow.open(.settings, model: model) }, open: { NSWorkspace.shared.open($0) })
         }
-        .padding(.leading, inline ? 0 : -6)
-        .padding(.trailing, inline ? -6 : 0)
     }
 }
 
-private struct BannerBox<Content: View>: View {
-    let stopped: Bool
-    @ViewBuilder let content: Content
+// Says what the last action did, in the menu and at the foot of the window.
+struct ResultLine: View {
+    @EnvironmentObject private var model: AppModel
+    var minHeight: CGFloat?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) { content }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.045))
-                    .overlay(RoundedRectangle(cornerRadius: 8).fill(Color.red.opacity(stopped ? 0.03 : 0)))
-            )
-            .padding(.horizontal, 10)
-            .padding(.bottom, 8)
+        if let result = model.actionResult {
+            HStack(alignment: .top, spacing: 8) {
+                GlyphIcon(model.actionResultFailed ? .warning : .check)
+                    .foregroundStyle(model.actionResultFailed ? Palette.amber : Palette.success)
+                if model.lastDeleted.isEmpty {
+                    summary(result)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 14) {
+                            Text(result).text(.body).lineLimit(1)
+                            putBack
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            summary(result)
+                            putBack
+                        }
+                    }
+                }
+                Spacer(minLength: 8)
+                GlyphButton(glyph: .close, help: MenuListCopy.dismiss, width: 16, height: 16) { model.dismissActionResult() }
+            }
+            .frame(minHeight: minHeight)
+            .padding(.horizontal, Metric.menuInset)
+            .padding(.vertical, 10)
+            .menuBlock()
+        }
+    }
+
+    private func summary(_ result: String) -> some View {
+        Text(LineBreaks.keepingNamesWhole(result)).text(.body).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var putBack: some View {
+        TextButton(title: CleanUpCopy.putBack) { model.putBack(model.lastDeleted) }
+            .padding(.vertical, -4)
+            .disabled(model.isSyncing || model.isActing)
     }
 }
 
 // MARK: Lists
-
-enum BackToMainLabel {
-    static func row(defaultBranch: String) -> String {
-        "Back to \(defaultBranch)"
-    }
-
-    static func one(name: String, defaultBranch: String) -> String {
-        "\(name) back to \(defaultBranch)"
-    }
-
-    static func all(count: Int, defaultBranches: [String]) -> String {
-        "All \(count) back to \(sharedName(defaultBranches))"
-    }
-
-    struct SectionLink: Equatable {
-        let title: String
-        // The one repo the link moves, which goes straight to it as its row's button does.
-        let onlyPath: String?
-    }
-
-    // The section's visible way in, from one repo that can go back.
-    static func sectionLink(_ plan: BackToMainPlan?) -> SectionLink? {
-        let eligible = plan.map { $0.ready + $0.needsChoice } ?? []
-        guard let first = eligible.first else { return nil }
-        guard eligible.count > 1 else { return SectionLink(title: one(name: first.name, defaultBranch: first.defaultBranch), onlyPath: first.path) }
-        return SectionLink(title: all(count: eligible.count, defaultBranches: eligible.map(\.defaultBranch)), onlyPath: nil)
-    }
-
-    static func paneTitle(defaultBranches: [String]) -> String {
-        "All back to \(sharedName(defaultBranches))"
-    }
-
-    static func lead(defaultBranches: [String]) -> String {
-        "Each repo's folder goes back to \(sharedName(defaultBranches)) and gets pulled. Worktrees stay as they are."
-    }
-
-    static func offTitle(defaultBranches: [String]) -> String {
-        "Off \(sharedName(defaultBranches))"
-    }
-
-    static func sharedName(_ defaultBranches: [String]) -> String {
-        let distinct = Set(defaultBranches)
-        return distinct.count == 1 ? distinct.first ?? "main" : "the default branch"
-    }
-}
-
-enum MenuListCopy {
-    static let nothingTicked = "Nothing is set to sync. Tick an organization in Settings."
-
-    static func allCurrent(defaultBranches: [String]) -> String {
-        "Every repo is on \(BackToMainLabel.sharedName(defaultBranches)) and up to date"
-    }
-
-    static func noRepos(folders: [String]) -> String {
-        switch folders.count {
-        case 0: return nothingTicked
-        case 1: return "No GitHub repos found in \(RepoPaths.normalized(folders[0]).abbreviatingHome)"
-        default: return "No GitHub repos found in your folders"
-        }
-    }
-
-    static func removed(from path: String) -> String {
-        "is gone from \(RepoPaths.folder(of: path).abbreviatingHome)."
-    }
-
-    static func allReposShortcut(count: Int) -> String {
-        "\(count) · ⌘O"
-    }
-
-    static let availableAfterSync = "Available when the sync finishes"
-    static let availableAfterAction = "Available when the current action finishes"
-
-    static func disabledHelp(syncing: Bool, acting: Bool) -> String {
-        if syncing { return availableAfterSync }
-        return acting ? availableAfterAction : ""
-    }
-
-    static func help(_ idle: String, syncing: Bool, acting: Bool) -> String {
-        let busy = disabledHelp(syncing: syncing, acting: acting)
-        return busy.isEmpty ? idle : busy
-    }
-
-    // A pull that couldn't reach GitHub is tried again by the next sync, which the stored reason doesn't say.
-    static func attentionReason(_ reason: String) -> String {
-        reason == SyncEngine.unreachableReason ? "\(reason). It tries again on the next sync." : reason
-    }
-}
-
-// One calm line for when nothing in the panel needs the person and the last sync left every repo current or pulled.
-enum RestingLine {
-    struct State {
-        var repoCount = 0
-        var outcomes: [RepoOutcome] = []
-        var unsyncedCount = 0
-        var liveLoaded = true
-        var lastRunClean = true
-        var hasProblemNotices = false
-        var hasCalmNotices = false
-        var hasAccessBanner = false
-        var hasResult = false
-        var hasOffMain = false
-        var hasStashes = false
-        var hasWorktrees = false
-        var hasAttention = false
-        var hasDeleted = false
-        var isBusy = false
-        var isReachable = true
-    }
-
-    static func text(_ state: State) -> String? {
-        guard state.repoCount > 0, !state.outcomes.isEmpty, state.unsyncedCount == 0, state.liveLoaded, state.lastRunClean else { return nil }
-        let quiet = !(state.hasProblemNotices || state.hasCalmNotices || state.hasAccessBanner || state.hasResult || state.hasOffMain
-            || state.hasStashes || state.hasWorktrees || state.hasAttention || state.hasDeleted || state.isBusy) && state.isReachable
-        guard quiet, state.outcomes.allSatisfy({ !$0.needsAttention }) else { return nil }
-        return state.repoCount == 1 ? "Your repo is up to date." : "All \(state.repoCount) repos are up to date."
-    }
-}
-
-// What needs the person comes first; what's parked comes after.
-enum MenuSection: Hashable {
-    case notPulled, deleted, stashed, offMain
-
-    static let order: [MenuSection] = [.notPulled, .deleted, .stashed, .offMain]
-
-    // Restore and the other row actions keep working when access fails, so only the sections that depend on it fade.
-    var dimsWhenAccessRefused: Bool {
-        self == .notPulled || self == .offMain
-    }
-}
-
-// A row's hover icons, also in its right-click menu and as VoiceOver actions, so neither the pointer nor sight is needed to reach them.
-enum MenuRowAction: Equatable {
-    case backToMain(defaultBranch: String)
-    case openInTerminal
-    case showInFinder
-    case removeWorktree(repoPath: String)
-    case exclude
-    case openInEditor(name: String)
-    case openOnGitHub
-
-    // The other ways to open a folder sit right after Finder, wherever the row offers it.
-    static func withOpeners(_ actions: [MenuRowAction], editor: String?) -> [MenuRowAction] {
-        guard let finder = actions.firstIndex(of: .showInFinder) else { return actions }
-        var all = actions
-        all.insert(contentsOf: (editor.map { [.openInEditor(name: $0)] } ?? []) + [.openOnGitHub], at: finder + 1)
-        return all
-    }
-
-    // A repo that failed can be left out for good; one that is only waiting on the person can't.
-    static func attention(_ outcome: RepoOutcome) -> [MenuRowAction] {
-        if case .failed = outcome { return notPulled + [.exclude] }
-        return notPulled
-    }
-
-    static let notPulled: [MenuRowAction] = [.openInTerminal, .showInFinder]
-    static func worktree(repoPath: String) -> [MenuRowAction] {
-        [.openInTerminal, .showInFinder, .removeWorktree(repoPath: repoPath)]
-    }
-
-    static func offMain(_ item: BackToMainItem?) -> [MenuRowAction] {
-        switch item?.status {
-        case .ready?, .needsChoice?: return [.backToMain(defaultBranch: item?.defaultBranch ?? "main")] + notPulled
-        default: return notPulled
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .backToMain(let defaultBranch): return BackToMainLabel.row(defaultBranch: defaultBranch)
-        case .openInTerminal: return "Open in Terminal"
-        case .showInFinder: return "Show in Finder"
-        case .removeWorktree: return "Remove worktree…"
-        case .exclude: return "Exclude"
-        case .openInEditor(let name): return "Open in \(name)"
-        case .openOnGitHub: return "Open on GitHub"
-        }
-    }
-
-    // Changing a repo waits for a sync or another action to finish; opening it never does.
-    var waitsForIdle: Bool {
-        switch self {
-        case .backToMain, .removeWorktree: return true
-        case .openInTerminal, .showInFinder, .exclude, .openInEditor, .openOnGitHub: return false
-        }
-    }
-
-    @MainActor func perform(on path: String, model: AppModel) {
-        switch self {
-        case .backToMain: model.backToMain(path: path)
-        case .openInTerminal: model.openInTerminal(path)
-        case .showInFinder: model.showInFinder(path)
-        case .removeWorktree(let repoPath): model.pane = .removeWorktree(WorktreeKey(repoPath: repoPath, path: path))
-        case .exclude: model.exclude(path: path)
-        case .openInEditor: model.openInEditor(path)
-        case .openOnGitHub: model.openOnGitHub(path)
-        }
-    }
-}
 
 private struct MenuRowActions: ViewModifier {
     @EnvironmentObject private var model: AppModel
@@ -711,141 +340,312 @@ private extension View {
     }
 }
 
-private struct RepoLists: View {
-    @EnvironmentObject private var model: AppModel
-    @Environment(\.panelClosings) private var closings
-    @State private var expanded: Set<MenuSection> = []
-
-    @ViewBuilder private func showAll(_ section: MenuSection, count: Int) -> some View {
-        if let title = SectionCap.showAll(count: count, expanded: expanded.contains(section)) {
-            TextButton(title: title) { expanded.insert(section) }
-                .padding(.horizontal, 10)
-                .padding(.top, 2)
-        }
-    }
+private struct MenuList<Trailing: View, Rows: View>: View {
+    let title: String
+    let count: Int
+    var key: Color?
+    @ViewBuilder let trailing: Trailing
+    @ViewBuilder let rows: Rows
 
     var body: some View {
-        let attention = model.notPulledRows
-        let offDefault = model.offDefault
-        let deleted = model.pendingDeletionPaths
-        let stashes = model.shownStashes
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                if let key { KeySquare(color: key) }
+                Text(title).text(.small, .medium, Palette.ink2).accessibilityAddTraits(.isHeader)
+                Text("\(count)").text(.small, .regular, Palette.ink3).monospacedDigit()
+                Spacer(minLength: 8)
+                trailing
+            }
+            .lineLimit(1)
+            .frame(height: Metric.textAction)
+            .padding(.horizontal, Metric.menuInset)
+            .padding(.top, 8)
+            .padding(.bottom, 2)
+            .accessibilityElement(children: .contain)
+            rows
+        }
+        .padding(.bottom, 6)
+        .menuBlock()
+    }
+}
+
+private struct RepoLists: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var highlight: MenuHighlight
+
+    private var expanded: Set<MenuSection> { highlight.expanded }
+
+    var body: some View {
+        let lists = model.menuLists
         let plan = model.backToMainPlan
-        let items = Dictionary((plan.map { $0.ready + $0.needsChoice + $0.blocked } ?? []).map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         let hints = model.folderHints
 
         ForEach(MenuSection.order, id: \.self) { section in
-            Group { switch section {
-            case .notPulled:
-                if !attention.isEmpty {
-                    SectionLabel("Not pulled")
-                    ForEach(attention) { row in
-                        switch row {
-                        case .repo(let status): AttentionRow(status: status, folderHint: hints.hint(for: status.path))
-                        case .org(let owner, let count, let reason): BlockedOrgRow(owner: owner, count: count, reason: reason)
-                        }
-                    }
+            Group {
+                switch section {
+                case .failed: attention(lists.failed, in: section, title: "Failed", key: Palette.failure, hints: hints)
+                case .notPulled: attention(lists.notPulled, in: section, title: "Not pulled", key: Palette.amber, hints: hints)
+                case .offMain: offMain(lists.offMain, plan: plan, hints: hints)
+                case .stashed: stashed(lists.stashes, hints: hints)
+                case .deleted: deleted(model.pendingDeletionPaths)
                 }
-            case .deleted:
-                if !deleted.isEmpty {
-                    SectionLabel("Deleted")
-                    ForEach(deleted, id: \.self) { DeletedRow(path: $0) }
-                }
-            case .stashed:
-                if !stashes.isEmpty {
-                    SectionLabel("Stashed")
-                    ForEach(stashes.prefix(SectionCap.shown(count: stashes.count, expanded: expanded.contains(.stashed)))) {
-                        StashRow(stash: $0, folderHint: hints.hint(for: $0.repoPath), restored: $0.hash == model.settlingStash?.stash.hash)
-                            .transition(.opacity)
-                    }
-                    showAll(.stashed, count: stashes.count)
-                }
-            case .offMain:
-                if !offDefault.isEmpty {
-                    VStack(alignment: .leading, spacing: 0) {
-                        SectionLabel(BackToMainLabel.offTitle(defaultBranches: offDefault.map(\.defaultBranch))) {
-                            if let link = BackToMainLabel.sectionLink(plan) {
-                                TextButton(title: link.title, truncates: true) {
-                                    if let path = link.onlyPath { model.backToMain(path: path) } else { model.openBackToMainAll() }
-                                }
-                                .disabled(model.isSyncing || model.isActing)
-                                .help(MenuListCopy.disabledHelp(syncing: model.isSyncing, acting: model.isActing))
-                                .padding(.trailing, -6)
-                            }
-                        }
-                        ForEach(offDefault.prefix(SectionCap.shown(count: offDefault.count, expanded: expanded.contains(.offMain)))) { repo in
-                            VStack(alignment: .leading, spacing: 0) {
-                                RepoRow(name: repo.name, folderHint: hints.hint(for: repo.path), path: repo.path, branch: repo.branch, item: items[repo.path])
-                                ForEach(Array(repo.worktrees.enumerated()), id: \.element.id) { index, tree in
-                                    WorktreeRow(tree: tree, repoPath: repo.path, isLast: index == repo.worktrees.count - 1)
-                                }
-                            }
-                            .transition(.opacity.combined(with: .move(edge: .top)))
-                        }
-                        showAll(.offMain, count: offDefault.count)
-                    }
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-                }
-            } }
+            }
             .opacity(model.accessRefused && section.dimsWhenAccessRefused ? 0.55 : 1)
-        }
-        .onChange(of: closings) { _ in expanded = [] }
-
-        if attention.isEmpty && offDefault.isEmpty && deleted.isEmpty && model.repoCount > 0 && RestingLine.text(model.restingLineState) == nil {
-            Text(MenuListCopy.allCurrent(defaultBranches: model.live.map(\.defaultBranch)))
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 16)
-                .padding(.top, 14)
-                .padding(.bottom, 4)
         }
 
         if model.repoCount == 0 && !model.isSyncing && !model.folderMissing {
             Text(MenuListCopy.noRepos(folders: model.sources.folders))
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 16)
-                .padding(.top, 14)
-                .padding(.bottom, 4)
+                .text(.body, .regular, Palette.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, Metric.menuInset)
+                .padding(.vertical, 11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .menuBlock()
+        }
+    }
+
+    @ViewBuilder private func attention(_ rows: [NotPulledRow], in section: MenuSection, title: String, key: Color, hints: FolderHints) -> some View {
+        if !rows.isEmpty {
+            MenuList(title: title, count: rows.count, key: key) {} rows: {
+                ForEach(rows) { row in
+                    switch row {
+                    case .repo(let status):
+                        AttentionRow(status: status, folderHint: hints.hint(for: status.path)).cursorRow(.repo(section, path: status.path))
+                    case .org(let owner, let count, let reason):
+                        MenuRow(name: RepoLabel.text(owner, hint: nil), detail: Text("\(NotPulled.count(count)). \(reason)")) { _ in EmptyView() }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func offMain(_ repos: [RepoLive], plan: BackToMainPlan?, hints: FolderHints) -> some View {
+        if !repos.isEmpty {
+            let items = Dictionary((plan.map { $0.ready + $0.needsChoice + $0.blocked } ?? []).map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+            MenuList(title: BackToMainLabel.offTitle(defaultBranches: repos.map(\.defaultBranch)), count: repos.count, key: Palette.offDefault) {
+                if let link = BackToMainLabel.sectionLink(plan) {
+                    TextButton(title: link.title, truncates: true) {
+                        if let path = link.onlyPath { model.backToMain(path: path) } else { model.openBackToMainAll() }
+                    }
+                    .disabled(model.isSyncing || model.isActing)
+                    .help(MenuListCopy.disabledHelp(syncing: model.isSyncing, acting: model.isActing))
+                }
+            } rows: {
+                ForEach(repos.prefix(SectionCap.shown(count: repos.count, expanded: expanded.contains(.offMain)))) { repo in
+                    VStack(alignment: .leading, spacing: 0) {
+                        RepoRow(repo: repo, folderHint: hints.hint(for: repo.path), item: items[repo.path])
+                            .cursorRow(.repo(.offMain, path: repo.path))
+                        ForEach(Array(repo.worktrees.enumerated()), id: \.element.id) { index, tree in
+                            WorktreeRow(tree: tree, repoPath: repo.path, isLast: index == repo.worktrees.count - 1)
+                                .cursorRow(.worktree(path: tree.path))
+                        }
+                    }
+                    .transition(.opacity)
+                }
+                showAll(.offMain, count: repos.count)
+            }
+            .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder private func stashed(_ stashes: [RepoSyncStash], hints: FolderHints) -> some View {
+        if !stashes.isEmpty {
+            MenuList(title: "Stashed", count: stashes.count) {} rows: {
+                ForEach(stashes.prefix(SectionCap.shown(count: stashes.count, expanded: expanded.contains(.stashed)))) {
+                    StashRow(stash: $0, folderHint: hints.hint(for: $0.repoPath), restored: $0.hash == model.settlingStash?.stash.hash)
+                        .cursorRow(.stash(hash: $0.hash))
+                        .transition(.opacity)
+                }
+                showAll(.stashed, count: stashes.count)
+            }
+        }
+    }
+
+    @ViewBuilder private func deleted(_ paths: [String]) -> some View {
+        if !paths.isEmpty {
+            MenuList(title: "Deleted", count: paths.count) {} rows: {
+                ForEach(paths, id: \.self) { DeletedRow(path: $0) }
+            }
+        }
+    }
+
+    @ViewBuilder private func showAll(_ section: MenuSection, count: Int) -> some View {
+        if let title = SectionCap.showAll(count: count, expanded: expanded.contains(section)) {
+            Button { highlight.expand(section) } label: {
+                LitRow { lit in
+                    HStack(spacing: 5) {
+                        Text(title).text(.small, .medium, Palette.ink2)
+                        GlyphIcon(.down).foregroundStyle(Palette.ink3)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+                    .padding(.horizontal, Metric.rowInset)
+                    .rowFill(lit)
+                    .padding(.horizontal, Metric.rowInset)
+                    .contentShape(Rectangle())
+                }
+            }
+            .buttonStyle(.plain)
+            .cursorRow(.showAll(section))
         }
     }
 }
 
-struct SectionLabel<Trailing: View>: View {
-    let text: String
-    @ViewBuilder let trailing: Trailing
-
-    init(_ text: String, @ViewBuilder trailing: () -> Trailing) {
-        self.text = text
-        self.trailing = trailing()
-    }
+// A name, what there is to know about it, and what can be done with it on the right.
+private struct MenuRow<Trailing: View>: View {
+    let name: Text
+    var detail: Text?
+    // The folder the row drags as; nil when it doesn't stand for one repo.
+    var folder: String?
+    @ViewBuilder let trailing: (Bool) -> Trailing
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                title
+        LitRow { lit in
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 1) {
+                    name.text(.body, .medium).lineLimit(1).truncationMode(.middle)
+                    if let detail { detail.text(.small, .regular, Palette.ink2).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
+                }
+                .layoutPriority(detail == nil ? 0 : 1)
+                // Leaves a press on the text to the drag behind it.
+                .allowsHitTesting(false)
                 Spacer(minLength: 8)
-                trailing
+                trailing(lit)
             }
-            VStack(alignment: .leading, spacing: 2) {
-                title
-                trailing.padding(.leading, -6)
+            .padding(.horizontal, Metric.rowInset)
+            .padding(.vertical, detail == nil ? 0 : 4)
+            .frame(minHeight: detail == nil ? Metric.row : Metric.twoLineRow)
+            .background { if let folder { FolderDragSource(path: folder) } }
+            .rowFill(lit)
+            .contentShape(Rectangle())
+            .padding(.horizontal, Metric.rowInset)
+        }
+    }
+}
+
+private extension View {
+    func rowFill(_ lit: Bool) -> some View {
+        background(RoundedRectangle(cornerRadius: Metric.rowRadius).fill(lit ? Palette.hover : .clear))
+    }
+}
+
+private struct AttentionRow: View {
+    @EnvironmentObject private var model: AppModel
+    let status: RepoStatus
+    let folderHint: String?
+
+    var body: some View {
+        MenuRow(name: RepoLabel.text(status.name, hint: folderHint), detail: Text(detail), folder: status.path) { hovering in
+            let moving = model.movingPaths.contains(status.path)
+            // Kept in layout, so pointing at a row never rewraps its reason.
+            RowActions(path: status.path).opacity(hovering && !moving ? 1 : 0)
+                .overlay(alignment: .trailing) { if moving { ProgressView().controlSize(.mini) } }
+        }
+        .menuRowActions(MenuRowAction.attention(status.outcome), path: status.path)
+    }
+
+    private var detail: String {
+        let reason = MenuListCopy.reason(status.outcome)
+        return FailingSince.text(status, now: Date()).map { "\(reason)\n\($0)" } ?? reason
+    }
+}
+
+private struct DeletedRow: View {
+    @EnvironmentObject private var model: AppModel
+    let path: String
+
+    var body: some View {
+        MenuRow(name: Text(URL(fileURLWithPath: path).lastPathComponent), detail: Text(MenuListCopy.removed(from: path))) { _ in
+            HStack(spacing: 12) {
+                TextButton(title: "Exclude") { model.exclude(path: path) }
+                TextButton(title: "Clone again") { model.recloneDeleted(path: path) }
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 3)
     }
 }
 
-extension SectionLabel {
-    private var title: some View {
-        Text(text).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).accessibilityAddTraits(.isHeader)
+private struct RepoRow: View {
+    @EnvironmentObject private var model: AppModel
+    let repo: RepoLive
+    let folderHint: String?
+    let item: BackToMainItem?
+
+    var body: some View {
+        let moving = model.movingPaths.contains(repo.path)
+        MenuRow(name: RepoLabel.text(repo.name, hint: folderHint), folder: repo.path) { hovering in
+            if moving {
+                ProgressView().controlSize(.mini)
+            } else if hovering {
+                hoverActions
+            } else {
+                BranchLabel(name: repo.branch, isDefault: repo.branch == repo.defaultBranch)
+            }
+        }
+        .menuRowActions(MenuRowAction.offMain(item, isExcluded: RepoPaths.contains(model.exclusions, repo.path)), path: repo.path)
+    }
+
+    @ViewBuilder private var hoverActions: some View {
+        switch item?.status {
+        case .ready?, .needsChoice?:
+            TextButton(title: BackToMainLabel.row(defaultBranch: repo.defaultBranch), truncates: true) { model.backToMain(path: repo.path) }
+                .disabled(model.isSyncing || model.isActing)
+                .help(MenuListCopy.disabledHelp(syncing: model.isSyncing, acting: model.isActing))
+        case .blocked(let reason)?:
+            Text(reason).text(.small, .regular, Palette.ink2).lineLimit(1).truncationMode(.tail)
+                .allowsHitTesting(false)
+                .background(FolderDragSource(path: repo.path, toolTip: reason))
+            RowActions(path: repo.path)
+        case .onDefault?, nil:
+            RowActions(path: repo.path)
+        }
     }
 }
 
-extension SectionLabel where Trailing == EmptyView {
-    init(_ text: String) {
-        self.init(text) { EmptyView() }
+private struct WorktreeRow: View {
+    @EnvironmentObject private var model: AppModel
+    let tree: Worktree
+    let repoPath: String
+    let isLast: Bool
+
+    var body: some View {
+        LitRow { lit in
+            HStack(spacing: 8) {
+                Text(tree.branch).font(.uiMono).foregroundStyle(Palette.ink2).lineLimit(1).truncationMode(.middle)
+                if tree.showsFolder {
+                    Text(tree.folderName).text(.small, .regular, Palette.ink3).lineLimit(1).truncationMode(.middle)
+                }
+                Spacer(minLength: 8)
+                if lit {
+                    RowActions(path: tree.path)
+                    GlyphButton(glyph: .trash, help: MenuListCopy.help("Remove worktree", syncing: model.isSyncing, acting: model.isActing)) {
+                        model.pane = .removeWorktree(WorktreeKey(repoPath: repoPath, path: tree.path))
+                    }
+                    .disabled(model.isSyncing || model.isActing)
+                }
+            }
+            .padding(.leading, 33)
+            .padding(.trailing, Metric.menuInset)
+            .frame(maxWidth: .infinity, minHeight: 22, maxHeight: 22, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: Metric.rowRadius).fill(lit ? Palette.hover : .clear).padding(.leading, 26).padding(.trailing, Metric.rowInset))
+            .background(alignment: .leading) { Rail(isLast: isLast).stroke(Palette.edge, lineWidth: 1).frame(width: 30) }
+            .contentShape(Rectangle())
+        }
+        .help(tree.path)
+        .menuRowActions(MenuRowAction.worktree(repoPath: repoPath), path: tree.path)
+    }
+}
+
+private struct Rail: Shape {
+    let isLast: Bool
+
+    // On half points, so the 1 point line fills whole pixels.
+    func path(in rect: CGRect) -> Path {
+        let x: CGFloat = 20.5, middle = rect.midY.rounded(.down) + 0.5
+        return Path { path in
+            path.move(to: CGPoint(x: x, y: rect.minY))
+            path.addLine(to: CGPoint(x: x, y: isLast ? middle : rect.maxY))
+            path.move(to: CGPoint(x: x, y: middle))
+            path.addLine(to: CGPoint(x: x + 7, y: middle))
+        }
     }
 }
 
@@ -856,281 +656,24 @@ private struct StashRow: View {
     let restored: Bool
 
     var body: some View {
-        HoverRow(verticalPadding: 4) { _ in
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 8) {
-                    RepoLabel.text(stash.repoName, hint: folderHint).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 8)
-                    // The button stays in layout, hidden, so the check leaves the row exactly as tall and wide.
-                    TextButton(title: "Restore", quiet: true) { model.pane = .restore(hash: stash.hash) }
-                        .disabled(model.isSyncing || model.isActing)
-                        .help(MenuListCopy.disabledHelp(syncing: model.isSyncing, acting: model.isActing))
-                        .opacity(restored ? 0 : 1)
-                        .allowsHitTesting(!restored)
-                        .accessibilityHidden(restored)
-                        .overlay(alignment: .trailing) {
-                            if restored {
-                                Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.hierarchical)
-                                    .font(.system(size: 13)).foregroundStyle(.green).padding(.trailing, 6)
-                                    .accessibilityLabel("Restored")
-                            }
-                        }
+        MenuRow(name: RepoLabel.text(stash.repoName, hint: folderHint), detail: Text(detail)) { _ in
+            // The button stays in layout, hidden, so the check leaves the row exactly as tall and wide.
+            TextButton(title: "Restore") { model.pane = .restore(hash: stash.hash) }
+                .disabled(model.isSyncing || model.isActing)
+                .help(MenuListCopy.disabledHelp(syncing: model.isSyncing, acting: model.isActing))
+                .opacity(restored ? 0 : 1)
+                .allowsHitTesting(!restored)
+                .accessibilityHidden(restored)
+                .overlay(alignment: .trailing) {
+                    if restored { GlyphIcon(.check).foregroundStyle(Palette.success).accessibilityHidden(false).accessibilityLabel("Restored") }
                 }
-                detail
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .truncationMode(.tail)
-            }
         }
     }
 
-    private var detail: Text {
-        if case .waiting(let folder) = model.restoreModes[stash.hash] { return Text(ActionPaneCopy.waitingRow(folder: folder)) }
-        let count = stash.files.count
-        let rest = " · \(count) \(count == 1 ? "file" : "files") · \(RelativeTime.ago(stash.created, now: Date()).lowercased())"
-        return Text(stash.branch ?? "detached").font(.system(size: 12, design: .monospaced)) + Text(rest)
-    }
-}
-
-private struct ResultLine: View {
-    @EnvironmentObject private var model: AppModel
-
-    var body: some View {
-        if let result = model.actionResult {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                if model.actionResultFailed {
-                    FailureMark()
-                } else {
-                    Image(systemName: "checkmark").symbolRenderingMode(.hierarchical).font(.system(size: 11, weight: .semibold)).foregroundStyle(.green)
-                }
-                Text(LineBreaks.keepingNamesWhole(result))
-                    .font(.system(size: 12))
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
-                Button { model.dismissActionResult() } label: {
-                    Image(systemName: "xmark").font(.system(size: 10)).foregroundStyle(.tertiary)
-                }
-                .buttonStyle(.plain)
-                .help("Dismiss")
-                .accessibilityLabel("Dismiss")
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.045)))
-            .padding(.horizontal, 10)
-            .padding(.top, 2)
-            .padding(.bottom, 6)
-        }
-    }
-}
-
-// One line for an org whose repos all failed its access check; the Repos window still lists each repo.
-private struct BlockedOrgRow: View {
-    let owner: String
-    let count: Int
-    let reason: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 8) {
-                Circle().fill(Color.red).frame(width: 6, height: 6)
-                RepoLabel.text(owner, hint: NotPulled.count(count)).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
-            }
-            Text(reason).font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, 14).lineLimit(2)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 5)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-private struct AttentionRow: View {
-    @EnvironmentObject private var model: AppModel
-    let status: RepoStatus
-    let folderHint: String?
-
-    var body: some View {
-        HoverRow(verticalPadding: 5) { hovering in
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 8) {
-                    Circle().fill(dotColor).frame(width: 6, height: 6)
-                    RepoLabel.text(status.name, hint: folderHint).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                    Spacer(minLength: 8)
-                    if hovering {
-                        RowActions(path: status.path)
-                    } else if let behind {
-                        Text(behind).font(.system(size: 12)).foregroundStyle(.secondary)
-                    }
-                }
-                .frame(minHeight: MenuRowMetrics.actionHeight)
-                Text(reason)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, 14)
-                    .lineLimit(3)
-                if let since = FailingSince.text(status, now: Date()) {
-                    Text(since).font(.system(size: 12)).foregroundStyle(.tertiary).padding(.leading, 14)
-                }
-            }
-        }
-        .menuRowActions(MenuRowAction.attention(status.outcome), path: status.path)
-    }
-
-    private var dotColor: Color {
-        if case .failed = status.outcome { return .red }
-        return .orange
-    }
-
-    private var behind: String? {
-        if case .skipped(_, let count) = status.outcome, count > 0 { return "\(count) behind" }
-        return nil
-    }
-
-    private var reason: String {
-        switch status.outcome {
-        case .skipped(let reason, _), .failed(let reason): return MenuListCopy.attentionReason(reason)
-        default: return ""
-        }
-    }
-}
-
-private struct DeletedRow: View {
-    @EnvironmentObject private var model: AppModel
-    let path: String
-
-    private var name: String { URL(fileURLWithPath: path).lastPathComponent }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Circle().fill(Color.orange).frame(width: 6, height: 6)
-                Text("\(Text(name).fontWeight(.medium).foregroundColor(.primary)) \(MenuListCopy.removed(from: path))")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack(spacing: 6) {
-                TextButton(title: "Clone again", quiet: true) { model.recloneDeleted(path: path) }
-                TextButton(title: "Exclude", quiet: true) { model.exclude(path: path) }
-            }
-            .padding(.leading, 8)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 5)
-    }
-}
-
-private struct RepoRow: View {
-    @EnvironmentObject private var model: AppModel
-    let name: String
-    let folderHint: String?
-    let path: String
-    let branch: String
-    let item: BackToMainItem?
-
-    var body: some View {
-        let moving = model.movingPaths.contains(path)
-        HoverRow(verticalPadding: 3) { hovering in
-            HStack(spacing: 8) {
-                RepoLabel.text(name, hint: folderHint).font(.system(size: 13)).lineLimit(1).truncationMode(.middle).layoutPriority(1)
-                Spacer(minLength: 8)
-                if moving {
-                    ProgressView().controlSize(.mini)
-                }
-                if hovering && !moving {
-                    hoverActions
-                } else {
-                    Text(branch)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-            }
-            .frame(minHeight: MenuRowMetrics.actionHeight)
-        }
-        .menuRowActions(MenuRowAction.offMain(item), path: path)
-    }
-
-    @ViewBuilder private var hoverActions: some View {
-        if let item {
-            switch item.status {
-            case .ready, .needsChoice:
-                TextButton(title: BackToMainLabel.row(defaultBranch: item.defaultBranch), quiet: true, truncates: true) { model.backToMain(path: path) }
-                    .disabled(model.isSyncing || model.isActing)
-                    .help(MenuListCopy.disabledHelp(syncing: model.isSyncing, acting: model.isActing))
-            case .blocked(let reason):
-                Text(reason)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .help(reason)
-            case .onDefault:
-                EmptyView()
-            }
-        }
-        RowActions(path: path)
-    }
-}
-
-private struct WorktreeRow: View {
-    @EnvironmentObject private var model: AppModel
-    let tree: Worktree
-    let repoPath: String
-    let isLast: Bool
-    @State private var hovering = false
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(tree.branch).font(.system(size: 12, design: .monospaced))
-                if tree.showsFolder {
-                    Text(tree.folderName).font(.system(size: 12)).foregroundStyle(.tertiary)
-                }
-            }
-            .lineLimit(1)
-            .foregroundStyle(.secondary)
-            Spacer(minLength: 8)
-            if hovering {
-                HStack(spacing: 4) {
-                    RowActions(path: tree.path)
-                    Color.clear.frame(width: 8, height: 1)
-                    IconButton(symbol: "trash", help: MenuListCopy.help("Remove worktree", syncing: model.isSyncing, acting: model.isActing)) { model.pane = .removeWorktree(WorktreeKey(repoPath: repoPath, path: tree.path)) }
-                        .disabled(model.isSyncing || model.isActing)
-                }
-            }
-        }
-        .padding(.leading, 36)
-        .padding(.trailing, 16)
-        .padding(.vertical, 1)
-        .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 6).fill(hovering ? Color.primary.opacity(0.05) : .clear).padding(.horizontal, 6))
-        .background(alignment: .leading) {
-            Rail(isLast: isLast)
-                .stroke(Color.primary.opacity(0.22), lineWidth: 1)
-                .frame(width: 34)
-        }
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .help(tree.path)
-        .menuRowActions(MenuRowAction.worktree(repoPath: repoPath), path: tree.path)
-    }
-}
-
-private struct Rail: Shape {
-    let isLast: Bool
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        let x: CGFloat = 26.5
-        path.move(to: CGPoint(x: x, y: rect.minY))
-        path.addLine(to: CGPoint(x: x, y: isLast ? rect.midY : rect.maxY))
-        path.move(to: CGPoint(x: x, y: rect.midY))
-        path.addLine(to: CGPoint(x: x + 6, y: rect.midY))
-        return path
+    private var detail: String {
+        if case .waiting(let folder) = model.restoreModes[stash.hash] { return ActionPaneCopy.waitingRow(folder: folder) }
+        let age = RelativeTime.ago(stash.created, now: Date()).lowercased()
+        return "\(ActionPaneCopy.fileCount(stash.files.count)), \(stash.branch ?? "detached"), \(age)"
     }
 }
 
@@ -1139,131 +682,75 @@ private struct RowActions: View {
     let path: String
 
     var body: some View {
-        HStack(spacing: 4) {
-            IconButton(symbol: "terminal", help: "Open in Terminal") { model.openInTerminal(path) }
-            IconButton(symbol: "folder", help: "Show in Finder") { model.showInFinder(path) }
+        HStack(spacing: 2) {
+            GlyphButton(glyph: .terminal, help: "Open in Terminal") { model.openInTerminal(path) }
+            GlyphButton(glyph: .folder, help: "Show in Finder") { model.showInFinder(path) }
         }
     }
 }
 
-private struct IconButton: View {
-    let symbol: String
-    let help: String
-    let action: () -> Void
-    @State private var hovering = false
-    @Environment(\.isEnabled) private var isEnabled
+// MARK: Tips and footer
 
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 12))
-                .foregroundStyle(hovering ? .primary : .secondary)
-                .frame(width: 22, height: MenuRowMetrics.actionHeight)
-                .background(RoundedRectangle(cornerRadius: 4).fill(hovering ? Color.primary.opacity(0.08) : .clear))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .opacity(isEnabled ? 1 : 0.4)
-        .help(help)
-        .accessibilityLabel(help)
-        .onHover { hovering = $0 }
-    }
-}
-
-enum MenuRowMetrics {
-    // The tallest thing a row swaps in on hover, so resting and hovered rows are the same height.
-    static let actionHeight: CGFloat = 18
-}
-
-enum TextButtonTint: Equatable {
-    case accent, secondary, tertiary
-
-    // Repeating row actions rest quiet and take the accent when pointed at or focused; disabled reads the same either way.
-    static func resolve(quiet: Bool, enabled: Bool, active: Bool) -> TextButtonTint {
-        if !enabled { return .tertiary }
-        return quiet && !active ? .secondary : .accent
-    }
-
-    var style: AnyShapeStyle {
-        switch self {
-        case .accent: return AnyShapeStyle(Color.accentColor)
-        case .secondary: return AnyShapeStyle(.secondary)
-        case .tertiary: return AnyShapeStyle(.tertiary)
-        }
-    }
-}
-
-struct TextButton: View {
-    let title: String
-    var quiet = false
-    var truncates = false
-    let action: () -> Void
-    @State private var hovering = false
-    @Environment(\.isEnabled) private var isEnabled
-    @FocusState private var isFocused: Bool
-
-    init(title: String, quiet: Bool = false, truncates: Bool = false, action: @escaping () -> Void) {
-        self.title = title
-        self.quiet = quiet
-        self.truncates = truncates
-        self.action = action
-    }
-
-    var body: some View {
-        let tint = TextButtonTint.resolve(quiet: quiet, enabled: isEnabled, active: hovering || isFocused)
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 12))
-                // Disabled reads like the app's other unavailable text, which stays legible in dark mode.
-                .foregroundStyle(tint.style)
-                .lineLimit(1)
-                // A title built from repo and branch names truncates instead of widening the panel past its edges.
-                .fixedSize(horizontal: !truncates, vertical: false)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 1)
-                .background(RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity((hovering || isFocused) && isEnabled ? 0.10 : 0)))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .layoutPriority(truncates ? 1 : 0)
-        .focused($isFocused)
-        .onHover { hovering = $0 }
-    }
-}
-
-// MARK: Footer and prompts
-
-private struct Footer: View {
+// Things worth a look when there's time, after everything that needs doing.
+private struct Tips: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let update = model.availableUpdate {
-                UpdateRow(
-                    version: update.version, installing: model.isInstallingUpdate, failed: model.updateFailed,
-                    install: { model.installUpdate() }, showNotes: { model.openReleaseNotes() }
-                )
+        let branches = CleanUpCopy.menuRow(model.readyToCleanUp)
+        let localWork = LocalWorkCopy.menuRow(model.staleLocalBranches())
+        if branches != nil || localWork != nil {
+            VStack(spacing: 0) {
+                if let branches { tip(branches, scope: .cleanUp) }
+                if let localWork { tip(localWork, scope: .localWork) }
             }
-            if let row = BranchCopy.menuRow(model.deletableBranches.count) {
-                FooterItem(title: row, shortcut: "") {
-                    PanelControl.close()
-                    ReposWindow.show(model: model, scope: .branches)
-                }
-            }
-            if model.hasSources && model.repoCount > 0 {
-                FooterItem(title: "All repos", shortcut: MenuListCopy.allReposShortcut(count: model.repoCount)) {
-                    PanelControl.close()
-                    ReposWindow.show(model: model)
-                }
-                .keyboardShortcut("o", modifiers: .command)
-            }
-            FooterItem(title: "Sync history", shortcut: "⌘L") { model.pane = .history }
-                .keyboardShortcut("l", modifiers: .command)
-            FooterItem(title: "Settings", shortcut: "⌘,") { model.pane = .settings }
-                .keyboardShortcut(",", modifiers: .command)
-            FooterItem(title: "Quit", shortcut: "⌘Q") { NSApp.terminate(nil) }
-                .keyboardShortcut("q", modifiers: .command)
+            .padding(.vertical, 4)
+            .menuBlock()
         }
+    }
+
+    private func tip(_ text: String, scope: RepoScope) -> some View {
+        HStack(spacing: 8) {
+            Text(text).text(.body).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            TextButton(title: "Review") { ReposWindow.open(scope, model: model) }.accessibilityLabel("Review \(text)")
+        }
+        .padding(.vertical, 4)
+        .frame(minHeight: 30)
+        .padding(.horizontal, Metric.menuInset)
+    }
+}
+
+private struct UpdateOffer: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        if let update = model.availableUpdate {
+            UpdateRow(
+                version: update.version, installing: model.isInstallingUpdate, failed: model.updateFailed,
+                install: { model.installUpdate() }, showNotes: { model.openReleaseNotes() }
+            )
+        } else if let version = model.updatedTo {
+            UpdatedRow(version: version, showNotes: { model.openWhatsNew() }, dismiss: { model.dismissWhatsNew() })
+        }
+    }
+}
+
+private struct UpdatedRow: View {
+    let version: Version
+    let showNotes: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(UpdateCopy.updated(version)).text(.body).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            TextButton(title: UpdateCopy.notes, action: showNotes)
+            GlyphButton(glyph: .close, help: MenuListCopy.dismiss, width: 16, height: 16, action: dismiss)
+        }
+        .padding(.vertical, 5)
+        .frame(minHeight: 36)
+        .padding(.horizontal, Metric.menuInset)
+        .menuBlock()
     }
 }
 
@@ -1275,96 +762,146 @@ private struct UpdateRow: View {
     let showNotes: () -> Void
 
     var body: some View {
-        HStack(spacing: 4) {
-            if failed && !installing {
-                WarningText(text: title, color: .red)
-            } else {
-                Text(title).font(.system(size: 12)).foregroundStyle(.secondary)
+        HStack(spacing: 12) {
+            if failed && !installing { GlyphIcon(.warning).foregroundStyle(Palette.failure) }
+            Text(UpdateCopy.title(version: version, installing: installing, failed: failed)).text(.body).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if !installing {
+                if !failed { TextButton(title: UpdateCopy.notes, action: showNotes) }
+                TextButton(title: UpdateCopy.button(failed: failed), action: install)
             }
-            Spacer(minLength: 8)
-            if !failed && !installing {
-                TextButton(title: UpdateCopy.notes, action: showNotes)
-            }
-            Button(UpdateCopy.button(failed: failed && !installing), action: install)
-                .controlSize(.small)
-                .disabled(installing)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 2)
-    }
-
-    private var title: String {
-        UpdateCopy.title(version: version, installing: installing, failed: failed)
+        .padding(.vertical, 5)
+        .frame(minHeight: 36)
+        .padding(.horizontal, Metric.menuInset)
+        .menuBlock()
     }
 }
 
-enum UpdateCopy {
-    static let notes = "What's new"
-    static let failed = "Couldn't update. The download page opened in your browser."
-
-    static func title(version: Version, installing: Bool, failed: Bool) -> String {
-        if installing { return "Updating…" }
-        return failed ? Self.failed : "Update available: \(version.description)"
-    }
-
-    static func button(failed: Bool) -> String {
-        failed ? "Try again" : "Update"
-    }
-}
-
-struct FooterItem: View {
-    let title: String
-    let shortcut: String
-    let action: () -> Void
+private struct Footer: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var hoveringAll = false
 
     var body: some View {
-        Button(action: action) {
-            HoverRow(verticalPadding: 2) { _ in
-                HStack {
-                    Text(title).font(.system(size: 12)).foregroundStyle(.primary)
-                    Spacer()
-                    Text(shortcut).font(.system(size: 12)).foregroundStyle(.secondary)
+        HStack(spacing: 2) {
+            Button { ReposWindow.open(.all, model: model) } label: {
+                HStack(spacing: 6) {
+                    GlyphIcon(.repos).foregroundStyle(Palette.ink2)
+                    Text("All repos").text(.body, .medium)
+                }
+                .padding(.horizontal, Metric.rowInset)
+                .frame(height: 26)
+                .background(RoundedRectangle(cornerRadius: Radius.m).fill(hoveringAll ? Palette.hover : .clear))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hoveringAll = $0 }
+            .shortcut(MenuListCopy.allReposShortcut, name: "All repos")
+            Spacer(minLength: 8)
+            GlyphButton(glyph: .history, help: MenuListCopy.historyShortcut.help("History"), width: 28, height: 26) { ReposWindow.open(.history, model: model) }
+                .shortcut(MenuListCopy.historyShortcut, name: "History")
+            GlyphButton(glyph: .settings, help: MenuListCopy.settingsShortcut.help("Settings"), width: 28, height: 26) { ReposWindow.open(.settings, model: model) }
+                .shortcut(MenuListCopy.settingsShortcut, name: "Settings")
+            MoreMenu()
+        }
+        .padding(.horizontal, Metric.rowInset)
+        .frame(height: Metric.menuFooter)
+        .background(Palette.band)
+        .background(QuitShortcut())
+        .menuBlock()
+    }
+}
+
+private struct MoreMenu: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var hovering = false
+
+    var body: some View {
+        Menu {
+            if model.mode.checksForUpdates {
+                Button(AppSettingsCopy.checkForUpdates) {
+                    model.checkForUpdateNow()
+                    ReposWindow.open(.settings, model: model)
+                }
+                .disabled(model.updateCheck == .checking || model.isInstallingUpdate)
+            }
+            if model.activePause(at: Date()) != nil {
+                Button(SyncHoldCopy.resumeMenu) { model.resumeSyncing() }
+            } else {
+                Menu(SyncHoldCopy.pauseMenu) {
+                    Button(SyncHoldCopy.oneHour) { model.pauseSyncing(.oneHour(from: Date())) }
+                    Button(SyncHoldCopy.tomorrow) { model.pauseSyncing(.tomorrowMorning(from: Date(), calendar: .current)) }
+                    Button(SyncHoldCopy.untilResumed) { model.pauseSyncing(.untilResumed) }
                 }
             }
+            Button(HistoryCopy.openLog) { model.openLog() }
+            Button(Diagnostics.menuTitle) { model.copyDiagnostics() }
+            Divider()
+            Button("Quit Repo Sync") { NSApp.terminate(nil) }
+        } label: {
+            GlyphIcon(.more)
+                .foregroundStyle(hovering ? Palette.ink : Palette.ink2)
+                .frame(width: 28, height: 26)
+                .background(RoundedRectangle(cornerRadius: Radius.s).fill(hovering ? Palette.hover : .clear))
+                .contentShape(Rectangle())
         }
+        .menuStyle(.button)
         .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .onHover { hovering = $0 }
+        .help("More")
+        .accessibilityLabel("More")
+    }
+}
+
+// A shortcut inside a closed menu isn't heard, so Quit's sits on a button that never shows.
+private struct QuitShortcut: View {
+    var body: some View {
+        Button("Quit Repo Sync") { NSApp.terminate(nil) }
+            .keyboardShortcut(MenuListCopy.quitShortcut.keyEquivalent, modifiers: .command)
+            .opacity(0)
+            .accessibilityHidden(true)
+    }
+}
+
+private extension View {
+    func shortcut(_ shortcut: MenuShortcut, name: String) -> some View {
+        keyboardShortcut(shortcut.keyEquivalent, modifiers: .command).help(shortcut.help(name)).accessibilityLabel(name)
     }
 }
 
 // Setup was closed before it saved anything, so the menu sends the person back to it.
-struct FinishSetupPrompt: View {
+struct FinishSetupPane: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            FinishSetupPrompt()
+            ResultLine()
+            UpdateOffer()
+            Footer()
+        }
+    }
+}
+
+private struct FinishSetupPrompt: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Finish setting up").font(.system(size: 13, weight: .medium))
-            Text("Pick the organizations to sync and where their repos go.")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Finish setting up").text(.title, .semibold).padding(.bottom, 2)
+            Text("Pick the organizations to sync and where they go.").text(.small, .regular, Palette.ink2).padding(.bottom, 12)
             Button("Open setup") {
                 PanelControl.close()
                 OnboardingWindow.show(model: model, start: .welcome)
             }
-                .controlSize(.small)
-                .padding(.top, 6)
+            .buttonStyle(.pill(.primary))
         }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Metric.menuInset)
     }
 }
 
 // MARK: Shared pieces
-
-enum RepoLabel {
-    static func text(_ name: String, hint: String?) -> Text {
-        Text(name) + hintText(hint)
-    }
-
-    static func hintText(_ hint: String?) -> Text {
-        Text(hint.map { " · \($0)" } ?? "").foregroundColor(Color(nsColor: .tertiaryLabelColor))
-    }
-}
 
 struct CopyableCommand: View {
     private static let copiedSeconds: UInt64 = 2
@@ -1373,65 +910,23 @@ struct CopyableCommand: View {
     @State private var copied = false
 
     var body: some View {
-        HStack(spacing: 6) {
-            Text(command)
-                .font(.system(size: 11, design: .monospaced))
-                .lineLimit(1)
-                .fixedSize()
-                .textSelection(.enabled)
-            Button(copied ? "Copied" : "Copy") { copy() }
-                .controlSize(.small)
+        HStack(spacing: 12) {
+            Text(command).font(.uiMono).foregroundStyle(Palette.ink).lineLimit(1).textSelection(.enabled)
+            TextButton(title: copied ? "Copied" : "Copy") { copy() }
         }
-        .padding(.leading, 8)
-        .padding(.trailing, 2)
-        .padding(.vertical, 2)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
+        .padding(.horizontal, 8)
+        .frame(height: 24)
+        .background(RoundedRectangle(cornerRadius: Radius.m).fill(Palette.band))
+        .overlay(RoundedRectangle(cornerRadius: Radius.m).strokeBorder(Palette.line, lineWidth: 1))
         .fixedSize()
     }
 
     private func copy() {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(command, forType: .string)
+        Clipboard.copy(command)
         copied = true
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: Self.copiedSeconds * 1_000_000_000)
             copied = false
         }
     }
-}
-
-struct HoverRow<Content: View>: View {
-    var verticalPadding: CGFloat = 3
-    @ViewBuilder let content: (Bool) -> Content
-    @State private var hovering = false
-
-    var body: some View {
-        content(hovering)
-            .padding(.horizontal, 10)
-            .padding(.vertical, verticalPadding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 6).fill(hovering ? Color.primary.opacity(0.05) : .clear))
-            .contentShape(Rectangle())
-            .padding(.horizontal, 6)
-            .onHover { hovering = $0 }
-    }
-}
-
-struct Hairline: View {
-    var body: some View {
-        HairlineRule(opacity: 0.06)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-    }
-}
-
-enum CloneHoldCopy {
-    private static let namedLimit = 3
-
-    static func note(owners: [String]) -> String {
-        let who = owners.count == 1 ? owners[0]
-            : owners.count <= namedLimit ? MoveSummary.names(owners) : "\(owners.count) organizations"
-        return "Repo Sync lost its record of which repos you deleted, so it isn't cloning new repos for \(who) until you look through \(chooseRepos)."
-    }
-    static let chooseRepos = "Choose repos"
 }

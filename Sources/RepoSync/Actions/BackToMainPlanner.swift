@@ -15,6 +15,7 @@ struct BackToMainItem: Equatable, Identifiable {
     let branch: String?
     let defaultBranch: String
     let status: BackToMainStatus
+    var unpushedCommits: Int = 0
 
     var id: String { path }
     var branchLabel: String { branch ?? Self.detachedLabel }
@@ -49,7 +50,7 @@ struct BackToMainRunList {
 }
 
 enum BackToMainPlanner {
-    static let worktreesNextStep = "See the Worktrees tab in \(ReposWindow.title)."
+    static let worktreesNextStep = "See Worktrees in the \(ReposWindow.title) window."
 
     static func status(
         of checkout: RepoCheckout,
@@ -75,7 +76,10 @@ enum BackToMainPlanner {
         Set(live.filter { $0.branch != $0.defaultBranch }.map(\.path))
     }
 
-    static func plan(_ checkouts: [(name: String, checkout: RepoCheckout)], excludedPaths: Set<String>) -> BackToMainPlan {
+    // `unpushed` is keyed by checkout path.
+    static func plan(
+        _ checkouts: [(name: String, checkout: RepoCheckout)], excludedPaths: Set<String>, unpushed: [String: Int] = [:]
+    ) -> BackToMainPlan {
         var ready: [BackToMainItem] = []
         var needsChoice: [BackToMainItem] = []
         var blocked: [BackToMainItem] = []
@@ -89,7 +93,8 @@ enum BackToMainPlanner {
                 path: entry.checkout.path,
                 branch: entry.checkout.branch,
                 defaultBranch: entry.checkout.defaultBranch,
-                status: status
+                status: status,
+                unpushedCommits: unpushed[entry.checkout.path] ?? 0
             )
             switch status {
             case .onDefault: break

@@ -2,20 +2,14 @@ import AppKit
 import SwiftUI
 
 enum OnboardingLayout {
-    static let width: CGFloat = 540
-    static let contentHeight: CGFloat = 300
-    static let horizontalPadding: CGFloat = 40
-    static let boxCornerRadius: CGFloat = 10
+    static let topHeight: CGFloat = 34
+    static let barHeight: CGFloat = 42
+    static let inset: CGFloat = 28
+    static let row: CGFloat = 34
+    static let cloneRow: CGFloat = 30
+    static let leadWidth: CGFloat = 464
+    static let welcomeWidth: CGFloat = 384
     static let visibleCloneRows = 5
-    static let orgListHeight: CGFloat = 180
-    // Leaves room for the notes under the list.
-    static let moveListHeight: CGFloat = 150
-    // A note under a row makes the list taller, so it gives back some room to keep the line below clear of the divider.
-    static let noteListHeight: CGFloat = 160
-
-    static func orgListHeight(hasNote: Bool) -> CGFloat {
-        hasNote ? noteListHeight : orgListHeight
-    }
 }
 
 struct OnboardingView: View {
@@ -23,18 +17,17 @@ struct OnboardingView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            StepDots(steps: onboarding.dotSteps, current: onboarding.step)
-                .padding(.top, 4)
-                .padding(.bottom, 22)
+            StepProgress(steps: onboarding.dotSteps, current: onboarding.step).frame(height: OnboardingLayout.topHeight)
             stepContent
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .padding(.horizontal, OnboardingLayout.horizontalPadding)
-                .padding(.bottom, 20)
-                .frame(height: OnboardingLayout.contentHeight, alignment: .top)
-            HairlineRule(opacity: 0.1)
+                .padding(.horizontal, OnboardingLayout.inset)
+                .padding(.top, 10)
+                .padding(.bottom, 12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             ActionBar()
         }
-        .frame(width: OnboardingLayout.width)
+        .frame(width: Metric.setup.width, height: Metric.setup.height)
+        .ignoresSafeArea()
+        .windowSurface(tint: Glass.menuTint)
     }
 
     @ViewBuilder private var stepContent: some View {
@@ -53,81 +46,101 @@ struct OnboardingView: View {
 
 // MARK: Shared pieces
 
-// Hidden dots keep their height, so the step below doesn't jump when they come and go.
-private struct StepDots: View {
+private struct StepProgress: View {
     let steps: [OnboardingStep]?
     let current: OnboardingStep
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         if let steps {
             let index = steps.firstIndex(of: current) ?? 0
-            HStack(spacing: 7) {
-                ForEach(Array(steps.enumerated()), id: \.offset) { offset, _ in
-                    Circle()
-                        .fill(OnboardingDots.fillOpacity(position: offset, current: index, dark: colorScheme == .dark).map { Color.accentColor.opacity($0) } ?? Color.primary.opacity(0.15))
-                        .frame(width: 6, height: 6)
+            HStack(spacing: 3) {
+                ForEach(steps.indices, id: \.self) { position in
+                    Capsule().fill(position <= index ? Palette.accent : Palette.track).frame(width: 15, height: 3)
                 }
             }
+            .frame(maxHeight: .infinity)
             .accessibilityElement()
             .accessibilityLabel("Step \(index + 1) of \(steps.count)")
         } else {
-            Color.clear.frame(height: 6).accessibilityHidden(true)
+            Color.clear.accessibilityHidden(true)
         }
     }
 }
 
-struct StepTitle: View {
-    let text: String
-    init(_ text: String) { self.text = text }
+// A step's title and what it's about, above its rows.
+struct StepPage<Content: View>: View {
+    let title: String
+    let lead: Text
+    @ViewBuilder let content: Content
+
+    init(_ title: String, lead: String, @ViewBuilder content: () -> Content) {
+        self.init(title, lead: Text(lead), content: content)
+    }
+
+    init(_ title: String, lead: Text, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.lead = lead
+        self.content = content()
+    }
 
     var body: some View {
-        Text(text).font(.system(size: 20, weight: .semibold)).padding(.bottom, 2)
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title).text(.title, .semibold).lineLimit(1).padding(.bottom, 4).accessibilityAddTraits(.isHeader)
+            StepLead(lead).frame(maxWidth: OnboardingLayout.leadWidth, alignment: .leading).padding(.bottom, 12)
+            content
+        }
     }
 }
 
-struct StepBody: View {
+struct StepLead: View {
     let text: Text
-    var size: CGFloat = 13
-
-    init(_ text: String, size: CGFloat = 13) {
-        self.text = Text(text)
-        self.size = size
-    }
-
-    init(text: Text) {
-        self.text = text
-    }
+    init(_ text: Text) { self.text = text }
 
     var body: some View {
-        text
-            .font(.system(size: size))
-            .foregroundStyle(.secondary)
-            .lineSpacing(2)
-            .fixedSize(horizontal: false, vertical: true)
+        text.text(.body, .regular, Palette.ink2).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
     }
 }
 
-struct Placeholder<Content: View>: View {
-    @ViewBuilder let content: Content
+struct StepRow<Leading: View, Trailing: View>: View {
+    var height = OnboardingLayout.row
+    @ViewBuilder let leading: Leading
+    @ViewBuilder let trailing: Trailing
 
     var body: some View {
-        VStack(spacing: 10) { content }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(RoundedRectangle(cornerRadius: OnboardingLayout.boxCornerRadius).fill(Color.primary.opacity(0.045)))
-            .padding(.top, 6)
+        VStack(spacing: 0) {
+            LineRule()
+            HStack(spacing: 10) {
+                leading
+                Spacer(minLength: 8)
+                trailing
+            }
+            .frame(minHeight: height - 1)
+        }
     }
 }
 
-struct StepBox<Content: View>: View {
-    var padding: CGFloat = 14
+// As tall as its rows, until the step runs out of room and it scrolls.
+struct StepList<Content: View>: View {
+    @ViewBuilder let content: Content
+    @State private var height: CGFloat = 0
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 0) { content }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(GeometryReader { Color.clear.preference(key: ContentHeightKey.self, value: $0.size.height) })
+                .background(SlimScrollBars())
+        }
+        .frame(minHeight: 0, maxHeight: max(height, 1))
+        .onPreferenceChange(ContentHeightKey.self) { height = $0 }
+    }
+}
+
+struct StepMessage<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        content
-            .padding(padding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: OnboardingLayout.boxCornerRadius).fill(Color.primary.opacity(0.045)))
+        VStack(spacing: 8) { content }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(.bottom, 24)
     }
 }
 
@@ -143,16 +156,15 @@ private struct ActionBar: View {
             Spacer()
             if let folder = onboarding.planningFolder {
                 Text(OrganizationRows.checking(folder))
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .text(.small, .regular, Palette.ink2)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
             primary
         }
-        .controlSize(.large)
-        .padding(.horizontal, 20)
-        .padding(.vertical, 14)
+        .padding(.horizontal, Metric.menuInset)
+        .frame(height: OnboardingLayout.barHeight)
+        .overlay(alignment: .top) { LineRule() }
     }
 
     @ViewBuilder private var leading: some View {
@@ -232,6 +244,8 @@ private struct ActionBar: View {
 private struct QuietButton: View {
     let title: String
     let action: () -> Void
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var isEnabled
 
     init(_ title: String, action: @escaping () -> Void) {
         self.title = title
@@ -239,10 +253,14 @@ private struct QuietButton: View {
     }
 
     var body: some View {
-        Button(title, action: action)
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .font(.system(size: 13))
+        Button(action: action) {
+            Text(title)
+                .text(.small, .medium, !isEnabled ? Palette.ink3 : hovering ? Palette.ink : Palette.ink2)
+                .frame(height: Metric.textAction)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
 }
 
@@ -259,7 +277,7 @@ private struct PrimaryButton: View {
 
     var body: some View {
         Button(title, action: action)
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.pill(.primary))
             .keyboardShortcut(.defaultAction)
             .disabled(!enabled)
     }

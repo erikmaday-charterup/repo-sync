@@ -2,30 +2,6 @@ import XCTest
 @testable import RepoSync
 
 final class MenuRowPolishTests: XCTestCase {
-    func testRedProblemMarksKeepFullStrength() {
-        XCTAssertTrue(FailureMark.isProblem(.red))
-        XCTAssertFalse(FailureMark.isProblem(.orange))
-        XCTAssertTrue(RepoTable.statusSymbol(for: .failed(reason: "timed out")).isProblem)
-        XCTAssertFalse(RepoTable.statusSymbol(for: .skipped(reason: "local changes", behind: 0)).isProblem)
-        XCTAssertFalse(RepoTable.statusSymbol(for: .current).isProblem)
-        XCTAssertFalse(RepoTable.statusSymbol(for: nil).isProblem)
-        let run = SyncRun(started: Date(timeIntervalSince1970: 0), duration: 5, trigger: .schedule, repoCount: 3)
-        var failed = run
-        failed.failed = [FailedRepo(name: "api", reason: "timed out")]
-        XCTAssertTrue(HistoryRunMark.symbol(for: failed).isProblem)
-        XCTAssertFalse(HistoryRunMark.symbol(for: run).isProblem)
-        XCTAssertTrue(GitHubSettingsRows.Mark.broken.isProblem)
-        XCTAssertFalse(GitHubSettingsRows.Mark.works.isProblem)
-        XCTAssertFalse(GitHubSettingsRows.Mark.unknown.isProblem)
-    }
-
-    func testOnlyABrokenGitHubMarkPutsItsStatusInThePrimaryColor() {
-        XCTAssertTrue(GitHubSettingsRows.emphasizesText(.broken))
-        XCTAssertFalse(GitHubSettingsRows.emphasizesText(.works))
-        XCTAssertFalse(GitHubSettingsRows.emphasizesText(.unknown))
-        XCTAssertFalse(GitHubSettingsRows.emphasizesText(nil))
-    }
-
     func testTheRestoreRowAndPaneSayWhatIsWaiting() {
         XCTAssertEqual(ActionPaneCopy.waitingRow(folder: "admin-portal"), "Can't restore yet: admin-portal has uncommitted changes")
         XCTAssertEqual(ActionPaneCopy.inThisStash, "In this stash")
@@ -48,8 +24,11 @@ final class MenuRowPolishTests: XCTestCase {
         )
     }
 
-    func testTheAllReposRowKeepsItsShortcut() {
-        XCTAssertEqual(MenuListCopy.allReposShortcut(count: 86), "86 · ⌘O")
+    func testTheFooterRowsKeepTheirShortcuts() {
+        XCTAssertEqual(MenuListCopy.allReposShortcut.label, "⌘O")
+        XCTAssertEqual(MenuListCopy.historyShortcut.label, "⌘L")
+        XCTAssertEqual(MenuListCopy.settingsShortcut.label, "⌘,")
+        XCTAssertEqual(MenuListCopy.quitShortcut.label, "⌘Q")
     }
 
     func testDisabledActionsSayWhenTheyComeBack() {
@@ -60,8 +39,8 @@ final class MenuRowPolishTests: XCTestCase {
         XCTAssertEqual(MenuListCopy.help("Remove worktree", syncing: false, acting: true), "Available when the current action finishes")
     }
 
-    func testOnlyOffMainAndNotPulledFadeWhenAccessIsRefused() {
-        XCTAssertEqual(MenuSection.order.filter(\.dimsWhenAccessRefused), [.notPulled, .offMain])
+    func testOnlySyncResultsFadeWhenAccessIsRefused() {
+        XCTAssertEqual(MenuSection.order.filter(\.dimsWhenAccessRefused), [.failed, .notPulled, .offMain])
     }
 
     func testMoveNoteNamesNoSingleTool() {
@@ -79,6 +58,34 @@ final class MenuRowPolishTests: XCTestCase {
         XCTAssertEqual(ActionPaneCopy.lockedWorktree(reason: "").plain, "Locked. Unlock it with git worktree unlock followed by the folder above, then remove it.")
     }
 
+    func testTheRemovalWarningNamesSubmodulesBesideWhateverElseWouldGo() {
+        func warning(changes: Int = 0, hasSubmodules: Bool = false, readError: String? = nil) -> String {
+            ActionPaneCopy.removalWarning(WorktreeDetails(
+                repoName: "api", repoPath: "/repo", worktree: Worktree(path: "/repo-fix", branch: "fix/rate-limits"),
+                changes: (0..<changes).map { ChangedFile(status: "M", path: "\($0).txt") }, ignored: [],
+                hasSubmodules: hasSubmodules, headIsKept: true, lastCommit: nil, driveConnected: true, readError: readError
+            ))
+        }
+        let both = "It also has submodules, which are deleted along with any changes or unpushed commits in them."
+        XCTAssertEqual(warning(changes: 2), "This folder has 2 uncommitted files. Removing it deletes them for good.")
+        XCTAssertEqual(warning(changes: 2, hasSubmodules: true), "This folder has 2 uncommitted files. Removing it deletes them for good. \(both)")
+        XCTAssertEqual(warning(readError: "boom"), ActionPaneCopy.unreadableWarning)
+        XCTAssertEqual(warning(hasSubmodules: true, readError: "boom"), "\(ActionPaneCopy.unreadableWarning) \(both)")
+        XCTAssertEqual(warning(hasSubmodules: true), "This folder has submodules. Removing it deletes them and any changes or unpushed commits in them for good.")
+    }
+
+    func testAWorktreeThatIsKeptSaysWhatToDoFirst() {
+        XCTAssertEqual(
+            ActionPaneCopy.blockedWorktree(reason: WorktreeRemoval.holdsRepo, worktreeInside: ".claude/worktrees/fix").plain,
+            "Another repo is inside its folder, at .claude/worktrees/fix. Removing this folder would delete that one too, so move it out or remove it first."
+        )
+        XCTAssertEqual(
+            ActionPaneCopy.blockedWorktree(reason: WorktreeRemoval.rebasing, worktreeInside: nil).plain,
+            "In the middle of a rebase. Finish or stop it, then remove this folder."
+        )
+        XCTAssertEqual(ActionPaneCopy.blockedWorktree(reason: WorktreeRemoval.checking, worktreeInside: nil).plain, WorktreeRemoval.checking)
+    }
+
     func testTheListingRowExplainsWhyItHasNotBeenChecked() {
         func note(_ problem: SetupItem?, checked: Bool = true, checking: Bool = false) -> String? {
             GitHubSettingsRows.listingNote(setupChecked: checked, isChecking: checking, problem: problem, login: nil)
@@ -94,6 +101,14 @@ final class MenuRowPolishTests: XCTestCase {
         XCTAssertFalse(MenuRowAction.attention(.skipped(reason: "x", behind: 1)).contains(.exclude))
         XCTAssertEqual(MenuRowAction.exclude.title, "Exclude")
         XCTAssertFalse(MenuRowAction.exclude.waitsForIdle)
+    }
+
+    func testSyncThisRepoComesFirstAndWaitsItsTurn() {
+        XCTAssertEqual(MenuRowAction.notPulled.first, .syncRepo)
+        XCTAssertEqual(MenuRowAction.attention(.failed(reason: "x")).first, .syncRepo)
+        XCTAssertEqual(MenuRowAction.offMain(nil).first, .syncRepo)
+        XCTAssertFalse(MenuRowAction.worktree(repoPath: "/code/api").contains(.syncRepo))
+        XCTAssertTrue(MenuRowAction.syncRepo.waitsForIdle)
     }
 
     @MainActor func testExcludeActionExcludesExactlyThatRepo() {
@@ -142,67 +157,5 @@ final class MenuRowPolishTests: XCTestCase {
         XCTAssertFalse(model.updateFailed)
         XCTAssertFalse(model.isInstallingUpdate)
         XCTAssertNotNil(model.availableUpdate)
-    }
-}
-
-final class RestingLineTests: XCTestCase {
-    private func clean(count: Int = 86) -> RestingLine.State {
-        RestingLine.State(repoCount: count, outcomes: [.current, .pulled(commits: 2)])
-    }
-
-    func testCleanPanelSaysEveryRepoIsUpToDate() {
-        XCTAssertEqual(RestingLine.text(clean()), "All 86 repos are up to date.")
-    }
-
-    func testOneRepoReadsInTheSingular() {
-        XCTAssertEqual(RestingLine.text(clean(count: 1)), "Your repo is up to date.")
-    }
-
-    func testNothingSyncedOrNoReposShowsNothing() {
-        XCTAssertNil(RestingLine.text(RestingLine.State(repoCount: 3, outcomes: [])))
-        XCTAssertNil(RestingLine.text(RestingLine.State(repoCount: 0, outcomes: [.current])))
-    }
-
-    func testEachConditionHidesIt() {
-        let changes: [(String, (inout RestingLine.State) -> Void)] = [
-            ("problem", { $0.hasProblemNotices = true }), ("calm", { $0.hasCalmNotices = true }),
-            ("access banner", { $0.hasAccessBanner = true }), ("result", { $0.hasResult = true }),
-            ("offMain", { $0.hasOffMain = true }), ("stash", { $0.hasStashes = true }),
-            ("worktree", { $0.hasWorktrees = true }), ("attention", { $0.hasAttention = true }),
-            ("deleted", { $0.hasDeleted = true }), ("busy", { $0.isBusy = true }),
-            ("unreachable", { $0.isReachable = false }),
-            ("unsynced", { $0.unsyncedCount = 2 }), ("live not loaded", { $0.liveLoaded = false }),
-            ("last run had problems", { $0.lastRunClean = false }),
-            ("skipped", { $0.outcomes.append(.skipped(reason: "Uncommitted changes", behind: 1)) }),
-            ("failed", { $0.outcomes.append(.failed(reason: "Timed out")) })
-        ]
-        for (name, change) in changes {
-            var state = clean()
-            change(&state)
-            XCTAssertNil(RestingLine.text(state), name)
-        }
-    }
-}
-
-final class TextButtonTintTests: XCTestCase {
-    func testQuietActionsRestSecondaryAndTakeTheAccentWhenActive() {
-        XCTAssertEqual(TextButtonTint.resolve(quiet: true, enabled: true, active: false), .secondary)
-        XCTAssertEqual(TextButtonTint.resolve(quiet: true, enabled: true, active: true), .accent)
-    }
-
-    func testOrdinaryButtonsStayAccentAndDisabledStaysTertiary() {
-        XCTAssertEqual(TextButtonTint.resolve(quiet: false, enabled: true, active: false), .accent)
-        XCTAssertEqual(TextButtonTint.resolve(quiet: true, enabled: false, active: true), .tertiary)
-        XCTAssertEqual(TextButtonTint.resolve(quiet: false, enabled: false, active: false), .tertiary)
-    }
-
-    func testRowsReserveTheHoverActionHeight() {
-        XCTAssertEqual(MenuRowMetrics.actionHeight, 18)
-    }
-}
-
-final class StatusAnimationTests: XCTestCase {
-    func testReduceMotionNeverAnimates() {
-        XCTAssertFalse(StatusAnimation<Int>.animates(reduceMotion: true))
     }
 }

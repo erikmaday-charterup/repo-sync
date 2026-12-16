@@ -25,21 +25,24 @@ final class WorktreeActionsTests: XCTestCase {
         readError: String? = nil,
         driveConnected: Bool = true,
         repoPath: String = "/repo",
-        folderCheck: FolderCheck = .gone
+        folderCheck: FolderCheck = .gone,
+        worktreeInside: String? = nil,
+        isRebasing: Bool = false
     ) -> WorktreeDetails {
         WorktreeDetails(
             repoName: "app",
             repoPath: repoPath,
             worktree: Worktree(path: "/wt/\(UUID().uuidString)", branch: branch, head: "abc", locked: locked, prunable: prunable),
             changes: changes,
-            ignoredCount: 0,
-            firstIgnored: nil,
+            ignored: [],
             hasSubmodules: hasSubmodules,
             headIsKept: headIsKept,
             lastCommit: nil,
             driveConnected: driveConnected,
             readError: readError,
-            folderCheck: prunable ? folderCheck : nil
+            folderCheck: prunable ? folderCheck : nil,
+            worktreeInside: worktreeInside,
+            isRebasing: isRebasing
         )
     }
 
@@ -70,6 +73,19 @@ final class WorktreeActionsTests: XCTestCase {
         let blocked = details(branch: "detached", headIsKept: false)
         XCTAssertEqual(WorktreeActions.removal(for: blocked), .blocked(reason: "Detached on commits no branch keeps"))
         XCTAssertEqual(WorktreeActions.removal(for: details(branch: "detached", headIsKept: true)), .clean)
+    }
+
+    func testARebaseOrAWorktreeInsideIsTheReasonGivenBeforeTheRest() {
+        let change = [ChangedFile(status: "M", path: "a.txt")]
+        XCTAssertEqual(
+            WorktreeActions.removal(for: details(branch: "detached", changes: change, headIsKept: false, isRebasing: true)),
+            .blocked(reason: "In the middle of a rebase")
+        )
+        XCTAssertEqual(
+            WorktreeActions.removal(for: details(changes: change, readError: "boom", worktreeInside: "trees/fix")),
+            .blocked(reason: "Another repo is inside its folder")
+        )
+        XCTAssertEqual(WorktreeActions.removal(for: details(locked: "", worktreeInside: "trees/fix", isRebasing: true)), .blocked(reason: "Locked"))
     }
 
     func testRemovalOfAnAbsentFolderSaysWhichKind() {
@@ -257,6 +273,548 @@ final class WorktreeActionsTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
     }
 
+    // MARK: Another repo inside the folder
+
+    private func ignore(_ pattern: String, in repo: URL) throws {
+        let exclude = repo.appendingPathComponent(".git/info/exclude")
+        try FileManager.default.createDirectory(at: exclude.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "\(pattern)\n".write(to: exclude, atomically: true, encoding: .utf8)
+    }
+
+    private func nestedClone(in folder: URL, at relative: String = ".claude/app") throws -> URL {
+        let url = folder.appendingPathComponent(relative)
+        try sandbox.git(["clone", "-q", "\(TestRepos.remoteURLPrefix)app.git", url.path], in: sandbox.root)
+        return url
+    }
+
+    func testAWorktreeInsideAnIgnoredFolderIsSeenBeforeAskingAndKeepsTheFolder() async throws {
+        let (repo, folder) = try makeWorktree()
+        try ignore(".claude/", in: repo)
+        let inner = folder.appendingPathComponent(".claude/worktrees/inner")
+        try sandbox.git(["worktree", "add", "-q", "-b", "inner", inner.path], in: repo)
+        let draft = inner.appendingPathComponent("draft.txt")
+        try "draft".write(to: draft, atomically: true, encoding: .utf8)
+
+        let found = try await confirmed(repo, folder)
+        XCTAssertEqual(found.changes, [])
+        XCTAssertEqual(found.worktreeInside, ".claude/worktrees/inner")
+        XCTAssertEqual(WorktreeActions.removal(for: found), .blocked(reason: WorktreeRemoval.holdsRepo))
+        let result = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(result, .holdsRepo(at: ".claude/worktrees/inner"))
+        XCTAssertEqual(try String(contentsOf: draft, encoding: .utf8), "draft")
+
+        let innerDetails = try await confirmed(repo, inner)
+        XCTAssertFalse(innerDetails.holdsWorktree)
+    }
+
+    func testAWorktreeInsideIsSeenWithoutReadingAFolderOutsideTheReposFolders() async throws {
+        let (repo, folder) = try makeWorktree()
+        let inner = folder.appendingPathComponent("trees/inner")
+        try sandbox.git(["worktree", "add", "-q", "-b", "inner", inner.path], in: repo)
+        let clone = try nestedClone(in: folder)
+        try "draft".write(to: clone.appendingPathComponent("draft.txt"), atomically: true, encoding: .utf8)
+        let tree = try await listed(repo, folder)
+
+        let alone = await WorktreeActions.details(repoName: "app", repo: repo, worktree: tree, others: [], inspect: false)
+        XCTAssertFalse(alone.inspected)
+        XCTAssertFalse(alone.holdsWorktree, "only listed paths are compared, so a repo inside isn't looked for")
+        let beside = await WorktreeActions.details(repoName: "app", repo: repo, worktree: tree, inspect: false)
+        XCTAssertTrue(beside.holdsWorktree)
+    }
+
+    func testAWorktreeInsideWhoseFolderIsGoneDoesNotKeepTheFolder() async throws {
+        let (repo, folder) = try makeWorktree()
+        let inner = folder.appendingPathComponent("inner")
+        try sandbox.git(["worktree", "add", "-q", "-b", "inner", inner.path], in: repo)
+        try FileManager.default.removeItem(at: inner)
+        let found = try await confirmed(repo, folder)
+        XCTAssertFalse(found.holdsWorktree)
+        let result = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(result, .removed)
+    }
+
+    func testASeparateRepoWithWorkInAnIgnoredFolderKeepsTheFolder() async throws {
+        let (repo, folder) = try makeWorktree()
+        try ignore("my tools/", in: repo)
+        let clone = try nestedClone(in: folder, at: "my tools/app")
+        let clean = try await confirmed(repo, folder)
+        XCTAssertEqual(clean.firstIgnored, "my tools/")
+        let draft = clone.appendingPathComponent("draft.txt")
+        try "draft".write(to: draft, atomically: true, encoding: .utf8)
+
+        let found = try await confirmed(repo, folder)
+        XCTAssertEqual(WorktreeActions.removal(for: found), .clean)
+        let result = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(result, .holdsRepo(at: "my tools/app"))
+        XCTAssertEqual(try String(contentsOf: draft, encoding: .utf8), "draft")
+
+        try FileManager.default.removeItem(at: draft)
+        let removed = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(removed, .removed)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    func testAHiddenRepoKeepsAFolderConfirmedWithItsChanges() async throws {
+        let (repo, folder) = try makeWorktree()
+        try ignore(".claude/", in: repo)
+        let clone = try nestedClone(in: folder)
+        try sandbox.git(["commit", "-q", "--allow-empty", "-m", "only here"], in: clone)
+        let tip = try sandbox.git(["rev-parse", "HEAD"], in: clone)
+        try "edit".write(to: folder.appendingPathComponent("new.txt"), atomically: true, encoding: .utf8)
+
+        let found = try await confirmed(repo, folder)
+        XCTAssertEqual(WorktreeActions.removal(for: found), .withChanges)
+        let result = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(result, .holdsRepo(at: ".claude/app"))
+        XCTAssertEqual(try sandbox.git(["rev-parse", "HEAD"], in: clone), tip)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("new.txt").path))
+    }
+
+    // git lists an untracked repo as one folder, so the list the person confirms never shows the work in it.
+    func testAnUntrackedRepoWithWorkKeepsTheFolderToo() async throws {
+        let (repo, folder) = try makeWorktree()
+        let clone = try nestedClone(in: folder, at: "tools/app")
+        let draft = clone.appendingPathComponent("draft.txt")
+        try "draft".write(to: draft, atomically: true, encoding: .utf8)
+
+        let found = try await confirmed(repo, folder)
+        XCTAssertEqual(found.changes.map(\.path), ["tools/app/"])
+        let result = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(result, .holdsRepo(at: "tools/app"))
+        XCTAssertEqual(try String(contentsOf: draft, encoding: .utf8), "draft")
+    }
+
+    func testARepoMadeInAFolderGitTracksKeepsTheFolder() async throws {
+        let (repo, folder) = try makeWorktree()
+        let tools = folder.appendingPathComponent("tools")
+        try FileManager.default.createDirectory(at: tools, withIntermediateDirectories: true)
+        let file = tools.appendingPathComponent("build.sh")
+        try "true".write(to: file, atomically: true, encoding: .utf8)
+        try sandbox.git(["add", "."], in: folder)
+        try sandbox.git(["commit", "-q", "-m", "Add tools"], in: folder)
+        try sandbox.git(["init", "-q"], in: tools)
+        let found = try await confirmed(repo, folder)
+        XCTAssertEqual(WorktreeActions.removal(for: found), .clean)
+        let result = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(result, .holdsRepo(at: "tools"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    // The search doesn't need git status, so a folder whose changes can't be listed can still go when the person says so.
+    func testRemoveAnywayStillWorksWhenTheChangesCantBeListed() async throws {
+        let (repo, folder) = try makeWorktree()
+        try "broken".write(to: repo.appendingPathComponent(".git/worktrees/wt-wip/index"), atomically: true, encoding: .utf8)
+        let found = try await confirmed(repo, folder)
+        XCTAssertNotNil(found.readError)
+        XCTAssertEqual(WorktreeActions.removal(for: found), .withChanges)
+        let result = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(result, .removed)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    private func addSubmodule(_ path: String = "lib", named name: String? = nil, to folder: URL) throws -> URL {
+        try sandbox.git(
+            ["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", "--name", name ?? path, "\(TestRepos.remoteURLPrefix)app.git", path],
+            in: folder
+        )
+        try sandbox.git(["commit", "-q", "-m", "Add \(path)"], in: folder)
+        return folder.appendingPathComponent(path)
+    }
+
+    private func commitOnlyHere(in folder: URL) throws {
+        try sandbox.git(["commit", "-q", "--allow-empty", "-m", "only here"], in: folder)
+    }
+
+    private func write(_ name: String, in folder: URL) throws {
+        try "draft".write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8)
+    }
+
+    func testASubmoduleLeftBehindByABranchSwitchKeepsTheFolderWhileItHasWork() async throws {
+        let (repo, folder) = try makeWorktree()
+        try sandbox.git(["switch", "-q", "-c", "with-lib"], in: folder)
+        let lib = try addSubmodule(to: folder)
+        try sandbox.git(["commit", "-q", "--allow-empty", "-m", "only here"], in: lib)
+        let tip = try sandbox.git(["rev-parse", "HEAD"], in: lib)
+        try sandbox.git(["switch", "-q", "wip"], in: folder)
+
+        let found = try await confirmed(repo, folder)
+        XCTAssertFalse(found.hasSubmodules)
+        XCTAssertEqual(WorktreeActions.removal(for: found), .withChanges)
+        let result = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(result, .holdsRepo(at: "lib"))
+        XCTAssertEqual(try sandbox.git(["rev-parse", "HEAD"], in: lib), tip)
+    }
+
+    func testASubmoduleIsNamedInTheWarningEvenWhenGitCantSayHowItsDoing() async throws {
+        let (repo, folder) = try makeWorktree()
+        try commitOnlyHere(in: try addSubmodule(to: folder))
+        _ = try nestedClone(in: folder, at: "embedded")
+        try sandbox.git(["-c", "advice.addEmbeddedRepo=false", "add", "embedded"], in: folder)
+        try sandbox.git(["commit", "-q", "-m", "Add embedded"], in: folder)
+        XCTAssertThrowsError(try sandbox.git(["submodule", "status"], in: folder))
+        try sandbox.git(["submodule", "update", "--no-fetch", "lib"], in: folder)
+        try write("new.txt", in: folder)
+
+        let found = try await confirmed(repo, folder)
+        XCTAssertEqual(found.changes.map(\.path), ["new.txt"])
+        XCTAssertTrue(ActionPaneCopy.removalWarning(found).contains("It also has submodules"), ActionPaneCopy.removalWarning(found))
+        let result = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(result, .removed)
+    }
+
+    func testASubmoduleIsNamedInTheWarningWithoutGitmodulesOrAReadableIndex() async throws {
+        let (repo, folder) = try makeWorktree()
+        _ = try addSubmodule(to: folder)
+        try FileManager.default.removeItem(at: folder.appendingPathComponent(".gitmodules"))
+        let unlisted = try await confirmed(repo, folder)
+        XCTAssertTrue(ActionPaneCopy.removalWarning(unlisted).contains("It also has submodules"))
+
+        try "broken".write(to: repo.appendingPathComponent(".git/worktrees/wt-wip/index"), atomically: true, encoding: .utf8)
+        let unread = try await confirmed(repo, folder)
+        XCTAssertTrue(ActionPaneCopy.removalWarning(unread).contains("It also has submodules"))
+    }
+
+    func testARemovalConfirmedWithoutTheSubmoduleWarningIsRefusedOnceThereAreSome() {
+        let change = [ChangedFile(status: "M", path: "a.txt")]
+        XCTAssertTrue(WorktreeActions.decisionChanged(from: details(changes: change), to: details(changes: change, hasSubmodules: true)))
+        XCTAssertFalse(WorktreeActions.decisionChanged(from: details(changes: change), to: details(changes: change)))
+        XCTAssertTrue(WorktreeActions.decisionChanged(from: details(branch: "fix/a"), to: details(branch: "fix/b")))
+    }
+
+    // MARK: A submodule's git folder that outlived its folder
+
+    func testUnpushedCommitsOfASubmoduleTakenAwayByABranchSwitchKeepTheFolder() async throws {
+        let (repo, folder) = try makeWorktree()
+        try sandbox.git(["switch", "-q", "-c", "with-lib"], in: folder)
+        try commitOnlyHere(in: try addSubmodule("vendor/lib", named: "libs/one", to: folder))
+        try sandbox.git(["switch", "-q", "--recurse-submodules", "wip"], in: folder)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("vendor/lib").path))
+        try write("new.txt", in: folder)
+
+        let found = try await confirmed(repo, folder)
+        let result = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(result, .failed(reason: "A submodule it no longer uses has unpushed commits: libs/one"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("new.txt").path))
+    }
+
+    func testAStashInASubmoduleWhoseFolderWasDeletedByHandKeepsTheFolder() async throws {
+        let (repo, folder) = try makeWorktree()
+        try sandbox.git(["switch", "-q", "-c", "with-lib"], in: folder)
+        let lib = try addSubmodule(to: folder)
+        try write("notes.txt", in: lib)
+        try sandbox.git(["stash", "push", "-q", "--include-untracked"], in: lib)
+        try sandbox.git(["switch", "-q", "wip"], in: folder)
+        try FileManager.default.removeItem(at: lib)
+        let modules = repo.appendingPathComponent(".git/worktrees/wt-wip/modules/lib")
+        XCTAssertThrowsError(try sandbox.git(["--git-dir=.", "rev-parse", "HEAD"], in: modules), "its settings still point at the missing folder")
+        try write("new.txt", in: folder)
+
+        let found = try await confirmed(repo, folder)
+        let result = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(result, .failed(reason: "A submodule it no longer uses has unpushed commits: lib"))
+
+        try sandbox.git(["--git-dir=.", "--work-tree=.", "update-ref", "-d", "refs/stash"], in: modules)
+        let removed = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(removed, .removed)
+    }
+
+    func testAnUnusedSubmoduleInsideARegisteredOneOrAnotherUnusedOneKeepsTheFolder() async throws {
+        let (repo, folder) = try makeWorktree()
+        let lib = try addSubmodule(to: folder)
+        try sandbox.git(["switch", "-q", "-c", "with-deep"], in: lib)
+        try commitOnlyHere(in: try addSubmodule("deep", to: lib))
+        try sandbox.git(["switch", "-q", "--recurse-submodules", "main"], in: lib)
+        try sandbox.git(["branch", "-q", "-D", "with-deep"], in: lib)
+
+        let registered = try await confirmed(repo, folder)
+        let first = await WorktreeActions.remove(confirmed: registered)
+        XCTAssertEqual(first, .failed(reason: "A submodule it no longer uses has unpushed commits: lib/deep"))
+
+        try sandbox.git(["reset", "-q", "--hard", "HEAD~1"], in: folder)
+        try? FileManager.default.removeItem(at: lib)
+        let unused = try await confirmed(repo, folder)
+        let second = await WorktreeActions.remove(confirmed: unused)
+        XCTAssertEqual(second, .failed(reason: "A submodule it no longer uses has unpushed commits: lib/deep"))
+    }
+
+    // A worktree on a branch without the submodule, whose own git folder still holds the submodule's, cloned from GitHub and with nothing unpushed.
+    private func makeWorktreeWithAnUnusedSubmodule(_ name: String = "lib") async throws -> (found: WorktreeDetails, folder: URL, modules: URL) {
+        let (repo, folder) = try makeWorktree()
+        try sandbox.git(["switch", "-q", "-c", "with-lib"], in: folder)
+        _ = try addSubmodule("lib", named: name, to: folder)
+        try sandbox.git(["switch", "-q", "--recurse-submodules", "wip"], in: folder)
+        return (try await confirmed(repo, folder), folder, repo.appendingPathComponent(".git/worktrees/wt-wip/modules/\(name)"))
+    }
+
+    func testAnUnusedSubmoduleGitCantReadKeepsTheFolderAndIsNamed() async throws {
+        let (found, folder, modules) = try await makeWorktreeWithAnUnusedSubmodule("libs/one")
+        let refusal = WorktreeRemovalResult.failed(reason: "Couldn't check a submodule it no longer uses: libs/one")
+        try "[broken".write(to: modules.appendingPathComponent("config"), atomically: true, encoding: .utf8)
+        let broken = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(broken, refusal)
+
+        try FileManager.default.removeItem(at: modules.appendingPathComponent("HEAD"))
+        let headless = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(headless, refusal)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    // With changed files the removal is forced, so nothing but this check stands between the damaged git folder and being deleted.
+    func testADamagedUnusedSubmoduleIsntPassedOver() async throws {
+        let (_, folder, modules) = try await makeWorktreeWithAnUnusedSubmodule("libs/one")
+        try write("new.txt", in: folder)
+        let found = try await confirmed(sandbox.folder.appendingPathComponent("app"), folder)
+        let aside = sandbox.root.appendingPathComponent("aside")
+        for part in ["objects", "refs"] {
+            try FileManager.default.moveItem(at: modules.appendingPathComponent(part), to: aside)
+            let result = await WorktreeActions.remove(confirmed: found)
+            XCTAssertEqual(result, .failed(reason: "Couldn't check a submodule it no longer uses: libs/one"), part)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path), part)
+            try FileManager.default.moveItem(at: aside, to: modules.appendingPathComponent(part))
+        }
+        // Finder leaves its own file in any folder it has shown, and that is no submodule.
+        try write(".DS_Store", in: modules.deletingLastPathComponent())
+        let harmless = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(harmless, .removed)
+    }
+
+    // git won't take such a folder without force, whatever the submodule holds.
+    func testAHarmlessUnusedSubmoduleIsGivenAsTheReasonGitRefuses() async throws {
+        let (found, folder, _) = try await makeWorktreeWithAnUnusedSubmodule("libs/one")
+        XCTAssertEqual(WorktreeActions.removal(for: found), .clean)
+        for allowsForce in [true, false] {
+            let result = await WorktreeActions.remove(confirmed: found, allowsForce: allowsForce)
+            XCTAssertEqual(result, .failed(reason: "Git won't remove a folder that keeps a submodule it no longer uses: libs/one"))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
+        }
+    }
+
+    // Cut off at once, git may have got anywhere, so the leftover submodule isn't given as why.
+    func testARemovalThatRanOutOfTimeIsUnfinishedWhateverElseIsThere() async throws {
+        let (found, folder, _) = try await makeWorktreeWithAnUnusedSubmodule("libs/one")
+        let result = await WorktreeActions.remove(confirmed: found, timeLimit: 0)
+        XCTAssertEqual(result, .unfinished(gitSaid: "Timed out"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    func testAForcedRemovalThatLeavesFilesSaysSo() async throws {
+        let (repo, folder) = try makeWorktree()
+        let inner = folder.appendingPathComponent("inner", isDirectory: true)
+        try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
+        try write("kept.txt", in: inner)
+        let found = try await confirmed(repo, folder)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: inner.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: inner.path) }
+        let result = await WorktreeActions.remove(confirmed: found)
+        guard case .filesLeft(let gitSaid) = result else { return XCTFail("\(result)") }
+        XCTAssertTrue(gitSaid.contains("Permission denied"), gitSaid)
+        let listed = await SyncEngine.worktrees(in: repo)
+        XCTAssertEqual(listed.count, 1)
+    }
+
+    // MARK: Edits hidden from git status
+
+    // `one.txt` and `two.txt` committed on the worktree's branch, and a link to the first.
+    private func makeWorktreeWithFiles() async throws -> (repo: URL, folder: URL) {
+        let (repo, folder) = try makeWorktree()
+        for name in ["one.txt", "two.txt"] { try "line\n".write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8) }
+        try FileManager.default.createSymbolicLink(atPath: folder.appendingPathComponent("link").path, withDestinationPath: "one.txt")
+        try sandbox.git(["add", "."], in: folder)
+        try sandbox.git(["commit", "-q", "-m", "files"], in: folder)
+        return (repo, folder)
+    }
+
+    private func edit(_ name: String, in folder: URL, to text: String = "mine\n") throws {
+        try text.write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8)
+    }
+
+    func testAnEditHiddenByEitherFlagIsAChangedFile() async throws {
+        let (repo, folder) = try await makeWorktreeWithFiles()
+        for flag in ["skip-worktree", "assume-unchanged"] {
+            try sandbox.git(["update-index", "--\(flag)", "one.txt", "two.txt", "link"], in: folder)
+            let unedited = try await confirmed(repo, folder)
+            XCTAssertEqual(unedited.changes, [], flag)
+            XCTAssertEqual(WorktreeActions.removal(for: unedited), .clean, flag)
+
+            try edit("two.txt", in: folder)
+            try write("new.txt", in: folder)
+            XCTAssertEqual(try sandbox.git(["status", "--porcelain"], in: folder), "?? new.txt", flag)
+            let edited = try await confirmed(repo, folder)
+            XCTAssertEqual(edited.changes, [ChangedFile(status: "?", path: "new.txt"), ChangedFile(status: "M", path: "two.txt")], flag)
+            XCTAssertNil(edited.readError)
+            XCTAssertEqual(WorktreeActions.removal(for: edited), .withChanges, flag)
+            let result = await WorktreeActions.remove(confirmed: unedited)
+            XCTAssertEqual(result, .changed, flag)
+            try sandbox.git(["update-index", "--no-\(flag)", "one.txt", "two.txt", "link"], in: folder)
+            try edit("two.txt", in: folder, to: "line\n")
+            try FileManager.default.removeItem(at: folder.appendingPathComponent("new.txt"))
+        }
+    }
+
+    func testAFlaggedLinkIsComparedByWhereItPoints() async throws {
+        let (repo, folder) = try await makeWorktreeWithFiles()
+        try sandbox.git(["update-index", "--skip-worktree", "link", "one.txt"], in: folder)
+        let link = folder.appendingPathComponent("link")
+        try FileManager.default.removeItem(at: link)
+        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "two.txt")
+        let moved = try await confirmed(repo, folder)
+        XCTAssertEqual(moved.changes.map(\.path), ["link"])
+
+        let file = folder.appendingPathComponent("one.txt")
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createSymbolicLink(atPath: file.path, withDestinationPath: "two.txt")
+        let replaced = try await confirmed(repo, folder)
+        XCTAssertEqual(replaced.changes.map(\.path), ["link", "one.txt"])
+    }
+
+    func testAFileLeftOutByASparseCheckoutIsNoChange() async throws {
+        let (repo, folder) = try await makeWorktreeWithFiles()
+        try sandbox.git(["sparse-checkout", "set", "--no-cone", "/one.txt"], in: folder)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("two.txt").path))
+        let found = try await confirmed(repo, folder)
+        XCTAssertEqual(found.changes, [])
+        XCTAssertNil(found.readError)
+        XCTAssertEqual(WorktreeActions.removal(for: found), .clean)
+    }
+
+    // Line endings the path's settings change aren't an edit, whichever of the two the index holds.
+    func testLineEndingsAreNoHiddenEdit() async throws {
+        let (repo, folder) = try await makeWorktreeWithFiles()
+        try edit("two.txt", in: folder, to: "line\r\n")
+        try sandbox.git(["commit", "-q", "-a", "-m", "endings"], in: folder)
+        try sandbox.git(["config", "core.autocrlf", "true"], in: repo)
+        try sandbox.git(["update-index", "--skip-worktree", "one.txt", "two.txt"], in: folder)
+        try edit("one.txt", in: folder, to: "line\r\n")
+        let same = try await confirmed(repo, folder)
+        XCTAssertEqual(same.changes, [])
+        try edit("one.txt", in: folder, to: "mine\r\n")
+        let edited = try await confirmed(repo, folder)
+        XCTAssertEqual(edited.changes.map(\.path), ["one.txt"])
+    }
+
+    func testAFileStagedAndEditedBehindAFlagIsListedOnce() async throws {
+        let (repo, folder) = try await makeWorktreeWithFiles()
+        try edit("one.txt", in: folder)
+        try sandbox.git(["add", "one.txt"], in: folder)
+        try sandbox.git(["update-index", "--assume-unchanged", "one.txt"], in: folder)
+        try edit("one.txt", in: folder, to: "again\n")
+        let found = try await confirmed(repo, folder)
+        XCTAssertEqual(found.changes, [ChangedFile(status: "M", path: "one.txt")])
+    }
+
+    func testAFlaggedFileThatCantBeReadMakesTheFolderUnreadable() async throws {
+        let (repo, folder) = try await makeWorktreeWithFiles()
+        let file = folder.appendingPathComponent("one.txt")
+        try sandbox.git(["update-index", "--skip-worktree", "one.txt"], in: folder)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        let found = try await confirmed(repo, folder)
+        XCTAssertNotNil(found.readError)
+    }
+
+    func testLookingForHiddenEditsStopsWhenTheTimeIsUp() async throws {
+        let (_, folder) = try await makeWorktreeWithFiles()
+        let found = await RepoInspector.hiddenEdits(in: folder, until: Date())
+        XCTAssertEqual(found.failure, "Timed out")
+    }
+
+    func testLookingForHiddenEditsIsOneCallWhenNothingIsFlagged() async throws {
+        let (_, folder) = try await makeWorktreeWithFiles()
+        let trace = try GitTrace(in: sandbox.root)
+        defer { Git.environment["GIT_TRACE2_EVENT"] = nil }
+        let found = await RepoInspector.hiddenEdits(in: folder)
+        XCTAssertEqual(found.files, [])
+        XCTAssertNil(found.failure)
+        XCTAssertEqual(try trace.commands().map(\.arguments.first), ["ls-files"])
+    }
+
+    // Taken out of the folder but still registered, so the submodule warning covers it.
+    func testARegisteredSubmoduleThatIsntCheckedOutIsNotCalledUnused() async throws {
+        let (repo, folder) = try makeWorktree()
+        try commitOnlyHere(in: try addSubmodule("vendor/lib", named: "libs/one", to: folder))
+        try sandbox.git(["submodule", "--quiet", "deinit", "-f", "vendor/lib"], in: folder)
+        let found = try await confirmed(repo, folder)
+        XCTAssertTrue(found.hasSubmodules)
+        let result = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(result, .removed)
+    }
+
+    func testARegisteredSubmoduleKeepsItsWarningAndCanStillBeRemoved() async throws {
+        let (repo, folder) = try makeWorktree()
+        let lib = try addSubmodule(to: folder)
+        try "draft".write(to: lib.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        let found = try await confirmed(repo, folder)
+        XCTAssertTrue(found.hasSubmodules)
+        XCTAssertEqual(WorktreeActions.removal(for: found), .withChanges)
+        let result = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(result, .removed)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    func testARepoThatCantBeReadKeepsTheFolderAndSaysSo() async throws {
+        let (repo, folder) = try makeWorktree()
+        try ignore(".claude/", in: repo)
+        let broken = folder.appendingPathComponent(".claude/broken/.git")
+        try FileManager.default.createDirectory(at: broken, withIntermediateDirectories: true)
+        let found = try await confirmed(repo, folder)
+        let result = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(result, .failed(reason: WorktreeRemoval.notSearched))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: broken.path))
+    }
+
+    func testRemovalThatWouldNeedForceIsRefusedWhenForceIsNotAllowed() async throws {
+        let (repo, folder) = try makeWorktree()
+        let clean = try await confirmed(repo, folder)
+        let file = folder.appendingPathComponent("new.txt")
+        try "edit".write(to: file, atomically: true, encoding: .utf8)
+        let withChanges = try await confirmed(repo, folder)
+        XCTAssertEqual(WorktreeActions.removal(for: withChanges), .withChanges)
+
+        let refused = await WorktreeActions.remove(confirmed: withChanges, allowsForce: false)
+        XCTAssertEqual(refused, .changed)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "edit")
+
+        try FileManager.default.removeItem(at: file)
+        let removed = await WorktreeActions.remove(confirmed: clean, allowsForce: false)
+        XCTAssertEqual(removed, .removed)
+    }
+
+    // MARK: A rebase in progress
+
+    func testAWorktreePausedInARebaseReadsAsCleanButIsKept() async throws {
+        let (repo, folder) = try makeWorktree()
+        try sandbox.pauseRebase(in: folder)
+
+        let found = try await confirmed(repo, folder)
+        XCTAssertEqual(found.worktree.branch, WorktreeActions.detached)
+        XCTAssertEqual(found.changes, [])
+        XCTAssertNil(found.readError)
+        XCTAssertTrue(found.isRebasing)
+        XCTAssertEqual(WorktreeActions.removal(for: found), .blocked(reason: WorktreeRemoval.rebasing))
+        let result = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(result, .failed(reason: WorktreeRemoval.rebasing))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
+
+        try sandbox.git(["rebase", "--abort"], in: folder)
+        let after = try await confirmed(repo, folder)
+        XCTAssertFalse(after.isRebasing)
+        XCTAssertEqual(WorktreeActions.removal(for: after), .clean)
+    }
+
+    func testAWorktreeWhoseRebaseRecordCantBeReadIsKept() async throws {
+        let (repo, folder) = try makeWorktree()
+        try sandbox.pauseRebase(in: folder)
+        let headName = repo.appendingPathComponent(".git/worktrees/wt-wip/rebase-merge/head-name")
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: headName.path)
+        unreadable.append(headName)
+
+        let found = try await confirmed(repo, folder)
+        XCTAssertFalse(found.isRebasing)
+        XCTAssertEqual(WorktreeActions.removal(for: found), .blocked(reason: "Couldn't tell if it's in the middle of a rebase"))
+        let refused = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(refused, .failed(reason: WorktreeRemoval.rebaseUnknown))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
+    }
+
     private func prunableWorktree(_ name: String) throws -> (repo: URL, details: WorktreeDetails) {
         try sandbox.makeRemote(name, commits: 2)
         let repo = try sandbox.clone(name)
@@ -264,7 +822,7 @@ final class WorktreeActionsTests: XCTestCase {
         try sandbox.git(["worktree", "add", "-q", "-b", "wip", folder.path], in: repo)
         try FileManager.default.removeItem(at: folder)
         let entry = Worktree(path: gitPath(folder), branch: "wip", prunable: true)
-        return (repo, WorktreeDetails(repoName: name, repoPath: repo.path, worktree: entry, changes: [], ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: true, lastCommit: nil, driveConnected: true, readError: nil, folderCheck: .gone))
+        return (repo, WorktreeDetails(repoName: name, repoPath: repo.path, worktree: entry, changes: [], ignored: [], hasSubmodules: false, headIsKept: true, lastCommit: nil, driveConnected: true, readError: nil, folderCheck: .gone))
     }
 
     // The path as git lists it, with the temporary folder's symlinks resolved.
@@ -275,7 +833,7 @@ final class WorktreeActionsTests: XCTestCase {
     }
 
     private func with(driveConnected: Bool, _ source: WorktreeDetails) -> WorktreeDetails {
-        WorktreeDetails(repoName: source.repoName, repoPath: source.repoPath, worktree: source.worktree, changes: source.changes, ignoredCount: source.ignoredCount, firstIgnored: source.firstIgnored, hasSubmodules: source.hasSubmodules, headIsKept: source.headIsKept, lastCommit: source.lastCommit, driveConnected: driveConnected, readError: source.readError, inspected: source.inspected, folderCheck: source.folderCheck)
+        WorktreeDetails(repoName: source.repoName, repoPath: source.repoPath, worktree: source.worktree, changes: source.changes, ignored: source.ignored, hasSubmodules: source.hasSubmodules, headIsKept: source.headIsKept, lastCommit: source.lastCommit, driveConnected: driveConnected, readError: source.readError, inspected: source.inspected, folderCheck: source.folderCheck)
     }
 
     func testCleanUpStaleSkipsDisconnectedDrive() async throws {
@@ -300,7 +858,7 @@ final class WorktreeActionsTests: XCTestCase {
             let folder = sandbox.root.appendingPathComponent("gone-\(name)")
             try sandbox.git(["worktree", "add", "-q", "-b", name, folder.path], in: repo)
             try FileManager.default.removeItem(at: folder)
-            entries.append(WorktreeDetails(repoName: "mixed", repoPath: repo.path, worktree: Worktree(path: gitPath(folder), branch: name, prunable: true), changes: [], ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: true, lastCommit: nil, driveConnected: connected, readError: nil, folderCheck: .gone))
+            entries.append(WorktreeDetails(repoName: "mixed", repoPath: repo.path, worktree: Worktree(path: gitPath(folder), branch: name, prunable: true), changes: [], ignored: [], hasSubmodules: false, headIsKept: true, lastCommit: nil, driveConnected: connected, readError: nil, folderCheck: .gone))
         }
         let count = await WorktreeActions.cleanUpStale(entries) { !$0.hasSuffix("gone-away") }
         XCTAssertEqual(count.cleared, 1)
@@ -327,7 +885,7 @@ final class WorktreeActionsTests: XCTestCase {
         try FileManager.default.removeItem(at: locked)
         let lockedEntry = WorktreeDetails(
             repoName: "kept", repoPath: stale.repo.path, worktree: Worktree(path: gitPath(locked), branch: "kept-locked", locked: "", prunable: true),
-            changes: [], ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: true, lastCommit: nil, driveConnected: true, readError: nil, folderCheck: .gone
+            changes: [], ignored: [], hasSubmodules: false, headIsKept: true, lastCommit: nil, driveConnected: true, readError: nil, folderCheck: .gone
         )
 
         let count = await WorktreeActions.cleanUpStale([stale.details, lockedEntry]) { _ in true }
@@ -628,11 +1186,11 @@ final class WorktreeActionsTests: XCTestCase {
     }
 
     private func with(headIsKept: Bool, _ source: WorktreeDetails) -> WorktreeDetails {
-        WorktreeDetails(repoName: source.repoName, repoPath: source.repoPath, worktree: source.worktree, changes: source.changes, ignoredCount: source.ignoredCount, firstIgnored: source.firstIgnored, hasSubmodules: source.hasSubmodules, headIsKept: headIsKept, lastCommit: source.lastCommit, driveConnected: source.driveConnected, readError: source.readError, inspected: source.inspected, folderCheck: source.folderCheck)
+        WorktreeDetails(repoName: source.repoName, repoPath: source.repoPath, worktree: source.worktree, changes: source.changes, ignored: source.ignored, hasSubmodules: source.hasSubmodules, headIsKept: headIsKept, lastCommit: source.lastCommit, driveConnected: source.driveConnected, readError: source.readError, inspected: source.inspected, folderCheck: source.folderCheck)
     }
 
     private func with(folderCheck: FolderCheck, _ source: WorktreeDetails) -> WorktreeDetails {
-        WorktreeDetails(repoName: source.repoName, repoPath: source.repoPath, worktree: source.worktree, changes: source.changes, ignoredCount: source.ignoredCount, firstIgnored: source.firstIgnored, hasSubmodules: source.hasSubmodules, headIsKept: source.headIsKept, lastCommit: source.lastCommit, driveConnected: source.driveConnected, readError: source.readError, inspected: source.inspected, folderCheck: folderCheck)
+        WorktreeDetails(repoName: source.repoName, repoPath: source.repoPath, worktree: source.worktree, changes: source.changes, ignored: source.ignored, hasSubmodules: source.hasSubmodules, headIsKept: source.headIsKept, lastCommit: source.lastCommit, driveConnected: source.driveConnected, readError: source.readError, inspected: source.inspected, folderCheck: folderCheck)
     }
 
     func testTheTabRemoveWorktreeAndRestoreShowTheSameStateForEachEntry() async throws {

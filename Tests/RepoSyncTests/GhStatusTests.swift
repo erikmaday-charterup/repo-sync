@@ -181,6 +181,27 @@ final class GhStatusTests: XCTestCase {
         XCTAssertTrue(guidance.isOffline)
     }
 
+    func testOfflineDuringAPauseDoesNotPromiseASync() throws {
+        let guidance = try XCTUnwrap(AccessGuidance.make(
+            folderMissing: false, access: .unreachable(detail: "Could not resolve host"),
+            problem: nil, overHTTPS: true, reachability: .offline, isPaused: true
+        ))
+        XCTAssertEqual(guidance.message, "Offline. Scheduled syncs are paused.")
+        XCTAssertEqual(guidance.message, AccessGuidance.offlinePaused)
+        XCTAssertTrue(guidance.isQuiet)
+        XCTAssertTrue(guidance.isOffline)
+    }
+
+    func testOfflineOnAHotspotKeepsTheOfflineText() throws {
+        let guidance = try XCTUnwrap(AccessGuidance.make(
+            folderMissing: false, access: .unreachable(detail: "Could not resolve host"),
+            problem: nil, overHTTPS: true, reachability: .offline, isHeld: true
+        ))
+        XCTAssertEqual(guidance.message, AccessGuidance.offline)
+        XCTAssertTrue(guidance.isQuiet)
+        XCTAssertTrue(guidance.isOffline)
+    }
+
     // Online but GitHub doesn't answer: quiet while retrying, then a failure with a step to take.
     func testGitHubNotAnsweringWhileOnlineSaysSoThenGoesLoud() throws {
         let retrying = try XCTUnwrap(AccessGuidance.make(

@@ -1,36 +1,31 @@
+import AppKit
 import SwiftUI
 
 struct WelcomeStep: View {
+    private static let iconSize: CGFloat = 44
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Image(systemName: "square.stack.3d.down.right")
-                .font(.system(size: 34))
-                .foregroundStyle(.secondary)
-                .padding(.bottom, 6)
-            StepTitle("Every repo, always current")
-            StepBody("Repo Sync clones your team's GitHub repos and keeps their main branch up to date every hour. It never touches your branches or uncommitted work.")
-            StepBody("Setup takes about two minutes, plus however long the first clone takes.")
+        VStack(alignment: .leading, spacing: 0) {
+            Image(nsImage: NSApp?.applicationIconImage ?? NSImage())
+                .resizable()
+                .frame(width: Self.iconSize, height: Self.iconSize)
+                .padding(.leading, -3)
+                .padding(.bottom, 12)
+                .accessibilityHidden(true)
+            Text("Every repo, always current").text(.hero, .semibold).padding(.bottom, 8).accessibilityAddTraits(.isHeader)
+            StepLead(Text("Repo Sync clones your team's GitHub repos and keeps their main branch up to date every hour. It never touches your branches or uncommitted work."))
+                .padding(.bottom, 10)
+            StepLead(Text("Setup takes about two minutes, plus the first clone."))
         }
+        .frame(width: OnboardingLayout.welcomeWidth, alignment: .leading)
+        .padding(.top, 18)
     }
 }
 
 struct ChecklistStep: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            StepTitle("Checking your Mac")
-            StepBody("Repo Sync needs git and GitHub's gh tool, and borrows gh's login. It never changes their setup. It shows you what to run instead.")
-            StepBox(padding: 0) {
-                VStack(spacing: 0) {
-                    ForEach(SetupItem.allCases) { item in
-                        if item != SetupItem.allCases.first {
-                            RowDivider(inset: 14)
-                        }
-                        ChecklistRow(item: item)
-                    }
-                }
-                .padding(.vertical, 2)
-            }
-            .padding(.top, 4)
+        StepPage("Checking your Mac", lead: "Repo Sync needs git and GitHub's gh tool, and borrows gh's login. It shows you what to run and never changes their setup.") {
+            StepList { ForEach(SetupItem.allCases) { ChecklistRow(item: $0) } }
         }
     }
 }
@@ -42,61 +37,41 @@ private struct ChecklistRow: View {
     let item: SetupItem
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            icon.frame(width: 18)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(title)
-                        .font(.system(size: 13, weight: state == .failed ? .medium : .regular))
-                        .foregroundStyle(state == .passed || state == .failed ? .primary : .secondary)
-                    Spacer(minLength: 8)
-                    if state == .passed, item == .git, let version = onboarding.setup?.gitVersion {
-                        Text("Version \(version)").font(.system(size: 12)).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 0) {
+            LineRule()
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                mark.frame(width: 14)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).text(.body, state == .failed ? .medium : .regular, state == .passed || state == .failed ? Palette.ink : Palette.ink3)
+                    if state == .failed {
+                        Text(detail).text(.small, .regular, Palette.ink2).fixedSize(horizontal: false, vertical: true)
+                        action.padding(.top, 4)
                     }
                 }
-                if state == .failed {
-                    Text(detail).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    action.padding(.top, 2)
-                }
+                Spacer(minLength: 8)
+                Text(note).text(.small, .regular, Palette.ink3).monospacedDigit()
             }
+            .padding(.vertical, 9)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .accessibilityElement(children: .contain)
     }
 
-    private var state: SetupItemState? {
-        onboarding.setup?.state(of: item)
-    }
+    private var state: SetupItemState? { onboarding.setup?.state(of: item) }
 
-    @ViewBuilder private var icon: some View {
-        iconMark.animatingStatus(on: state)
-    }
-
-    @ViewBuilder private var iconMark: some View {
-        if let state {
-            Image(systemName: Self.symbol(for: state))
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(Self.color(for: state))
-                .symbolReplace()
-                .statusCrossfade()
-        } else {
-            ProgressView().controlSize(.mini).statusCrossfade()
-        }
-    }
-
-    private static func symbol(for state: SetupItemState) -> String {
+    @ViewBuilder private var mark: some View {
         switch state {
-        case .passed: return "checkmark.circle.fill"
-        case .failed: return "exclamationmark.circle.fill"
-        case .waiting: return "circle"
+        case .passed: GlyphIcon(.check).foregroundStyle(Palette.success).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
+        case .failed: KeySquare(color: Palette.amber)
+        case .waiting: Color.clear.frame(height: 1)
+        case nil: ProgressView().controlSize(.mini)
         }
     }
 
-    private static func color(for state: SetupItemState) -> Color {
+    private var note: String {
         switch state {
-        case .passed: return .green
-        case .failed: return .orange
-        case .waiting: return Color(nsColor: .tertiaryLabelColor)
+        case .passed: return item == .git ? onboarding.setup?.gitVersion ?? "" : ""
+        case .waiting: return "Waiting"
+        case .failed, nil: return ""
         }
     }
 
@@ -117,11 +92,11 @@ private struct ChecklistRow: View {
     @ViewBuilder private var action: some View {
         switch item {
         case .git:
-            Button("Install git") { onboarding.installGit() }.controlSize(.small)
+            TextButton(title: "Install git") { onboarding.installGit() }
         case .gh:
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 if let command = item.command { CopyableCommand(command: command) }
-                Link("cli.github.com", destination: Self.ghSite).font(.system(size: 12))
+                TextButton(title: "cli.github.com") { NSWorkspace.shared.open(Self.ghSite) }
             }
         case .ghLogin, .gitLogin:
             if let command = item.command { CopyableCommand(command: command) }

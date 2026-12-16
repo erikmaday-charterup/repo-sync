@@ -34,6 +34,24 @@ extension AppModel {
         history = runs
     }
 
+    func loadActionHistory() {
+        let url = actionHistoryStore.url
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        guard let data = try? Data(contentsOf: url) else { return moveUnopenable(url) }
+        guard let runs = ActionHistoryStore.runs(in: data) else {
+            return keepUnreadable(data, of: url, what: url.lastPathComponent, startedWith: "without it")
+        }
+        actionHistory = runs
+    }
+
+    func saveActionHistory() {
+        do {
+            try actionHistoryStore.save(actionHistory)
+        } catch {
+            log("Couldn't save \(actionHistoryStore.url.lastPathComponent): \(Self.describe(error))")
+        }
+    }
+
     // A state.json that's there but can't be read, or whose clone records can't, holds cloning. So does one that's gone while
     // settings saved before this launch say an org clones; a new install or an update from 1.0.1 has none saved yet.
     func loadState(sourcesWereSaved: Bool) {
@@ -43,7 +61,7 @@ extension AppModel {
             return holdCloning(salvaging: nil)
         }
         guard let data = try? Data(contentsOf: stateURL) else {
-            moveUnopenableState()
+            moveUnopenable(stateURL)
             return holdCloning(salvaging: nil)
         }
         guard let state = try? JSONDecoder().decode(PersistedState.self, from: data) else {
@@ -89,11 +107,11 @@ extension AppModel {
 
     // A file that can't be opened, like one whose permissions changed, may be fine once they're fixed, so it's moved aside, not replaced.
     // Moving needs only the folder to be writable.
-    private func moveUnopenableState() {
-        let copy = unreadableCopy(of: stateURL)
-        let moved = (try? FileManager.default.moveItem(at: stateURL, to: copy)) != nil
-        log(moved ? "Couldn't open state.json, so it was moved aside as \(copy.lastPathComponent) and the app started without it"
-            : "Couldn't open state.json or move it aside, so the next save replaces it")
+    private func moveUnopenable(_ url: URL) {
+        let copy = unreadableCopy(of: url)
+        let moved = (try? FileManager.default.moveItem(at: url, to: copy)) != nil
+        log(moved ? "Couldn't open \(url.lastPathComponent), so it was moved aside as \(copy.lastPathComponent) and the app started without it"
+            : "Couldn't open \(url.lastPathComponent) or move it aside, so the next save replaces it")
     }
 
     // Without the clone records a deleted repo looks new, so the orgs that clone wait for Choose repos. Meanwhile every repo the
