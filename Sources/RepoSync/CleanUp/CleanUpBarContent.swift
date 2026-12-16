@@ -18,11 +18,13 @@ struct CleanUpBarContent: Equatable {
     // A ticked row's folder is still being read.
     let isReading: Bool
 
-    static func make(ticked: [CleanUpItem], hidden: Int) -> CleanUpBarContent {
+    // `named` is the only row it's about, when it was asked from that row's menu.
+    static func make(ticked: [CleanUpItem], hidden: Int, named: CleanUpItem? = nil) -> CleanUpBarContent {
         guard !ticked.isEmpty else {
             return CleanUpBarContent(hint: CleanUpCopy.nothingTicked, button: nil, warning: nil, hiddenNote: nil, question: nil, isReading: false)
         }
-        let delete = CleanUpCopy.delete(branches: ticked.filter { $0.branch != nil }.count, folders: ticked.filter { $0.folder != nil }.count)
+        let delete = named.map(CleanUpCopy.delete)
+            ?? CleanUpCopy.delete(branches: ticked.filter { $0.branch != nil }.count, folders: ticked.filter { $0.folder != nil }.count)
         // A ready row's changes are all on the default branch, whatever its own commits are called.
         let unsettled = ticked.filter { $0.reason.group != .ready }
         let onlyHere = CommitCount(unsettled.map { ($0.onlyHereCommits, $0.isOnlyHereCounted) })
@@ -66,13 +68,21 @@ struct CleanUpQuestion: Equatable {
     // Asked from one row's menu, so the other ticks have no part in it.
     var isAboutOneRow = false
 
-    var content: CleanUpBarContent { CleanUpBarContent.make(ticked: items, hidden: 0) }
+    var isNeeded: Bool { content(hidden: 0).question != nil }
+    var isReading: Bool { content(hidden: 0).isReading }
+
+    func content(hidden: Int) -> CleanUpBarContent {
+        CleanUpBarContent.make(ticked: items, hidden: hidden, named: isAboutOneRow ? items.first : nil)
+    }
 
     // The same question about what's there now, or nil when nothing is left to ask about.
     func following(_ ticks: CleanUpTicks, in items: [CleanUpItem]) -> CleanUpQuestion? {
-        let ids = Set(self.items.map(\.id))
-        let now = isAboutOneRow ? items.filter { ids.contains($0.id) && $0.canBeTicked } : ticks.ticked(in: items)
+        let now = isAboutOneRow ? items.filter(isStillAbout) : ticks.ticked(in: items)
         let question = CleanUpQuestion(items: now, isAboutOneRow: isAboutOneRow)
-        return question.content.question == nil ? nil : question
+        return question.isNeeded ? question : nil
+    }
+
+    private func isStillAbout(_ item: CleanUpItem) -> Bool {
+        items.contains { $0.id == item.id && $0.tip == item.tip && $0.reason.group == item.reason.group } && item.canBeTicked && !item.needsFolderCheck
     }
 }

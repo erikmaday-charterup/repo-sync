@@ -256,7 +256,8 @@ struct RowClick: NSViewRepresentable {
 
         @objc private func clicked(_ table: NSTableView) {
             action.map { _ = NSApp.sendAction($0, to: target, from: table) }
-            guard let event = NSApp.currentEvent, event.clickCount == 1, event.modifierFlags.isDisjoint(with: Self.notPlain), table.clickedRow >= 0 else { return }
+            guard let event = NSApp.currentEvent, Press(event) == .click(count: 1), event.modifierFlags.isDisjoint(with: Self.notPlain),
+                  table.clickedRow >= 0 else { return }
             table.rowView(atRow: table.clickedRow, makeIfNecessary: false).flatMap(Self.finder)?.action?()
         }
 
@@ -265,7 +266,7 @@ struct RowClick: NSViewRepresentable {
         }
 
         private static func finder(in view: NSView) -> Finder? {
-            view as? Finder ?? view.subviews.lazy.compactMap { finder(in: $0) }.first
+            view as? Finder ?? view.subviews.lazy.compactMap { Self.finder(in: $0) }.first
         }
     }
 }

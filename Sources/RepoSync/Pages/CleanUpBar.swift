@@ -6,8 +6,8 @@ struct CleanUpBar: View {
     // Nil while nothing is being asked.
     let asking: CleanUpBarContent?
     let isBusy: Bool
-    let delete: () -> Void
-    let confirm: () -> Void
+    let delete: (Press) -> Void
+    let confirm: (Press) -> Void
     let cancel: () -> Void
     @FocusState private var isCancelFocused: Bool
     @AccessibilityFocusState private var isCancelSpoken: Bool
@@ -15,7 +15,7 @@ struct CleanUpBar: View {
     var body: some View {
         Group {
             if let asking, let question = asking.question {
-                ask(question, warning: asking.warning, delete: asking.button ?? "").transition(.opacity)
+                ask(question, of: asking).transition(.opacity)
             } else {
                 summary.transition(.opacity)
             }
@@ -30,27 +30,33 @@ struct CleanUpBar: View {
         HStack(spacing: 12) {
             if let hint = content.hint { Text(hint).text(.small, .regular, Palette.ink3) }
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 14) { notes }
-                VStack(alignment: .leading, spacing: 3) { notes }
+                HStack(spacing: 14) { notes(content) }
+                VStack(alignment: .leading, spacing: 3) { notes(content) }
             }
             Spacer(minLength: 0)
             if let button = content.button {
-                Button(button, action: delete).buttonStyle(.pill).disabled(isBusy || content.isReading)
+                deleteButton(button, delete).buttonStyle(.pill).disabled(isBusy || content.isReading)
             }
         }
         .frame(minHeight: Glass.controlHeight)
     }
 
-    @ViewBuilder private var notes: some View {
+    // VoiceOver's press has its own action, since the app's current event is still whatever the mouse did last.
+    private func deleteButton(_ title: String, _ action: @escaping (Press) -> Void) -> some View {
+        Button(title) { action(Press(NSApp.currentEvent)) }.accessibilityAction { action(.key) }
+    }
+
+    @ViewBuilder private func notes(_ content: CleanUpBarContent) -> some View {
         if let warning = content.warning { MarkedText(text: warning, mark: .attention) }
         if let hidden = content.hiddenNote { Text(hidden).text(.small, .regular, Palette.ink3).monospacedDigit().lineLimit(1) }
     }
 
-    private func ask(_ question: CleanUpBarContent.Question, warning: String?, delete: String) -> some View {
+    private func ask(_ question: CleanUpBarContent.Question, of content: CleanUpBarContent) -> some View {
         HStack(alignment: .bottom, spacing: 20) {
             VStack(alignment: .leading, spacing: 5) {
-                Text(question.title).text(.body, .medium).accessibilityAddTraits(.isHeader)
-                if let warning { MarkedText(text: warning, mark: .attention) }
+                Text(LineBreaks.keepingNamesWhole(question.title)).text(.body, .medium).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                notes(content)
                 Text(question.details.joined(separator: " ")).text(.small, .regular, Palette.ink2).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
@@ -60,7 +66,7 @@ struct CleanUpBar: View {
                     .keyboardShortcut(.cancelAction)
                     .focused($isCancelFocused)
                     .accessibilityFocused($isCancelSpoken)
-                Button(CleanUpCopy.delete, action: confirm).buttonStyle(.pill(.destructive)).disabled(isBusy).accessibilityLabel(delete)
+                deleteButton(CleanUpCopy.delete, confirm).buttonStyle(.pill(.destructive)).disabled(isBusy).accessibilityLabel(content.button ?? CleanUpCopy.delete)
             }
         }
         .onAppear {

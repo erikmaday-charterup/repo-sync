@@ -41,13 +41,14 @@ final class CleanUpListTests: XCTestCase {
     // MARK: Words
 
     func testTheQuietLineAboveTheList() {
-        func note(_ items: [CleanUpItem], canAsk: Bool = true, startedEmpty: Bool = true) -> String? {
-            CleanUpCopy.note(items, canAskGitHub: canAsk, startedEmpty: startedEmpty)
+        func note(_ items: [CleanUpItem], canAsk: Bool = true, startedEmpty: Bool = true, hasTicks: Bool = false) -> String? {
+            CleanUpCopy.note(items, canAskGitHub: canAsk, startedEmpty: startedEmpty, hasTicks: hasTicks)
         }
         XCTAssertNil(note([ready, inUse]))
         XCTAssertEqual(note([unmerged, inUse]), "Nothing is ready to delete.")
         XCTAssertEqual(note([ready], canAsk: false), "Pull requests weren't checked, so nothing is ticked.")
         XCTAssertEqual(note([unmerged], canAsk: false), "Pull requests weren't checked, so nothing is ticked.")
+        XCTAssertEqual(note([ready], canAsk: false, hasTicks: true), "Pull requests weren't checked.")
         XCTAssertNil(note([ready], canAsk: false, startedEmpty: false), "rows ticked before the connection went stay ticked")
         XCTAssertNil(note([]))
         XCTAssertNil(note([], canAsk: false))

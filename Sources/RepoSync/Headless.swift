@@ -494,6 +494,10 @@ enum Headless {
         render("clean-up-filtered", page(query: "web"))
         render("clean-up-question", page(sample.asking(about: [])))
         render("clean-up-question-commits", page(sample.asking(about: [sample.cache, sample.offline])))
+        render("clean-up-question-filtered", page(sample.asking(about: [sample.cache, sample.offline]), query: "web"))
+        render("clean-up-question-one", page(sample.session {
+            $0 = $0.asking(about: CleanUpQuestion(items: [sample.items[0]], isAboutOneRow: true), by: .key, isBusy: false, now: Date()).session
+        }))
         render("main-branch-cleanup", MenuPanel())
 
         // Fewer rows, so what these two are about is in view.
@@ -614,10 +618,8 @@ enum Headless {
 
         func asking(about extra: [CleanUpItem], in items: [CleanUpItem]? = nil) -> CleanUpSession {
             let items = items ?? self.items
-            return session(of: items) { session in
-                session.ticks = extra.reduce(session.ticks) { $0.toggling([$1.id], in: items) }
-                session.question = CleanUpQuestion(items: session.ticks.ticked(in: items))
-            }
+            let chosen = session(of: items) { $0.ticks = extra.reduce($0.ticks) { $0.toggling([$1.id], in: items) } }
+            return chosen.asking(about: CleanUpQuestion(items: chosen.ticks.ticked(in: items)), by: .key, isBusy: false, now: now).session
         }
 
         var deleted: [DeletedBranch] {
@@ -979,7 +981,7 @@ enum Headless {
 
         var statusesAfterRun: [RepoStatus] {
             let outcomes: [String: RepoOutcome] = [
-                "pricing": .skipped(reason: "Uncommitted changes on main", behind: 3), "build-cache": .pulled(commits: 2), "docs-site": .pulled(commits: 1)
+                "help-center": .skipped(reason: "Uncommitted changes on main", behind: 3), "build-cache": .pulled(commits: 2), "docs-site": .pulled(commits: 1)
             ]
             return liveAfterRun.map { RepoStatus(name: $0.name, path: $0.path, outcome: outcomes[$0.name] ?? .current, lastPulled: lastSync) }
         }
@@ -1021,7 +1023,7 @@ enum Headless {
             let stashes = (1...10).map { index in
                 stash(names[index], "feature/\(names[index])-cleanup", hash: "b\(index)", hoursAgo: Double(index * 20), files: ["src/main.swift"])
             }
-            let statuses = ["billing-service", "pricing", "reporting"].map { name in
+            let statuses = ["billing-service", "help-center", "reporting"].map { name in
                 RepoStatus(name: name, path: path(name), outcome: .skipped(reason: "Uncommitted changes on main", behind: 2), lastPulled: nil)
             }
             let ready = names.map { BackToMainItem(name: $0, path: path($0), branch: "feature/\($0)-cleanup", defaultBranch: "main", status: .ready) }
@@ -1755,14 +1757,14 @@ enum Headless {
         "admin-portal", "api-gateway", "billing-service", "booking-widget", "web-app", "build-cache",
         "search-index", "notifications-api", "user-service", "data-warehouse", "mobile-app",
         "mobile-config", "email-templates", "feature-flags", "auth-service", "infra-terraform", "invoice-exports",
-        "storefront", "notifications", "docs-site", "payments", "pricing", "search-service", "reporting",
+        "storefront", "notifications", "docs-site", "payments", "help-center", "search-service", "reporting",
         "job-scheduler", "sdk-core", "sdk-tools", "realtime-gateway", "support-tools", "task-runner"
     ]
 
     private static func sampleHistory() -> [SyncRun] {
         let now = Date()
         func ago(_ hours: Double) -> Date { now.addingTimeInterval(-hours * 3600) }
-        let skipped = [SkippedRepo(name: "pricing", reason: "Uncommitted changes on main", behind: 3)]
+        let skipped = [SkippedRepo(name: "help-center", reason: "Uncommitted changes on main", behind: 3)]
         return [
             SyncRun(started: ago(0.2), duration: 8, trigger: .manual, repoCount: 78,
                     pulled: [
@@ -1783,7 +1785,7 @@ enum Headless {
             SyncRun(started: ago(4), duration: 9, trigger: .schedule, repoCount: 78,
                     pulled: [PulledRepo(name: "realtime-gateway", count: 5, commits: [])]),
             SyncRun(started: ago(26), duration: 8, trigger: .schedule, repoCount: 78,
-                    pulled: [PulledRepo(name: "pricing", count: 2, commits: [])]),
+                    pulled: [PulledRepo(name: "help-center", count: 2, commits: [])]),
             SyncRun(started: ago(27), duration: 8, trigger: .schedule, repoCount: 78),
             SyncRun(started: ago(24 * 6), duration: 9, trigger: .schedule, repoCount: 78,
                     skipped: skipped, failed: [FailedRepo(name: "billing-service", reason: "Timed out after 60 seconds")]),

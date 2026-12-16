@@ -1,0 +1,110 @@
+import Foundation
+
+// What the page holds until the window closes, so a visit to another page loses nothing.
+struct CleanUpSession {
+    // `subjects` is nil when git couldn't read them.
+    struct Commits {
+        let tip: String
+        let unmerged: Int
+        let subjects: [String]?
+
+        func areOf(_ item: CleanUpItem) -> Bool {
+            tip == item.tip && unmerged == item.unmergedCommits
+        }
+    }
+
+    // What a press leads to: the session after it, and what to delete now.
+    struct Step {
+        let session: CleanUpSession
+        var deletes: [CleanUpItem] = []
+    }
+
+    // A click this soon after the question appears or changes was made before anyone could read it.
+    static let readingTime: TimeInterval = 0.5
+
+    var ticks = CleanUpTicks()
+    // Rows showing their commits.
+    var opened = Set<String>()
+    var commits: [String: Commits] = [:]
+    var showsInUse = false
+    private(set) var question: CleanUpQuestion?
+    private var askedAt = Date.distantPast
+    // The row whose folder is being read before it's asked about.
+    private var awaited: String?
+
+    func commits(of item: CleanUpItem) -> OpenedCommits? {
+        guard opened.contains(item.id), item.canOpen, let read = commits[item.id], read.areOf(item) else { return nil }
+        return OpenedCommits(subjects: read.subjects, of: item)
+    }
+
+    // MARK: The bar
+
+    // A result says enough by itself until something is ticked again.
+    func showsBar(_ items: [CleanUpItem], hasResult: Bool) -> Bool {
+        guard question == nil else { return true }
+        return hasResult ? !ticks.ticked(in: items).isEmpty : items.contains(where: \.canBeTicked)
+    }
+
+    func asking(under list: CleanUpList) -> CleanUpBarContent? {
+        question.map { $0.content(hidden: $0.isAboutOneRow ? 0 : list.hidden(of: $0.items)) }
+    }
+
+    func spokenQuestion(under list: CleanUpList) -> String? {
+        asking(under: list).flatMap(CleanUpCopy.spokenQuestion)
+    }
+
+    // MARK: Deleting
+
+    func asking(about question: CleanUpQuestion, by press: Press, isBusy: Bool, now: Date) -> Step {
+        guard !isBusy, !press.isLaterClick, !question.isReading else { return Step(session: self) }
+        return question.isNeeded ? Step(session: showing(question, now: now)) : Step(session: self, deletes: question.items)
+    }
+
+    // Deletes only what the question says. When that has changed, the question as it is now takes its place.
+    func confirming(by press: Press, in items: [CleanUpItem], isBusy: Bool, now: Date) -> Step {
+        guard !isBusy, let question, !press.isLaterClick else { return Step(session: self) }
+        guard press == .key || now.timeIntervalSince(askedAt) > Self.readingTime else { return Step(session: self) }
+        let current = question.following(ticks, in: items)
+        return current == question ? Step(session: cancelled(), deletes: question.items) : Step(session: showing(current, now: now))
+    }
+
+    func following(_ items: [CleanUpItem], now: Date) -> CleanUpSession {
+        guard let question else { return self }
+        let current = question.following(ticks.reading(items, loaded: true), in: items)
+        return current == question ? self : showing(current, now: now)
+    }
+
+    // Also when the page goes, so nothing is waiting on the way back.
+    func cancelled() -> CleanUpSession {
+        var copy = self
+        copy.question = nil
+        copy.awaited = nil
+        return copy
+    }
+
+    func awaiting(_ item: CleanUpItem) -> CleanUpSession {
+        var copy = self
+        copy.awaited = item.id
+        return copy
+    }
+
+    // Nothing comes of it when the person has left or asked for something else since.
+    func asking(afterChecking item: CleanUpItem, in items: [CleanUpItem], isBusy: Bool, now: Date) -> Step {
+        guard awaited == item.id else { return Step(session: self) }
+        var done = self
+        done.awaited = nil
+        guard let checked = items.first(where: { $0.id == item.id }), checked.canBeTicked else { return Step(session: done) }
+        return done.asking(about: CleanUpQuestion(items: [checked], isAboutOneRow: true), by: .key, isBusy: isBusy, now: now)
+    }
+
+    private func showing(_ question: CleanUpQuestion?, now: Date) -> CleanUpSession {
+        var copy = cancelled()
+        copy.question = question
+        copy.askedAt = now
+        return copy
+    }
+}
+
+extension CleanUpItem {
+    var canOpen: Bool { reason.group == .lookFirst }
+}

@@ -1,44 +1,11 @@
 import SwiftUI
 
-// What the page holds until the window closes, so a visit to another page loses nothing.
-struct CleanUpSession {
-    // `subjects` is nil when git couldn't read them.
-    struct Commits {
-        let tip: String
-        let unmerged: Int
-        let subjects: [String]?
-
-        func areOf(_ item: CleanUpItem) -> Bool {
-            tip == item.tip && unmerged == item.unmergedCommits
-        }
-    }
-
-    var ticks = CleanUpTicks()
-    // Rows showing their commits.
-    var opened = Set<String>()
-    var commits: [String: Commits] = [:]
-    var showsInUse = false
-    var question: CleanUpQuestion?
-
-    func commits(of item: CleanUpItem) -> OpenedCommits? {
-        guard opened.contains(item.id), item.canOpen, let read = commits[item.id], read.areOf(item) else { return nil }
-        return OpenedCommits(subjects: read.subjects, of: item)
-    }
-}
-
-private extension CleanUpItem {
-    var canOpen: Bool { reason.group == .lookFirst }
-}
-
 struct CleanUpPage: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var query: String
     @Binding var session: CleanUpSession
     @State private var selection = Set<String>()
-    @State private var isCheckingFolders = false
-    // The question's Delete comes up under the button that asked, so a double-click must not answer it too.
-    @State private var askedAt = Date.distantPast
     @State private var pointed = PointedRow()
     @FocusState private var isListFocused: Bool
 
@@ -51,20 +18,24 @@ struct CleanUpPage: View {
 
         VStack(spacing: 0) {
             PageHeader(
-                title: CleanUpCopy.title, note: CleanUpCopy.note(items, canAskGitHub: model.canAskGitHub, startedEmpty: session.ticks.startedEmpty)
+                title: CleanUpCopy.title,
+                note: CleanUpCopy.note(
+                    items, canAskGitHub: model.canAskGitHub, startedEmpty: session.ticks.startedEmpty, hasTicks: !session.ticks.ticked(in: items).isEmpty
+                )
             ) { FilterField(query: $query, help: CleanUpCopy.filterHelp) }
             if isOff {
                 EmptyPage(title: MenuListCopy.nothingSyncs, note: MenuListCopy.turnOneOn)
             } else {
                 if let empty { EmptyPage(title: empty.title, note: empty.note) } else { table(list) }
-                if items.contains(where: \.canBeTicked) { bar(list, items: items) }
+                if session.showsBar(items, hasResult: model.actionResult != nil) { bar(list, items: items) }
             }
         }
         .onChange(of: items) { items in itemsChanged(to: items) }
         .onChange(of: session.ticks) { _ in follow(model.cleanUpItems) }
         .onChange(of: rowIDs(list)) { ids in selection = selection.intersection(ids) }
         .onChange(of: session.question != nil) { isAsking in isListFocused = !isAsking }
-        .onDisappear { session.question = nil }
+        .onChange(of: session.spokenQuestion(under: list)) { spoken in spoken.map(VoiceOver.announce) }
+        .onDisappear { session = session.cancelled() }
     }
 
     private var isBusy: Bool { model.isSyncing || model.isActing }
@@ -115,7 +86,7 @@ struct CleanUpPage: View {
     private func heading(_ section: CleanUpList.Section, unchecked: Set<String>) -> some View {
         CleanUpHeading(
             group: section.group, count: section.items.count, mark: session.ticks.mark(of: section.items), isOpen: session.showsInUse,
-            checkTitle: CleanUpCopy.checkFolders(unchecked.count), isChecking: isCheckingFolders,
+            checkTitle: CleanUpCopy.checkFolders(unchecked.count), isChecking: model.folderChecks > 0,
             tickAll: { session.ticks = session.ticks.togglingGroup(section.items) },
             toggle: { Motion.ease(reduceMotion: reduceMotion) { session.showsInUse.toggle() } },
             check: { checkFolders(unchecked) }
@@ -175,11 +146,9 @@ struct CleanUpPage: View {
 
     private func checkFolders(_ ids: Set<String>) {
         guard !ids.isEmpty else { return }
-        isCheckingFolders = true
         Task {
             await model.checkFolders(ids)
             session.ticks = session.ticks.settled(afterChecking: ids, in: model.cleanUpItems)
-            isCheckingFolders = false
         }
     }
 
@@ -194,43 +163,36 @@ struct CleanUpPage: View {
     private func bar(_ list: CleanUpList, items: [CleanUpItem]) -> some View {
         let ticked = session.ticks.ticked(in: items)
         return CleanUpBar(
-            content: CleanUpBarContent.make(ticked: ticked, hidden: list.hidden(of: ticked)), asking: session.question?.content, isBusy: isBusy,
-            delete: { ask(about: CleanUpQuestion(items: ticked)) }, confirm: confirm, cancel: { show(nil) }
+            content: CleanUpBarContent.make(ticked: ticked, hidden: list.hidden(of: ticked)), asking: session.asking(under: list), isBusy: isBusy,
+            delete: { press in take(session.asking(about: CleanUpQuestion(items: ticked), by: press, isBusy: isBusy, now: Date())) },
+            confirm: { press in take(session.confirming(by: press, in: model.cleanUpItems, isBusy: isBusy, now: Date())) },
+            cancel: { change(to: session.cancelled()) }
         )
     }
 
-    private func ask(about question: CleanUpQuestion) {
-        if question.content.question == nil { model.cleanUp(question.items) } else { show(question) }
-    }
-
     private func deleteAlone(_ item: CleanUpItem) {
-        guard item.needsFolderCheck else { return ask(about: CleanUpQuestion(items: [item], isAboutOneRow: true)) }
+        guard item.needsFolderCheck else {
+            return take(session.asking(about: CleanUpQuestion(items: [item], isAboutOneRow: true), by: .key, isBusy: isBusy, now: Date()))
+        }
+        session = session.awaiting(item)
         Task {
             await model.checkFolders([item.id])
-            guard let checked = model.cleanUpItems.first(where: { $0.id == item.id }), checked.canBeTicked, !checked.needsFolderCheck else { return }
-            ask(about: CleanUpQuestion(items: [checked], isAboutOneRow: true))
+            take(session.asking(afterChecking: item, in: model.cleanUpItems, isBusy: isBusy, now: Date()))
         }
     }
 
-    // Deletes only what the question says. When that has changed, the question as it is now takes its place.
-    private func confirm() {
-        guard !isBusy, let question = session.question, Date().timeIntervalSince(askedAt) > NSEvent.doubleClickInterval else { return }
-        let now = question.following(session.ticks, in: model.cleanUpItems)
-        show(now == question ? nil : now)
-        if now == question { model.cleanUp(question.items) }
-    }
-
     private func follow(_ items: [CleanUpItem]) {
-        guard let question = session.question else { return }
-        let now = question.following(session.ticks.reading(items, loaded: true), in: items)
-        if now != question { show(now) }
+        let followed = session.following(items, now: Date())
+        if followed.question != session.question { change(to: followed) }
     }
 
-    private func show(_ question: CleanUpQuestion?) {
-        let isNew = session.question == nil
-        if question != nil { askedAt = Date() }
-        Motion.ease(reduceMotion: reduceMotion) { session.question = question }
-        if isNew, let spoken = question.flatMap({ CleanUpCopy.spokenQuestion($0.content) }) { VoiceOver.announce(spoken) }
+    private func take(_ step: CleanUpSession.Step) {
+        change(to: step.session)
+        model.cleanUp(step.deletes)
+    }
+
+    private func change(to next: CleanUpSession) {
+        Motion.ease(reduceMotion: reduceMotion) { session = next }
     }
 }
 

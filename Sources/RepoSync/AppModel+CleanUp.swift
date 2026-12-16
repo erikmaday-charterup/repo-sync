@@ -104,6 +104,9 @@ extension AppModel {
 
     // macOS may ask for access to them, so they're read only when the person asks.
     func checkFolders(_ ids: Set<String>) async {
+        guard !ids.isEmpty else { return }
+        folderChecks += 1
+        defer { folderChecks -= 1 }
         await readFolders(cleanUpItems.filter { ids.contains($0.id) }.compactMap(\.folder).filter { !$0.inspected })
     }
 

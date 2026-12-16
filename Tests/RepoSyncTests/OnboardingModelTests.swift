@@ -1057,14 +1057,14 @@ final class OnboardingModelTests: XCTestCase {
     }
 
     func testArchivedStartUnselected() {
-        let choices = choices([repo("old-thing", archived: true), repo("pricing")])
-        XCTAssertEqual(choices.map(\.repo.name), ["old-thing", "pricing"])
+        let choices = choices([repo("old-thing", archived: true), repo("web-app")])
+        XCTAssertEqual(choices.map(\.repo.name), ["old-thing", "web-app"])
         XCTAssertEqual(choices.map(\.selected), [false, true])
     }
 
     func testAlreadyHereStartsSelected() {
-        let choices = choices([repo("pricing"), repo("legacy", archived: true)], here: ["pricing", "legacy"])
-        XCTAssertEqual(choices.map(\.repo.name), ["legacy", "pricing"])
+        let choices = choices([repo("web-app"), repo("legacy", archived: true)], here: ["web-app", "legacy"])
+        XCTAssertEqual(choices.map(\.repo.name), ["legacy", "web-app"])
         XCTAssertEqual(choices.map(\.alreadyHere), [true, true])
         XCTAssertEqual(choices.map(\.selected), [true, true])
     }

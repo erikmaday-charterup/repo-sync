@@ -12,10 +12,10 @@ final class OffScreenWindow: NSPanel {
         contentView = content
     }
 
-    func mouse(_ type: NSEvent.EventType, at point: NSPoint, modifiers: NSEvent.ModifierFlags = []) -> NSEvent? {
+    func mouse(_ type: NSEvent.EventType, at point: NSPoint, modifiers: NSEvent.ModifierFlags = [], clickCount: Int = 1) -> NSEvent? {
         NSEvent.mouseEvent(
             with: type, location: point, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber,
-            context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            context: nil, eventNumber: 0, clickCount: clickCount, pressure: 1
         )
     }
 
@@ -46,4 +46,39 @@ final class OffScreenWindow: NSPanel {
         ) else { return nil }
         return (view, event)
     }
+
+    // MARK: What VoiceOver sees
+
+    struct Element {
+        let role: String?
+        let label: String?
+        let value: String?
+        fileprivate let node: NSObject
+
+        // Runs the action as VoiceOver does. No mouse button works off screen.
+        @discardableResult
+        func press() -> Bool { unsafeBitCast(node, to: (any Pressable).self).accessibilityPerformPress() }
+    }
+
+    // SwiftUI makes its elements only once something has asked this process for them.
+    static func startAccessibility() {
+        NSApplication.shared.perform(
+            NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: NSNumber(value: true), with: "AXEnhancedUserInterface" as NSString
+        )
+    }
+
+    var elements: [Element] { contentView.map { Self.elements(under: $0) } ?? [] }
+
+    private static func elements(under node: NSObject) -> [Element] {
+        func read(_ key: String) -> Any? { node.responds(to: NSSelectorFromString(key)) ? node.value(forKey: key) : nil }
+        let children = read("accessibilityChildren") as? [NSObject] ?? []
+        let own = Element(
+            role: read("accessibilityRole") as? String, label: read("accessibilityLabel") as? String, value: read("accessibilityValue") as? String, node: node
+        )
+        return [own] + children.flatMap { Self.elements(under: $0) }
+    }
+}
+
+@objc private protocol Pressable {
+    func accessibilityPerformPress() -> Bool
 }

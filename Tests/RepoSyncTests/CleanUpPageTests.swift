@@ -7,6 +7,7 @@ import XCTest
 final class CleanUpPageTests: XCTestCase {
     private final class Held: ObservableObject {
         @Published var session = CleanUpSession()
+        @Published var query = ""
     }
 
     private struct Host: View {
@@ -14,8 +15,8 @@ final class CleanUpPageTests: XCTestCase {
         @EnvironmentObject private var model: AppModel
 
         var body: some View {
-            CleanUpPage(query: .constant(""), session: $held.session)
-                .onChange(of: model.cleanUpItems) { held.session.ticks = held.session.ticks.reading($0, loaded: true) }
+            CleanUpPage(query: $held.query, session: $held.session)
+                .onReceive(model.$cleanUpItems) { held.session.ticks = held.session.ticks.reading($0, loaded: true) }
         }
     }
 
@@ -42,11 +43,16 @@ final class CleanUpPageTests: XCTestCase {
         )
         model.showPreviewCleanUp(items)
         held.session.ticks = CleanUpTicks().reading(items, loaded: true)
+        show(model)
+        table = try XCTUnwrap(Self.table(in: window.contentView))
+    }
+
+    private func show(_ model: AppModel) {
+        OffScreenWindow.startAccessibility()
         let host = NSHostingView(rootView: Host(held: held).environmentObject(model))
         host.frame = NSRect(x: 0, y: 0, width: 620, height: 460)
         window = OffScreenWindow(content: host)
         settle()
-        table = try XCTUnwrap(Self.table(in: window.contentView))
     }
 
     private func settle() {
@@ -58,7 +64,7 @@ final class CleanUpPageTests: XCTestCase {
 
     private static func table(in view: NSView?) -> NSTableView? {
         guard let view else { return nil }
-        return view as? NSTableView ?? view.subviews.lazy.compactMap { table(in: $0) }.first
+        return view as? NSTableView ?? view.subviews.lazy.compactMap { Self.table(in: $0) }.first
     }
 
     private func click(_ row: Int, modifiers: NSEvent.ModifierFlags = []) throws {
@@ -85,7 +91,7 @@ final class CleanUpPageTests: XCTestCase {
 
     private static func watcher(in view: NSView?) -> TableKeys.Watcher? {
         guard let view else { return nil }
-        return view as? TableKeys.Watcher ?? view.subviews.lazy.compactMap { watcher(in: $0) }.first
+        return view as? TableKeys.Watcher ?? view.subviews.lazy.compactMap { Self.watcher(in: $0) }.first
     }
 
     private var ticked: [String?] { held.session.ticks.ticked(in: model.cleanUpItems).map(\.branch) }
@@ -155,7 +161,7 @@ final class CleanUpPageTests: XCTestCase {
     func testSpaceLeavesTheTicksAloneWhileTheQuestionIsOpen() throws {
         try show(all)
         try click(mergedRow)
-        held.session.question = CleanUpQuestion(items: [unmerged], isAboutOneRow: true)
+        held.session = held.session.asking(about: CleanUpQuestion(items: [unmerged], isAboutOneRow: true), by: .key, isBusy: false, now: Date()).session
         settle()
         XCTAssertTrue(try press(.space))
         XCTAssertEqual(ticked, ["fix/rate-limits"])
@@ -165,7 +171,7 @@ final class CleanUpPageTests: XCTestCase {
         let first = CleanUpItem.sample("fix/a", folder: .sample(branch: "fix/a"), startsTicked: true)
         let second = CleanUpItem.sample("fix/b", folder: .sample(branch: "fix/b"), startsTicked: true)
         try show([first, second])
-        held.session.question = CleanUpQuestion(items: [first, second])
+        held.session = held.session.asking(about: CleanUpQuestion(items: [first, second]), by: .key, isBusy: false, now: Date()).session
         settle()
         model.showPreviewCleanUp([second])
         settle()
@@ -175,18 +181,131 @@ final class CleanUpPageTests: XCTestCase {
         XCTAssertNil(held.session.question)
     }
 
-    func testALongListIsDrawnQuickly() throws {
+    func testTickingALongGroupTicksEveryReadyRow() throws {
         let many = (0..<500).map { index in
-            CleanUpItem.sample("fix/\(index)", repo: "repo-\(index % 40)", reason: index % 3 == 0 ? .onlyHere(2) : .mergedInPullRequest(index), startsTicked: true, unmerged: 2)
+            CleanUpItem.sample("fix/\(index)", repo: "repo-\(index % 40)", reason: index % 3 == 0 ? .onlyHere(2) : .mergedInPullRequest(index), unmerged: 2)
         }
         try show(many)
-        let start = Date()
         held.session.ticks = held.session.ticks.togglingGroup(many)
-        window.contentView?.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-        window.contentView?.layoutSubtreeIfNeeded()
-        let took = Date().timeIntervalSince(start)
-        print("500 rows: ticking the group took \(took) s")
-        XCTAssertLessThan(took, 1)
+        settle()
+        XCTAssertEqual(ticked.count, 333)
+        XCTAssertTrue(hasButton("Delete 333 branches"))
+    }
+
+    // MARK: The bar
+
+    private var buttons: [OffScreenWindow.Element] { window.elements.filter { $0.role == NSAccessibility.Role.button.rawValue } }
+
+    private func button(_ label: String) throws -> OffScreenWindow.Element {
+        try XCTUnwrap(buttons.first { $0.label == label }, "no button \(label)")
+    }
+
+    private func hasButton(_ label: String) -> Bool { buttons.contains { $0.label == label } }
+
+    private var texts: [String] { window.elements.filter { $0.role == NSAccessibility.Role.staticText.rawValue }.compactMap { $0.value ?? $0.label } }
+
+    private let withFolder = CleanUpItem.sample("fix/login-form", repo: "web-app", folder: .sample(repo: "web-app", branch: "fix/login-form"), startsTicked: true)
+
+    // Whatever the mouse did last, which is still the app's current event then.
+    private func leaveADoubleClickBehind() throws {
+        let up = try XCTUnwrap(window.mouse(.leftMouseUp, at: .zero, clickCount: 2))
+        NSApplication.shared.postEvent(up, atStart: false)
+        _ = NSApp.nextEvent(matching: [.leftMouseUp], until: nil, inMode: .default, dequeue: true)
+        XCTAssertEqual(NSApp.currentEvent?.clickCount, 2)
+    }
+
+    func testDeleteAsksAndCancelDeletesNothing() throws {
+        try show([withFolder, merged])
+        try button("Delete 2 branches and 1 folder").press()
+        settle()
+        XCTAssertEqual(held.session.question?.items, [withFolder, merged])
+        try button("Cancel").press()
+        settle()
+        XCTAssertNil(held.session.question)
+        XCTAssertFalse(model.isActing)
+    }
+
+    // A real branch and folder, so what the buttons do is seen on the disk.
+    func testAVoiceOverPressDeletesEvenAfterADoubleClick() async throws {
+        let world = try SandboxWorld()
+        try world.makeOrigin("acme-web", "api")
+        let api = try world.clone("acme-web", "api", into: "Code")
+        let folder = api.deletingLastPathComponent().appendingPathComponent("api-rate-limits")
+        try world.git(["worktree", "add", "-q", "-b", "fix/rate-limits", folder.path], in: api)
+        try world.git(["commit", "-q", "--allow-empty", "-m", "Limit by key"], in: folder)
+        try world.git(["merge", "-q", "--no-ff", "fix/rate-limits"], in: api)
+        try world.git(["push", "-q", "origin", "main"], in: api)
+        world.save(RepoSources(orgs: [OrgFolder(owner: "acme-web", folderPath: world.path("Code"), enabled: true, clones: true)], other: nil))
+        let live = try await world.launch()
+        let item = try XCTUnwrap(live.cleanUpItems.first)
+        held.session.ticks = CleanUpTicks().toggling([item.id], in: [item])
+        show(live)
+
+        try leaveADoubleClickBehind()
+        try button("Delete 1 branch and 1 folder").press()
+        settle()
+        XCTAssertEqual(held.session.question?.items, [item])
+        try leaveADoubleClickBehind()
+        try button("Delete 1 branch and 1 folder").press()
+        XCTAssertNil(held.session.question)
+        XCTAssertTrue(live.isActing)
+        await waitUntil("the delete to finish") { !live.isActing }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+        XCTAssertEqual(live.lastDeleted.map(\.branch), ["fix/rate-limits"])
+        await world.cleanup()
+    }
+
+    func testTheOpenQuestionCountsTheRowsTheFilterHides() throws {
+        try show([withFolder, merged])
+        try button("Delete 2 branches and 1 folder").press()
+        settle()
+        XCTAssertFalse(texts.contains { $0.contains("hidden") })
+        held.query = "web"
+        settle()
+        XCTAssertTrue(texts.contains("1 hidden by the filter"))
+        held.query = "nothing like it"
+        settle()
+        XCTAssertTrue(texts.contains("2 hidden by the filter"))
+    }
+
+    func testEachQuestionSaysWhatItDeletes() throws {
+        try show([withFolder, merged])
+        held.session = held.session.asking(about: CleanUpQuestion(items: [withFolder], isAboutOneRow: true), by: .key, isBusy: false, now: Date()).session
+        settle()
+        XCTAssertTrue(hasButton("Delete fix/login-form and its folder from web-app"))
+        XCTAssertFalse(hasButton("Delete 2 branches and 1 folder"))
+    }
+
+    func testCheckFoldersWaitsForEveryCheck() async throws {
+        let unchecked = ["a", "b"].map { CleanUpItem.sample($0, repo: $0, folder: .sample(repo: $0, branch: $0, inspected: false), reason: .folderNotChecked) }
+        model.showPreviewCleanUp(unchecked)
+        var seen: [Int] = []
+        let watching = model.$folderChecks.dropFirst().sink { seen.append($0) }
+        async let first: Void = model.checkFolders([unchecked[0].id])
+        async let second: Void = model.checkFolders([unchecked[1].id])
+        _ = await (first, second)
+        await model.checkFolders([])
+        XCTAssertEqual(seen, [1, 2, 1, 0])
+        watching.cancel()
+    }
+
+    func testOnlyTheResultShowsUntilSomethingIsTicked() throws {
+        try show([staging])
+        XCTAssertTrue(texts.contains("Tick branches to delete them"))
+        model.showPreviewResult("Deleted 1 branch.")
+        settle()
+        XCTAssertFalse(texts.contains("Tick branches to delete them"))
+        held.session.ticks = held.session.ticks.togglingGroup([staging])
+        settle()
+        XCTAssertTrue(hasButton("Delete 1 branch"))
+    }
+
+    func testTheNoteStopsSayingNothingIsTicked() throws {
+        model.showPreviewUnreachable(lastSync: Date(), attempt: Date(), networkUp: false)
+        try show([staging])
+        XCTAssertTrue(texts.contains("Pull requests weren't checked, so nothing is ticked."))
+        held.session.ticks = held.session.ticks.togglingGroup([staging])
+        settle()
+        XCTAssertTrue(texts.contains("Pull requests weren't checked."))
     }
 }

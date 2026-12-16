@@ -37,7 +37,7 @@ extension AppModel {
     // An excluded repo isn't fetched, so whether its branches went from GitHub isn't known.
     static func goneBranches(_ repos: [RepoRef], live: [RepoLive], listings: [LocalBranches.Listing]) -> [String: Set<String>] {
         let gone = zip(zip(repos, live), listings).filter { !$0.0.0.excluded }.map { pair, listing in
-            (pair.0.url.path, Set(branches(in: listing).filter { $0.isGoneFromGitHub(defaultBranch: pair.1.defaultBranch) }.map(\.name)))
+            (pair.0.url.path, Set(Self.branches(in: listing).filter { $0.isGoneFromGitHub(defaultBranch: pair.1.defaultBranch) }.map(\.name)))
         }
         return Dictionary(gone, uniquingKeysWith: { first, _ in first })
     }

@@ -189,6 +189,8 @@ final class AppModel: ObservableObject {
     // By repo path, the branches GitHub had once and no longer has.
     var goneBranches: [String: Set<String>] = [:]
     @Published var cleanUpItems: [CleanUpItem] = []
+    // The folder checks the person asked for that are still running.
+    @Published var folderChecks = 0
     // True once every repo has been read.
     @Published var cleanUpLoaded = false
     @Published var localWork = LocalWork()

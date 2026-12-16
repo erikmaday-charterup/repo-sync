@@ -96,6 +96,13 @@ final class CleanUpBarTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(content([here, closed]).question).details.first, "5 commits aren't merged.")
     }
 
+    func testAQuestionAboutOneRowNamesIt() {
+        func ask(_ item: CleanUpItem) -> String? { CleanUpQuestion(items: [item], isAboutOneRow: true).content(hidden: 0).question?.title }
+        XCTAssertEqual(ask(.sample("spike/a", reason: .onlyHere(1), unmerged: 1, onlyHere: 1)), "Delete spike/a from api?")
+        XCTAssertEqual(ask(.sample("fix/a", repo: "infra", folder: .sample())), "Delete fix/a and its folder from infra?")
+        XCTAssertEqual(ask(folderOnly), "Delete the folder api-worktree from api?")
+    }
+
     // MARK: While the question is open
 
     func testTheQuestionFollowsWhatIsTickedAndClosesWhenNothingIsLeft() throws {
@@ -115,13 +122,17 @@ final class CleanUpBarTests: XCTestCase {
         XCTAssertNil(CleanUpQuestion(items: items).following(ticks, in: items))
     }
 
-    func testAQuestionAboutOneRowFollowsThatRowWhateverIsTicked() {
+    func testAQuestionAboutOneRowClosesOnceThatRowIsAnotherWhateverIsTicked() {
         let row = CleanUpItem.sample("spike/a", reason: .onlyHere(1), unmerged: 1, onlyHere: 1), other = CleanUpItem.sample("fix/b", folder: .sample())
         let ticks = CleanUpTicks().reading([row, other], loaded: true).toggling([other.id], in: [row, other])
         let asked = CleanUpQuestion(items: [row], isAboutOneRow: true)
         XCTAssertEqual(asked.following(ticks, in: [row, other]), asked)
         let more = CleanUpItem.sample("spike/a", tip: "def", reason: .onlyHere(2), unmerged: 2, onlyHere: 2)
-        XCTAssertEqual(asked.following(ticks, in: [more, other])?.items, [more])
+        XCTAssertNil(asked.following(ticks, in: [more, other]), "another last commit")
+        let pushed = CleanUpItem.sample("spike/a", reason: .mergedInPullRequest(98), unmerged: 1, onlyHere: 1)
+        XCTAssertNil(asked.following(ticks, in: [pushed, other]), "another group")
+        let closed = CleanUpItem.sample("spike/a", reason: .closedUnmerged(64), unmerged: 1)
+        XCTAssertEqual(asked.following(ticks, in: [closed, other])?.items, [closed])
         XCTAssertNil(asked.following(ticks, in: [other]))
         XCTAssertNil(asked.following(ticks, in: [CleanUpItem.sample("spike/a", reason: .stashed), other]))
     }

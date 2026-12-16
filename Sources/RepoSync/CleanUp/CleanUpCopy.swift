@@ -6,7 +6,8 @@ enum CleanUpCopy {
     static let emptyTitle = "Nothing to clean up"
     static let emptyNote = "Branches show up here as you make them."
     static let nothingReady = "Nothing is ready to delete."
-    static let pullsNotChecked = "Pull requests weren't checked, so nothing is ticked."
+    static let pullsNotChecked = "Pull requests weren't checked."
+    static let nothingTickedWithoutPulls = "Pull requests weren't checked, so nothing is ticked."
     static let commitsUnreadable = "Couldn't read its commits."
     static let nothingTicked = "Tick branches to delete them"
     static let canBePutBack = "Branches can be put back for 30 days."
@@ -73,9 +74,9 @@ enum CleanUpCopy {
     }
 
     // The quiet line above the list.
-    static func note(_ items: [CleanUpItem], canAskGitHub: Bool, startedEmpty: Bool) -> String? {
+    static func note(_ items: [CleanUpItem], canAskGitHub: Bool, startedEmpty: Bool, hasTicks: Bool) -> String? {
         guard !items.isEmpty else { return nil }
-        if !canAskGitHub, startedEmpty { return pullsNotChecked }
+        if !canAskGitHub, startedEmpty { return hasTicks ? pullsNotChecked : nothingTickedWithoutPulls }
         return items.contains { $0.reason.group == .ready } ? nil : nothingReady
     }
 
@@ -94,6 +95,12 @@ enum CleanUpCopy {
     static func delete(branches: Int, folders: Int) -> String {
         let parts = [branches > 0 ? BranchCopy.branches(branches) : nil, folders > 0 ? LocalWorkCopy.plural(folders, "folder") : nil]
         return "\(delete) \(parts.compactMap { $0 }.joined(separator: " and "))"
+    }
+
+    // Names its repo too, since the same branch is often in several.
+    static func delete(_ item: CleanUpItem) -> String {
+        let name = item.branch == nil ? "the folder \(item.name)" : item.folder == nil ? item.name : "\(item.name) and its folder"
+        return "\(delete) \(name) from \(item.repoName)"
     }
 
     static func onlyHere(_ count: Int?) -> String {
@@ -142,7 +149,7 @@ enum CleanUpCopy {
 
     static func spokenQuestion(_ content: CleanUpBarContent) -> String? {
         content.question.map { question in
-            ([question.title] + [content.warning.map { "\($0)." }].compactMap { $0 } + question.details).joined(separator: " ")
+            ([question.title] + [content.warning, content.hiddenNote].compactMap { $0.map { "\($0)." } } + question.details).joined(separator: " ")
         }
     }
 }
