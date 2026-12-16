@@ -127,14 +127,17 @@ struct ListTable<Row: Identifiable, MenuItems: View>: View {
 }
 
 struct ColumnFrame: ViewModifier {
+    static let gutter: CGFloat = 14
+
     let width: CGFloat
     let isTrailing: Bool
+    var gutter = Self.gutter
 
     func body(content: Content) -> some View {
         // An empty cell draws nothing on its own, so the stack is what keeps its column's width.
         HStack(spacing: 0) { content }
             .lineLimit(1)
-            .padding(.trailing, isTrailing ? 0 : 14)
+            .padding(.trailing, isTrailing ? 0 : gutter)
             .frame(width: width, alignment: isTrailing ? .trailing : .leading)
     }
 }

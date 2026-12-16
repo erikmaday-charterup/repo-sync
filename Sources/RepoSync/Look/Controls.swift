@@ -179,10 +179,12 @@ struct BranchLabel: View {
     let name: String
     // The default branch is the usual case, so it shows without the mark.
     var isDefault = false
+    // False in a column too narrow for the mark and a name both.
+    var showsMark = true
 
     var body: some View {
         HStack(spacing: 5) {
-            if !isDefault { GlyphIcon(.branch).foregroundStyle(Palette.ink3) }
+            if !isDefault, showsMark { GlyphIcon(.branch).foregroundStyle(Palette.ink3) }
             Text(name).font(.uiMono).foregroundStyle(isDefault ? Palette.ink3 : Palette.ink2).lineLimit(1).truncationMode(.middle)
         }
         .help(name)

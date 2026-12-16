@@ -51,15 +51,36 @@ enum LocalWorkCopy {
     }
 
     static func age(_ date: Date?, now: Date) -> String {
+        age(date, now: now) { count, unit in plural(count, unit.rawValue) }
+    }
+
+    // For a column too narrow for the words.
+    static func shortAge(_ date: Date?, now: Date) -> String {
+        age(date, now: now) { count, unit in "\(count) \(unit.short)" }
+    }
+
+    private enum AgeUnit: String {
+        case day, week, month, year
+
+        var short: String {
+            switch self {
+            case .day: return "d"
+            case .week: return "wk"
+            case .month: return "mo"
+            case .year: return "y"
+            }
+        }
+    }
+
+    private static func age(_ date: Date?, now: Date, _ said: (Int, AgeUnit) -> String) -> String {
         guard let date else { return "" }
         let days = Int(now.timeIntervalSince(date) / day)
         switch days {
         case ..<1: return "today"
-        case 1: return "1 day"
-        case 2..<weeksFrom: return "\(days) days"
-        case weeksFrom..<monthsFrom: return "\(days / weekDays) weeks"
-        case monthsFrom..<yearsFrom: return "\(days / monthDays) months"
-        default: return "\(days / yearDays) years"
+        case 1..<weeksFrom: return said(days, .day)
+        case weeksFrom..<monthsFrom: return said(days / weekDays, .week)
+        case monthsFrom..<yearsFrom: return said(days / monthDays, .month)
+        default: return said(days / yearDays, .year)
         }
     }
 

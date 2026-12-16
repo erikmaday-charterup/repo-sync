@@ -597,7 +597,7 @@ enum Headless {
             return [
                 item("acme-web-analytics-pipelines", long, .mergedInPullRequest(1412), days: 21, folder: folder("acme", "Code/acme-payments", branch: long, ignored: [".env"])),
                 item("web-app", "fix/nav-focus", .mergedInto("main"), days: 40),
-                item("acme-web-customer-portal", "spike/" + long, .onlyHere(12), days: 120, unmerged: 14, onlyHere: 12),
+                item("acme-web-storefront", "spike/" + long, .onlyHere(12), days: 120, unmerged: 14, onlyHere: 12),
                 item("docs-site", "chore/typos", .mergedElsewhere(number: 71, base: "release/2.4", defaultBranch: "main"), days: 35, unmerged: 1),
                 item("mobile-app", "release/2.4", .checkedOut, days: 12)
             ]

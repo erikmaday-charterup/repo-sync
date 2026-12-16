@@ -49,6 +49,13 @@ final class LocalWorkCopyTests: XCTestCase {
         XCTAssertEqual(LocalWorkCopy.age(nil, now: now), "")
     }
 
+    func testAgesHaveAShortFormForANarrowColumn() {
+        let now = Date(timeIntervalSince1970: 1_797_000_000), day: TimeInterval = 86_400
+        let age = { (days: Double) in LocalWorkCopy.shortAge(now.addingTimeInterval(-days * day), now: now) }
+        XCTAssertEqual([0.5, 1, 13, 21, 120, 400, 730].map(age), ["today", "1 d", "13 d", "3 wk", "4 mo", "13 mo", "2 y"])
+        XCTAssertEqual(LocalWorkCopy.shortAge(nil, now: now), "")
+    }
+
     func testTheMenuRowReadsInSingularAndPlural() {
         XCTAssertNil(LocalWorkCopy.menuRow(0))
         XCTAssertEqual(LocalWorkCopy.menuRow(1), "1 branch has had work off GitHub for over a week")

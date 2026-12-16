@@ -38,6 +38,21 @@ final class CleanUpListTests: XCTestCase {
         XCTAssertEqual(CleanUpCopy.checkFolders(CleanUpList(items: [unchecked("a"), unchecked("b"), unmerged], query: "").uncheckedIDs.count), "Check 2 folders")
     }
 
+    // MARK: Columns
+
+    func testTheNarrowestWindowKeepsReasonsWholeAndLeavesNamesTheRest() {
+        let narrow = CleanUpColumns(width: 471), usual = CleanUpColumns(width: 597)
+        XCTAssertTrue(narrow.isCompact)
+        XCTAssertFalse(usual.isCompact)
+        for columns in [narrow, usual, CleanUpColumns(width: 576), CleanUpColumns(width: 900)] {
+            XCTAssertGreaterThanOrEqual(columns.reason - columns.gutter, 165)
+        }
+        XCTAssertGreaterThanOrEqual(narrow.repo - narrow.gutter, 129)
+        XCTAssertGreaterThanOrEqual(narrow.branch - narrow.gutter, 74)
+        XCTAssertLessThanOrEqual(TickBox.width + narrow.repo + narrow.branch + narrow.reason + narrow.folder + narrow.age, 471)
+        XCTAssertGreaterThanOrEqual(CleanUpColumns(width: 0).branch, 0)
+    }
+
     // MARK: Words
 
     func testTheQuietLineAboveTheList() {

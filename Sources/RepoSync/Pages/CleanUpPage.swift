@@ -59,7 +59,9 @@ struct CleanUpPage: View {
                                 ForEach(section.items) { item in row(item, columns: columns, hints: hints).plainListRow() }
                             }
                         } header: {
-                            heading(section, unchecked: section.group == .lookFirst ? list.uncheckedIDs : []).plainListRow()
+                            heading(section, unchecked: section.group == .lookFirst ? list.uncheckedIDs : [])
+                                .padding(.top, section.group == list.groups.first?.group ? 0 : CleanUpHeading.gap)
+                                .plainListRow()
                         }
                     }
                 }
@@ -206,21 +208,35 @@ private extension View {
 
 struct CleanUpColumns {
     private static let shares: [CGFloat] = [110, 180, 195]
+    // The longest usual reasons, "Its folder hasn't been checked" and "128 commits only on this Mac".
+    private static let longestReason: CGFloat = 165
+    // A name of about 20 letters, such as "acme-web-storefront".
+    private static let longName: CGFloat = 129
+    // As wide as the longest text in them, or the icon alone.
+    private static let fullFolder: CGFloat = 50, fullAge: CGFloat = 60
+    private static let compactFolder: CGFloat = 20, compactAge: CGFloat = 36, compactGutter: CGFloat = 8
 
+    // True when whole reasons don't fit beside full columns. The folder is then its icon alone, branches have no mark, ages are short and the gutters are narrower.
+    let isCompact: Bool
     let repo: CGFloat
     let branch: CGFloat
     let reason: CGFloat
-    // As wide as their longest text needs, so only names and reasons give way in a narrow window.
-    let folder: CGFloat = 50
-    let age: CGFloat = 60
+    let folder: CGFloat
+    let age: CGFloat
+    let gutter: CGFloat
     // Where an opened row's commits start, in line with the reason above them.
     var commits: CGFloat { TickBox.width + repo + branch }
 
     init(width: CGFloat) {
-        let widths = ListTableRules.widths(shares: Self.shares, in: width - TickBox.width - folder - age)
-        repo = widths[0]
-        branch = widths[1]
-        reason = widths[2]
+        let available = width - TickBox.width
+        let full = ListTableRules.widths(shares: Self.shares, in: available - Self.fullFolder - Self.fullAge)
+        isCompact = full[2] < Self.longestReason + ColumnFrame.gutter
+        folder = isCompact ? Self.compactFolder : Self.fullFolder
+        age = isCompact ? Self.compactAge : Self.fullAge
+        gutter = isCompact ? Self.compactGutter : ColumnFrame.gutter
+        reason = isCompact ? Self.longestReason + gutter : full[2]
+        repo = isCompact ? Self.longName + gutter : full[0]
+        branch = isCompact ? max(available - folder - age - reason - repo, 0) : full[1]
     }
 }
 
@@ -233,7 +249,7 @@ private struct CleanUpHeads: View {
             head(CleanUpCopy.repoHead, width: columns.repo)
             head(CleanUpCopy.branchHead, width: columns.branch)
             head(CleanUpCopy.reasonHead, width: columns.reason)
-            head(CleanUpCopy.folderHead, width: columns.folder)
+            head(columns.isCompact ? "" : CleanUpCopy.folderHead, width: columns.folder)
             head(CleanUpCopy.ageHead, width: columns.age, isTrailing: true)
         }
         .frame(height: 24)
@@ -247,6 +263,9 @@ private struct CleanUpHeads: View {
 }
 
 private struct CleanUpHeading: View {
+    // Above every heading but the first, so each group stands apart from the one before.
+    static let gap: CGFloat = 12
+
     let group: CleanUpGroup
     let count: Int
     let mark: CleanUpTicks.Mark
@@ -348,14 +367,17 @@ private struct CleanUpRow: View {
     private var cells: some View {
         HStack(spacing: 0) {
             RepoLabel.text(item.repoName, hint: hint).text(.body, .medium).truncationMode(.middle).help(item.repoPath.abbreviatingHome)
-                .modifier(ColumnFrame(width: columns.repo, isTrailing: false))
-            BranchLabel(name: item.name, isDefault: item.branch == nil).modifier(ColumnFrame(width: columns.branch, isTrailing: false))
+                .modifier(ColumnFrame(width: columns.repo, isTrailing: false, gutter: columns.gutter))
+            BranchLabel(name: item.name, isDefault: item.branch == nil, showsMark: !columns.isCompact)
+                .modifier(ColumnFrame(width: columns.branch, isTrailing: false, gutter: columns.gutter))
             Text(CleanUpCopy.reason(item.reason)).text(.small, .regular, reasonColor).monospacedDigit().truncationMode(.tail)
                 .help(CleanUpCopy.reason(item.reason))
-                .modifier(ColumnFrame(width: columns.reason, isTrailing: false))
-            folder.modifier(ColumnFrame(width: columns.folder, isTrailing: false))
+                .modifier(ColumnFrame(width: columns.reason, isTrailing: false, gutter: columns.gutter))
+            HStack(spacing: 0) { folder }.frame(width: columns.folder, alignment: .leading)
             TimelineView(.periodic(from: .now, by: 60)) { context in
-                Text(LocalWorkCopy.age(item.lastMoved, now: context.date)).text(.small, .regular, Palette.ink3).monospacedDigit()
+                let age = LocalWorkCopy.age(item.lastMoved, now: context.date)
+                Text(columns.isCompact ? LocalWorkCopy.shortAge(item.lastMoved, now: context.date) : age)
+                    .text(.small, .regular, Palette.ink3).monospacedDigit().help(age)
             }
             .modifier(ColumnFrame(width: columns.age, isTrailing: true))
         }
