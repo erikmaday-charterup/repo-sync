@@ -41,16 +41,32 @@ final class CleanUpListTests: XCTestCase {
     // MARK: Columns
 
     func testTheNarrowestWindowKeepsReasonsWholeAndLeavesNamesTheRest() {
-        let narrow = CleanUpColumns(width: 471), usual = CleanUpColumns(width: 597)
+        let narrow = CleanUpColumns(width: 471, longestName: 200), usual = CleanUpColumns(width: 597, longestName: 200)
         XCTAssertTrue(narrow.isCompact)
         XCTAssertFalse(usual.isCompact)
-        for columns in [narrow, usual, CleanUpColumns(width: 576), CleanUpColumns(width: 900)] {
+        for columns in [narrow, usual, CleanUpColumns(width: 576, longestName: 200), CleanUpColumns(width: 900, longestName: 200)] {
             XCTAssertGreaterThanOrEqual(columns.reason - columns.gutter, 165)
         }
         XCTAssertGreaterThanOrEqual(narrow.repo - narrow.gutter, 129)
         XCTAssertGreaterThanOrEqual(narrow.branch - narrow.gutter, 74)
         XCTAssertLessThanOrEqual(TickBox.width + narrow.repo + narrow.branch + narrow.reason + narrow.folder + narrow.age, 471)
-        XCTAssertGreaterThanOrEqual(CleanUpColumns(width: 0).branch, 0)
+        XCTAssertGreaterThanOrEqual(CleanUpColumns(width: 0, longestName: 200).branch, 0)
+    }
+
+    func testShortNamesInTheNarrowestWindowLeaveRoomForAWholeBranch() {
+        func columns(_ names: [String], width: CGFloat = 471) -> CleanUpColumns {
+            CleanUpColumns(width: width, longestName: names.map { RepoLabel.width($0, hint: nil) }.max() ?? 0)
+        }
+        let branch = ("fix/nav-focus" as NSString).size(withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: TextSize.mono.rawValue, weight: .regular)]).width
+        let short = columns(["web-app", "billing-service"]), long = columns(["web-app", "acme-web-storefront-checkout"])
+        XCTAssertGreaterThanOrEqual(short.branch - short.gutter, branch)
+        XCTAssertGreaterThanOrEqual(short.repo - short.gutter, RepoLabel.width("billing-service", hint: nil))
+        XCTAssertEqual(short.repo + short.branch, long.repo + long.branch)
+        XCTAssertEqual(short.reason, long.reason)
+        XCTAssertEqual(long.repo - long.gutter, 129, "never wider than it was")
+        XCTAssertGreaterThanOrEqual(columns(["a"]).repo - short.gutter, RepoLabel.width(CleanUpCopy.repoHead, hint: nil), "its head shows whole")
+        XCTAssertEqual(columns(["a"], width: 597).repo, columns(["acme-web-storefront"], width: 597).repo, "a wider window has room for both")
+        XCTAssertGreaterThan(RepoLabel.width("api", hint: "work"), RepoLabel.width("api", hint: nil))
     }
 
     // MARK: Words

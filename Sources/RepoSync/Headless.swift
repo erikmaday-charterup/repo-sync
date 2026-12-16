@@ -524,6 +524,8 @@ enum Headless {
         model.showPreviewOnline(lastSync: Date().addingTimeInterval(-240))
 
         let narrow = Metric.narrowWindow
+        model.showPreviewCleanUp(sample.items)
+        render("clean-up-narrow-short-names", ReposView(scope: .cleanUp).frame(width: narrow.width, height: narrow.height))
         model.showPreviewCleanUp(sample.longNames)
         let long = sample.asking(about: [sample.longNames[2]], in: sample.longNames)
         render("clean-up-narrow", ReposView(scope: .cleanUp, query: "acme", cleanUp: sample.ticked(long.ticks)).frame(width: narrow.width, height: narrow.height))

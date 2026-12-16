@@ -9,6 +9,10 @@ enum TextSize: CGFloat {
     case body = 12.5
     case title = 14
     case hero = 17
+
+    func width(of text: String, weight: NSFont.Weight = .regular) -> CGFloat {
+        (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: rawValue, weight: weight)]).width
+    }
 }
 
 extension Font {

@@ -32,7 +32,7 @@ struct CleanUpPage: View {
         }
         .onChange(of: items) { items in itemsChanged(to: items) }
         .onChange(of: session.ticks) { _ in follow(model.cleanUpItems) }
-        .onChange(of: rowIDs(list)) { ids in selection = selection.intersection(ids) }
+        .onChange(of: rows(list).map(\.id)) { ids in selection = selection.intersection(ids) }
         .onChange(of: session.question != nil) { isAsking in isListFocused = !isAsking }
         .onChange(of: session.spokenQuestion(under: list)) { spoken in spoken.map(VoiceOver.announce) }
         .onDisappear { session = session.cancelled() }
@@ -41,8 +41,8 @@ struct CleanUpPage: View {
 
     private var isBusy: Bool { model.isSyncing || model.isActing }
 
-    private func rowIDs(_ list: CleanUpList) -> [String] {
-        list.groups.filter { $0.group != .inUse || session.showsInUse }.flatMap { $0.items.map(\.id) }
+    private func rows(_ list: CleanUpList) -> [CleanUpItem] {
+        list.groups.filter { $0.group != .inUse || session.showsInUse }.flatMap(\.items)
     }
 
     // MARK: The list
@@ -50,7 +50,7 @@ struct CleanUpPage: View {
     private func table(_ list: CleanUpList) -> some View {
         let hints = model.folderHints
         return GeometryReader { geometry in
-            let columns = CleanUpColumns(width: geometry.size.width - Metric.menuInset * 2)
+            let columns = CleanUpColumns(width: geometry.size.width - Metric.menuInset * 2, longestName: longestName(list, hints: hints))
             VStack(spacing: 0) {
                 CleanUpHeads(columns: columns)
                 List(selection: $selection) {
@@ -76,6 +76,11 @@ struct CleanUpPage: View {
                 .padding(.top, 3)
             }
         }
+    }
+
+    private func longestName(_ list: CleanUpList, hints: FolderHints) -> CGFloat {
+        let names = Dictionary(rows(list).map { ($0.repoPath, $0.repoName) }) { first, _ in first }
+        return names.map { path, name in RepoLabel.width(name, hint: hints.hint(for: path)) }.max() ?? 0
     }
 
     private func row(_ item: CleanUpItem, columns: CleanUpColumns, hints: FolderHints) -> some View {
@@ -211,7 +216,7 @@ struct CleanUpColumns {
     private static let shares: [CGFloat] = [110, 180, 195]
     // The longest usual reasons, "Its folder hasn't been checked" and "128 commits only on this Mac".
     private static let longestReason: CGFloat = 165
-    // A name of about 20 letters, such as "acme-web-storefront".
+    // A name of about 20 letters, such as "acme-web-storefront". Shorter names leave the rest to the branch.
     private static let longName: CGFloat = 129
     // As wide as the longest text in them, or the icon alone.
     private static let fullFolder: CGFloat = 50, fullAge: CGFloat = 60
@@ -228,7 +233,7 @@ struct CleanUpColumns {
     // Where an opened row's commits start, in line with the reason above them.
     var commits: CGFloat { TickBox.width + repo + branch }
 
-    init(width: CGFloat) {
+    init(width: CGFloat, longestName: @autoclosure () -> CGFloat) {
         let available = width - TickBox.width
         let full = ListTableRules.widths(shares: Self.shares, in: available - Self.fullFolder - Self.fullAge)
         isCompact = full[2] < Self.longestReason + ColumnFrame.gutter
@@ -236,7 +241,7 @@ struct CleanUpColumns {
         age = isCompact ? Self.compactAge : Self.fullAge
         gutter = isCompact ? Self.compactGutter : ColumnFrame.gutter
         reason = isCompact ? Self.longestReason + gutter : full[2]
-        repo = isCompact ? Self.longName + gutter : full[0]
+        repo = isCompact ? min(max(longestName(), RepoLabel.width(CleanUpCopy.repoHead, hint: nil)), Self.longName) + gutter : full[0]
         branch = isCompact ? max(available - folder - age - reason - repo, 0) : full[1]
     }
 }
@@ -259,7 +264,7 @@ private struct CleanUpHeads: View {
     }
 
     private func head(_ title: String, width: CGFloat, isTrailing: Bool = false) -> some View {
-        Text(title).text(.tiny, .medium, Palette.ink3).modifier(ColumnFrame(width: width, isTrailing: isTrailing))
+        Text(title).text(.tiny, .medium, Palette.ink3).modifier(ColumnFrame(width: width, isTrailing: isTrailing, gutter: columns.gutter))
     }
 }
 

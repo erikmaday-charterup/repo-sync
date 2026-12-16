@@ -47,8 +47,7 @@ enum SidebarCopy {
     }
 
     static func titleWidth(_ title: String) -> CGFloat {
-        let font = NSFont.systemFont(ofSize: TextSize.body.rawValue, weight: .medium)
-        return (title as NSString).size(withAttributes: [.font: font]).width
+        TextSize.body.width(of: title, weight: .medium)
     }
 
     static func groups(_ counts: ScopeCounts, defaultBranches: [String]) -> [[SidebarItem]] {

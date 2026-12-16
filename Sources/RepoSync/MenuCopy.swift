@@ -254,13 +254,19 @@ enum RepoLabel {
         Text(name) + hintText(hint)
     }
 
+    static func width(_ name: String, hint: String?) -> CGFloat {
+        ceil(TextSize.body.width(of: name, weight: .medium) + (hint.map { TextSize.small.width(of: spaced($0)) } ?? 0))
+    }
+
     static func spoken(_ name: String, hint: String?) -> String {
         [name, hint].compactMap { $0 }.joined(separator: " ")
     }
 
     static func hintText(_ hint: String?) -> Text {
-        Text(hint.map { "  \($0)" } ?? "").font(.ui(.small)).foregroundColor(Palette.ink3)
+        Text(hint.map(spaced) ?? "").font(.ui(.small)).foregroundColor(Palette.ink3)
     }
+
+    private static func spaced(_ hint: String) -> String { "  \(hint)" }
 }
 
 enum CloneHoldCopy {
