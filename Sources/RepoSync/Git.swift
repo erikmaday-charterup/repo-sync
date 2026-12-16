@@ -12,7 +12,8 @@ struct CommandResult {
 }
 
 enum Git {
-    static let executable = URL(fileURLWithPath: "/usr/bin/git")
+    // Tests point this at the git behind it.
+    static var executable = URL(fileURLWithPath: "/usr/bin/git")
 
     // Background runs must never block on a credential or host-key prompt.
     static var environment: [String: String] = {

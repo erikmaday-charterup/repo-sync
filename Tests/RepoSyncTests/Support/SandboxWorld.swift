@@ -20,6 +20,7 @@ final class SandboxWorld {
     private let base: URL
 
     init(inTemporaryFolder: Bool = false) throws {
+        TestGit.setUp
         base = inTemporaryFolder
             ? FileManager.default.temporaryDirectory.appendingPathComponent("RepoSyncEndToEnd", isDirectory: true) : Self.buildBase
         let made = base.appendingPathComponent(UUID().uuidString, isDirectory: true)

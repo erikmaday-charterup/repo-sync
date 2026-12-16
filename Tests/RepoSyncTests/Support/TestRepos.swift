@@ -35,6 +35,7 @@ struct TestRepos {
     private let previousEnvironment: [String: String]
 
     static func makeSandbox() throws -> TestRepos {
+        TestGit.setUp
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("repo-sync-tests-\(UUID().uuidString)")
         let folder = root.appendingPathComponent("code")
