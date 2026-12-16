@@ -8,10 +8,14 @@ struct ReposView: View {
     @EnvironmentObject private var model: AppModel
     @State private var scope: RepoScope
     @State private var query: String
+    @State private var cleanUp: CleanUpSession
+    // The window is kept, so its views live on while it's closed.
+    @State private var isClosed = false
 
-    init(scope: RepoScope = .all, query: String = "") {
+    init(scope: RepoScope = .all, query: String = "", cleanUp: CleanUpSession = CleanUpSession()) {
         _scope = State(initialValue: scope)
         _query = State(initialValue: query)
+        _cleanUp = State(initialValue: cleanUp)
     }
 
     var body: some View {
@@ -33,16 +37,34 @@ struct ReposView: View {
         .onChange(of: archivedCount) { count in if count == 0 && scope == .archived { scope = .all } }
         .onReceive(NotificationCenter.default.publisher(for: ReposWindow.scopeRequested)) { note in
             if let requested = note.object as? RepoScope { scope = requested }
+            isClosed = false
+            readTicks()
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
+            guard ReposWindow.isWindow(note.object) else { return }
+            isClosed = true
+            cleanUp = CleanUpSession()
+        }
+        .onChange(of: model.cleanUpItems) { _ in readTicks() }
+        .onChange(of: model.cleanUpLoaded) { _ in readTicks() }
         .sheet(isPresented: showsMove) { MoveReposSheet() }
-        .onAppear { model.refreshLive() }
+        .onAppear {
+            readTicks()
+            model.refreshLive()
+        }
+    }
+
+    // Closed, it waits: the starting ticks come from what there is when it's opened again.
+    private func readTicks() {
+        guard !isClosed else { return }
+        cleanUp.ticks = cleanUp.ticks.reading(model.cleanUpItems, loaded: model.cleanUpLoaded)
     }
 
     @ViewBuilder private var page: some View {
         switch scope {
         case .all, .notPulled, .offMain, .archived: ReposPage(scope: scope, title: title, query: $query)
         case .worktrees: WorktreesPage(query: $query)
-        case .branches: BranchesPage(query: $query)
+        case .cleanUp: CleanUpPage(query: $query, session: $cleanUp)
         case .localWork: LocalWorkPage(query: $query)
         case .history: HistoryPage()
         case .settings: SettingsPage()
@@ -71,7 +93,7 @@ struct ReposView: View {
         let off = model.live.filter(\.isOffDefault)
         let counts = ScopeCounts(
             all: all.count, notPulled: all.filter { $0.statusRank > 0 }.count, offMain: off.count, worktrees: model.worktreeDetails.count,
-            branches: model.leftoverBranches.count, localWork: model.localWork.items.count, archived: RepoTable.archived(all).count
+            cleanUp: model.readyToCleanUp, localWork: model.localWork.items.count, archived: RepoTable.archived(all).count
         )
         return SidebarCopy.groups(counts, defaultBranches: (off.isEmpty ? model.live : off).map(\.defaultBranch))
     }
@@ -258,6 +280,10 @@ enum ReposWindow {
     nonisolated static let scopeRequested = Notification.Name("ReposWindowScopeRequested")
     private static let frameName = "MainWindow"
     private static var window: NSWindow?
+
+    static func isWindow(_ object: Any?) -> Bool {
+        object.map { $0 as AnyObject === window } ?? false
+    }
 
     static func open(_ scope: RepoScope, model: AppModel) {
         PanelControl.close()

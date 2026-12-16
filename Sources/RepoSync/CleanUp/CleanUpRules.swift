@@ -48,18 +48,18 @@ enum CleanUpRules {
 
     static func reason(_ facts: CleanUpFacts) -> CleanUpReason {
         if let reason = reasonWithoutComparing(facts) { return reason }
-        if facts.isMergedIntoDefault != nil, facts.hasSameChanges { return .sameChanges(facts.defaultBranch) }
+        if facts.hasSameChanges { return .sameChanges(facts.defaultBranch) }
         return unprovenReason(facts)
     }
 
     // Nil when only comparing its changes with the default branch's could still prove the branch.
     static func reasonWithoutComparing(_ facts: CleanUpFacts) -> CleanUpReason? {
         if let reason = inUseReason(facts) { return reason }
+        if facts.branch != nil, facts.isMergedIntoDefault == nil { return .notCompared(facts.defaultBranch) }
         if let folder = facts.folder, !folder.inspected { return .folderNotChecked }
         guard facts.branch != nil else { return .noBranch }
-        guard let isMerged = facts.isMergedIntoDefault else { return nil }
         if let pull = facts.mergedPull { return .mergedInPullRequest(pull.number) }
-        return isMerged ? .mergedInto(facts.defaultBranch) : nil
+        return facts.isMergedIntoDefault == true ? .mergedInto(facts.defaultBranch) : nil
     }
 
     private static func inUseReason(_ facts: CleanUpFacts) -> CleanUpReason? {
@@ -82,6 +82,7 @@ enum CleanUpRules {
         }
         if folder.readError != nil { return .folderUnreadable }
         if folder.hasSubmodules { return .hasSubmodules }
+        if folder.keepsUnusedSubmodule { return .keepsUnusedSubmodule }
         return folder.holdsWorktree ? .holdsRepo : nil
     }
 

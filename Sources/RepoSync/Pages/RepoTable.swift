@@ -1,7 +1,7 @@
 import Foundation
 
 enum RepoScope: String, CaseIterable, Identifiable {
-    case all, notPulled, offMain, worktrees, localWork, branches, archived, history, settings
+    case all, notPulled, offMain, worktrees, localWork, cleanUp, archived, history, settings
     var id: String { rawValue }
 }
 
@@ -97,7 +97,7 @@ enum RepoTable {
                 : ("Nothing to show yet", "Repos that can't be pulled show up here after the first sync.")
         case .offMain: return ("Every repo is on its default branch", nil)
         case .worktrees: return ("No worktrees", "A worktree is an extra folder for the same repo, on its own branch.")
-        case .branches: return (BranchCopy.emptyTitle, BranchCopy.emptyNote)
+        case .cleanUp: return (CleanUpCopy.emptyTitle, CleanUpCopy.emptyNote)
         case .localWork: return (LocalWorkCopy.emptyTitle, LocalWorkCopy.emptyNote)
         case .archived: return ("No archived repos", nil)
         case .history, .settings: return nil
@@ -107,7 +107,7 @@ enum RepoTable {
     private static func noun(_ scope: RepoScope) -> String {
         switch scope {
         case .worktrees: return "worktrees"
-        case .branches: return "branches"
+        case .cleanUp: return "branches"
         case .localWork: return "items"
         default: return "repos"
         }

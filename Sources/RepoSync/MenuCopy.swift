@@ -88,7 +88,9 @@ enum BackToMainLabel {
 
 enum MenuListCopy {
     static let dismiss = "Dismiss"
-    static let nothingTicked = "Nothing is set to sync. Turn on an organization in Settings."
+    static let nothingSyncs = "Nothing is set to sync"
+    static let turnOneOn = "Turn on an organization in Settings."
+    static let nothingTicked = "\(nothingSyncs). \(turnOneOn)"
 
     static func noRepos(folders: [String]) -> String {
         switch folders.count {
@@ -250,6 +252,10 @@ struct MenuShortcut: Equatable {
 enum RepoLabel {
     static func text(_ name: String, hint: String?) -> Text {
         Text(name) + hintText(hint)
+    }
+
+    static func spoken(_ name: String, hint: String?) -> String {
+        [name, hint].compactMap { $0 }.joined(separator: " ")
     }
 
     static func hintText(_ hint: String?) -> Text {

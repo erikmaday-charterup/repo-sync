@@ -88,10 +88,16 @@ enum NestedRepos {
     }
 
     // The name of a submodule whose git folder stayed behind, whatever is in it. git won't remove a worktree with one unless it's forced.
-    static func firstUnusedSubmodule(in folder: URL, timeLimit: TimeInterval = NestedRepos.timeLimit) async -> String? {
+    // `registered` is what the index lists, when the caller has read it.
+    static func firstUnusedSubmodule(in folder: URL, registered: [String]? = nil, timeLimit: TimeInterval = NestedRepos.timeLimit) async -> String? {
         let deadline = Date().addingTimeInterval(timeLimit)
         let root = resolved(folder.path)
-        let submodules = await registeredSubmodules(in: URL(fileURLWithPath: root), timeout: deadline.timeIntervalSinceNow) ?? []
+        let submodules: [String]
+        if let registered {
+            submodules = registered
+        } else {
+            submodules = await registeredSubmodules(in: URL(fileURLWithPath: root), timeout: deadline.timeIntervalSinceNow) ?? []
+        }
         return await unusedSubmodules(in: superproject(at: root, submodules: submodules), until: deadline).repos.first?.path
     }
 

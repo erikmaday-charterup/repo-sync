@@ -21,6 +21,8 @@ extension AppModel {
 
     var readyToCleanUp: Int { cleanUpItems.filter(\.startsTicked).count }
 
+    var canAskGitHub: Bool { githubReach == .reachable }
+
     private var githubReach: GitHubReach {
         if let setup, !setup.ghSignedIn { return .signedOut }
         if case .unreachable = access { return .offline }

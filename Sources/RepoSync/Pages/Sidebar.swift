@@ -22,7 +22,7 @@ struct ScopeCounts {
     let notPulled: Int
     let offMain: Int
     let worktrees: Int
-    let branches: Int
+    let cleanUp: Int
     let localWork: Int
     let archived: Int
 }
@@ -62,7 +62,7 @@ enum SidebarCopy {
             ],
             [
                 SidebarItem(scope: .localWork, title: LocalWorkCopy.scopeTitle, glyph: .localWork, count: counts.localWork),
-                SidebarItem(scope: .branches, title: BranchCopy.scopeTitle, glyph: .branches, count: counts.branches)
+                SidebarItem(scope: .cleanUp, title: CleanUpCopy.title, glyph: .branches, count: counts.cleanUp)
             ] + (counts.archived > 0 ? [archived] : []),
             [
                 SidebarItem(scope: .history, title: history, glyph: .history),

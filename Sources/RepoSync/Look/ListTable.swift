@@ -126,7 +126,7 @@ struct ListTable<Row: Identifiable, MenuItems: View>: View {
     }
 }
 
-private struct ColumnFrame: ViewModifier {
+struct ColumnFrame: ViewModifier {
     let width: CGFloat
     let isTrailing: Bool
 
@@ -173,7 +173,7 @@ private struct ListTableRow<Row: Identifiable>: View {
 }
 
 // The list's own selection is a solid accent block and its rows are inset, so both are turned off in the table it's built on. Its drags are held to a copy there too.
-private struct FlatSelection: NSViewRepresentable {
+struct FlatSelection: NSViewRepresentable {
     func makeNSView(context: Context) -> Finder { Finder() }
     func updateNSView(_ view: Finder, context: Context) { view.flatten() }
 
@@ -192,12 +192,117 @@ private struct FlatSelection: NSViewRepresentable {
                     if table.selectionHighlightStyle != .none { table.selectionHighlightStyle = .none }
                     if table.intercellSpacing != .zero { table.intercellSpacing = .zero }
                     if table.style != .plain { table.style = .plain }
+                    if table.floatsGroupRows { table.floatsGroupRows = false }
                     table.setDraggingSourceOperationMask(FolderDrag.operations(.outsideApplication), forLocal: false)
                     table.setDraggingSourceOperationMask(FolderDrag.operations(.withinApplication), forLocal: true)
                     return
                 }
                 view = current.superview
             }
+        }
+    }
+}
+
+// A SwiftUI gesture on a row takes the click that should select it, so this hears of plain clicks from the list's table, once it has made its selection.
+struct RowClick: NSViewRepresentable {
+    // Nil for a row that does nothing more than get selected.
+    let action: (() -> Void)?
+
+    func makeNSView(context: Context) -> Finder { Finder() }
+
+    func updateNSView(_ view: Finder, context: Context) {
+        view.action = action
+        view.listen()
+    }
+
+    final class Finder: NSView {
+        var action: (() -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            listen()
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        fileprivate func listen() {
+            sequence(first: self, next: \.superview).lazy.compactMap { $0 as? NSTableView }.first.map(Listener.listen)
+        }
+    }
+
+    // A table holds its target weakly, so the table keeps this one. The List's own actions still run.
+    private final class Listener: NSObject {
+        private static var key: UInt8 = 0
+        private static let notPlain: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
+
+        private weak var target: AnyObject?
+        private let action: Selector?
+        private let doubleAction: Selector?
+
+        private init(_ table: NSTableView) {
+            target = table.target
+            action = table.action
+            doubleAction = table.doubleAction
+        }
+
+        static func listen(to table: NSTableView) {
+            guard !(table.target is Listener) else { return }
+            let listener = Listener(table)
+            objc_setAssociatedObject(table, &key, listener, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            table.target = listener
+            table.action = #selector(clicked)
+            table.doubleAction = #selector(doubleClicked)
+        }
+
+        @objc private func clicked(_ table: NSTableView) {
+            action.map { _ = NSApp.sendAction($0, to: target, from: table) }
+            guard let event = NSApp.currentEvent, event.clickCount == 1, event.modifierFlags.isDisjoint(with: Self.notPlain), table.clickedRow >= 0 else { return }
+            table.rowView(atRow: table.clickedRow, makeIfNecessary: false).flatMap(Self.finder)?.action?()
+        }
+
+        @objc private func doubleClicked(_ table: NSTableView) {
+            doubleAction.map { _ = NSApp.sendAction($0, to: target, from: table) }
+        }
+
+        private static func finder(in view: NSView) -> Finder? {
+            view as? Finder ?? view.subviews.lazy.compactMap { finder(in: $0) }.first
+        }
+    }
+}
+
+// A List on macOS 13 hands on no keys, so this sees them first while its table has the focus. The handler says whether it used the key.
+struct TableKeys: NSViewRepresentable {
+    enum Key: UInt16 {
+        case space = 49
+        case enter = 36
+        case keypadEnter = 76
+    }
+
+    let onKey: (Key) -> Bool
+
+    func makeNSView(context: Context) -> Watcher { Watcher() }
+    func updateNSView(_ view: Watcher, context: Context) { view.onKey = onKey }
+
+    final class Watcher: NSView {
+        private static let modifiers: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
+
+        var onKey: (Key) -> Bool = { _ in false }
+        private var monitor: Any?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            monitor.map(NSEvent.removeMonitor)
+            monitor = window == nil ? nil : NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                self?.uses(event) == true ? nil : event
+            }
+        }
+
+        func uses(_ event: NSEvent) -> Bool {
+            guard let key = Key(rawValue: event.keyCode), event.modifierFlags.isDisjoint(with: Self.modifiers) else { return false }
+            guard let window, window.isKeyWindow, window.firstResponder is NSTableView else { return false }
+            return event.isARepeat || onKey(key)
         }
     }
 }

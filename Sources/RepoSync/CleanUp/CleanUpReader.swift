@@ -170,7 +170,8 @@ enum CleanUpReader {
             repoName: repo.name, repoPath: repo.url.path, branch: branch.name, tip: branch.tip,
             tracking: branch.upstream.isEmpty ? nil : branch.upstream, folder: facts.folder, missingEntry: own.first(where: WorktreeListing.canClear),
             reason: reason, startsTicked: startsTicked, unmergedCommits: isAllMerged ? 0 : unmerged ?? unreadCount,
-            onlyHereCommits: facts.onlyHereCommits ?? unreadCount, lastMoved: facts.lastMoved
+            onlyHereCommits: facts.onlyHereCommits ?? unreadCount, lastMoved: facts.lastMoved,
+            isUnmergedCounted: isAllMerged || unmerged != nil, isOnlyHereCounted: facts.onlyHereCommits != nil
         )
         return (item, readings)
     }

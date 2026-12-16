@@ -13,6 +13,7 @@ final class CleanUpCopyTests: XCTestCase {
             (.driveNotConnected, "Drive not connected"),
             (.folderUnreadable, "Couldn't read its folder"),
             (.hasSubmodules, "Its folder has submodules"),
+            (.keepsUnusedSubmodule, "Its folder keeps an unused submodule"),
             (.holdsRepo, "Another repo is inside its folder"),
             (.inSeveralFolders(2), "Checked out in 2 folders"),
             (.stashed, "Has stashed changes"),
@@ -28,6 +29,7 @@ final class CleanUpCopyTests: XCTestCase {
             (.mergedElsewhere(number: 71, base: "release/2.4", defaultBranch: "main"), "#71 merged into release/2.4, not main"),
             (.closedUnmerged(64), "#64 was closed, not merged"),
             (.notMerged, "Not merged"),
+            (.notCompared("main"), "Couldn't compare it with main"),
             (.noBranch, "No branch"),
         ]
         for (reason, text) in expected { XCTAssertEqual(CleanUpCopy.reason(reason), text) }

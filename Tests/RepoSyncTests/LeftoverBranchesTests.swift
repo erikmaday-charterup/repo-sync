@@ -94,16 +94,4 @@ final class LeftoverBranchesTests: XCTestCase {
         let verdicts = await read().map(\.verdict)
         XCTAssertEqual(verdicts, [.notChecked])
     }
-
-    func testEachVerdictHasItsStatusText() {
-        XCTAssertEqual(BranchCopy.status(.mergedIntoDefault("main")), "Merged into main")
-        XCTAssertEqual(BranchCopy.status(.mergedInPullRequest(412)), "Merged in #412")
-        XCTAssertEqual(BranchCopy.status(.neverPushed), "Has commits that were never pushed")
-        XCTAssertEqual(BranchCopy.status(.inWorktree), "Open in a worktree")
-        XCTAssertEqual(BranchCopy.status(.couldNotCheck), "Couldn't check with GitHub")
-        XCTAssertEqual(BranchCopy.status(.notChecked), "Checks at the next sync")
-        XCTAssertTrue(BranchVerdict.mergedInPullRequest(1).isDeletable)
-        XCTAssertFalse(BranchVerdict.notMerged.isDeletable)
-        XCTAssertEqual(BranchCopy.shortCommit("a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"), "a1b2c3d")
-    }
 }

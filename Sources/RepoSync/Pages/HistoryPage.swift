@@ -163,8 +163,7 @@ struct HistoryPage: View {
     }
 
     private func toggle(_ id: UUID) {
-        let next = expanded.symmetricDifference([id])
-        if reduceMotion { expanded = next } else { withAnimation(.easeOut(duration: 0.15)) { expanded = next } }
+        Motion.ease(reduceMotion: reduceMotion) { expanded = expanded.symmetricDifference([id]) }
     }
 }
 

@@ -265,7 +265,20 @@ struct ResultLine: View {
             HStack(alignment: .top, spacing: 8) {
                 GlyphIcon(model.actionResultFailed ? .warning : .check)
                     .foregroundStyle(model.actionResultFailed ? Palette.amber : Palette.success)
-                Text(LineBreaks.keepingNamesWhole(result)).text(.body).fixedSize(horizontal: false, vertical: true)
+                if model.lastDeleted.isEmpty {
+                    summary(result)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 14) {
+                            Text(result).text(.body).lineLimit(1)
+                            putBack
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            summary(result)
+                            putBack
+                        }
+                    }
+                }
                 Spacer(minLength: 8)
                 GlyphButton(glyph: .close, help: MenuListCopy.dismiss, width: 16, height: 16) { model.dismissActionResult() }
             }
@@ -273,6 +286,16 @@ struct ResultLine: View {
             .padding(.vertical, 10)
             .menuBlock()
         }
+    }
+
+    private func summary(_ result: String) -> some View {
+        Text(LineBreaks.keepingNamesWhole(result)).text(.body).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var putBack: some View {
+        TextButton(title: CleanUpCopy.putBack) { model.putBack(model.lastDeleted) }
+            .padding(.vertical, -4)
+            .disabled(model.isSyncing || model.isActing)
     }
 }
 
@@ -671,11 +694,11 @@ private struct Tips: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        let branches = BranchCopy.menuRow(model.deletableBranches.count)
+        let branches = CleanUpCopy.menuRow(model.readyToCleanUp)
         let localWork = LocalWorkCopy.menuRow(model.staleLocalBranches())
         if branches != nil || localWork != nil {
             VStack(spacing: 0) {
-                if let branches { tip(branches, scope: .branches) }
+                if let branches { tip(branches, scope: .cleanUp) }
                 if let localWork { tip(localWork, scope: .localWork) }
             }
             .padding(.vertical, 4)

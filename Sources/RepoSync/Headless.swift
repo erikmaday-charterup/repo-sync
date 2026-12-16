@@ -51,7 +51,7 @@ enum Headless {
             renderActions(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderRepeatedNames(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderGitHubChanges(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
-            renderBranches(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            renderCleanUp(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderLocalWork(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderOnboarding(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
         }
@@ -477,41 +477,160 @@ enum Headless {
     }
 
     @MainActor
-    private static func renderBranches(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+    private static func renderCleanUp(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
         func render<V: View>(_ name: String, _ view: V) {
             snapshot(view.environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
         }
-        let previous = model.leftoverBranches
-        let code = sampleHome.appendingPathComponent("Code")
-        func branch(_ repo: String, _ name: String, _ verdict: BranchVerdict) -> LeftoverBranch {
-            LeftoverBranch(
-                repoName: repo, repoPath: code.appendingPathComponent(repo).path, name: name, askName: name,
-                tip: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", verdict: verdict
-            )
+        func page(_ session: CleanUpSession = CleanUpSession(), query: String = "") -> some View {
+            ReposView(scope: .cleanUp, query: query, cleanUp: session).windowPreview()
         }
-        let sample = [
-            branch("api", "fix/rate-limits", .mergedInPullRequest(412)),
-            branch("api", "old/experiment", .inWorktree),
-            branch("core-api", "spike/new-cache", .notMerged),
-            branch("docs-site", "feature/login-form", .mergedIntoDefault("main")),
-            branch("web-app", "chore/typos", .mergedInPullRequest(87))
-        ]
+        let sample = CleanUpSample()
+        let previous = model.cleanUpItems
         model.showPreviewIdle()
-        model.showPreviewBranches(sample)
-        render("branches", ReposView(scope: .branches).windowPreview())
-        render("branches-delete-confirm", ConfirmBranchDeletionSheet(branches: sample.filter(\.verdict.isDeletable)).background(Color(nsColor: .windowBackgroundColor)))
+        model.showPreviewResult(nil)
+        model.showPreviewCleanUp(sample.items)
+        render("clean-up", page())
+        render("clean-up-none-ticked", page(sample.session { $0.ticks = $0.ticks.toggling(Set(sample.items.map(\.id)), in: sample.items).togglingGroup(sample.items) }))
+        render("clean-up-filtered", page(query: "web"))
+        render("clean-up-question", page(sample.asking(about: [])))
+        render("clean-up-question-commits", page(sample.asking(about: [sample.cache, sample.offline])))
         render("main-branch-cleanup", MenuPanel())
 
-        model.showPreviewBranches([
-            branch("core-api", "spike/new-cache", .notMerged),
-            branch("api", "old/experiment", .inWorktree),
-            branch("docs-site", "chore/typos", .couldNotCheck),
-            branch("web-app", "feature/login-form", .notChecked)
-        ])
-        render("branches-kept-only", ReposView(scope: .branches).windowPreview())
-        model.showPreviewBranches([])
-        render("branches-empty", ReposView(scope: .branches).windowPreview())
-        model.showPreviewBranches(previous)
+        // Fewer rows, so what these two are about is in view.
+        let short = Array(sample.items.suffix(from: 4))
+        model.showPreviewCleanUp(short)
+        render("clean-up-opened", page(sample.session(of: short) { $0.ticks = $0.ticks.toggling([sample.cache.id], in: short); $0.opened = [sample.cache.id] }))
+        render("clean-up-in-use", page(sample.session(of: short) { $0.showsInUse = true }))
+
+        model.showPreviewResult(sample.result.summary, failed: sample.result.failed, offering: sample.deleted)
+        model.showPreviewCleanUp(sample.items.filter { !$0.startsTicked })
+        render("clean-up-result", page())
+        render("main-branch-result", MenuPanel())
+        model.showPreviewResult(nil)
+
+        model.showPreviewCleanUp(sample.items.filter { $0.reason.group != .ready })
+        render("clean-up-nothing-ready", page())
+        model.showPreviewCleanUp([])
+        render("clean-up-empty", page())
+        model.showPreviewCleanUp([], loaded: false)
+        render("clean-up-loading", page())
+        model.showPreviewCleanUp(sample.notAsked)
+        model.showPreviewUnreachable(lastSync: Date().addingTimeInterval(-7200), attempt: Date(), networkUp: false)
+        render("clean-up-not-checked", page())
+        model.showPreviewOnline(lastSync: Date().addingTimeInterval(-240))
+
+        let narrow = Metric.narrowWindow
+        model.showPreviewCleanUp(sample.longNames)
+        let long = sample.asking(about: [sample.longNames[2]], in: sample.longNames)
+        render("clean-up-narrow", ReposView(scope: .cleanUp, query: "acme", cleanUp: sample.ticked(long.ticks)).frame(width: narrow.width, height: narrow.height))
+        render("clean-up-narrow-question", ReposView(scope: .cleanUp, cleanUp: long).frame(width: narrow.width, height: narrow.height))
+        model.showPreviewCleanUp(previous)
+    }
+
+    // Generic names only. Something in every group, as a few weeks of work leave behind.
+    private struct CleanUpSample {
+        private let now = Date()
+        private let code = sampleHome.appendingPathComponent("Code")
+        private let day: TimeInterval = 86_400
+        private static let subjects = [
+            "Keep hot keys in a small write-through cache", "Measure cold starts", "Drop entries when a key is written", "Log how often it misses",
+            "Move the size limit to settings", "Try a smaller limit"
+        ]
+
+        private func item(
+            _ repo: String, _ branch: String?, _ reason: CleanUpReason, days: Double, folder: WorktreeDetails? = nil, startsTicked: Bool = true,
+            unmerged: Int = 0, onlyHere: Int = 0
+        ) -> CleanUpItem {
+            CleanUpItem(
+                repoName: repo, repoPath: code.appendingPathComponent(repo).path, branch: branch, tip: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                tracking: nil, folder: folder, missingEntry: nil, reason: reason, startsTicked: startsTicked && reason.group == .ready,
+                unmergedCommits: unmerged, onlyHereCommits: onlyHere, lastMoved: now.addingTimeInterval(-days * day)
+            )
+        }
+
+        private func folder(_ repo: String, _ name: String, branch: String, ignored: [String] = [], inspected: Bool = true) -> WorktreeDetails {
+            WorktreeDetails(
+                repoName: repo, repoPath: code.appendingPathComponent(repo).path,
+                worktree: Worktree(path: sampleHome.appendingPathComponent(name).path, branch: branch, head: "a1b2c3d"), changes: [], ignored: ignored,
+                hasSubmodules: false, headIsKept: true, lastCommit: now, driveConnected: true, readError: nil, inspected: inspected
+            )
+        }
+
+        var cache: CleanUpItem { item("core-api", "spike/new-cache", .onlyHere(12), days: 120, unmerged: 12, onlyHere: 12) }
+        var offline: CleanUpItem { item("mobile-app", "feature/offline-mode", .closedUnmerged(64), days: 61, unmerged: 3) }
+
+        var items: [CleanUpItem] {
+            [
+                item("api", "fix/rate-limits", .mergedInPullRequest(412), days: 21,
+                     folder: folder("api", "Code/api-rate-limits", branch: "fix/rate-limits", ignored: [".env", "node_modules/"])),
+                item("billing-service", "fix/totals", .mergedInPullRequest(1088), days: 9),
+                item("docs-site", "chore/typos", .mergedInto("main"), days: 35),
+                item("docs-site", "feature/search", .mergedInPullRequest(231), days: 47, folder: folder("docs-site", "Code/docs-search", branch: "feature/search")),
+                item("infra", "staging", .mergedInto("main"), days: 2, startsTicked: false),
+                item("web-app", "fix/nav-focus", .mergedInPullRequest(91), days: 0.12, startsTicked: false),
+                cache, offline,
+                item("web-app", "demo/q3-review", .folderNotChecked, days: 80,
+                     folder: folder("web-app", "Desktop/web-app-demo", branch: "demo/q3-review", inspected: false)),
+                item("web-app", "spike/charts", .folderNotChecked, days: 95, folder: folder("web-app", "Desktop/web-app-charts", branch: "spike/charts", inspected: false)),
+                item("api", "feature/login-form", .openPullRequest(420), days: 1),
+                item("billing-service", "feature/refunds", .changedFiles(2), days: 3, folder: folder("billing-service", "Code/billing-refunds", branch: "feature/refunds")),
+                item("mobile-app", "release/2.4", .checkedOut, days: 12),
+                item("web-app", "wip/themes", .stashed, days: 30)
+            ]
+        }
+
+        var notAsked: [CleanUpItem] {
+            [
+                item("docs-site", "chore/typos", .mergedInto("main"), days: 35, startsTicked: false),
+                item("infra", "staging", .mergedInto("main"), days: 2, startsTicked: false),
+                item("api", "fix/rate-limits", .couldNotAsk, days: 21, unmerged: 2), cache,
+                item("mobile-app", "release/2.4", .checkedOut, days: 12)
+            ]
+        }
+
+        var longNames: [CleanUpItem] {
+            let long = "feature/ABC-1234-add-saved-payment-methods-to-checkout"
+            return [
+                item("acme-web-analytics-pipelines", long, .mergedInPullRequest(1412), days: 21, folder: folder("acme", "Code/acme-payments", branch: long, ignored: [".env"])),
+                item("web-app", "fix/nav-focus", .mergedInto("main"), days: 40),
+                item("acme-web-customer-portal", "spike/" + long, .onlyHere(12), days: 120, unmerged: 14, onlyHere: 12),
+                item("docs-site", "chore/typos", .mergedElsewhere(number: 71, base: "release/2.4", defaultBranch: "main"), days: 35, unmerged: 1),
+                item("mobile-app", "release/2.4", .checkedOut, days: 12)
+            ]
+        }
+
+        func session(of items: [CleanUpItem]? = nil, _ change: (inout CleanUpSession) -> Void) -> CleanUpSession {
+            var session = ticked(CleanUpTicks().reading(items ?? self.items, loaded: true))
+            session.commits = [cache.id: CleanUpSession.Commits(tip: cache.tip, unmerged: cache.unmergedCommits, subjects: Self.subjects)]
+            change(&session)
+            return session
+        }
+
+        func ticked(_ ticks: CleanUpTicks) -> CleanUpSession {
+            var session = CleanUpSession()
+            session.ticks = ticks
+            return session
+        }
+
+        func asking(about extra: [CleanUpItem], in items: [CleanUpItem]? = nil) -> CleanUpSession {
+            let items = items ?? self.items
+            return session(of: items) { session in
+                session.ticks = extra.reduce(session.ticks) { $0.toggling([$1.id], in: items) }
+                session.question = CleanUpQuestion(items: session.ticks.ticked(in: items))
+            }
+        }
+
+        var deleted: [DeletedBranch] {
+            items.filter(\.startsTicked).compactMap { item in
+                item.branch.map { DeletedBranch(
+                        repoPath: item.repoPath, repoName: item.repoName, branch: $0, tip: item.tip, ref: "", remote: nil, merge: nil, deleted: now
+                    ) }
+            }
+        }
+
+        var result: (summary: String, failed: Bool) {
+            ActionSummary.cleanUp(items.filter(\.startsTicked).map { ($0, .deleted(nil)) } + [(offline, .changed)])
+        }
     }
 
     @MainActor
@@ -539,15 +658,10 @@ enum Headless {
         model.showPreviewIdle()
         model.showPreviewLocalWork(LocalWork(items: items, failures: []))
         render("local-work", ReposView(scope: .localWork).windowPreview())
-        let branchesBefore = model.leftoverBranches
-        model.showPreviewBranches([
-            LeftoverBranch(
-                repoName: "api", repoPath: code.appendingPathComponent("api").path, name: "fix/rate-limits", askName: "fix/rate-limits",
-                tip: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", verdict: .mergedInPullRequest(412)
-            )
-        ])
+        let branchesBefore = model.cleanUpItems
+        model.showPreviewCleanUp(CleanUpSample().items)
         render("main-local-work", MenuPanel())
-        model.showPreviewBranches(branchesBefore)
+        model.showPreviewCleanUp(branchesBefore)
         model.showPreviewLocalWork(LocalWork())
         render("local-work-empty", ReposView(scope: .localWork).windowPreview())
         let failures = [
@@ -568,10 +682,10 @@ enum Headless {
         )
         model.showPreviewStatuses(sample.statuses, pendingDeletionPaths: [], repos: sample.repos)
         model.showPreviewGitHubChanges(repos: sample.repos, archived: sample.archived)
-        model.showPreviewBranches(sample.leftovers)
+        model.showPreviewCleanUp(sample.finished)
         model.showPreviewLocalWork(sample.localWork)
         render("local-work-narrow", ReposView(scope: .localWork).frame(width: Metric.narrowWindow.width, height: Metric.narrowWindow.height))
-        model.showPreviewBranches(branchesBefore)
+        model.showPreviewCleanUp(branchesBefore)
         model.showPreviewStatuses(previousStatuses, pendingDeletionPaths: previousDeleted, repos: previousRepos)
         model.showPreviewGitHubChanges(repos: previousRepos, archived: previousArchived)
         model.showPreviewLocalWork(previous)
@@ -618,11 +732,12 @@ enum Headless {
             }
         }
 
-        var leftovers: [LeftoverBranch] {
+        var finished: [CleanUpItem] {
             live.map { repo in
-                LeftoverBranch(
-                    repoName: repo.name, repoPath: repo.path, name: repo.branch, askName: repo.branch,
-                    tip: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", verdict: .mergedInPullRequest(412)
+                CleanUpItem(
+                    repoName: repo.name, repoPath: repo.path, branch: repo.branch, tip: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", tracking: nil,
+                    folder: nil, missingEntry: nil, reason: .mergedInPullRequest(412), startsTicked: true, unmergedCommits: 0, onlyHereCommits: 0,
+                    lastMoved: now
                 )
             }
         }
@@ -756,7 +871,7 @@ enum Headless {
             snapshot(view.environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
         }
         render("worktrees", ReposView(scope: .worktrees).windowPreview())
-        for name in ["clean", "changes"] {
+        for name in ["clean", "changes", "changes-submodules"] {
             guard let entry = sample.worktrees.first(where: { $0.name == name }) else { continue }
             render("worktrees-remove-\(name)", RemoveWorktreeSheet(key: entry.details.key).background(Color(nsColor: .windowBackgroundColor)))
         }
@@ -994,10 +1109,11 @@ enum Headless {
 
         private func details(_ repo: String, _ tree: Worktree, changes: [ChangedFile] = [], ignored: [String] = [],
                              readError: String? = nil, driveConnected: Bool = true, headIsKept: Bool = true,
-                             folderCheck: FolderCheck = .gone, worktreeInside: String? = nil, isRebasing: Bool = false) -> WorktreeDetails {
+                             folderCheck: FolderCheck = .gone, worktreeInside: String? = nil, isRebasing: Bool = false,
+                             hasSubmodules: Bool = false) -> WorktreeDetails {
             WorktreeDetails(
                 repoName: repo, repoPath: path(repo), worktree: tree, changes: changes, ignored: ignored,
-                hasSubmodules: false, headIsKept: headIsKept, lastCommit: now.addingTimeInterval(-7200), driveConnected: driveConnected,
+                hasSubmodules: hasSubmodules, headIsKept: headIsKept, lastCommit: now.addingTimeInterval(-7200), driveConnected: driveConnected,
                 readError: readError, folderCheck: tree.prunable ? folderCheck : nil, worktreeInside: worktreeInside, isRebasing: isRebasing
             )
         }
@@ -1009,6 +1125,10 @@ enum Headless {
                 WorktreeEntry(name: "clean-ignored", details: details("api", Worktree(path: path("api-hotfix"), branch: "hotfix/token-refresh", head: "09fc5e1"),
                                                                      ignored: [".env"])),
                 WorktreeEntry(name: "changes", details: details("billing-service", refunds, changes: changes, ignored: [".env", "build/", "node_modules/"])),
+                WorktreeEntry(name: "changes-submodules", details: details(
+                    "mobile-app", Worktree(path: path("mobile-app-sync"), branch: "wip/offline-mode", head: "7cc10ab"), changes: changes,
+                    ignored: [".env", "build/"], hasSubmodules: true
+                )),
                 WorktreeEntry(name: "unreadable", details: details("web-app", Worktree(path: path("web-app-spike"), branch: "spike/charts", head: "e90b1d7"),
                                                                   readError: "Timed out")),
                 WorktreeEntry(name: "locked", details: details("mobile-app", Worktree(path: path("mobile-app-release"), branch: "release/2.4", head: "5a2c8f1",

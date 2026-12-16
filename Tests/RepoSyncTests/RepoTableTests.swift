@@ -144,7 +144,10 @@ final class RepoTableTests: XCTestCase {
         XCTAssertEqual(emptyTitle(.worktrees), "No worktrees")
         XCTAssertEqual(emptyTitle(.all), "No repos yet")
         XCTAssertEqual(emptyTitle(.localWork), LocalWorkCopy.emptyTitle)
-        XCTAssertEqual(RepoTable.emptyMessage(scope: .branches, query: "", shown: 0)?.note, BranchCopy.emptyNote)
+        XCTAssertEqual(RepoTable.emptyMessage(scope: .cleanUp, query: "", shown: 0)?.title, "Nothing to clean up")
+        XCTAssertEqual(RepoTable.emptyMessage(scope: .cleanUp, query: "", shown: 0)?.note, "Branches show up here as you make them.")
+        XCTAssertEqual(RepoTable.emptyMessage(scope: .cleanUp, query: "xyz", shown: 0)?.title, "No branches match \"xyz\"")
+        XCTAssertNil(RepoTable.emptyMessage(scope: .cleanUp, query: "", shown: 0, loaded: false))
     }
 
     func testAFilterWithNoMatchNamesTheQueryOnEveryPage() {

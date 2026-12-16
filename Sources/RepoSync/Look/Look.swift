@@ -61,6 +61,7 @@ extension Palette {
     static let chip = veil(light: 0.06, dark: 0.08)
     static let line = veil(light: 0.08, dark: 0.10)
     static let edge = veil(light: 0.16, dark: 0.20)
+    static let tickEdge = veil(light: 0.30, dark: 0.36)
     static let track = veil(light: 0.10, dark: 0.14)
 
     private static func veil(light: CGFloat, dark: CGFloat) -> Color {

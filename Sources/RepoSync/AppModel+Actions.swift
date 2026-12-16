@@ -163,13 +163,9 @@ extension AppModel {
     // The row's check stands in for the banner; the row leaves with a short ease once the list has reloaded and the check has had its second.
     func showSettled(_ settling: SettlingStash) {
         settlingStash = settling
-        let announcement: String = ActionSummary.restored(
+        VoiceOver.announce(ActionSummary.restored(
             files: settling.stash.files.count, branch: settling.stash.branch ?? "detached", repo: settling.stash.repoName
-        )
-        NSAccessibility.post(
-            element: NSApp as Any, notification: .announcementRequested,
-            userInfo: [.announcement: announcement, .priority: NSAccessibilityPriorityLevel.high.rawValue]
-        )
+        ))
         stashSettler.begin(settling) { [weak self] in
             guard let self, settlingStash == settling else { return }
             if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {

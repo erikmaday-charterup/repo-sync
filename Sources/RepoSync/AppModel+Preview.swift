@@ -56,8 +56,9 @@ extension AppModel {
         actionResultFailed = resultFailed
     }
 
-    func showPreviewBranches(_ branches: [LeftoverBranch]) {
-        leftoverBranches = branches
+    func showPreviewCleanUp(_ items: [CleanUpItem], loaded: Bool = true) {
+        cleanUpItems = items
+        cleanUpLoaded = loaded
     }
 
     func showPreviewLocalWork(_ work: LocalWork) {
@@ -183,9 +184,10 @@ extension AppModel {
         cloneHold = held ? CloneHold(heldOwners: owners) : nil
     }
 
-    func showPreviewResult(_ result: String?, failed: Bool = false) {
+    func showPreviewResult(_ result: String?, failed: Bool = false, offering deleted: [DeletedBranch] = []) {
         actionResult = result
         actionResultFailed = failed
+        lastDeleted = deleted
     }
 
     func loadPreviewHistory(_ runs: [SyncRun], actions: [ActionRun] = []) {

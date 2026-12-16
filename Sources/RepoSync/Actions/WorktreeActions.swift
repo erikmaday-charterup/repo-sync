@@ -21,6 +21,8 @@ struct WorktreeDetails: Equatable, Identifiable {
     var isRebasing = false
     // True when git's record of a rebase couldn't be read, so one may be running here.
     var isRebaseUnknown = false
+    // git won't remove the folder unforced then, even with nothing in it to lose.
+    var keepsUnusedSubmodule = false
 
     var ignoredCount: Int { ignored.count }
     var firstIgnored: String? { ignored.first }
@@ -35,7 +37,8 @@ struct WorktreeDetails: Equatable, Identifiable {
             repoName: repoName, repoPath: repoPath, worktree: worktree, changes: read.changes, ignored: read.ignored,
             hasSubmodules: read.hasSubmodules, headIsKept: headIsKept, lastCommit: lastCommit, driveConnected: driveConnected,
             readError: read.readError, inspected: read.inspected, folderCheck: folderCheck,
-            worktreeInside: worktreeInside, isRebasing: isRebasing, isRebaseUnknown: isRebaseUnknown
+            worktreeInside: worktreeInside, isRebasing: isRebasing, isRebaseUnknown: isRebaseUnknown,
+            keepsUnusedSubmodule: read.keepsUnusedSubmodule
         )
     }
 }
@@ -159,9 +162,11 @@ enum WorktreeActions {
         }
 
         // The same reading the search before removal skips submodules by, so none is skipped that the warning doesn't name.
-        let hasSubmodules = await NestedRepos.registeredSubmodules(in: folder, timeout: 30)?.isEmpty != true
+        let submodules = await NestedRepos.registeredSubmodules(in: folder, timeout: 30)
+        let hasSubmodules = submodules?.isEmpty != true
+        let keepsUnusedSubmodule = hasSubmodules ? false : await NestedRepos.firstUnusedSubmodule(in: folder, registered: submodules) != nil
 
-        return WorktreeDetails(repoName: repoName, repoPath: repo.path, worktree: worktree, changes: changes, ignored: ignored, hasSubmodules: hasSubmodules, headIsKept: headIsKept, lastCommit: lastCommit, driveConnected: connected, readError: readError, worktreeInside: worktreeInside, isRebasing: isRebasing, isRebaseUnknown: rebases == nil)
+        return WorktreeDetails(repoName: repoName, repoPath: repo.path, worktree: worktree, changes: changes, ignored: ignored, hasSubmodules: hasSubmodules, headIsKept: headIsKept, lastCommit: lastCommit, driveConnected: connected, readError: readError, worktreeInside: worktreeInside, isRebasing: isRebasing, isRebaseUnknown: rebases == nil, keepsUnusedSubmodule: keepsUnusedSubmodule)
     }
 
     static func removal(for details: WorktreeDetails) -> WorktreeRemoval {

@@ -12,13 +12,14 @@ final class CleanUpRulesTests: XCTestCase {
     private func folder(
         branch: String = "fix/rate-limits", changed: Int = 0, locked: String? = nil, prunable: Bool = false, driveConnected: Bool = true,
         readError: String? = nil, hasSubmodules: Bool = false, inspected: Bool = true, folderCheck: FolderCheck? = nil,
-        worktreeInside: String? = nil, isRebasing: Bool = false, isRebaseUnknown: Bool = false
+        worktreeInside: String? = nil, isRebasing: Bool = false, isRebaseUnknown: Bool = false, keepsUnusedSubmodule: Bool = false
     ) -> WorktreeDetails {
         WorktreeDetails(
             repoName: "api", repoPath: "/code/api", worktree: Worktree(path: "/code/api-fix", branch: branch, head: "abc", locked: locked, prunable: prunable),
             changes: (0..<changed).map { ChangedFile(status: "M", path: "\($0).txt") }, ignored: [],
             hasSubmodules: hasSubmodules, headIsKept: true, lastCommit: nil, driveConnected: driveConnected, readError: readError, inspected: inspected,
-            folderCheck: folderCheck, worktreeInside: worktreeInside, isRebasing: isRebasing, isRebaseUnknown: isRebaseUnknown
+            folderCheck: folderCheck, worktreeInside: worktreeInside, isRebasing: isRebasing, isRebaseUnknown: isRebaseUnknown,
+            keepsUnusedSubmodule: keepsUnusedSubmodule
         )
     }
 
@@ -62,6 +63,8 @@ final class CleanUpRulesTests: XCTestCase {
         XCTAssertEqual(reason(folder(locked: "on a stick")), .locked)
         XCTAssertEqual(reason(folder(hasSubmodules: true)), .hasSubmodules)
         XCTAssertEqual(reason(folder(worktreeInside: "trees/fix")), .holdsRepo)
+        XCTAssertEqual(reason(folder(keepsUnusedSubmodule: true)), .keepsUnusedSubmodule)
+        XCTAssertEqual(reason(folder(changed: 1, keepsUnusedSubmodule: true)), .changedFiles(1))
     }
 
     func testAFolderThatIsAwayOrCantBeRead() {
@@ -120,7 +123,23 @@ final class CleanUpRulesTests: XCTestCase {
     func testNothingIsReadyWhenGitCouldntListTheMergedBranches() {
         for pulls in [nil, [], [pull(98, .merged)]] as [[BranchCheck.Pull]?] {
             let found = reason { $0.isMergedIntoDefault = nil; $0.hasSameChanges = true; $0.pulls = pulls }
-            XCTAssertEqual(found.group, .lookFirst, "\(found)")
+            XCTAssertEqual(found, .notCompared("main"))
+            XCTAssertEqual(found.group, .lookFirst)
+        }
+    }
+
+    // Reading its folder wouldn't make it deletable, so it isn't offered.
+    func testABranchThatCantBeComparedSaysSoBeforeItsUncheckedFolder() {
+        let away = folder(inspected: false)
+        XCTAssertEqual(reason { $0.isMergedIntoDefault = nil; $0.folder = away }, .notCompared("main"))
+        XCTAssertEqual(reason { $0.isMergedIntoDefault = nil; $0.isStashed = true }, .stashed)
+        XCTAssertEqual(CleanUpRules.reason(CleanUpFacts(branch: nil, defaultBranch: "main", folder: away)), .folderNotChecked)
+    }
+
+    func testOnlyARowThatCanGoCanBeTicked() {
+        for reason in ready + lookFirst { XCTAssertTrue(CleanUpItem.sample(reason: reason).canBeTicked, "\(reason)") }
+        for reason: CleanUpReason in [.checkedOut, .keepsUnusedSubmodule, .openPullRequest(1), .notCompared("main")] {
+            XCTAssertFalse(CleanUpItem.sample(reason: reason).canBeTicked, "\(reason)")
         }
     }
 
@@ -222,11 +241,12 @@ final class CleanUpRulesTests: XCTestCase {
     func testEveryReasonIsInItsGroup() {
         let inUse: [CleanUpReason] = [
             .checkedOut, .rebasing, .rebaseUnknown, .changedFiles(1), .locked, .driveNotConnected, .folderUnreadable, .hasSubmodules, .holdsRepo,
-            .inSeveralFolders(2), .stashed, .openPullRequest(1),
+            .keepsUnusedSubmodule, .inSeveralFolders(2), .stashed, .openPullRequest(1),
         ]
         XCTAssertEqual(Set(inUse.map(\.group)), [.inUse])
         XCTAssertEqual(Set(ready.map(\.group)), [.ready])
         XCTAssertEqual(Set(lookFirst.map(\.group)), [.lookFirst])
+        XCTAssertEqual(CleanUpReason.notCompared("main").group, .lookFirst)
         XCTAssertEqual(CleanUpGroup.allCases, [.ready, .lookFirst, .inUse])
     }
 

@@ -344,6 +344,9 @@ final class CleanUpReaderTests: XCTestCase {
         XCTAssertEqual(found.map(\.reason.group), [.lookFirst, .lookFirst])
         XCTAssertFalse(found.contains(where: \.startsTicked))
         XCTAssertEqual(found.map(\.unmergedCommits), [1, 1], "a count git can't give reads as one, so deleting still asks")
+        XCTAssertEqual(found.map(\.isUnmergedCounted), [false, false])
+        XCTAssertEqual(found.map(\.reason), [.notCompared("main"), .notCompared("main")])
+        XCTAssertFalse(found.contains(where: \.canBeTicked))
     }
 
     func testABranchThatMovedAfterItWasListedIsJudgedByTheListedCommit() async throws {
@@ -370,6 +373,7 @@ final class CleanUpReaderTests: XCTestCase {
         let item = try only(found)
         XCTAssertEqual(item.reason, .notMerged)
         XCTAssertEqual([item.unmergedCommits, item.onlyHereCommits], [1, 1])
+        XCTAssertEqual([item.isUnmergedCounted, item.isOnlyHereCounted], [false, false])
     }
 
     // MARK: In use
@@ -461,6 +465,19 @@ final class CleanUpReaderTests: XCTestCase {
         try git("commit", "-q", "-m", "Add lib", in: folder)
         let item = try only(await items())
         XCTAssertEqual(item.reason, .hasSubmodules)
+    }
+
+    // git only removes such a folder when forced, so the row never offers it.
+    func testAWorktreeThatKeepsASubmoduleItNoLongerUses() async throws {
+        let folder = try mergedWorktree()
+        try git("switch", "-q", "-c", "with-lib", in: folder)
+        try git("-c", "protocol.file.allow=always", "submodule", "--quiet", "add", "\(TestRepos.remoteURLPrefix)api.git", "lib", in: folder)
+        try git("commit", "-q", "-m", "Add lib", in: folder)
+        try git("switch", "-q", "--recurse-submodules", "fix/rate-limits", in: folder)
+        let found = try await items()
+        let item = try XCTUnwrap(found.first { $0.branch == "fix/rate-limits" })
+        XCTAssertEqual(item.reason, .keepsUnusedSubmodule)
+        XCTAssertFalse(item.canBeTicked)
     }
 
     func testAWorktreeWithAnotherInsideIt() async throws {

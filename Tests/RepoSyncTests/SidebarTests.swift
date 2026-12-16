@@ -4,17 +4,17 @@ import XCTest
 
 final class SidebarTests: XCTestCase {
     private func counts(archived: Int, each: Int = 3) -> ScopeCounts {
-        ScopeCounts(all: each, notPulled: each, offMain: each, worktrees: each, branches: each, localWork: each, archived: archived)
+        ScopeCounts(all: each, notPulled: each, offMain: each, worktrees: each, cleanUp: each, localWork: each, archived: archived)
     }
 
     func testTheSidebarReadsInGroupsWithItsCounts() {
         let groups = SidebarCopy.groups(
-            ScopeCounts(all: 86, notPulled: 2, offMain: 3, worktrees: 4, branches: 5, localWork: 6, archived: 7), defaultBranches: ["main"]
+            ScopeCounts(all: 86, notPulled: 2, offMain: 3, worktrees: 4, cleanUp: 5, localWork: 6, archived: 7), defaultBranches: ["main"]
         )
 
-        XCTAssertEqual(groups.map { $0.map(\.scope) }, [[.all, .notPulled, .offMain, .worktrees], [.localWork, .branches, .archived], [.history, .settings]])
+        XCTAssertEqual(groups.map { $0.map(\.scope) }, [[.all, .notPulled, .offMain, .worktrees], [.localWork, .cleanUp, .archived], [.history, .settings]])
         XCTAssertEqual(groups.flatMap { $0 }.map(\.title), [
-            "All repos", "Not pulled", "Off main", "Worktrees", "Local work", "Branches", "Archived", "History", "Settings"
+            "All repos", "Not pulled", "Off main", "Worktrees", "Local work", "Clean up", "Archived", "History", "Settings"
         ])
         XCTAssertEqual(groups.flatMap { $0 }.map(\.count), [86, 2, 3, 4, 6, 5, 7, nil, nil])
     }
