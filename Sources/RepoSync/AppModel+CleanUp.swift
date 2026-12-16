@@ -257,8 +257,8 @@ extension AppModel {
         let branch: LocalBranch
         let defaultBranch: String
         let key: String
-        // The Branches page's row for it, if it has one.
-        var leftover: LeftoverBranch? = nil
+
+        var isGoneFromGitHub: Bool { branch.isGoneFromGitHub(defaultBranch: defaultBranch) }
 
         func saved(in checks: [String: BranchCheck]) -> BranchCheck? {
             BranchCheckCache.check(repoPath: repo.url.path, for: branch, defaultBranch: defaultBranch, in: checks)
@@ -279,17 +279,16 @@ extension AppModel {
 
         let before = branchChecks, failedBefore = failedBranchTips
         save(answers)
-        leftoverBranches = leftoverBranches.map(settledAgain)
 
         let changed = answers.filter { answer in
             let pulls = answer.ask.saved(in: before)?.pulls
             guard let check = answer.check else { return pulls == nil && failedBefore[answer.ask.key] != answer.ask.branch.tip }
             return check.pulls != pulls
         }
-        // Local work and the back to main note read answers about leftover branches only.
-        let leftovers = changed.filter { $0.ask.leftover != nil && $0.check != nil }
-        await refreshBranchWork(repoKeys: Set(leftovers.map { RepoPaths.key($0.ask.repo.url.path) }))
-        if leftovers.contains(where: { $0.ask.leftover?.verdict == .checkedOut }) {
+        // Local work and the back to main note read answers only about branches that went from GitHub.
+        let gone = changed.filter { $0.ask.isGoneFromGitHub && $0.check != nil }.map(\.ask)
+        await refreshBranchWork(repoKeys: Set(gone.map { RepoPaths.key($0.repo.url.path) }))
+        if gone.contains(where: { ask in live.contains { $0.path == ask.repo.url.path && $0.branch == ask.branch.name } }) {
             backToMainPlan = await inspectedPlan(paths: BackToMainPlanner.inspectionPaths(live))
         }
         let changedPaths = Set(changed.map(\.ask.repo.url.path))
@@ -332,49 +331,23 @@ extension AppModel {
         }
     }
 
-    // Every listed branch that git alone doesn't keep, and the leftovers that the Branches page or Local work needs an answer for.
+    // Every listed branch that git alone doesn't keep. One it does keep is asked about only so Local work can leave out commits that were merged.
     private func branchesToAsk(now: Date) -> [BranchAsk] {
         let rows = Dictionary(grouping: cleanUpItems.filter(\.reason.dependsOnGitHub), by: \.repoPath).mapValues { Set($0.compactMap(\.branch)) }
         let committed = Dictionary(grouping: localWork.items.filter(\.kind.isCommits), by: \.repoPath).mapValues { Set($0.compactMap(\.branch)) }
-        let leftovers = Dictionary(leftoverBranches.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return repos.filter { !$0.excluded }.flatMap { repo -> [BranchAsk] in
             let path = repo.url.path
             guard let read = cleanUpReads[path], read.entry.worktreesListed else { return [] }
-            return read.branches.compactMap { branch in
-                let leftover = leftovers[LeftoverBranch.id(repoPath: path, name: branch.name)]
-                let hasCommits = committed[path]?.contains(branch.name) == true
-                guard rows[path]?.contains(branch.name) == true || leftover.map({ Self.needsAnswer($0.verdict, hasCommits: hasCommits) }) == true else {
-                    return nil
-                }
-                let ask = BranchAsk(
-                    repo: repo, branch: branch, defaultBranch: read.entry.defaultBranch, key: BranchCheckCache.key(repoPath: path, branch: branch.name),
-                    leftover: leftover
+            return read.branches.map { branch in
+                BranchAsk(
+                    repo: repo, branch: branch, defaultBranch: read.entry.defaultBranch, key: BranchCheckCache.key(repoPath: path, branch: branch.name)
                 )
-                return ask.saved(in: branchChecks)?.isDue(now: now) ?? true ? ask : nil
+            }.filter { ask in
+                let name = ask.branch.name
+                guard rows[path]?.contains(name) == true || (ask.isGoneFromGitHub && committed[path]?.contains(name) == true) else { return false }
+                return ask.saved(in: branchChecks)?.isDue(now: now) ?? true
             }
         }
-    }
-
-    // A kept branch is asked about only so local work can leave merged work out; no answer ever makes it deletable.
-    private static func needsAnswer(_ verdict: BranchVerdict, hasCommits: Bool) -> Bool {
-        switch verdict {
-        case .checkedOut, .inWorktree, .hasStash: return hasCommits
-        case .mergedIntoDefault: return false
-        case .mergedInPullRequest, .neverPushed, .notMerged, .couldNotCheck, .notChecked: return true
-        }
-    }
-
-    private func settledAgain(_ branch: LeftoverBranch) -> LeftoverBranch {
-        switch branch.verdict {
-        case .checkedOut, .inWorktree, .hasStash, .mergedIntoDefault: return branch
-        case .mergedInPullRequest, .neverPushed, .notMerged, .couldNotCheck, .notChecked: break
-        }
-        guard let entry = cleanUpReads[branch.repoPath]?.entry else { return branch }
-        var unsettled = branch
-        unsettled.verdict = .notChecked
-        return BranchCheckCache.settled(
-            [unsettled], defaultBranch: entry.defaultBranch, worktreesListed: entry.worktreesListed, cache: branchChecks, failedTips: failedBranchTips
-        ).first ?? branch
     }
 
     // With no token it asks nothing. Once GitHub won't answer, no further lookup starts; the branches left are asked at the next sync.

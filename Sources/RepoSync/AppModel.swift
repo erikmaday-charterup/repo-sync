@@ -186,7 +186,8 @@ final class AppModel: ObservableObject {
     @Published var worktreeDetails: [WorktreeDetails] = []
     @Published var liveLoaded = false
     @Published var backToMainPlan: BackToMainPlan?
-    @Published var leftoverBranches: [LeftoverBranch] = []
+    // By repo path, the branches GitHub had once and no longer has.
+    var goneBranches: [String: Set<String>] = [:]
     @Published var cleanUpItems: [CleanUpItem] = []
     // True once every repo has been read.
     @Published var cleanUpLoaded = false

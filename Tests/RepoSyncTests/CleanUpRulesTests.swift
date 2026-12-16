@@ -114,6 +114,15 @@ final class CleanUpRulesTests: XCTestCase {
     func testAPullRequestMergedIntoTheDefaultBranchWithTheTip() {
         XCTAssertEqual(reason { $0.pulls = [self.pull(98, .merged)] }, .mergedInPullRequest(98))
         XCTAssertEqual(reason { $0.pulls = [self.pull(98, .merged, containsTip: false)] }, .notMerged)
+        XCTAssertEqual(reason { $0.pulls = [self.pull(98, .merged, containsTip: false), self.pull(57, .merged)] }, .mergedInPullRequest(57))
+    }
+
+    func testTheBaseIsComparedWithTheDefaultBranchExactly() {
+        XCTAssertEqual(reason { $0.pulls = [self.pull(88, .merged, into: "Main")] }, .mergedElsewhere(number: 88, base: "Main", defaultBranch: "main"))
+        var onDevelop = CleanUpFacts(branch: "fix/rate-limits", defaultBranch: "develop", folder: nil)
+        onDevelop.isMergedIntoDefault = false
+        onDevelop.pulls = [pull(88, .merged, into: "develop")]
+        XCTAssertEqual(CleanUpRules.reason(onDevelop), .mergedInPullRequest(88))
     }
 
     func testTheSameChangesOnTheDefaultBranch() {

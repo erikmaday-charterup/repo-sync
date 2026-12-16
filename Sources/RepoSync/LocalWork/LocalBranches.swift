@@ -13,6 +13,11 @@ struct LocalBranch: Equatable {
         guard upstream.hasPrefix(LocalBranches.remoteRefsPrefix) else { return true }
         return state != .inStep && state != .behind
     }
+
+    // GitHub had it once and no longer does.
+    func isGoneFromGitHub(defaultBranch: String) -> Bool {
+        state == .gone && upstream.hasPrefix(BranchAskName.originPrefix) && name != defaultBranch
+    }
 }
 
 enum LocalBranches {

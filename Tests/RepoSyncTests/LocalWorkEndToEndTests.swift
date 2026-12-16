@@ -79,15 +79,7 @@ final class LocalWorkEndToEndTests: XCTestCase {
         XCTAssertEqual(Set(model.localWork.items.map(\.id)).count, 2)
     }
 
-    func testLeftoversAreUnchangedByTheSharedListing() async throws {
-        let api = try world.folder("Code").appendingPathComponent("api")
-        try world.makeLeftoverBranch("feature/login-form", in: api, org: "acme-web", name: "api", merged: .mergeCommit)
-        let model = try await world.launch()
-        await world.settle(model)
-        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.mergedIntoDefault("main")])
-    }
-
-    func testASquashMergedBranchStillCheckedOutLeavesLocalWorkAndStaysUndeletable() async throws {
+    func testASquashMergedBranchStillCheckedOutLeavesLocalWorkAndIsNotReady() async throws {
         let api = try world.folder("Code").appendingPathComponent("api")
         let tip = try world.makeLeftoverBranch("feature/login-form", in: api, org: "acme-web", name: "api", merged: .squash)
         try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, state: .merged)
@@ -99,8 +91,8 @@ final class LocalWorkEndToEndTests: XCTestCase {
         world.setOffline(false)
         await sync(model)
         XCTAssertEqual(model.localWork.items, [])
-        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.checkedOut])
-        XCTAssertEqual(model.deletableBranches, [])
+        XCTAssertEqual(model.cleanUpItems.map(\.reason), [.checkedOut])
+        XCTAssertEqual(model.readyToCleanUp, 0)
         let asked = world.pullRequestLookups
         await sync(model)
         XCTAssertEqual(world.pullRequestLookups, asked)
@@ -111,7 +103,7 @@ final class LocalWorkEndToEndTests: XCTestCase {
         try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, state: .merged)
     }
 
-    func testASquashMergedBranchInALinkedWorktreeLeavesLocalWorkAndStaysUndeletable() async throws {
+    func testASquashMergedBranchInALinkedWorktreeLeavesLocalWorkAndIsNotReady() async throws {
         let api = try world.folder("Code").appendingPathComponent("api")
         try mergedGoneBranch(in: api)
         try world.git(["worktree", "add", world.folder("Elsewhere").appendingPathComponent("api-login").path, "feature/login-form"], in: api)
@@ -122,11 +114,11 @@ final class LocalWorkEndToEndTests: XCTestCase {
         world.setOffline(false)
         await sync(model)
         XCTAssertEqual(model.localWork.items, [])
-        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.inWorktree])
-        XCTAssertEqual(model.deletableBranches, [])
+        XCTAssertEqual(model.cleanUpItems.map(\.reason), [.folderNotChecked])
+        XCTAssertEqual(model.readyToCleanUp, 0)
     }
 
-    func testASquashMergedBranchWithARepoSyncStashLeavesLocalWorkAndStaysUndeletable() async throws {
+    func testASquashMergedBranchWithARepoSyncStashLeavesLocalWorkAndIsNotReady() async throws {
         let api = try world.folder("Code").appendingPathComponent("api")
         try mergedGoneBranch(in: api)
         try world.git(["switch", "feature/login-form"], in: api)
@@ -141,11 +133,11 @@ final class LocalWorkEndToEndTests: XCTestCase {
         world.setOffline(false)
         await sync(model)
         XCTAssertEqual(model.localWork.items.map(\.kind), [.stashes(1)])
-        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.hasStash])
-        XCTAssertEqual(model.deletableBranches, [])
+        XCTAssertEqual(model.cleanUpItems.map(\.reason), [.stashed])
+        XCTAssertEqual(model.readyToCleanUp, 0)
     }
 
-    func testASavedMergedAnswerForACheckedOutBranchStaysUndeletableAfterARelaunch() async throws {
+    func testASavedMergedAnswerForACheckedOutBranchIsNotReadyAfterARelaunch() async throws {
         let api = try world.folder("Code").appendingPathComponent("api")
         try mergedGoneBranch(in: api)
         try world.git(["switch", "feature/login-form"], in: api)
@@ -159,8 +151,8 @@ final class LocalWorkEndToEndTests: XCTestCase {
         world.setOffline(true)
         let relaunched = try await world.launch()
         await world.settle(relaunched)
-        XCTAssertEqual(relaunched.leftoverBranches.map(\.verdict), [.checkedOut])
-        XCTAssertEqual(relaunched.deletableBranches, [])
+        XCTAssertEqual(relaunched.cleanUpItems.map(\.reason), [.checkedOut])
+        XCTAssertEqual(relaunched.readyToCleanUp, 0)
         XCTAssertEqual(relaunched.localWork.items, [])
     }
 
@@ -177,25 +169,24 @@ final class LocalWorkEndToEndTests: XCTestCase {
         let failedLookups = world.pullRequestLookups
         XCTAssertGreaterThan(failedLookups, 0)
         XCTAssertEqual(model.localWork.items.map(\.kind), [.goneOnGitHub(1)])
-        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.checkedOut])
-        XCTAssertEqual(model.deletableBranches, [])
+        XCTAssertEqual(model.cleanUpItems.map(\.reason), [.checkedOut])
+        XCTAssertEqual(model.readyToCleanUp, 0)
 
         world.setPullsUnreachable(false)
         await sync(model)
         XCTAssertGreaterThan(world.pullRequestLookups, failedLookups)
         XCTAssertEqual(model.localWork.items, [])
-        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.checkedOut])
-        XCTAssertEqual(model.deletableBranches, [])
+        XCTAssertEqual(model.cleanUpItems.map(\.reason), [.checkedOut])
+        XCTAssertEqual(model.readyToCleanUp, 0)
     }
 
-    func testAnExcludedRepoGivesNoLeftoversButKeepsItsLocalWork() async throws {
+    func testAnExcludedRepoHasNothingToCleanUpButKeepsItsLocalWork() async throws {
         let api = try world.folder("Code").appendingPathComponent("api")
         try mergedGoneBranch(in: api)
         SourcesStorage.saveExclusions([api.path], defaults: world.defaults)
         let model = try await world.launch()
         await sync(model)
-        XCTAssertEqual(model.leftoverBranches, [])
-        XCTAssertEqual(model.deletableBranches, [])
+        XCTAssertEqual(model.cleanUpItems, [])
         XCTAssertEqual(world.pullRequestLookups, 0)
         XCTAssertEqual(model.localWork.items.map { "\($0.repoName) \($0.kind)" }, ["api goneOnGitHub(1)"])
     }
@@ -280,7 +271,7 @@ final class LocalWorkEndToEndTests: XCTestCase {
         let model = try await world.launch()
         await sync(model)
         XCTAssertEqual(model.localWork.items.map(\.kind), [.goneOnGitHub(1)])
-        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.checkedOut])
+        XCTAssertEqual(model.cleanUpItems.map(\.reason), [.checkedOut])
     }
 
     func testOfflineAGoneBranchStaysListed() async throws {
@@ -292,16 +283,16 @@ final class LocalWorkEndToEndTests: XCTestCase {
         let model = try await world.launch()
         await sync(model)
         XCTAssertEqual(model.localWork.items.count, 1)
-        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.checkedOut])
+        XCTAssertEqual(model.cleanUpItems.map(\.reason), [.checkedOut])
     }
 
-    func testALeftoverThatCleanupCanDeleteIsNotInLocalWork() async throws {
+    func testABranchReadyToCleanUpIsNotInLocalWork() async throws {
         let api = try world.folder("Code").appendingPathComponent("api")
         let tip = try world.makeLeftoverBranch("feature/login-form", in: api, org: "acme-web", name: "api", merged: .squash)
         try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, state: .merged)
         let model = try await world.launch()
         await sync(model)
-        XCTAssertEqual(model.deletableBranches.map(\.name), ["feature/login-form"])
+        XCTAssertEqual(model.cleanUpItems.filter { $0.reason.group == .ready }.map(\.branch), ["feature/login-form"])
         XCTAssertEqual(model.localWork.items, [])
     }
 

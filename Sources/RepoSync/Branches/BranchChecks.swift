@@ -1,13 +1,6 @@
 import Foundation
 
 enum BranchChecks {
-    // Only a pull request merged into the default branch counts; one that has the tip proves the branch, one that lacks it means commits never pushed.
-    static func verdict(pulls: [BranchCheck.Pull], defaultBranch: String) -> BranchVerdict {
-        let merged = pulls.filter { $0.ref.state == .merged && $0.ref.base == defaultBranch }
-        if let proof = merged.first(where: \.containsTip) { return .mergedInPullRequest(proof.ref.number) }
-        return merged.isEmpty ? .notMerged : .neverPushed
-    }
-
     static func pulls(_ refs: [PullRequestRef], tip: String, in repo: URL) async -> [BranchCheck.Pull] {
         var pulls: [BranchCheck.Pull] = []
         for ref in refs {
@@ -98,27 +91,6 @@ enum BranchCheckCache {
 
     static func pruned(_ cache: [String: BranchCheck], keeping tips: [String: String]) -> [String: BranchCheck] {
         cache.filter { tips[$0.key] == $0.value.tip }
-    }
-
-    // Unlisted worktrees could hide a checked-out branch, so nothing in that repo is deletable or settled.
-    static func settled(
-        _ branches: [LeftoverBranch], defaultBranch: String, worktreesListed: Bool, cache: [String: BranchCheck], failedTips: [String: String]
-    ) -> [LeftoverBranch] {
-        branches.map { branch in
-            var settled = branch
-            if !worktreesListed {
-                if branch.verdict.isDeletable { settled.verdict = .notChecked }
-                return settled
-            }
-            guard branch.verdict == .notChecked else { return settled }
-            // A leftover is one GitHub no longer has.
-            if let saved = check(repoPath: branch.repoPath, branch: branch.name, tip: branch.tip, askedAs: branch.askName, isGone: true, in: cache) {
-                settled.verdict = BranchChecks.verdict(pulls: saved.pulls, defaultBranch: defaultBranch)
-            } else if failedTips[key(repoPath: branch.repoPath, branch: branch.name)] == branch.tip {
-                settled.verdict = .couldNotCheck
-            }
-            return settled
-        }
     }
 }
 

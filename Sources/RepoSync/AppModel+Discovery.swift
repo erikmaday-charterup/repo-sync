@@ -72,7 +72,7 @@ extension AppModel {
         }
         stashes = Stashes.newestFirst(loadedStashes)
         let listings = await concurrentMap(snapshot, limit: Self.inspectionConcurrency) { await LocalBranches.list(in: $0.url) }
-        leftoverBranches = await readLeftoverBranches(snapshot, live: results, listings: listings, stashes: loadedStashes)
+        goneBranches = Self.goneBranches(snapshot, live: results, listings: listings)
         publishLocalWork(await readLocalWork(snapshot, live: results, listings: listings, folders: folders, inspect: scope), from: read)
         restoreModes = Dictionary(modes, uniquingKeysWith: { first, _ in first })
 
@@ -97,7 +97,7 @@ extension AppModel {
         restoreModes = [:]
         worktreeDetails = []
         backToMainPlan = nil
-        leftoverBranches = []
+        goneBranches = [:]
         cleanUpReads = [:]
         cleanUpItems = []
         let read = beginLocalWorkRead()

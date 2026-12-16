@@ -34,6 +34,15 @@ final class LocalWorkReaderCheckoutTests: XCTestCase {
         return await LocalWorkReader.checkoutWork(repoName: "api", repo: clone, entry: entry, inspect: inspect, modified: modified)
     }
 
+    func testAFailedWorktreeListingIsToldApartFromAnEmptyOne() async throws {
+        let notARepo = try world.folder("Elsewhere/plain")
+        let ref = { (url: URL) in RepoRef(name: url.lastPathComponent, url: url, owner: "acme-web", folder: url.deletingLastPathComponent().path) }
+        let listed = await SyncEngine.live(ref(clone))
+        let unlisted = await SyncEngine.live(ref(notARepo))
+        XCTAssertEqual([listed.worktreesListed, unlisted.worktreesListed], [true, false])
+        XCTAssertEqual(listed.worktrees, [])
+    }
+
     func testTheLastCommitIsTheCheckedOutBranchsAndAnEmptyRepoHasNone() async throws {
         try write("x", to: "notes.txt", in: clone)
         try world.git(["add", "."], in: clone)

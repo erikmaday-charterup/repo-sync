@@ -305,6 +305,19 @@ final class CleanUpReaderTests: XCTestCase {
         XCTAssertEqual(elsewhere, .mergedElsewhere(number: 71, base: "release/2.4", defaultBranch: "main"))
         let failed = try only(await items(failed: [BranchCheckCache.key(repoPath: repo.path, branch: "feature/offline"): tip]))
         XCTAssertEqual(failed.reason, .couldNotAsk)
+        let failedBefore = try only(await items(failed: [BranchCheckCache.key(repoPath: repo.path, branch: "feature/offline"): try self.tip("main")]))
+        XCTAssertEqual(failedBefore.reason, .notAskedYet, "that was about another commit")
+    }
+
+    func testACommitAfterAMergeCommitIsNotCalledMerged() async throws {
+        try makeBranch("chore/typos", files: ["a.txt"])
+        try mergeIntoMain("chore/typos")
+        try git("switch", "-q", "chore/typos")
+        try commit("b.txt")
+        try git("switch", "-q", "main")
+        let item = try only(await items(checks: try checks("chore/typos", [])))
+        XCTAssertEqual(item.reason, .onlyHere(1))
+        XCTAssertFalse(item.startsTicked)
     }
 
     func testCommitsAfterAMergedPullRequestAreCountedAlone() async throws {

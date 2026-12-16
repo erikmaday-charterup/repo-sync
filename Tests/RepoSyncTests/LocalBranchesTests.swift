@@ -36,6 +36,35 @@ final class LocalBranchesTests: XCTestCase {
         XCTAssertTrue(branches.allSatisfy { $0.tip.count == 40 && $0.tipDate != nil })
     }
 
+    private func gone() async -> [String] {
+        guard case .listed(let branches) = await LocalBranches.list(in: clone) else { return ["unreadable"] }
+        return branches.filter { $0.isGoneFromGitHub(defaultBranch: "main") }.map(\.name)
+    }
+
+    func testOnlyABranchGitHubHadAndNoLongerHasIsGone() async throws {
+        try world.makeLeftoverBranch("fix/rate-limits", in: clone, org: "acme-web", name: "api", merged: .none)
+        try world.git(["switch", "-q", "-c", "feature/open"], in: clone)
+        try world.git(["push", "-q", "-u", "origin", "feature/open"], in: clone)
+        try world.git(["switch", "-q", "-c", "local-only", "main"], in: clone)
+        let found = await gone()
+        XCTAssertEqual(found, ["fix/rate-limits"])
+        let main = LocalBranch(name: "main", tip: "a", upstream: "refs/remotes/origin/main", state: .gone, tipDate: nil)
+        XCTAssertFalse(main.isGoneFromGitHub(defaultBranch: "main"))
+    }
+
+    func testABranchGoneFromAnotherRemoteIsNotGoneFromGitHub() async throws {
+        try world.git(["remote", "add", "fork", world.bare("acme-web", "api").path], in: clone)
+        try world.git(["switch", "-q", "-c", "feature/forked"], in: clone)
+        try world.git(["commit", "-q", "--allow-empty", "-m", "Work on the fork"], in: clone)
+        try world.git(["push", "-q", "-u", "fork", "feature/forked"], in: clone)
+        try world.git(["switch", "-q", "main"], in: clone)
+        try world.git(["push", "-q", "fork", "--delete", "feature/forked"], in: clone)
+        try world.git(["fetch", "-q", "--prune", "fork"], in: clone)
+        XCTAssertTrue(try world.git(["for-each-ref", "--format=%(upstream:track)", "refs/heads/feature/forked"], in: clone).contains("gone"))
+        let found = await gone()
+        XCTAssertEqual(found, [])
+    }
+
     // The default sandbox sits inside this package's own checkout, where git would find the package's repo.
     func testAFolderThatIsNotARepoIsUnreadableNotEmpty() async throws {
         await world.cleanup()

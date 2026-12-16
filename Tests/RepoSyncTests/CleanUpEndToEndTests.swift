@@ -112,6 +112,61 @@ final class CleanUpEndToEndTests: XCTestCase {
         await sync(model)
         XCTAssertEqual(reasons(model), ["feature/login-form": .mergedInPullRequest(98)])
         XCTAssertEqual(model.readyToCleanUp, 1)
+        XCTAssertNil(model.menuBadge)
+
+        let relaunched = try await launchedOffline()
+        XCTAssertEqual(reasons(relaunched), ["feature/login-form": .mergedInPullRequest(98)], "the answer was saved")
+    }
+
+    func testNothingIsAskedWhileOffline() async throws {
+        try makeSquashedBranch("feature/login-form", number: 98)
+        world.setOffline(true)
+        let model = try await world.launch()
+        await sync(model)
+        XCTAssertEqual(world.pullRequestLookups, 0)
+        XCTAssertEqual(reasons(model), ["feature/login-form": .notAskedYet])
+    }
+
+    // other-org isn't in the sources, so the repo keeps syncing under acme-web and is asked about under other-org.
+    func testABranchInARepoMovedOnGitHubIsAskedAboutUnderItsCurrentOwner() async throws {
+        try makeSquashedBranch("feature/login-form", number: 98)
+        try world.moveOrigin("acme-web", "api", to: "other-org")
+        let model = try await world.launch()
+        await sync(model)
+        XCTAssertEqual(model.repos.map(\.movedTo), ["other-org"])
+        XCTAssertEqual(reasons(model), ["feature/login-form": .mergedInPullRequest(98)])
+    }
+
+    // After the rename is seen, a new repo takes the old name, so only the current name answers with the pull request.
+    func testABranchInARepoRenamedOnGitHubIsAskedAboutUnderItsCurrentName() async throws {
+        try world.renameOrigin("acme-web", "api", to: "core-api")
+        let model = try await world.launch()
+        XCTAssertEqual(model.repos.map(\.renamedTo), ["core-api"])
+
+        try FileManager.default.removeItem(at: world.bare("acme-web", "api"))
+        try FileManager.default.removeItem(at: world.folder("seeds/acme-web/api"))
+        try world.makeOrigin("acme-web", "api")
+        let tip = try makeBranch("feature/login-form", files: ["one.txt", "two.txt"])
+        try world.recordPullRequest("acme-web", "core-api", number: 98, head: "feature/login-form", headSHA: tip, state: .merged)
+        await sync(model)
+        XCTAssertEqual(model.repos.map(\.renamedTo), ["core-api"])
+        XCTAssertEqual(reasons(model), ["feature/login-form": .mergedInPullRequest(98)])
+    }
+
+    // Its pull request can merge as the branch goes, so the answer from before that isn't used.
+    func testABranchDeletedOnGitHubIsReadyInTheSyncThatFetchesIt() async throws {
+        let tip = try makeBranch("feature/login-form", files: ["one.txt", "two.txt"])
+        try push("feature/login-form")
+        let model = try await launchedOffline()
+        await sync(model)
+        XCTAssertEqual(reasons(model), ["feature/login-form": .notMerged])
+
+        let elsewhere = try world.clone("acme-web", "api", into: "Elsewhere")
+        try world.git(["push", "-q", "origin", "--delete", "feature/login-form"], in: elsewhere)
+        try world.recordPullRequest("acme-web", "api", number: 98, head: "feature/login-form", headSHA: tip, state: .merged)
+        await sync(model)
+        XCTAssertEqual(reasons(model), ["feature/login-form": .mergedInPullRequest(98)])
+        XCTAssertEqual(model.readyToCleanUp, 1)
     }
 
     func testABranchMergedByGitWithAnOpenPullRequestIsInUse() async throws {
@@ -191,6 +246,10 @@ final class CleanUpEndToEndTests: XCTestCase {
         XCTAssertGreaterThan(world.pullRequestLookups, 0)
         XCTAssertLessThanOrEqual(world.pullRequestLookups, AppModel.pullRequestConcurrency)
         XCTAssertEqual(model.cleanUpItems.count, 10)
+
+        world.setPullsUnreachable(false)
+        await sync(model)
+        XCTAssertEqual(model.branchChecks.count, 10)
     }
 
     func testOnceGitHubRejectsTheLoginNoFurtherBranchIsAskedAbout() async throws {
@@ -508,6 +567,10 @@ final class CleanUpEndToEndTests: XCTestCase {
         XCTAssertTrue(model.cleanUpLoaded)
         XCTAssertEqual(model.cleanUpItems, [])
         XCTAssertEqual(world.pullRequestLookups, 0)
+
+        model.unexclude(path: api.path)
+        await sync(model)
+        XCTAssertEqual(reasons(model), ["fix/rate-limits": .onlyHere(1)])
     }
 
     // Marked bare, the clone's own worktree is listed with no branch, so its listing can't be trusted.
@@ -932,7 +995,7 @@ final class CleanUpEndToEndTests: XCTestCase {
         XCTAssertEqual(after.stashes, before.stashes)
         XCTAssertEqual(after.restoreModes, before.restoreModes)
         XCTAssertEqual(after.backToMainPlan, before.backToMainPlan)
-        XCTAssertEqual(after.leftoverBranches, before.leftoverBranches)
+        XCTAssertEqual(after.goneBranches, before.goneBranches)
         XCTAssertEqual(after.cleanUpItems, before.cleanUpItems)
         XCTAssertEqual(try hiddenRefs().count, commits.count)
     }
@@ -950,7 +1013,7 @@ final class CleanUpEndToEndTests: XCTestCase {
         await sync(model)
         XCTAssertEqual(reasons(model), ["fix/rate-limits": .mergedInPullRequest(88)])
         XCTAssertEqual(model.localWork, before)
-        XCTAssertEqual(model.leftoverBranches, [])
+        XCTAssertEqual(model.goneBranches, [api.path: []])
 
         try world.git(["switch", "-q", "fix/rate-limits"], in: api)
         await model.loadLive()
@@ -965,7 +1028,7 @@ final class CleanUpEndToEndTests: XCTestCase {
         try world.git(["switch", "-q", "feature/login-form"], in: api)
         let model = try await launchedOffline()
         await sync(model)
-        XCTAssertEqual(model.leftoverBranches.map(\.verdict), [.checkedOut])
+        XCTAssertEqual(reasons(model), ["feature/login-form": .checkedOut])
         let before = model.branchChecks
         let asked = world.pullRequestLookups
         XCTAssertGreaterThan(asked, 0)
