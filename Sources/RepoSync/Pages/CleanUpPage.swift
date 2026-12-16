@@ -36,7 +36,7 @@ struct CleanUpPage: View {
         .onChange(of: session.question != nil) { isAsking in isListFocused = !isAsking }
         .onChange(of: session.spokenQuestion(under: list)) { spoken in spoken.map(VoiceOver.announce) }
         // A question can't wait out a run, since its red Delete would come back under the pointer.
-        .onChange(of: model.countedRun != nil) { isRunning in if isRunning { session = session.cancelled() } }
+        .onChange(of: model.countedRun != nil) { isRunning in if isRunning { session = session.closed(now: Date()) } }
         .onDisappear { session = session.cancelled() }
         .background(PressWatch())
     }

@@ -223,6 +223,23 @@ final class DeleteClickTests: XCTestCase {
         try assertAClickDeletes(at: delete)
     }
 
+    func testAClickMeantForAQuestionThatClosedByItselfDeletesNothing() throws {
+        try showPage([merged, also, withFolder], asking: withFolder)
+        let delete = try middle(of: "Delete fix/login-form and its folder from web-app")
+        // Far ahead, so a slow machine can't make the click late enough to count.
+        held.session = held.session.following([merged, also], now: Date().addingTimeInterval(3_600))
+        settle()
+        XCTAssertNil(held.session.question)
+        XCTAssertTrue(try frame(of: "Delete 2 branches").contains(delete), "the bar's Delete is under the pointer now")
+        try click(delete)
+        XCTAssertEqual(PressWatch.Watcher.down?.clicks, 1, "the click never arrived")
+        assertNothingWasDeleted("it was meant for the question")
+        askAgain(now: .distantPast)
+        held.session = held.session.following([merged, also], now: .distantPast)
+        settle()
+        try assertAClickDeletes(at: delete)
+    }
+
     // MARK: What watches the mouse
 
     private func watcher() throws -> PressWatch.Watcher {

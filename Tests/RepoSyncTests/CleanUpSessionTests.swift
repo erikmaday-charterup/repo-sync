@@ -160,6 +160,38 @@ final class CleanUpSessionTests: XCTestCase {
         XCTAssertNil(CleanUpSession().following([withFolder], now: later).question)
     }
 
+    func testAPressRightAfterTheQuestionClosesByItselfIsNotForTheBarsDelete() {
+        let closed = asked([withFolder], isAboutOneRow: true, at: start).following([merged], now: start + 10)
+        XCTAssertNil(closed.question)
+        let bar = CleanUpQuestion(items: [merged])
+        for press in [click(at: start + 9.9), click(at: start + 10.4), .key] {
+            XCTAssertEqual(closed.asking(about: bar, by: press, isBusy: false, now: start + 10.4).deletes, [], "\(press)")
+        }
+        XCTAssertEqual(closed.asking(about: bar, by: click(at: start + 10.4), isBusy: false, now: start + 12).deletes, [], "held until it could be read")
+        for press in [click(at: start + 10.6), .key] {
+            XCTAssertEqual(closed.asking(about: bar, by: press, isBusy: false, now: start + 10.6).deletes, [merged], "\(press)")
+        }
+        let row = CleanUpQuestion(items: [merged], isAboutOneRow: true)
+        XCTAssertEqual(closed.asking(about: row, by: .key, isBusy: false, now: start + 10.1).deletes, [merged], "a row's own menu was never under the question")
+    }
+
+    func testARunThatClosesTheQuestionLeavesTheSameTime() {
+        let closed = asked([withFolder], at: start).closed(now: start + 10), bar = CleanUpQuestion(items: [merged])
+        XCTAssertNil(closed.question)
+        XCTAssertEqual(closed.asking(about: bar, by: click(at: start + 10.4), isBusy: false, now: start + 10.4).deletes, [])
+        XCTAssertEqual(session([merged]).closed(now: start + 10).asking(about: bar, by: click(at: start + 10.1), isBusy: false, now: start + 10.1).deletes, [merged], "nothing was open")
+    }
+
+    func testARunDropsTheFolderCheckThatWasAboutToAsk() {
+        let ran = session([unchecked]).awaiting(unchecked).closed(now: start)
+        XCTAssertNil(ran.asking(afterChecking: unchecked, in: [checked], isBusy: false, now: later).session.question)
+    }
+
+    func testCancelLeavesNoWait() {
+        let cancelled = asked([withFolder], at: start).cancelled()
+        XCTAssertEqual(cancelled.asking(about: CleanUpQuestion(items: [merged]), by: click(at: start + 0.2), isBusy: false, now: start + 0.2).deletes, [merged])
+    }
+
     func testAChangedQuestionIsSaidAgain() {
         let items = [merged, withFolder], list = CleanUpList(items: items, query: "")
         let open = asked(items)

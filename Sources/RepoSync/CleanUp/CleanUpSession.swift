@@ -19,7 +19,7 @@ struct CleanUpSession {
         var deletes: [CleanUpItem] = []
     }
 
-    // A press this soon after the question changes was made before anyone could read it, and so was a click this soon after it appears.
+    // A press this soon after the question changes or closes by itself was made before anyone could read it, and so was a click this soon after it appears.
     static let readingTime: TimeInterval = 0.5
 
     var ticks = CleanUpTicks()
@@ -59,6 +59,8 @@ struct CleanUpSession {
 
     func asking(about question: CleanUpQuestion, by press: Press, isBusy: Bool, now: Date) -> Step {
         guard !isBusy, !press.isLaterClick, !question.isReading else { return Step(session: self) }
+        // A row's own menu was never under the question.
+        guard question.isAboutOneRow || hasBeenRead(by: press, now: now) else { return Step(session: self) }
         return question.isNeeded ? Step(session: showing(question, now: now)) : deleting(question.items)
     }
 
@@ -94,6 +96,15 @@ struct CleanUpSession {
     func cancelled() -> CleanUpSession {
         var copy = self
         copy.question = nil
+        copy.askedAt = .distantPast
+        copy.changedAt = nil
+        copy.awaited = nil
+        return copy
+    }
+
+    // For a question that closes without the person's Cancel. The bar's Delete can take the red one's place, so it needs its own time to be read.
+    func closed(now: Date) -> CleanUpSession {
+        var copy = question == nil ? self : showing(nil, now: now)
         copy.awaited = nil
         return copy
     }
