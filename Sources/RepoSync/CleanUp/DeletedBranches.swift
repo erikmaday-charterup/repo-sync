@@ -104,6 +104,9 @@ enum DeletedBranches {
             return .failed(ActionSummary.folderSpelledDifferently(other))
         }
         let ref = LocalBranches.localRefsPrefix + deleted.branch
+        // Some versions of git write over a name that points at a missing branch, which no listing shows.
+        let alias = await Git.run(["symbolic-ref", "--quiet", ref], in: repo, timeout: timeout)
+        if alias.ok { return .failed(ActionSummary.gitRefusedPutBack) }
         let made = await Git.run(["update-ref", "--no-deref", ref, deleted.tip, notThereYet], in: repo, timeout: timeout)
         guard made.ok else { return .failed(ActionSummary.gitRefusedPutBack) }
         guard let after = await branchTips(in: repo) else { return .failed(ActionSummary.branchesNotListed) }
