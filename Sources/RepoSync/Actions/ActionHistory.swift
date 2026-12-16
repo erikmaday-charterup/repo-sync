@@ -20,13 +20,16 @@ extension ActionRun {
         started = try container.decode(Date.self, forKey: .started)
         summary = try container.decode(String.self, forKey: .summary)
         failed = try container.decodeIfPresent(Bool.self, forKey: .failed) ?? false
-        deleted = try container.decodeIfPresent(DeletedBranch.self, forKey: .deleted)
+        deleted = try? container.decodeIfPresent(DeletedBranch.self, forKey: .deleted)
     }
 
-    // Nil once its saved commit is due to go, or while its repo's folder isn't there.
-    func branchToPutBack(now: Date = Date(), folderExists: (URL) -> Bool = CloneStep.directoryExists) -> DeletedBranch? {
-        guard let deleted, now.timeIntervalSince(deleted.deleted) < DeletedBranches.keptFor,
-              folderExists(URL(fileURLWithPath: deleted.repoPath)) else { return nil }
+    func hasSavedCommit(at now: Date) -> Bool {
+        deleted.map { now.timeIntervalSince($0.deleted) < DeletedBranches.keptFor } ?? false
+    }
+
+    // Nil once its saved commit is due to go, or when its repo isn't among those found at the last scan.
+    func branchToPutBack(now: Date = Date(), repoKeys: Set<String>) -> DeletedBranch? {
+        guard let deleted, hasSavedCommit(at: now), repoKeys.contains(RepoPaths.key(deleted.repoPath)) else { return nil }
         return deleted
     }
 }
@@ -206,22 +209,28 @@ enum ActionSummary {
     }
 
     static func putBack(_ results: [(branch: String, repo: String, result: DeletedBranches.PutBack)]) -> (summary: String, failed: Bool) {
-        let done = results.filter { $0.result == .done }, kept = results.filter { $0.result != .done }
-        if results.count == 1, let only = done.first { return ("Put \(only.branch) back in \(only.repo).", false) }
-        let putBack = done.isEmpty ? [] : ["Put \(BranchCopy.branches(done.count)) back."]
-        if kept.count == 1, let line = notPutBack(kept[0].branch, repo: kept[0].repo, result: kept[0].result) {
-            return ((putBack + [line + "."]).joined(separator: " "), true)
+        let failed = results.contains { $0.result != .done }
+        if results.count == 1 { return (putBackLine(results[0].branch, repo: results[0].repo, result: results[0].result) + ".", failed) }
+        let back = results.filter(\.result.isBack), kept = results.filter { !$0.result.isBack }
+        let untracked = back.filter { $0.result == .untracked }
+        var sentences: [String] = []
+        if !back.isEmpty {
+            let which = untracked.count == 1 ? "\(untracked[0].branch) tracks" : "\(untracked.count) of them track"
+            sentences.append("Put \(BranchCopy.branches(back.count)) back" + (untracked.isEmpty ? "." : ", but couldn't restore what \(which) on GitHub."))
         }
-        guard !kept.isEmpty else { return (putBack.joined(), false) }
-        let count = done.isEmpty ? BranchCopy.branches(kept.count) : "\(kept.count)"
-        return ((putBack + ["Couldn't put back \(count); Repo Sync's log says why."]).joined(separator: " "), true)
+        if kept.count == 1 {
+            sentences.append(putBackLine(kept[0].branch, repo: kept[0].repo, result: kept[0].result) + ".")
+        } else if !kept.isEmpty {
+            sentences.append("Couldn't put back \(back.isEmpty ? BranchCopy.branches(kept.count) : "\(kept.count)"); Repo Sync's log says why.")
+        }
+        return (sentences.joined(separator: " "), failed)
     }
 
-    // Nil for one that is back.
-    static func notPutBack(_ branch: String, repo: String, result: DeletedBranches.PutBack) -> String? {
+    static func putBackLine(_ branch: String, repo: String, result: DeletedBranches.PutBack) -> String {
         let reason: String
         switch result {
-        case .done: return nil
+        case .done: return "Put \(branch) back in \(repo)"
+        case .untracked: return "Put \(branch) back in \(repo), but couldn't restore what it tracks on GitHub"
         case .nameTaken: reason = "a branch with that name is already there"
         case .gone: reason = "its saved commit is gone"
         case .failed(let why): reason = why
@@ -230,6 +239,8 @@ enum ActionSummary {
     }
 
     static func branchInTheWay(_ name: String) -> String { "the branch \(name) is in the way" }
+
+    static func folderSpelledDifferently(_ name: String) -> String { "the branch \(name) spells its folder with different capital letters" }
 
     static func savedCommitNotDropped(repo: String, reason: String) -> String {
         "Couldn't drop an old deleted branch's commit in \(repo): \(reason)"
@@ -250,20 +261,28 @@ enum ActionSummary {
 struct ActionHistoryStore {
     let url: URL
 
-    func load() -> [ActionRun] {
-        guard let data = try? Data(contentsOf: url),
-              let runs = try? JSONDecoder().decode([ActionRun].self, from: data) else { return [] }
-        return runs
-    }
+    // A line that can't be read loses only itself.
+    private struct Line: Decodable {
+        let run: ActionRun?
 
-    func appending(_ run: ActionRun, to runs: [ActionRun], limit: Int) -> [ActionRun] {
-        Array(([run] + runs).prefix(limit))
-    }
-
-    func save(_ runs: [ActionRun]) {
-        if let data = try? JSONEncoder().encode(runs) {
-            try? data.write(to: url, options: .atomic)
+        init(from decoder: Decoder) throws {
+            run = try? ActionRun(from: decoder)
         }
+    }
+
+    // Nil when the file as a whole can't be read.
+    static func runs(in data: Data) -> [ActionRun]? {
+        (try? JSONDecoder().decode([Line].self, from: data))?.compactMap(\.run)
+    }
+
+    func appending(_ run: ActionRun, to runs: [ActionRun], limit: Int, now: Date = Date()) -> [ActionRun] {
+        let all = [run] + runs
+        // Past the limit a line stays only while its branch can be put back, even if its drive isn't connected.
+        return all.prefix(limit) + all.dropFirst(limit).filter { $0.hasSavedCommit(at: now) }
+    }
+
+    func save(_ runs: [ActionRun]) throws {
+        try JSONEncoder().encode(runs).write(to: url, options: .atomic)
     }
 
     static func merged(sync: [SyncRun], actions: [ActionRun]) -> [HistoryEntry] {

@@ -107,6 +107,27 @@ final class DeletedBranchesTests: XCTestCase {
         XCTAssertNil(kept)
     }
 
+    // The next fetch would drop the ref along with everything else the remote doesn't have.
+    func testKeepReturnsNothingWhenAFetchWouldDropTheRef() async throws {
+        let tip = try makeBranch(), now = Date()
+        for setting in ["+refs/*:refs/*", "refs/heads/*:refs/repo-sync/*", "+refs/heads/*:refs/repo-sync/deleted/*/rate-limits"] {
+            try git("config", "remote.mirror.fetch", setting)
+            let kept = await DeletedBranches.keep(branch: Self.branch, tip: tip, repoName: "api", repo: repo, now: now)
+            XCTAssertNil(kept, setting)
+        }
+        XCTAssertEqual(try hiddenRefs(), [])
+
+        for setting in ["+refs/pull/*:refs/remotes/mirror/pull/*", "refs/*", "^refs/heads/wip/*", "+refs/heads/*:refs/repo-sync/deleted/*/other"] {
+            try git("config", "remote.mirror.fetch", setting)
+            let kept = await DeletedBranches.keep(branch: Self.branch, tip: tip, repoName: "api", repo: repo, now: now)
+            XCTAssertNotNil(kept, setting)
+        }
+        try git("config", "--unset", "remote.mirror.fetch")
+        try git("remote", "remove", "origin")
+        let withNoRemote = await DeletedBranches.keep(branch: Self.branch, tip: tip, repoName: "api", repo: repo, now: now)
+        XCTAssertNotNil(withNoRemote)
+    }
+
     func testKeepReturnsNothingForATipThatIsNoCommitHere() async throws {
         try makeBranch()
         for tip in [String(repeating: "a", count: 40), "main", "--no-deref", ""] {
@@ -193,6 +214,83 @@ final class DeletedBranchesTests: XCTestCase {
         XCTAssertEqual(try git("for-each-ref"), before)
     }
 
+    // On this disk git would make it in the other's folder and list it under that spelling.
+    func testAFolderNameThatDiffersOnlyInLetterCaseIsRefused() async throws {
+        let kept = try await keptAndDeleted("fix/api/rate")
+        for (other, isRefused) in [("Fix/a", true), ("fix/API/a", true), ("fix/Docs/a", false), ("Docs/api/a", false)] {
+            try git("branch", "-q", other, "main")
+            try git("pack-refs", "--all")
+            let before = try git("for-each-ref")
+            let result = await DeletedBranches.putBack(kept)
+            if isRefused {
+                XCTAssertEqual(result, .failed("the branch \(other) spells its folder with different capital letters"), other)
+                XCTAssertEqual(try git("for-each-ref"), before)
+            } else {
+                XCTAssertEqual(result, .done, other)
+                XCTAssertTrue(try refs("refs/heads").contains("refs/heads/fix/api/rate"), other)
+                try git("update-ref", kept.ref, kept.tip)
+                try delete("fix/api/rate")
+            }
+            try delete(other)
+        }
+    }
+
+    func testABranchGitListsUnderAnotherSpellingIsNotLeftBehind() async throws {
+        let kept = try await keptAndDeleted()
+        try FileManager.default.createDirectory(at: repo.appendingPathComponent(".git/refs/heads/Fix"), withIntermediateDirectories: true)
+        let result = await DeletedBranches.putBack(kept)
+        XCTAssertEqual(result, .failed("git couldn't make the branch again"))
+        XCTAssertEqual(try refs("refs/heads"), ["refs/heads/main"])
+        XCTAssertEqual(try hiddenRefs(), [kept.ref])
+    }
+
+    func testAnInterruptedPutBackCanBeFinished() async throws {
+        try makeBranch()
+        try track()
+        let kept = try await keep(tip: git("rev-parse", Self.branch))
+        try delete()
+        try git("update-ref", "refs/heads/\(Self.branch)", kept.tip)
+        let result = await DeletedBranches.putBack(kept)
+        XCTAssertEqual(result, .done)
+        XCTAssertEqual(setting("branch.fix/rate-limits.remote"), "origin")
+        XCTAssertEqual(setting("branch.fix/rate-limits.merge"), "refs/heads/fix/rate-limits")
+        XCTAssertEqual(try hiddenRefs(), [])
+
+        let again = await DeletedBranches.putBack(kept)
+        XCTAssertEqual(again, .done, "its ref has gone, but the branch is there as it was")
+        try git("update-ref", "refs/heads/\(Self.branch)", "main")
+        let moved = await DeletedBranches.putBack(kept)
+        XCTAssertEqual(moved, .gone)
+    }
+
+    // The hook breaks the listing as soon as the branch is made, so nothing shows how git lists it.
+    func testABranchThatCantBeCheckedKeepsItsSavedCommitAndCanBeFinished() async throws {
+        let kept = try await keptAndDeleted()
+        let hook = repo.appendingPathComponent(".git/hooks/reference-transaction"), packed = repo.appendingPathComponent(".git/packed-refs")
+        try FileManager.default.createDirectory(at: hook.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("#!/bin/sh\n[ \"$1\" = committed ] && echo broken > .git/packed-refs\nexit 0\n".utf8).write(to: hook)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
+        let result = await DeletedBranches.putBack(kept)
+        XCTAssertEqual(result, .failed("its repo's branches couldn't be listed"))
+
+        try FileManager.default.removeItem(at: hook)
+        try FileManager.default.removeItem(at: packed)
+        XCTAssertEqual(try hiddenRefs(), [kept.ref])
+        let again = await DeletedBranches.putBack(kept)
+        XCTAssertEqual(again, .done)
+        XCTAssertEqual(try hiddenRefs(), [])
+    }
+
+    // git would otherwise make the branch it points at.
+    func testANameThatPointsAtAMissingBranchMakesNothing() async throws {
+        let kept = try await keptAndDeleted()
+        try git("symbolic-ref", "refs/heads/\(Self.branch)", "refs/heads/elsewhere")
+        let result = await DeletedBranches.putBack(kept)
+        XCTAssertEqual(result, .failed("git couldn't make the branch again"))
+        XCTAssertEqual(try git("for-each-ref", "--format=%(refname)", "refs/heads/elsewhere"), "")
+        XCTAssertEqual(try git("rev-parse", kept.ref), kept.tip)
+    }
+
     func testAMissingOrMovedRefIsGone() async throws {
         let missing = try await keptAndDeleted()
         try git("update-ref", "-d", missing.ref)
@@ -234,12 +332,12 @@ final class DeletedBranchesTests: XCTestCase {
         XCTAssertEqual(again, .done)
     }
 
-    func testTrackingThatCantBeRestoredStillPutsTheBranchBack() async throws {
+    func testTrackingThatCantBeRestoredStillPutsTheBranchBackAndSaysSo() async throws {
         try track()
         let kept = try await keptAndDeleted()
         try Data().write(to: repo.appendingPathComponent(".git/config.lock"))
         let result = await DeletedBranches.putBack(kept)
-        XCTAssertEqual(result, .done)
+        XCTAssertEqual(result, .untracked)
         XCTAssertEqual(try git("rev-parse", "refs/heads/\(Self.branch)"), kept.tip)
         XCTAssertNil(setting("branch.fix/rate-limits.remote"))
         XCTAssertEqual(try hiddenRefs(), [])
@@ -286,8 +384,8 @@ final class DeletedBranchesTests: XCTestCase {
 
     func testExpiryLeavesNamesItCantReadAndEverythingElse() async throws {
         let tip = try makeBranch()
-        let unreadable = ["notes", "notes/fix", "123", "123/fix", "-5-abcd/fix", "+5-abcd/fix", "5x-abcd/fix", "-abcd/fix", "5-/fix", "99999999999999999999-abcd/fix"]
-        for name in unreadable where name != "notes" && name != "123" { try hide(tip, as: name) }
+        let unreadable = ["5-abcd", "notes/fix", "123/fix", "-5-abcd/fix", "+5-abcd/fix", "5x-abcd/fix", "-abcd/fix", "5-/fix", "99999999999999999999-abcd/fix"]
+        for name in unreadable { try hide(tip, as: name) }
         try git("update-ref", "refs/repo-sync/other/5-abcd/fix", tip)
         try git("update-ref", "refs/repo-sync/deleted-too/5-abcd/fix", tip)
         try git("update-ref", "refs/heads/5-abcd/fix", tip)

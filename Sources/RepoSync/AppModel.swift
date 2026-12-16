@@ -452,7 +452,7 @@ final class AppModel: ObservableObject {
         loadState(sourcesWereSaved: sourcesWereSaved)
         // A saved state that couldn't reach GitHub gets a sync at launch, rather than a promise of one in a few minutes.
         if case .unreachable = access { schedule = schedule.attempted(at: .distantPast, outcome: .unreachable) }
-        actionHistory = actionHistoryStore.load()
+        loadActionHistory()
         if !isPreview { branchChecks = branchCheckStore.load() }
         if sourcesRefused { log("Sandbox: refused the saved repo sources, which have a folder outside the sandbox folder") }
 

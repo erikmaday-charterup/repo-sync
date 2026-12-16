@@ -134,10 +134,12 @@ extension AppModel {
         guard !branches.isEmpty else { return nil }
         return runAction(total: branches.count) { [self] in
             var results: [(branch: String, repo: String, result: DeletedBranches.PutBack)] = []
-            for branch in branches {
+            for given in branches {
+                // History follows a repo that moves, and the copy handed in may not have.
+                let branch = actionHistory.compactMap(\.deleted).first { $0.ref == given.ref } ?? given
                 let result = await DeletedBranches.putBack(branch)
-                if result == .done { stopOffering(branch) }
-                if let line = ActionSummary.notPutBack(branch.branch, repo: branch.repoName, result: result) { log(line) }
+                if result.isBack { stopOffering(branch) }
+                if result != .done { log(ActionSummary.putBackLine(branch.branch, repo: branch.repoName, result: result)) }
                 results.append((branch.branch, branch.repoName, result))
                 advanceActionProgress(done: results.count, total: branches.count)
             }
@@ -147,12 +149,19 @@ extension AppModel {
 
     private func stopOffering(_ branch: DeletedBranch) {
         actionHistory = actionHistory.map { run in
-            guard run.deleted == branch else { return run }
+            guard run.deleted?.ref == branch.ref else { return run }
             var used = run
             used.deleted = nil
             return used
         }
-        actionHistoryStore.save(actionHistory)
+        saveActionHistory()
+    }
+
+    func followMove(_ result: MoveResult) {
+        let followed = MoveBookkeeping.following(result, in: actionHistory)
+        guard followed != actionHistory else { return }
+        actionHistory = followed
+        saveActionHistory()
     }
 
     // What fails is only logged, since the next sync tries it again.

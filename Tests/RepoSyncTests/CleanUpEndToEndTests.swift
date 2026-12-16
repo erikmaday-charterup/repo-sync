@@ -606,7 +606,8 @@ final class CleanUpEndToEndTests: XCTestCase {
     }
 
     private func offered(_ model: AppModel) -> [String] {
-        model.actionHistory.compactMap { $0.branchToPutBack()?.ref }
+        let repoKeys = Set(model.repos.map { RepoPaths.key($0.url.path) })
+        return model.actionHistory.compactMap { $0.branchToPutBack(repoKeys: repoKeys)?.ref }
     }
 
     private func savedHistory() -> [ActionRun] {
@@ -634,11 +635,13 @@ final class CleanUpEndToEndTests: XCTestCase {
 
     func testTheBranchThatComesBackIsTheOneInItsOwnFolder() async throws {
         let other = try world.clone("acme-web", "api", into: "Work")
+        world.save(RepoSources(orgs: [org(leftIn: [world.path("Work")])], other: nil))
         try makeBranch("fix/rate-limits", files: ["limits.txt"])
         let otherTip = try makeBranch("fix/rate-limits", files: ["other.txt"], in: other)
         let model = try await launchedOffline()
         let here = try await deleteKeeping("fix/rate-limits", model)
         let there = try await deleteKeeping("fix/rate-limits", in: other, model)
+        XCTAssertEqual(offered(model), [there.ref, here.ref])
 
         await model.putBack([there])?.value
         XCTAssertEqual(try branches(), ["main"])
@@ -662,6 +665,87 @@ final class CleanUpEndToEndTests: XCTestCase {
         XCTAssertTrue(model.actionResultFailed)
         XCTAssertEqual(model.actionHistory.count, 4)
         XCTAssertNil(model.putBack([]))
+    }
+
+    func testTrackingThatCantBeRestoredIsSaidAndLogged() async throws {
+        try makeBranch("fix/rate-limits", files: ["limits.txt"])
+        try push("fix/rate-limits")
+        let model = try await launchedOffline()
+        let kept = try await deleteKeeping("fix/rate-limits", model)
+        let lock = api.appendingPathComponent(".git/config.lock")
+        try Data().write(to: lock)
+        await model.putBack([kept])?.value
+        try FileManager.default.removeItem(at: lock)
+        XCTAssertEqual(try branches(), ["fix/rate-limits", "main"])
+        let said = "Put fix/rate-limits back in api, but couldn't restore what it tracks on GitHub"
+        XCTAssertEqual(model.actionResult, said + ".")
+        XCTAssertTrue(model.actionResultFailed)
+        XCTAssertEqual(offered(model), [], "the branch is back, so the line is used")
+        XCTAssertTrue(try String(contentsOf: model.logURL, encoding: .utf8).contains(said))
+    }
+
+    // Each repo's lines are saved as it lands, so a quit before the next one loses none.
+    func testDeletedBranchesFollowAReposMove() async throws {
+        try world.makeOrigin("acme-web", "docs-site")
+        let docs = try world.clone("acme-web", "docs-site", into: "Code")
+        try makeBranch("fix/rate-limits", files: ["limits.txt"])
+        try makeBranch("fix/nav-focus", files: ["focus.txt"], in: docs)
+        var savedBeforeEach: [[String: String]] = []
+        let model = try await world.launch(moveRepo: { item, folder in
+            let pairs = self.savedHistory().compactMap(\.deleted).map { ($0.branch, $0.repoPath) }
+            savedBeforeEach.append(Dictionary(uniqueKeysWithValues: pairs))
+            return await RepoMover.move(item, to: folder)
+        })
+        let inApi = try await deleteKeeping("fix/rate-limits", model)
+        let inDocs = try await deleteKeeping("fix/nav-focus", in: docs, model)
+
+        await model.changeFolder(of: "acme-web", to: world.path("Work/web"))?.value
+        let order = try XCTUnwrap(model.pendingMove?.plan.moving.map(\.repo.name))
+        await model.moveRepos()?.value
+        await world.settle(model)
+        XCTAssertEqual(savedBeforeEach.count, 2)
+        let firstMoved = order[0] == "api" ? inApi : inDocs, second = order[0] == "api" ? inDocs : inApi
+        XCTAssertEqual(savedBeforeEach.last, [
+            firstMoved.branch: world.path("Work/web/\(order[0])"), second.branch: world.path("Code/\(order[1])"),
+        ])
+        XCTAssertEqual(Set(offered(model)), [inApi.ref, inDocs.ref])
+        XCTAssertEqual(savedHistory(), model.actionHistory)
+
+        // The copy still names the old folder.
+        await model.putBack([inApi])?.value
+        XCTAssertEqual(model.actionResult, "Put fix/rate-limits back in api.")
+        let moved = URL(fileURLWithPath: world.path("Work/web/api"))
+        XCTAssertEqual(try branches(in: moved), ["fix/rate-limits", "main"])
+        XCTAssertEqual(offered(model), [inDocs.ref])
+    }
+
+    func testAnActionHistoryThatCantBeReadIsKeptAside() async throws {
+        try world.folder("support")
+        let file = world.support.appendingPathComponent("actions.json"), garbage = Data("not json at all".utf8)
+        func keptAside() throws -> [URL] {
+            try FileManager.default.contentsOfDirectory(at: world.support, includingPropertiesForKeys: nil)
+                .filter { $0.lastPathComponent.hasPrefix("actions.json.unreadable-") }
+        }
+        try garbage.write(to: file)
+        let model = try await launchedOffline()
+        XCTAssertEqual(model.actionHistory, [])
+        XCTAssertEqual(try keptAside().map { try Data(contentsOf: $0) }, [garbage])
+        XCTAssertTrue(try String(contentsOf: model.logURL, encoding: .utf8).contains("Couldn't read actions.json, so it was kept as"))
+
+        for copy in try keptAside() { try FileManager.default.removeItem(at: copy) }
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        let second = try await launchedOffline()
+        XCTAssertEqual(second.actionHistory, [])
+        XCTAssertEqual(try keptAside().count, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    func testAnActionHistoryThatCantBeSavedIsLogged() async throws {
+        let model = try await launchedOffline()
+        try FileManager.default.createDirectory(at: world.support.appendingPathComponent("actions.json/inside"), withIntermediateDirectories: true)
+        model.recordAction(ActionRun(started: Date(), summary: "Something"))
+        XCTAssertEqual(model.actionHistory.map(\.summary), ["Something"])
+        XCTAssertTrue(try String(contentsOf: model.logURL, encoding: .utf8).contains("Couldn't save actions.json: "))
     }
 
     func testALineWhoseRefHasGoneSaysSo() async throws {

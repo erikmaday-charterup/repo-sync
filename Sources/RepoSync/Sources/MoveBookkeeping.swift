@@ -17,7 +17,7 @@ struct MoveResult: Equatable {
     let outcome: MoveOutcome
 }
 
-// Everything Repo Sync keeps per repo path, which has to follow a repo to its new folder.
+// Everything Repo Sync keeps per repo path except its history, which has to follow a repo to its new folder.
 struct MovePathState {
     var statuses: [RepoStatus]
     var knownPaths: Set<String>?
@@ -35,6 +35,17 @@ enum MoveBookkeeping {
         results.reduce(state) { current, result in
             guard let newPath = result.outcome.newPath else { return current }
             return moving(result.item.repo.url.path, to: newPath, in: current)
+        }
+    }
+
+    static func following(_ result: MoveResult, in actions: [ActionRun]) -> [ActionRun] {
+        guard let newPath = result.outcome.newPath else { return actions }
+        let oldKey = RepoPaths.key(result.item.repo.url.path)
+        return actions.map { run in
+            guard let path = run.deleted?.repoPath, RepoPaths.key(path) == oldKey else { return run }
+            var followed = run
+            followed.deleted?.repoPath = newPath
+            return followed
         }
     }
 

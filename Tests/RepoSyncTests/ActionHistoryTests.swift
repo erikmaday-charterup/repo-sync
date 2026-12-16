@@ -1,6 +1,12 @@
 import XCTest
 @testable import RepoSync
 
+extension ActionHistoryStore {
+    func load() -> [ActionRun] {
+        (try? Data(contentsOf: url)).flatMap(Self.runs) ?? []
+    }
+}
+
 final class ActionHistoryTests: XCTestCase {
     private func summary(
         moved: [String] = [], stashed: [String] = [], skipped: [String] = [],
@@ -163,14 +169,14 @@ final class ActionHistoryTests: XCTestCase {
         let store = ActionHistoryStore(url: try tempDir().appendingPathComponent("actions.json"))
         XCTAssertEqual(store.load(), [])
         let runs = [action(2), action(1)]
-        store.save(runs)
+        try store.save(runs)
         XCTAssertEqual(store.load(), runs)
     }
 
     func testFailedFlagRoundTrips() throws {
         let store = ActionHistoryStore(url: try tempDir().appendingPathComponent("actions.json"))
         let runs = [ActionRun(started: Date(timeIntervalSince1970: 1), summary: "x", failed: true), action(0)]
-        store.save(runs)
+        try store.save(runs)
         XCTAssertEqual(store.load().map(\.failed), [true, false])
     }
 
@@ -214,7 +220,7 @@ final class ActionHistoryTests: XCTestCase {
     func testADeletedBranchRoundTrips() throws {
         let store = ActionHistoryStore(url: try tempDir().appendingPathComponent("actions.json"))
         let runs = [deletedRun(Date(timeIntervalSince1970: 1_797_000_000)), deletedRun(Date(timeIntervalSince1970: 1_796_000_000), remote: nil), action(0)]
-        store.save(runs)
+        try store.save(runs)
         XCTAssertEqual(store.load(), runs)
     }
 
@@ -241,7 +247,7 @@ final class ActionHistoryTests: XCTestCase {
     func test120LoadsAFileWithADeletedBranchInIt() throws {
         let url = try tempDir().appendingPathComponent("actions.json")
         let runs = [deletedRun(Date(timeIntervalSince1970: 1_797_000_000)), action(0)]
-        ActionHistoryStore(url: url).save(runs)
+        try ActionHistoryStore(url: url).save(runs)
         let read = try JSONDecoder().decode([ActionRun120].self, from: Data(contentsOf: url))
         XCTAssertEqual(read.map(\.id), runs.map(\.id))
         XCTAssertEqual(read.map(\.started), runs.map(\.started))
@@ -250,14 +256,36 @@ final class ActionHistoryTests: XCTestCase {
 
     func testABranchIsOfferedForThirtyDaysWhileItsRepoIsThere() {
         let deleted = Date(timeIntervalSince1970: 1_797_000_000), run = deletedRun(deleted)
-        func offered(after seconds: TimeInterval, _ run: ActionRun, folderExists: Bool = true) -> Bool {
-            run.branchToPutBack(now: deleted.addingTimeInterval(seconds), folderExists: { $0.path == "/Users/me/Code/api" && folderExists }) != nil
+        func offered(after seconds: TimeInterval, _ run: ActionRun, repos: [String] = ["/Users/me/Code/API", "/Users/me/Code/docs-site"]) -> Bool {
+            run.branchToPutBack(now: deleted.addingTimeInterval(seconds), repoKeys: Set(repos.map(RepoPaths.key))) != nil
         }
         XCTAssertTrue(offered(after: 0, run))
         XCTAssertTrue(offered(after: DeletedBranches.keptFor - 1, run))
         XCTAssertFalse(offered(after: DeletedBranches.keptFor, run))
-        XCTAssertFalse(offered(after: 0, run, folderExists: false))
+        XCTAssertFalse(offered(after: 0, run, repos: ["/Users/me/Work/api"]))
         XCTAssertFalse(offered(after: 0, action(0)))
+    }
+
+    func testTheLimitNeverDropsALineWhoseBranchCanStillBePutBack() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let store = ActionHistoryStore(url: try tempDir().appendingPathComponent("actions.json"))
+        let recent = deletedRun(now.addingTimeInterval(-29 * 86_400)), old = deletedRun(now.addingTimeInterval(-31 * 86_400))
+        let added = action(3), shown = action(2)
+        XCTAssertEqual(store.appending(added, to: [shown, action(1), recent, action(0), old], limit: 2, now: now), [added, shown, recent])
+        var used = recent
+        used.deleted = nil
+        XCTAssertEqual(store.appending(added, to: [shown, used], limit: 2, now: now), [added, shown])
+    }
+
+    func testOneBadLineLosesOnlyItself() throws {
+        let good = #"{"id":"092862F2-AFA1-4F2D-914D-EDA157A10681","started":819072729,"summary":"Plain","failed":false}"#
+        let badBranch = #"{"id":"E07475D8-0FB7-414E-98B0-03428CD0B243","started":819072730,"summary":"Deleted fix","failed":true,"deleted":{"branch":7}}"#
+        let loaded = try XCTUnwrap(ActionHistoryStore.runs(in: Data(#"[{"summary":"No id"},\#(good),7,null,\#(badBranch)]"#.utf8)))
+        XCTAssertEqual(loaded.map(\.summary), ["Plain", "Deleted fix"])
+        XCTAssertEqual(loaded.map(\.failed), [false, true])
+        XCTAssertEqual(loaded.map(\.deleted), [nil, nil])
+        XCTAssertNil(ActionHistoryStore.runs(in: Data("not json".utf8)))
+        XCTAssertNil(ActionHistoryStore.runs(in: Data(good.utf8)))
     }
 
     func testThePutBackSummaries() {
@@ -277,6 +305,14 @@ final class ActionHistoryTests: XCTestCase {
             summary([("a", .done), ("b", .gone), ("c", .done)]), ["Put 2 branches back. Couldn't put b back in api: its saved commit is gone.", "failed"]
         )
         XCTAssertEqual(summary([("a", .done), ("b", .gone), ("c", .nameTaken)]), ["Put 1 branch back. Couldn't put back 2; Repo Sync's log says why.", "failed"])
+        XCTAssertEqual(summary([("fix/nav-focus", .untracked)]), ["Put fix/nav-focus back in api, but couldn't restore what it tracks on GitHub.", "failed"])
+        XCTAssertEqual(
+            summary([("a", .done), ("b", .untracked)]), ["Put 2 branches back, but couldn't restore what b tracks on GitHub.", "failed"]
+        )
+        XCTAssertEqual(
+            summary([("a", .untracked), ("b", .untracked), ("c", .done), ("d", .gone)]),
+            ["Put 3 branches back, but couldn't restore what 2 of them track on GitHub. Couldn't put d back in api: its saved commit is gone.", "failed"]
+        )
         XCTAssertEqual(summary([("b", .gone), ("c", .nameTaken)]), ["Couldn't put back 2 branches; Repo Sync's log says why.", "failed"])
     }
 
@@ -301,7 +337,7 @@ final class ActionHistoryTests: XCTestCase {
         let syncRuns = [syncRun(1), syncRun(2)]
         try JSONEncoder().encode(syncRuns).write(to: historyURL)
 
-        ActionHistoryStore(url: dir.appendingPathComponent("actions.json")).save([action(3)])
+        try ActionHistoryStore(url: dir.appendingPathComponent("actions.json")).save([action(3)])
 
         let decoded = try JSONDecoder().decode([SyncRun].self, from: Data(contentsOf: historyURL))
         XCTAssertEqual(decoded.count, 2)

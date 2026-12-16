@@ -137,7 +137,8 @@ struct HistoryPage: View {
     }
 
     private var days: some View {
-        LazyVStack(alignment: .leading, spacing: 0) {
+        let repoKeys = Set(model.repos.map { RepoPaths.key($0.url.path) })
+        return LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(HistoryDay.group(sync: model.history, actions: model.actionHistory, title: { DayLabel.title(for: $0) }), id: \.title) { day in
                 Text(day.title)
                     .text(.small, .medium, Palette.ink2)
@@ -148,7 +149,7 @@ struct HistoryPage: View {
                 ForEach(day.notable) { entry in
                     switch entry {
                     case .sync(let run): RunRow(run: run, isExpanded: expanded.contains(run.id)) { toggle(run.id) }
-                    case .action(let run): ActionRow(run: run)
+                    case .action(let run): ActionRow(run: run, deleted: run.branchToPutBack(repoKeys: repoKeys))
                     }
                 }
                 if day.quiet > 0 {
@@ -184,9 +185,10 @@ private struct TimeCell: View {
 private struct ActionRow: View {
     @EnvironmentObject private var model: AppModel
     let run: ActionRun
+    // Nil when there's no branch to put back.
+    let deleted: DeletedBranch?
 
     var body: some View {
-        let deleted = run.branchToPutBack()
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             TimeCell(date: run.started)
             HStack(alignment: .firstTextBaseline, spacing: 7) {

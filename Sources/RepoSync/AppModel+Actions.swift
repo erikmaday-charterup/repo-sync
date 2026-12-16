@@ -246,7 +246,7 @@ extension AppModel {
 
     func recordAction(_ run: ActionRun) {
         actionHistory = actionHistoryStore.appending(run, to: actionHistory, limit: Self.historyLimit)
-        actionHistoryStore.save(actionHistory)
+        saveActionHistory()
     }
 
     // Progress callbacks hop to the main actor out of order, so only a higher count is taken.
