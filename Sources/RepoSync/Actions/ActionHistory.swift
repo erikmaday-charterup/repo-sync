@@ -27,11 +27,17 @@ extension ActionRun {
         deleted.map { now.timeIntervalSince($0.deleted) < DeletedBranches.keptFor } ?? false
     }
 
-    // Nil once its saved commit is due to go, or when its repo isn't among those found at the last scan.
-    func branchToPutBack(now: Date = Date(), repoKeys: Set<String>) -> DeletedBranch? {
-        guard let deleted, hasSavedCommit(at: now), repoKeys.contains(RepoPaths.key(deleted.repoPath)) else { return nil }
-        return deleted
+    // Nil once its saved commit is due to go. `repoKeys` are the repos found at the last scan.
+    func putBackOffer(now: Date = Date(), repoKeys: Set<String>) -> PutBackOffer? {
+        guard let deleted, hasSavedCommit(at: now) else { return nil }
+        return PutBackOffer(branch: deleted, isRepoFound: repoKeys.contains(RepoPaths.key(deleted.repoPath)))
     }
+}
+
+// A deleted branch History can still bring back, as long as its repo is found.
+struct PutBackOffer: Equatable {
+    let branch: DeletedBranch
+    let isRepoFound: Bool
 }
 
 enum HistoryEntry: Identifiable {

@@ -34,6 +34,7 @@ enum HistoryCopy {
     static let openLog = "Open log"
     static let nothingNew = "Nothing new"
     static let putBranchBack = "Put branch back"
+    static let repoNotFound = "Its repo isn't at this path any more"
     private static let namesShown = 2
     private static let minute = 60
 
@@ -149,7 +150,7 @@ struct HistoryPage: View {
                 ForEach(day.notable) { entry in
                     switch entry {
                     case .sync(let run): RunRow(run: run, isExpanded: expanded.contains(run.id)) { toggle(run.id) }
-                    case .action(let run): ActionRow(run: run, deleted: run.branchToPutBack(repoKeys: repoKeys))
+                    case .action(let run): ActionRow(run: run, offer: run.putBackOffer(repoKeys: repoKeys))
                     }
                 }
                 if day.quiet > 0 {
@@ -185,7 +186,7 @@ private struct ActionRow: View {
     @EnvironmentObject private var model: AppModel
     let run: ActionRun
     // Nil when there's no branch to put back.
-    let deleted: DeletedBranch?
+    let offer: PutBackOffer?
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
@@ -200,11 +201,15 @@ private struct ActionRow: View {
         .padding(.vertical, 6)
         .contentShape(Rectangle())
         .contextMenu {
-            if let deleted { putBackButton(deleted).disabled(isBusy) }
+            if let offer {
+                putBackButton(offer.branch).disabled(isBusy || !offer.isRepoFound)
+                // Before the first scan no repo has been looked for yet.
+                if !offer.isRepoFound, !model.scannedFolders.isEmpty { Text(HistoryCopy.repoNotFound) }
+            }
         }
         .accessibilityElement(children: .combine)
         .accessibilityActions {
-            if let deleted, !isBusy { putBackButton(deleted) }
+            if let offer, offer.isRepoFound, !isBusy { putBackButton(offer.branch) }
         }
     }
 

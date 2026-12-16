@@ -799,7 +799,7 @@ final class CleanUpRunnerTests: XCTestCase {
         let saved = try XCTUnwrap(model.actionHistory.first?.deleted)
         XCTAssertEqual(try hiddenRefs(), ["\(tip) \(saved.ref)"])
         XCTAssertEqual(savedHistory(), model.actionHistory)
-        XCTAssertEqual(model.actionHistory.first?.branchToPutBack(repoKeys: [RepoPaths.key(api.path)]), saved)
+        XCTAssertEqual(model.actionHistory.first?.putBackOffer(repoKeys: [RepoPaths.key(api.path)]), PutBackOffer(branch: saved, isRepoFound: true))
         try FileManager.default.removeItem(at: api.appendingPathComponent(".git/hooks/reference-transaction"))
         await model.putBack([saved])?.value
         XCTAssertEqual(try git("rev-parse", Self.branch), tip)

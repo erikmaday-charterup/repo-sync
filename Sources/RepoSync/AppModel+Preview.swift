@@ -195,6 +195,11 @@ extension AppModel {
         actionHistory = actions
     }
 
+    // As if the last scan had looked through these folders.
+    func showPreviewScan(_ folders: [String]) {
+        scannedFolders = folders
+    }
+
     func loadPreviewState(from url: URL) {
         guard let data = try? Data(contentsOf: url),
               let state = try? JSONDecoder().decode(PersistedState.self, from: data) else { return }

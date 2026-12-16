@@ -284,14 +284,14 @@ final class ActionHistoryTests: XCTestCase {
 
     func testABranchIsOfferedForThirtyDaysWhileItsRepoIsThere() {
         let deleted = Date(timeIntervalSince1970: 1_797_000_000), run = deletedRun(deleted)
-        func offered(after seconds: TimeInterval, _ run: ActionRun, repos: [String] = ["/Users/me/Code/API", "/Users/me/Code/docs-site"]) -> Bool {
-            run.branchToPutBack(now: deleted.addingTimeInterval(seconds), repoKeys: Set(repos.map(RepoPaths.key))) != nil
+        func isRepoFound(after seconds: TimeInterval, _ run: ActionRun, repos: [String] = ["/Users/me/Code/API", "/Users/me/Code/docs-site"]) -> Bool? {
+            run.putBackOffer(now: deleted.addingTimeInterval(seconds), repoKeys: Set(repos.map(RepoPaths.key)))?.isRepoFound
         }
-        XCTAssertTrue(offered(after: 0, run))
-        XCTAssertTrue(offered(after: DeletedBranches.keptFor - 1, run))
-        XCTAssertFalse(offered(after: DeletedBranches.keptFor, run))
-        XCTAssertFalse(offered(after: 0, run, repos: ["/Users/me/Work/api"]))
-        XCTAssertFalse(offered(after: 0, action(0)))
+        XCTAssertEqual(isRepoFound(after: 0, run), true)
+        XCTAssertEqual(isRepoFound(after: DeletedBranches.keptFor - 1, run), true)
+        XCTAssertNil(isRepoFound(after: DeletedBranches.keptFor, run))
+        XCTAssertEqual(isRepoFound(after: 0, run, repos: ["/Users/me/Work/api"]), false, "it's shown, but can't be used")
+        XCTAssertNil(isRepoFound(after: 0, action(0)))
     }
 
     func testTheLimitNeverDropsALineWhoseBranchCanStillBePutBack() throws {

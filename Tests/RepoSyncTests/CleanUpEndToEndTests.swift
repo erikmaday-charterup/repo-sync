@@ -784,7 +784,7 @@ final class CleanUpEndToEndTests: XCTestCase {
 
     private func offered(_ model: AppModel) -> [String] {
         let repoKeys = Set(model.repos.map { RepoPaths.key($0.url.path) })
-        return model.actionHistory.compactMap { $0.branchToPutBack(repoKeys: repoKeys)?.ref }
+        return model.actionHistory.compactMap { $0.putBackOffer(repoKeys: repoKeys) }.filter(\.isRepoFound).map(\.branch.ref)
     }
 
     private func savedHistory() -> [ActionRun] {
