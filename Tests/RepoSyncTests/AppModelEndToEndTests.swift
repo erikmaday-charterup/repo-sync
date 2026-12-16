@@ -910,6 +910,33 @@ final class AppModelEndToEndTests: XCTestCase {
         XCTAssertTrue(model.shownStashes.isEmpty)
     }
 
+    // A restored row says so in its own place, and everything else on the result line.
+    func testEachActionIsSpokenOnce() async throws {
+        let (model, repo, hash) = try await stashedOnFeature()
+        let clock = SettleClock(firesAtOnce: true)
+        model.useStashSettler(StashSettler(schedule: clock.schedule))
+        var spoken: [String] = []
+        model.onSpeak { spoken.append($0) }
+
+        try world.git(["switch", "-q", "feature/x"], in: repo)
+        model.restore(hash: hash)
+        await waitUntil("the restore to finish") { !model.isActing }
+        XCTAssertEqual(spoken, ["Put 1 file back on feature/x in api."])
+
+        spoken = []
+        model.backToMain(path: repo.path, stash: true)
+        await waitUntil("the move to finish") { !model.isActing && model.stashes.count == 1 }
+        XCTAssertEqual(spoken, [try XCTUnwrap(model.actionResult)])
+
+        spoken = []
+        await model.syncThisRepo(path: repo.path)?.value
+        XCTAssertEqual(spoken, [try XCTUnwrap(model.actionResult)])
+
+        spoken = []
+        await model.copyDiagnostics { _ in }.value
+        XCTAssertEqual(spoken, [Diagnostics.copied])
+    }
+
     func testRestoreThatSwitchesBranchKeepsTheBanner() async throws {
         let (model, repo, hash) = try await stashedOnFeature()
         let clock = SettleClock(firesAtOnce: false)

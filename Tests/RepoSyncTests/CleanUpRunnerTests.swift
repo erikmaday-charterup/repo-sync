@@ -861,6 +861,18 @@ final class CleanUpRunnerTests: XCTestCase {
         XCTAssertEqual(model.actionResult, "Deleted 4 branches. Couldn't delete 1. See History.")
     }
 
+    func testVoiceOverHearsHowACleanUpAndPuttingBackEndedOnceEachAndNoSteps() async throws {
+        let names = (1...3).map { "spike/cache-\($0)" }
+        for name in names { try makeMergedBranch(name) }
+        let model = try await launched()
+        var spoken: [String] = []
+        model.onSpeak { spoken.append($0) }
+        await model.cleanUp(try names.map { try item(model, $0) })?.value
+        XCTAssertEqual(spoken, ["Deleted 3 branches."])
+        await model.putBack(model.lastDeleted)?.value
+        XCTAssertEqual(spoken.dropFirst().map { $0 }, [try XCTUnwrap(model.actionResult)])
+    }
+
     // Quitting halfway must leave no saved commit that History doesn't offer.
     func testEachLineIsSavedBeforeTheNextItemStarts() async throws {
         let names = (1...3).map { "spike/cache-\($0)" }

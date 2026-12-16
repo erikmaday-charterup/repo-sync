@@ -198,6 +198,8 @@ final class AppModel: ObservableObject {
     private(set) var localWorkShownFromRead = 0
     // Brings the menu panel up for an action started from another window; tests replace it.
     private(set) var revealPanel: () -> Void = { PanelControl.show() }
+    // Tells VoiceOver how an action ended; tests replace it.
+    private(set) var speak: (String) -> Void = { VoiceOver.announce($0) }
 
     func beginLocalWorkRead() -> Int {
         localWorkReadsBegun += 1
@@ -212,6 +214,10 @@ final class AppModel: ObservableObject {
 
     func onRevealPanel(_ reveal: @escaping () -> Void) {
         revealPanel = reveal
+    }
+
+    func onSpeak(_ speak: @escaping (String) -> Void) {
+        self.speak = speak
     }
 
     // Tests hold the restored row's check on a clock they move by hand.

@@ -167,7 +167,7 @@ extension AppModel {
     // The row's check stands in for the banner; the row leaves with a short ease once the list has reloaded and the check has had its second.
     func showSettled(_ settling: SettlingStash) {
         settlingStash = settling
-        VoiceOver.announce(ActionSummary.restored(
+        speak(ActionSummary.restored(
             files: settling.stash.files.count, branch: settling.stash.branch ?? "detached", repo: settling.stash.repoName
         ))
         stashSettler.begin(settling) { [weak self] in
@@ -195,6 +195,7 @@ extension AppModel {
         actionResultFailed = failed
         lastDeleted = deleted
         menuOpensSinceResult = 0
+        speak(summary)
     }
 
     // The result stays through the first menu open after it was set and clears on the second.
