@@ -212,6 +212,25 @@ extension View {
     }
 }
 
+// How far a run of several is. The text keeps the room its longest count needs, so the bar doesn't shorten on the way.
+struct CountedProgress: View {
+    let done: Int
+    let total: Int
+    let text: (_ done: Int, _ total: Int) -> String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            RepoBar(parts: StatusLine.parts(StatusLine.State(isSyncing: true, done: done, total: total)))
+            label(total).hidden().overlay(alignment: .trailing) { label(done) }
+        }
+        .frame(height: Glass.controlHeight)
+    }
+
+    private func label(_ done: Int) -> some View {
+        Text(text(done, total)).text(.small, .regular, Palette.ink2).monospacedDigit().lineLimit(1).fixedSize()
+    }
+}
+
 // One bar for every repo, split by state: up to date, off the default branch, not pulled and failed.
 struct RepoBar: View {
     static let height: CGFloat = 4

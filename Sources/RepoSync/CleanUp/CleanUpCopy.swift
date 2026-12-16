@@ -92,6 +92,15 @@ enum CleanUpCopy {
 
     // MARK: The bar
 
+    static func running(_ kind: CountedRun.Kind, done: Int, total: Int) -> String {
+        let verb: String
+        switch kind {
+        case .deleting: verb = "Deleting"
+        case .puttingBack: verb = "Putting back"
+        }
+        return "\(verb) \(done) of \(total)"
+    }
+
     static func delete(branches: Int, folders: Int) -> String {
         let parts = [branches > 0 ? BranchCopy.branches(branches) : nil, folders > 0 ? LocalWorkCopy.plural(folders, "folder") : nil]
         return "\(delete) \(parts.compactMap { $0 }.joined(separator: " and "))"

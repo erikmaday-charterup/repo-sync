@@ -214,10 +214,11 @@ final class CleanUpSessionTests: XCTestCase {
 
     func testTheHintMakesWayForAResult() {
         let none = session([unmerged]), some = session([merged])
-        XCTAssertTrue(none.showsBar([unmerged], hasResult: false))
-        XCTAssertFalse(none.showsBar([unmerged], hasResult: true))
-        XCTAssertTrue(some.showsBar([merged], hasResult: true))
-        XCTAssertFalse(none.showsBar([.sample(reason: .checkedOut)], hasResult: false), "nothing here can be ticked")
-        XCTAssertTrue(asked([unmerged], isAboutOneRow: true).showsBar([unmerged], hasResult: true), "a question always shows")
+        XCTAssertTrue(none.showsBar([unmerged], hasResult: false, isRunning: false))
+        XCTAssertFalse(none.showsBar([unmerged], hasResult: true, isRunning: false))
+        XCTAssertTrue(some.showsBar([merged], hasResult: true, isRunning: false))
+        XCTAssertFalse(none.showsBar([.sample(reason: .checkedOut)], hasResult: false, isRunning: false), "nothing here can be ticked")
+        XCTAssertTrue(asked([unmerged], isAboutOneRow: true).showsBar([unmerged], hasResult: true, isRunning: false), "a question always shows")
+        XCTAssertTrue(none.showsBar([], hasResult: false, isRunning: true), "a run keeps the bar, even once every row has gone")
     }
 }

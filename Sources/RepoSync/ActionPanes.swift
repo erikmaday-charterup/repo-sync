@@ -494,13 +494,9 @@ private struct MoveProgress: View {
     let total: Int
 
     var body: some View {
-        HStack(spacing: 10) {
-            RepoBar(parts: StatusLine.parts(StatusLine.State(isSyncing: true, done: done, total: total)))
-            Text(ActionPaneCopy.moving(done: done, total: total)).text(.small, .regular, Palette.ink2).monospacedDigit().fixedSize()
-        }
-        .frame(height: Glass.controlHeight)
-        .padding(.horizontal, Metric.menuInset)
-        .padding(.vertical, 12)
+        CountedProgress(done: done, total: total, text: ActionPaneCopy.moving)
+            .padding(.horizontal, Metric.menuInset)
+            .padding(.vertical, 12)
     }
 }
 

@@ -24,7 +24,8 @@ struct ReposView: View {
                 Sidebar(selection: $scope, groups: groups, isCompact: geometry.size.width < Self.compactBelow)
                 VStack(spacing: 0) {
                     page.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    ResultLine()
+                    // As tall as Clean up's own bar, whose place it takes.
+                    ResultLine(minHeight: scope == .cleanUp ? Glass.controlHeight : nil)
                 }
                 .background(Palette.solid)
                 .clipShape(RoundedRectangle(cornerRadius: Metric.sheetRadius, style: .continuous))

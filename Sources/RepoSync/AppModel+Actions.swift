@@ -281,9 +281,9 @@ extension AppModel {
     // An action that records its own History lines passes recordsSummary false, so its summary is only shown.
     @discardableResult
     func runAction(
-        total: Int = 0, moving: Set<String> = [], recordsSummary: Bool = true, _ work: @escaping () async -> (summary: String, failed: Bool)
+        total: Int = 0, counting kind: CountedRun.Kind? = nil, moving: Set<String> = [], recordsSummary: Bool = true, _ work: @escaping () async -> (summary: String, failed: Bool)
     ) -> Task<Void, Never>? {
-        runSettlingAction(total: total, moving: moving, recordsSummary: recordsSummary) {
+        runSettlingAction(total: total, counting: kind, moving: moving, recordsSummary: recordsSummary) {
             let (summary, failed) = await work()
             return (summary, failed, nil)
         }
@@ -292,7 +292,7 @@ extension AppModel {
     // A settling result shows its check at once and holds it until the list below has reloaded.
     @discardableResult
     func runSettlingAction(
-        total: Int = 0, moving: Set<String> = [], recordsSummary: Bool = true, _ work: @escaping () async -> (summary: String, failed: Bool, settling: SettlingStash?)
+        total: Int = 0, counting kind: CountedRun.Kind? = nil, moving: Set<String> = [], recordsSummary: Bool = true, _ work: @escaping () async -> (summary: String, failed: Bool, settling: SettlingStash?)
     ) -> Task<Void, Never>? {
         guard !isActing else { return nil }
         guard actionGate.requestAction(isSyncing: isSyncing) else {
@@ -302,14 +302,16 @@ extension AppModel {
         isActing = true
         movingPaths = moving
         actionProgress = (0, total)
+        let started = Date()
+        countedRun = kind.map { CountedRun(kind: $0, started: started) }
         dismissActionResult()
         // The bulk pane shows the run's progress, so it returns to the menu only when the run ends.
         if pane != .backToMainAll { pane = .main }
-        let started = Date()
         return Task {
             let (summary, failed, settling) = await work()
             if recordsSummary { recordAction(ActionRun(started: started, summary: summary, failed: failed)) }
             let settled = failed ? nil : settling
+            countedRun = nil
             if let settled { showSettled(settled) } else { showResult(summary, failed: failed, offering: lastDeleted) }
             if pane == .backToMainAll { pane = .main }
             if actionGate.takeDeferredDiscovery() { await refreshRepos() } else { await loadLive() }

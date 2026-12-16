@@ -230,6 +230,8 @@ final class AppModel: ObservableObject {
     // The repo being synced on its own.
     @Published var singleSyncPath: String?
     @Published var actionProgress = (done: 0, total: 0)
+    // The delete or put back under way, until its result shows.
+    @Published var countedRun: CountedRun?
     @Published var actionResult: String?
     @Published var actionResultFailed = false
     // What the result shown can put back, so it goes with that result.

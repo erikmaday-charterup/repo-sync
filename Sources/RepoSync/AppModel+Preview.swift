@@ -23,6 +23,7 @@ extension AppModel {
         isSyncing = false
         isCloning = false
         isActing = false
+        countedRun = nil
     }
 
     func showPreviewMoving(_ paths: Set<String>) {
@@ -35,8 +36,9 @@ extension AppModel {
         movingPaths = Set([path].compactMap { $0 })
     }
 
-    func showPreviewActing(done: Int, total: Int) {
+    func showPreviewActing(done: Int, total: Int, counting run: CountedRun? = nil) {
         isActing = true
+        countedRun = run
         actionProgress = (done, total)
     }
 

@@ -873,6 +873,37 @@ final class CleanUpRunnerTests: XCTestCase {
         XCTAssertEqual(spoken.dropFirst().map { $0 }, [try XCTUnwrap(model.actionResult)])
     }
 
+    func testADeleteAndAPutBackAreCountedUntilTheirResultShows() async throws {
+        try makeMergedBranch()
+        let model = try await launched()
+        var seen: [CountedRun.Kind?] = []
+        let atResult = model.$actionResult.dropFirst().sink { if $0 != nil { seen.append(model.countedRun?.kind) } }
+        let atStart = model.$countedRun.dropFirst().sink { seen.append($0?.kind) }
+        defer { [atResult, atStart].forEach { $0.cancel() } }
+        await model.cleanUp([try item(model)])?.value
+        XCTAssertEqual(seen, [.deleting, nil, nil], "it ends right before the result shows, with no moment between them")
+        seen = []
+        await model.putBack(model.lastDeleted)?.value
+        XCTAssertEqual(seen, [.puttingBack, nil, nil])
+        seen = []
+        await model.syncThisRepo(path: api.path)?.value
+        XCTAssertEqual(seen, [nil, nil, nil], "nothing else is counted on the page")
+    }
+
+    func testRowsLeaveTheListAsTheyGoAndAKeptOneStays() async throws {
+        let names = (1...4).map { "spike/cache-\($0)" }
+        for name in names { try makeMergedBranch(name) }
+        let model = try await launched()
+        try Data().write(to: api.appendingPathComponent(".git/refs/heads/spike/cache-2.lock"))
+        var listed: [Int: [String]] = [:]
+        let watching = model.$actionProgress.sink { listed[$0.done] = model.cleanUpItems.compactMap(\.branch) }
+        let deleting = model.cleanUp(try names.map { try item(model, $0) })
+        await deleting?.value
+        watching.cancel()
+        XCTAssertEqual(listed, [0: names, 1: Array(names[1...]), 2: Array(names[1...]), 3: [names[1], names[3]], 4: [names[1]]])
+        XCTAssertEqual(model.cleanUpItems.compactMap(\.branch), [names[1]], "and the refresh after it says the same")
+    }
+
     // Quitting halfway must leave no saved commit that History doesn't offer.
     func testEachLineIsSavedBeforeTheNextItemStarts() async throws {
         let names = (1...3).map { "spike/cache-\($0)" }

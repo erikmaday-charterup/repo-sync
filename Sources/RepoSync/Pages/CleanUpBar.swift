@@ -2,6 +2,9 @@ import SwiftUI
 
 // Says what Delete would take, then asks in its own place when that can't all be undone.
 struct CleanUpBar: View {
+    // Nil while nothing is being deleted or put back.
+    let run: CountedRun?
+    let progress: (done: Int, total: Int)
     let content: CleanUpBarContent
     // Nil while nothing is being asked.
     let asking: CleanUpBarContent?
@@ -14,7 +17,9 @@ struct CleanUpBar: View {
 
     var body: some View {
         Group {
-            if let asking, let question = asking.question {
+            if let run {
+                CleanUpProgress(run: run, done: progress.done, total: progress.total).id(run.started)
+            } else if let asking, let question = asking.question {
                 ask(question, of: asking).transition(.opacity)
             } else {
                 summary.transition(.opacity)
@@ -73,5 +78,37 @@ struct CleanUpBar: View {
             isCancelFocused = true
             isCancelSpoken = true
         }
+    }
+}
+
+// A run that's over in a moment leaves the bar empty until its result, since a count that only flashed by would say nothing.
+private struct CleanUpProgress: View {
+    private static let quietFor: TimeInterval = 0.5
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let run: CountedRun
+    let done: Int
+    let total: Int
+    @State private var isShown: Bool
+
+    init(run: CountedRun, done: Int, total: Int) {
+        self.run = run
+        self.done = done
+        self.total = total
+        _isShown = State(initialValue: Self.quietTimeLeft(run, now: Date()) <= 0)
+    }
+
+    var body: some View {
+        CountedProgress(done: done, total: total) { CleanUpCopy.running(run.kind, done: $0, total: $1) }
+            .opacity(isShown ? 1 : 0)
+            .accessibilityHidden(!isShown)
+            .task {
+                guard !isShown, (try? await Task.sleep(for: .seconds(Self.quietTimeLeft(run, now: Date())))) != nil else { return }
+                Motion.ease(reduceMotion: reduceMotion) { isShown = true }
+            }
+    }
+
+    private static func quietTimeLeft(_ run: CountedRun, now: Date) -> TimeInterval {
+        quietFor - now.timeIntervalSince(run.started)
     }
 }

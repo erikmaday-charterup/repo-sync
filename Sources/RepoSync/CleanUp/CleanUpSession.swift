@@ -42,8 +42,8 @@ struct CleanUpSession {
     // MARK: The bar
 
     // A result says enough by itself until something is ticked again.
-    func showsBar(_ items: [CleanUpItem], hasResult: Bool) -> Bool {
-        guard question == nil else { return true }
+    func showsBar(_ items: [CleanUpItem], hasResult: Bool, isRunning: Bool) -> Bool {
+        guard question == nil, !isRunning else { return true }
         return hasResult ? !ticks.ticked(in: items).isEmpty : items.contains(where: \.canBeTicked)
     }
 

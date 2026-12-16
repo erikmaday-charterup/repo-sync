@@ -499,6 +499,17 @@ enum Headless {
             $0 = $0.asking(about: CleanUpQuestion(items: [sample.items[0]], isAboutOneRow: true), by: .key, isBusy: false, now: Date()).session
         }))
         render("main-branch-cleanup", MenuPanel())
+        model.showPreviewCleanUp(sample.awayOrHeld)
+        render("clean-up-question-missing", page(sample.asking(about: [], in: sample.awayOrHeld)))
+
+        let underWay = Array(sample.items.dropFirst(2))
+        model.showPreviewCleanUp(underWay)
+        model.showPreviewActing(done: 2, total: 4, counting: CountedRun(kind: .deleting, started: .distantPast))
+        render("clean-up-deleting", page())
+        render("clean-up-narrow-deleting", ReposView(scope: .cleanUp).frame(width: Metric.narrowWindow.width, height: Metric.narrowWindow.height))
+        model.showPreviewActing(done: 9, total: 40, counting: CountedRun(kind: .puttingBack, started: .distantPast))
+        render("clean-up-putting-back", page(sample.ticked(CleanUpTicks())))
+        model.showPreviewIdle()
 
         // Fewer rows, so what these two are about is in view.
         let short = Array(sample.items.suffix(from: 4))
@@ -544,12 +555,12 @@ enum Headless {
         ]
 
         private func item(
-            _ repo: String, _ branch: String?, _ reason: CleanUpReason, days: Double, folder: WorktreeDetails? = nil, startsTicked: Bool = true,
-            unmerged: Int = 0, onlyHere: Int = 0
+            _ repo: String, _ branch: String?, _ reason: CleanUpReason, days: Double, folder: WorktreeDetails? = nil, missingEntry: WorktreeDetails? = nil,
+            startsTicked: Bool = true, unmerged: Int = 0, onlyHere: Int = 0
         ) -> CleanUpItem {
             CleanUpItem(
                 repoName: repo, repoPath: code.appendingPathComponent(repo).path, branch: branch, tip: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
-                tracking: nil, folder: folder, missingEntry: nil, reason: reason, startsTicked: startsTicked && reason.group == .ready,
+                tracking: nil, folder: folder, missingEntry: missingEntry, reason: reason, startsTicked: startsTicked && reason.group == .ready,
                 unmergedCommits: unmerged, onlyHereCommits: onlyHere, lastMoved: now.addingTimeInterval(-days * day)
             )
         }
@@ -582,6 +593,18 @@ enum Headless {
                 item("billing-service", "feature/refunds", .changedFiles(2), days: 3, folder: folder("billing-service", "Code/billing-refunds", branch: "feature/refunds")),
                 item("mobile-app", "release/2.4", .checkedOut, days: 12),
                 item("web-app", "wip/themes", .stashed, days: 30)
+            ]
+        }
+
+        // One whose folder isn't in its place, and one a delete found another repo inside.
+        var awayOrHeld: [CleanUpItem] {
+            [
+                item("api", "fix/rate-limits", .mergedInPullRequest(412), days: 21,
+                     missingEntry: folder("api", "Code/api-rate-limits", branch: "fix/rate-limits")),
+                item("docs-site", "chore/typos", .mergedInto("main"), days: 35),
+                item("docs-site", "feature/vendor-copy", .mergedInPullRequest(231), days: 25,
+                     folder: folder("docs-site", "Code/docs-vendor", branch: "feature/vendor-copy")).refused(1),
+                cache
             ]
         }
 

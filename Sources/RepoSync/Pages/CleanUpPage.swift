@@ -27,7 +27,7 @@ struct CleanUpPage: View {
                 EmptyPage(title: MenuListCopy.nothingSyncs, note: MenuListCopy.turnOneOn)
             } else {
                 if let empty { EmptyPage(title: empty.title, note: empty.note) } else { table(list, of: items) }
-                if session.showsBar(items, hasResult: model.actionResult != nil) { bar(list, items: items) }
+                if session.showsBar(items, hasResult: model.actionResult != nil, isRunning: model.countedRun != nil) { bar(list, items: items) }
             }
         }
         .onChange(of: items) { items in itemsChanged(to: items) }
@@ -35,6 +35,8 @@ struct CleanUpPage: View {
         .onChange(of: rows(list).map(\.id)) { ids in selection = selection.intersection(ids) }
         .onChange(of: session.question != nil) { isAsking in isListFocused = !isAsking }
         .onChange(of: session.spokenQuestion(under: list)) { spoken in spoken.map(VoiceOver.announce) }
+        // A question can't wait out a run, since its red Delete would come back under the pointer.
+        .onChange(of: model.countedRun != nil) { isRunning in if isRunning { session = session.cancelled() } }
         .onDisappear { session = session.cancelled() }
         .background(PressWatch())
     }
@@ -172,6 +174,7 @@ struct CleanUpPage: View {
     private func bar(_ list: CleanUpList, items: [CleanUpItem]) -> some View {
         let ticked = session.ticks.ticked(in: items)
         return CleanUpBar(
+            run: model.countedRun, progress: model.actionProgress,
             content: CleanUpBarContent.make(ticked: ticked, hidden: list.hidden(of: ticked)), asking: session.asking(under: list), isBusy: isBusy,
             delete: { press in take(session.asking(about: CleanUpQuestion(items: ticked), by: press, isBusy: isBusy, now: Date())) },
             confirm: { press in take(session.confirming(by: press, in: model.cleanUpItems, isBusy: isBusy, now: Date())) },

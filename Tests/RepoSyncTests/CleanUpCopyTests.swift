@@ -34,4 +34,10 @@ final class CleanUpCopyTests: XCTestCase {
         ]
         for (reason, text) in expected { XCTAssertEqual(CleanUpCopy.reason(reason), text) }
     }
+
+    func testARunSaysHowFarItIs() {
+        XCTAssertEqual(CleanUpCopy.running(.deleting, done: 3, total: 40), "Deleting 3 of 40")
+        XCTAssertEqual(CleanUpCopy.running(.puttingBack, done: 3, total: 40), "Putting back 3 of 40")
+        XCTAssertEqual(CleanUpCopy.running(.deleting, done: 0, total: 1), "Deleting 0 of 1")
+    }
 }

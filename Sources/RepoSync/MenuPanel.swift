@@ -259,6 +259,7 @@ private struct ProblemButton: View {
 // Says what the last action did, in the menu and at the foot of the window.
 struct ResultLine: View {
     @EnvironmentObject private var model: AppModel
+    var minHeight: CGFloat?
 
     var body: some View {
         if let result = model.actionResult {
@@ -282,6 +283,7 @@ struct ResultLine: View {
                 Spacer(minLength: 8)
                 GlyphButton(glyph: .close, help: MenuListCopy.dismiss, width: 16, height: 16) { model.dismissActionResult() }
             }
+            .frame(minHeight: minHeight)
             .padding(.horizontal, Metric.menuInset)
             .padding(.vertical, 10)
             .menuBlock()

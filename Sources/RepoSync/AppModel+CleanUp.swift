@@ -9,6 +9,21 @@ struct CleanUpRead {
     let folders: [WorktreeDetails]
     // Nil when git couldn't list them, so any branch could have one.
     let stashed: Set<String>?
+
+    func without(_ item: CleanUpItem) -> CleanUpRead {
+        CleanUpRead(
+            repo: repo, entry: entry, branches: branches.filter { $0.name != item.branch }, folders: folders.filter { $0.key != item.folder?.key },
+            stashed: stashed
+        )
+    }
+}
+
+// A delete or a put back that the page counts as it goes.
+struct CountedRun: Equatable {
+    enum Kind { case deleting, puttingBack }
+
+    let kind: Kind
+    let started: Date
 }
 
 struct RefusedFolder {
@@ -157,7 +172,7 @@ extension AppModel {
     @discardableResult
     func cleanUp(_ items: [CleanUpItem]) -> Task<Void, Never>? {
         guard !items.isEmpty else { return nil }
-        return runAction(total: items.count, recordsSummary: false) { [self] in
+        return runAction(total: items.count, counting: .deleting, recordsSummary: false) { [self] in
             // In a task of its own, so Quit can let the item being deleted finish and start no more.
             let deleting = Task {
                 await askAgain(about: items)
@@ -166,6 +181,7 @@ extension AppModel {
                     if Task.isCancelled { break }
                     let result = await CleanUpRunner.run(item) { await reread(item) }
                     recordCleanUp(of: item, result)
+                    if case .deleted = result.outcome { dropRow(of: item) }
                     if result.foundRepoInside, let folder = item.folder { noteRefusal(of: folder) }
                     results.append((item, result.outcome))
                     advanceActionProgress(done: results.count, total: items.count)
@@ -178,6 +194,12 @@ extension AppModel {
             lastDeleted = results.compactMap { if case .deleted(let branch) = $0.outcome { return branch } else { return nil } }
             return ActionSummary.cleanUp(results)
         }
+    }
+
+    // The list is read again once every item has had its turn; until then a row that went shouldn't look as if it's still there.
+    private func dropRow(of item: CleanUpItem) {
+        cleanUpReads[item.repoPath] = cleanUpReads[item.repoPath]?.without(item)
+        cleanUpItems = cleanUpItems.filter { $0.id != item.id }
     }
 
     // Saved at once, since a quit before the next item would leave a saved commit that nothing offers.
@@ -230,7 +252,7 @@ extension AppModel {
     @discardableResult
     func putBack(_ branches: [DeletedBranch]) -> Task<Void, Never>? {
         guard !branches.isEmpty else { return nil }
-        return runAction(total: branches.count) { [self] in
+        return runAction(total: branches.count, counting: .puttingBack) { [self] in
             var results: [(branch: String, repo: String, result: DeletedBranches.PutBack)] = []
             for given in branches {
                 // History follows a repo that moves, and the copy handed in may not have.
