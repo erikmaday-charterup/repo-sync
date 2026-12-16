@@ -573,6 +573,55 @@ final class CleanUpRunnerTests: XCTestCase {
         )
     }
 
+    // Only the search right before a delete finds an inner repo git ignores, so without this the row would be offered as finished time after time.
+    func testAFolderWithWorkInsideItIsToLookAtFirstOnceADeleteFoundIt() async throws {
+        try makeMergedBranch()
+        let folder = try addFolder()
+        try ".claude/\n".write(to: api.appendingPathComponent(".git/info/exclude"), atomically: true, encoding: .utf8)
+        let inner = folder.appendingPathComponent(".claude/app"), draft = inner.appendingPathComponent("draft.txt")
+        try git("clone", "-q", "https://github.com/acme-web/api.git", inner.path)
+        try write("draft.txt", in: inner)
+        let model = try await launched()
+        var ticks = CleanUpTicks().reading(model.cleanUpItems, loaded: true)
+        let watching = model.$cleanUpItems.sink { ticks = ticks.reading($0, loaded: true) }
+        defer { watching.cancel() }
+        func assertHeld(_ message: String, line: UInt = #line) throws {
+            let held = try item(model)
+            XCTAssertEqual(CleanUpCopy.reason(held.reason), "Another repo is inside its folder", message, line: line)
+            XCTAssertEqual(held.reason.group, .lookFirst, message, line: line)
+            XCTAssertTrue(held.canBeTicked, message, line: line)
+            XCTAssertFalse(held.startsTicked, message, line: line)
+            XCTAssertFalse(ticks.contains(held), message, line: line)
+        }
+
+        ticks = ticks.toggling([try item(model).id], in: model.cleanUpItems)
+        await model.cleanUp([try item(model)])?.value
+        try assertHeld("after the delete")
+        await model.refreshRepos()
+        try assertHeld("after a refresh")
+
+        ticks = ticks.toggling([try item(model).id], in: model.cleanUpItems)
+        XCTAssertTrue(ticks.contains(try item(model)), "the person may have dealt with it")
+        await model.cleanUp([try item(model)])?.value
+        XCTAssertTrue(exists(draft))
+        try assertHeld("after it was tried again")
+
+        try commit("later.txt", in: folder)
+        await model.refreshRepos()
+        XCTAssertEqual(try item(model).reason.group, .lookFirst)
+        XCTAssertNotEqual(CleanUpCopy.reason(try item(model).reason), "Another repo is inside its folder", "its commit changed")
+        try git("reset", "-q", "--hard", "HEAD~1", in: folder)
+        await model.refreshRepos()
+        XCTAssertEqual(try item(model).reason, .mergedInto("main"), "and that was forgotten for good")
+
+        await model.cleanUp([try item(model)])?.value
+        try assertHeld("found once more")
+        try FileManager.default.removeItem(at: inner)
+        await model.cleanUp([try item(model)])?.value
+        XCTAssertFalse(exists(folder))
+        XCTAssertEqual(try branches(), ["main"])
+    }
+
     func testAFolderThatWentWhileItsBranchStayedIsSaid() async throws {
         try makeMergedBranch()
         try makeMergedBranch("chore/typos")
@@ -585,8 +634,9 @@ final class CleanUpRunnerTests: XCTestCase {
         XCTAssertEqual(try hiddenRefs().count, 1)
         XCTAssertEqual(
             model.actionHistory.first?.summary,
-            "Removed the folder \(folder.path.abbreviatingHome) from api, but couldn't delete its branch fix/rate-limits: git couldn't delete it"
+            "Removed the folder \(folder.path.abbreviatingHome) from api, but couldn't delete its branch fix/rate-limits: git couldn't delete it. The log has the details"
         )
+        XCTAssertTrue(try logged(model).contains("git said: "))
         XCTAssertEqual(model.actionHistory.first?.failed, true)
         XCTAssertEqual(model.actionResult, "Deleted 1 branch. Removed the folder of fix/rate-limits, but couldn't delete the branch. See History.")
         XCTAssertTrue(model.actionResultFailed)
@@ -802,7 +852,10 @@ final class CleanUpRunnerTests: XCTestCase {
         await model.cleanUp(try names.map { try item(model, $0) })?.value
         XCTAssertEqual(try branches(), ["main", "spike/cache-3"])
         XCTAssertEqual(model.actionHistory.map(\.failed), [false, false, true, false, false])
-        XCTAssertEqual(model.actionHistory[2].summary, "Couldn't delete spike/cache-3 in api: git couldn't delete it")
+        XCTAssertEqual(model.actionHistory[2].summary, "Couldn't delete spike/cache-3 in api: git couldn't delete it. The log has the details")
+        let said = try logged(model).components(separatedBy: "\n").filter { $0.contains("git said: ") }
+        XCTAssertEqual(said.count, 1)
+        XCTAssertTrue(said.first?.contains("spike/cache-3") == true, "git's own words, which name the branch: \(said)")
         XCTAssertEqual(model.lastDeleted.map(\.branch), names.filter { $0 != "spike/cache-3" })
         XCTAssertEqual(try hiddenRefs().count, 4)
         XCTAssertEqual(model.actionResult, "Deleted 4 branches. Couldn't delete 1. See History.")

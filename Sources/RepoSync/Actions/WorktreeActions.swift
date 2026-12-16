@@ -53,6 +53,8 @@ enum WorktreeRemovalResult: Equatable {
     case removed
     case changed
     case failed(reason: String)
+    // Another worktree, or a repo with work in it, is inside the folder.
+    case holdsRepo(at: String?)
     // git wouldn't start, for a reason the app has no words for.
     case refused(gitSaid: String)
     // git no longer lists the worktree, but couldn't delete everything in its folder.
@@ -230,7 +232,7 @@ enum WorktreeActions {
         guard !decisionChanged(from: confirmed, to: fresh) else { return .changed }
         let force: [String]
         switch removal(for: fresh) {
-        case .blocked(WorktreeRemoval.holdsRepo): return .failed(reason: WorktreeRemoval.repoInside(at: fresh.worktreeInside))
+        case .blocked(WorktreeRemoval.holdsRepo): return .holdsRepo(at: fresh.worktreeInside)
         case .blocked(let reason): return .failed(reason: reason)
         case .absent(let absence): return .failed(reason: absence.text)
         case .withChanges:
@@ -240,7 +242,7 @@ enum WorktreeActions {
         }
         switch await NestedRepos.check(folder: URL(fileURLWithPath: current.path), otherWorktrees: others.map(\.path)) {
         case .none: break
-        case .worktree(let path), .work(let path): return .failed(reason: WorktreeRemoval.repoInside(at: path))
+        case .worktree(let path), .work(let path): return .holdsRepo(at: path)
         case .unusedSubmodule(let name): return .failed(reason: WorktreeRemoval.unusedSubmodule(named: name))
         case .uncheckedSubmodule(let name): return .failed(reason: WorktreeRemoval.submoduleNotChecked(named: name))
         case .unsure: return .failed(reason: WorktreeRemoval.notSearched)
@@ -301,7 +303,7 @@ enum WorktreeActions {
         return Set(urls.map(\.lastPathComponent))
     }
 
-    private static func failureText(_ result: CommandResult) -> String {
+    static func failureText(_ result: CommandResult) -> String {
         let message = SyncEngine.firstLine(result.stderr)
         return result.timedOut || message.isEmpty ? "Timed out" : message
     }

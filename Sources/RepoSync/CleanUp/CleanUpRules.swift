@@ -106,8 +106,7 @@ enum CleanUpRules {
 
     // Whether what the person chose to delete is still what's there: the same commit and folder, no less settled, and no more to lose.
     static func isAsShown(_ fresh: CleanUpItem, _ shown: CleanUpItem) -> Bool {
-        let isSettledSince = shown.reason.group == .lookFirst && fresh.reason.group == .ready
-        guard fresh.reason.group != .inUse, fresh.reason.group == shown.reason.group || isSettledSince else { return false }
+        guard ![fresh, shown].contains(where: { $0.reason.group == .inUse }), fresh.isSettled || !shown.isSettled else { return false }
         return fresh.id == shown.id && fresh.tip == shown.tip && hasSameFolder(fresh, shown)
             && fresh.unmergedCommits <= shown.unmergedCommits && fresh.onlyHereCommits <= shown.onlyHereCommits
     }

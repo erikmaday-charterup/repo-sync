@@ -25,8 +25,8 @@ struct CleanUpBarContent: Equatable {
         }
         let delete = named.map(CleanUpCopy.delete)
             ?? CleanUpCopy.delete(branches: ticked.filter { $0.branch != nil }.count, folders: ticked.filter { $0.folder != nil }.count)
-        // A ready row's changes are all on the default branch, whatever its own commits are called.
-        let unsettled = ticked.filter { $0.reason.group != .ready }
+        // A settled row's changes are all on the default branch, whatever its own commits are called.
+        let unsettled = ticked.filter { !$0.isSettled }
         let onlyHere = CommitCount(unsettled.map { ($0.onlyHereCommits, $0.isOnlyHereCounted) })
         let unmerged = CommitCount(unsettled.map { ($0.unmergedCommits, $0.isUnmergedCounted) })
         return CleanUpBarContent(
@@ -37,13 +37,14 @@ struct CleanUpBarContent: Equatable {
     }
 
     private static func question(_ delete: String, about ticked: [CleanUpItem], unmerged: CommitCount, onlyHere: CommitCount) -> Question? {
-        let folders = ticked.compactMap(\.folder)
-        guard !folders.isEmpty || !unmerged.isNone || !onlyHere.isNone else { return nil }
+        let folders = ticked.compactMap(\.folder), missing = ticked.compactMap(\.missingEntry).count
+        guard !folders.isEmpty || missing > 0 || !unmerged.isNone || !onlyHere.isNone else { return nil }
         // The amber line already covers commits that are on this Mac alone.
         let saysUnmerged = !unmerged.isNone && unmerged != onlyHere
         let details = [
             saysUnmerged ? CleanUpCopy.unmerged(unmerged.known) : nil,
-            folders.isEmpty ? nil : CleanUpCopy.foldersGo(folders.count, ignored: folders.compactMap(\.firstIgnored).first),
+            folders.isEmpty ? nil : CleanUpCopy.foldersGo(folders.count, ignored: IgnoredFiles.toName(in: folders.flatMap(\.ignored))),
+            missing > 0 ? CleanUpCopy.missingFolders(missing) : nil,
             ticked.contains { $0.branch != nil } ? CleanUpCopy.canBePutBack : nil
         ]
         return Question(title: "\(delete)?", details: details.compactMap { $0 })
@@ -84,5 +85,32 @@ struct CleanUpQuestion: Equatable {
 
     private func isStillAbout(_ item: CleanUpItem) -> Bool {
         items.contains { $0.id == item.id && $0.tip == item.tip && $0.reason.group == item.reason.group } && item.canBeTicked && !item.needsFolderCheck
+    }
+}
+
+// Which of the files git ignores to name, as git lists them: a folder ends with a slash.
+enum IgnoredFiles {
+    private static let settingsStart = ".env"
+    private static let separator = "/"
+    private static let copyStart = "._"
+    private static let madeByMacOS: Set<String> = [
+        ".DS_Store", ".localized", "Icon\r", ".apdisk", ".VolumeIcon.icns", ".com.apple.timemachine.donotpresent", ".AppleDB", ".AppleDesktop",
+        ".AppleDouble", ".DocumentRevisions-V100", ".Spotlight-V100", ".TemporaryItems", ".Trashes", ".fseventsd"
+    ]
+
+    // Nil when only files macOS makes by itself are there.
+    static func toName(in paths: [String]) -> String? {
+        let own = paths.filter { !isMadeByMacOS($0) }
+        let files = own.filter { !$0.hasSuffix(separator) }
+        return files.first { name(of: $0).hasPrefix(settingsStart) } ?? files.first ?? own.first
+    }
+
+    private static func isMadeByMacOS(_ path: String) -> Bool {
+        let name = name(of: path)
+        return madeByMacOS.contains(name) || name.hasPrefix(copyStart)
+    }
+
+    private static func name(of path: String) -> String {
+        path.split(separator: separator).last.map(String.init) ?? path
     }
 }

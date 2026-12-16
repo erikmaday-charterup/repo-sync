@@ -15,6 +15,8 @@ enum CleanUpReason: Equatable {
     // origin's default branch couldn't be read, so nothing could show what deleting would lose.
     case notCompared(String)
     case noBranch
+    // A delete found it there, which no read of the folder does.
+    case foundRepoInside
 
     var group: CleanUpGroup {
         switch self {
@@ -24,7 +26,7 @@ enum CleanUpReason: Equatable {
         case .mergedInto, .mergedInPullRequest, .sameChanges:
             return .ready
         case .folderNotChecked, .onlyHere, .notAskedYet, .couldNotAsk, .mergedElsewhere, .closedUnmerged, .notMerged, .notCompared,
-             .noBranch:
+             .noBranch, .foundRepoInside:
             return .lookFirst
         }
     }
@@ -38,6 +40,12 @@ enum CleanUpReason: Equatable {
 
 // A branch with its worktree folder, or a folder on no branch.
 struct CleanUpItem: Identifiable, Equatable {
+    // A delete that another repo inside the folder stopped, with what the row said before and how many there have been.
+    struct Refusal: Equatable {
+        let reason: CleanUpReason
+        let count: Int
+    }
+
     let repoName: String
     let repoPath: String
     let branch: String?
@@ -47,14 +55,15 @@ struct CleanUpItem: Identifiable, Equatable {
     let folder: WorktreeDetails?
     // git's leftover entry for a worktree whose folder is gone.
     let missingEntry: WorktreeDetails?
-    let reason: CleanUpReason
-    let startsTicked: Bool
+    private(set) var reason: CleanUpReason
+    private(set) var startsTicked: Bool
     let unmergedCommits: Int
     let onlyHereCommits: Int
     let lastMoved: Date?
     // False when git couldn't count them, and then the count above only stands for some.
     var isUnmergedCounted = true
     var isOnlyHereCounted = true
+    private(set) var refusal: Refusal?
 
     // A path can't contain a NUL, and a branch name can't start with a slash, so no two items share an id.
     private static let idSeparator = "\u{0}"
@@ -67,8 +76,21 @@ struct CleanUpItem: Identifiable, Equatable {
         return reason.group != .inUse
     }
 
+    // Nothing in its commits is left to settle, whatever keeps its folder.
+    var isSettled: Bool { (refusal?.reason ?? reason).group == .ready }
+
     // Its folder is outside the chosen ones and hasn't been read.
     var needsFolderCheck: Bool { folder?.inspected == false }
+
+    // What keeps it anyway, or has to be read first, still comes before what the last delete found.
+    func refused(_ count: Int) -> CleanUpItem {
+        guard canBeTicked, !needsFolderCheck else { return self }
+        var copy = self
+        copy.refusal = Refusal(reason: refusal?.reason ?? reason, count: count)
+        copy.reason = .foundRepoInside
+        copy.startsTicked = false
+        return copy
+    }
 
     var id: String { repoPath + Self.idSeparator + (branch ?? folder?.worktree.path ?? "") }
 }

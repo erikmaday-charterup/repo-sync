@@ -78,6 +78,19 @@ final class CleanUpTicksTests: XCTestCase {
         XCTAssertEqual(branches(ticks.reading([unreadable], loaded: true), in: [unreadable]), [])
     }
 
+    func testARefusedDeleteUnticksTheRowEachTimeAndATickTriesAgain() {
+        let ready = CleanUpItem.sample("fix/nav-focus", folder: .sample(branch: "fix/nav-focus"), startsTicked: true)
+        let once = ready.refused(1), twice = once.refused(2)
+        XCTAssertFalse(once.startsTicked)
+        XCTAssertEqual(branches(CleanUpTicks().reading([once], loaded: true), in: [once]), [])
+        var ticks = CleanUpTicks().reading([ready], loaded: true).reading([once], loaded: true)
+        XCTAssertEqual(branches(ticks, in: [once]), [])
+        ticks = ticks.toggling([once.id], in: [once]).reading([once], loaded: true)
+        XCTAssertEqual(branches(ticks, in: [once]), ["fix/nav-focus"])
+        XCTAssertEqual(branches(ticks.reading([twice], loaded: true), in: [twice]), [])
+        XCTAssertEqual(branches(ticks.reading([ready], loaded: true), in: [ready]), [], "nor does the tick carry over to a row that's ready again")
+    }
+
     func testUntickedRowsStayUntickedHoweverOftenThePageIsRead() {
         let ticks = CleanUpTicks().reading([merged, kept], loaded: true).toggling([merged.id], in: [merged, kept])
         XCTAssertEqual(branches(ticks.reading([merged, kept], loaded: true).reading([merged, kept], loaded: true), in: [merged, kept]), [])

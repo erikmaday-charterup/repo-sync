@@ -117,5 +117,5 @@ struct CleanUpSession {
 }
 
 extension CleanUpItem {
-    var canOpen: Bool { reason.group == .lookFirst }
+    var canOpen: Bool { reason.group == .lookFirst && !isSettled }
 }

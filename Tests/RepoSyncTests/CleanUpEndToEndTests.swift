@@ -966,7 +966,7 @@ final class CleanUpEndToEndTests: XCTestCase {
     // Local work, the worktrees, the stashes, the way back to main and this page, each read afresh with nothing remembered.
     func testSavedCommitsChangeNothingElseTheAppReads() async throws {
         let tip = try makeBranch("spike/new-cache", files: ["cache.txt", "more.txt"])
-        try world.makeLeftoverBranch("feature/login-form", in: api, org: "acme-web", name: "api", merged: .none)
+        try world.makeBranchDeletedOnGitHub("feature/login-form", in: api, org: "acme-web", name: "api", merged: .none)
         let look = try world.folder("Code").appendingPathComponent("api-look")
         try world.git(["worktree", "add", "-q", "--detach", look.path], in: api)
         try world.git(["commit", "-q", "--allow-empty", "-m", "Only here"], in: look)

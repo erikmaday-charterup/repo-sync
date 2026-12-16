@@ -255,7 +255,7 @@ enum RepoLabel {
     }
 
     static func width(_ name: String, hint: String?) -> CGFloat {
-        ceil(TextSize.body.width(of: name, weight: .medium) + (hint.map { TextSize.small.width(of: spaced($0)) } ?? 0))
+        ceil(TextSize.body.width(of: name, weight: .medium) + (hint.map { TextSize.small.width(of: Self.spaced($0)) } ?? 0))
     }
 
     static func spoken(_ name: String, hint: String?) -> String {

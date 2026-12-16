@@ -13,7 +13,7 @@ final class BranchDeleteTests: XCTestCase {
         world = try SandboxWorld()
         try world.makeOrigin("acme-web", "api")
         clone = try world.clone("acme-web", "api", into: "Code")
-        tip = try world.makeLeftoverBranch(branch, in: clone, org: "acme-web", name: "api", merged: .mergeCommit)
+        tip = try world.makeBranchDeletedOnGitHub(branch, in: clone, org: "acme-web", name: "api", merged: .mergeCommit)
     }
 
     override func tearDown() async throws {
@@ -158,6 +158,13 @@ final class BranchDeleteTests: XCTestCase {
         XCTAssertNotEqual(try world.git(["branch", "--list", "main"], in: clone), "")
     }
 
+    func testGitsOwnWordsComeBackWhenItRefuses() async throws {
+        try Data().write(to: clone.appendingPathComponent(".git/refs/heads/fix/rate-limits.lock"))
+        guard case .refused(let gitSaid) = await BranchDelete.delete(branch, tip: tip, repo: clone) else { return XCTFail("it wasn't refused") }
+        XCTAssertTrue(gitSaid.contains("rate-limits.lock"), gitSaid)
+        XCTAssertNotEqual(try world.git(["branch", "--list", "fix/rate-limits"], in: clone), "")
+    }
+
     func testATipThatIsNotACommitIdDeletesNothing() async throws {
         let outcome = await BranchDelete.delete(branch, tip: "--no-deref", repo: clone)
         XCTAssertEqual(outcome, .changed)
@@ -171,8 +178,8 @@ final class BranchDeleteTests: XCTestCase {
             "Deleted fix/rate-limits in api, which was at commit a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
         )
         XCTAssertEqual(
-            [BranchDelete.Outcome.changed, .inUse, .failed("its worktrees couldn't be listed")].map(ActionSummary.whyNotDeleted),
-            ["it changed since it was checked", "it's checked out", "its worktrees couldn't be listed"]
+            [BranchDelete.Outcome.changed, .inUse, .failed("its worktrees couldn't be listed"), .refused(gitSaid: "fatal: no")].map(ActionSummary.whyNotDeleted),
+            ["it changed since it was checked", "it's checked out", "its worktrees couldn't be listed", "git couldn't delete it. The log has the details"]
         )
     }
 }

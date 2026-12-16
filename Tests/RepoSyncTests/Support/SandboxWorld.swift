@@ -196,7 +196,7 @@ final class SandboxWorld {
 
     // Merges inside a scratch clone of the origin, so the clone only learns of it through the fetch.
     @discardableResult
-    func makeLeftoverBranch(_ branch: String, in clone: URL, org: String, name: String, merged: OriginMerge) throws -> String {
+    func makeBranchDeletedOnGitHub(_ branch: String, in clone: URL, org: String, name: String, merged: OriginMerge) throws -> String {
         let file = branch.replacingOccurrences(of: "/", with: "-") + ".txt"
         try git(["switch", "-q", "-c", branch, "main"], in: clone)
         try Data(branch.utf8).write(to: clone.appendingPathComponent(file))

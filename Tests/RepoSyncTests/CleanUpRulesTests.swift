@@ -247,6 +247,39 @@ final class CleanUpRulesTests: XCTestCase {
         }
     }
 
+    func testARefusedRowKeepsWhatItSaidAboutItsCommits() {
+        let folder = folder()
+        func row(_ reason: CleanUpReason, unmerged: Int = 0, onlyHere: Int = 0, folder: WorktreeDetails?) -> CleanUpItem {
+            .sample(folder: folder, reason: reason, startsTicked: true, unmerged: unmerged, onlyHere: onlyHere).refused(1)
+        }
+        let ready = row(.sameChanges("main"), onlyHere: 2, folder: folder), unmerged = row(.onlyHere(2), unmerged: 2, onlyHere: 2, folder: folder)
+        XCTAssertEqual([ready.reason, unmerged.reason], [.foundRepoInside, .foundRepoInside])
+        XCTAssertEqual([ready.isSettled, unmerged.isSettled], [true, false])
+        XCTAssertEqual([ready.canOpen, unmerged.canOpen], [false, true])
+        XCTAssertNil(CleanUpBarContent.make(ticked: [ready], hidden: 0).warning, "its changes are all on main")
+        XCTAssertEqual(CleanUpBarContent.make(ticked: [unmerged], hidden: 0).warning, "2 commits exist only on this Mac")
+
+        for reason: CleanUpReason in [.changedFiles(1), .holdsRepo, .notCompared("main")] { XCTAssertEqual(row(reason, folder: folder).reason, reason) }
+        let unread = self.folder(inspected: false)
+        XCTAssertEqual(row(.folderNotChecked, folder: unread).reason, .folderNotChecked)
+    }
+
+    // A row moved to Look first by a refusal has to pass the same test right before it goes as when it was ready.
+    func testARefusedRowIsNoEasierToDelete() {
+        let folder = folder()
+        func row(_ reason: CleanUpReason, unmerged: Int = 0) -> CleanUpItem { .sample(folder: folder, reason: reason, unmerged: unmerged) }
+        let all = ready + lookFirst + [.holdsRepo, .changedFiles(1), .openPullRequest(1)]
+        for before in all {
+            for now in all {
+                let shown = row(before), fresh = row(now)
+                XCTAssertEqual(CleanUpRules.isAsShown(fresh, shown.refused(1)), CleanUpRules.isAsShown(fresh, shown), "\(before) then \(now)")
+                let isAllowed = fresh.reason.group != .inUse && (fresh.reason.group == shown.reason.group || (shown.reason.group == .lookFirst && fresh.reason.group == .ready))
+                XCTAssertEqual(CleanUpRules.isAsShown(fresh, shown), isAllowed, "\(before) then \(now)")
+            }
+        }
+        XCTAssertFalse(CleanUpRules.isAsShown(row(.mergedInto("main"), unmerged: 1), row(.mergedInto("main")).refused(1)))
+    }
+
     func testEveryReasonIsInItsGroup() {
         let inUse: [CleanUpReason] = [
             .checkedOut, .rebasing, .rebaseUnknown, .changedFiles(1), .locked, .driveNotConnected, .folderUnreadable, .hasSubmodules, .holdsRepo,
@@ -262,7 +295,7 @@ final class CleanUpRulesTests: XCTestCase {
     private let ready: [CleanUpReason] = [.mergedInto("main"), .mergedInPullRequest(98), .sameChanges("main")]
     private let lookFirst: [CleanUpReason] = [
         .folderNotChecked, .onlyHere(1), .notAskedYet, .couldNotAsk, .mergedElsewhere(number: 71, base: "release/2.4", defaultBranch: "main"),
-        .closedUnmerged(64), .notMerged, .noBranch,
+        .closedUnmerged(64), .notMerged, .noBranch, .foundRepoInside,
     ]
 
     // MARK: What starts ticked

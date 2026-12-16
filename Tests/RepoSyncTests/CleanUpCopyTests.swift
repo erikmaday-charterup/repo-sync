@@ -14,7 +14,7 @@ final class CleanUpCopyTests: XCTestCase {
             (.folderUnreadable, "Couldn't read its folder"),
             (.hasSubmodules, "Its folder has submodules"),
             (.keepsUnusedSubmodule, "Its folder keeps an unused submodule"),
-            (.holdsRepo, "Another repo is inside its folder"),
+            (.holdsRepo, "Another repo is inside its folder"), (.foundRepoInside, "Another repo is inside its folder"),
             (.inSeveralFolders(2), "Checked out in 2 folders"),
             (.stashed, "Has stashed changes"),
             (.openPullRequest(420), "#420 is open"),

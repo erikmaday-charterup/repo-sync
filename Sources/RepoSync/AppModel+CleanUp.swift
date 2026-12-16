@@ -11,6 +11,11 @@ struct CleanUpRead {
     let stashed: Set<String>?
 }
 
+struct RefusedFolder {
+    let worktree: Worktree
+    let count: Int
+}
+
 @MainActor
 extension AppModel {
     static let pullRequestConcurrency = 4
@@ -84,10 +89,20 @@ extension AppModel {
         }
         let items = await Self.ordered(others + found.flatMap { $0 })
         // A repo can have left the list meanwhile.
-        cleanUpItems = items.filter { cleanUpReads[$0.repoPath] != nil }
+        cleanUpItems = items.filter { cleanUpReads[$0.repoPath] != nil }.map(withRefusal)
         cleanUpReach = reach
         // It can change while the rows are made, and back to what the rows before them said.
         if githubReach != reach { await makeCleanUpItems(in: changed) }
+    }
+
+    private func withRefusal(_ item: CleanUpItem) -> CleanUpItem {
+        guard let folder = item.folder, let refused = refusedFolders[folder.key], refused.worktree == folder.worktree else { return item }
+        return item.refused(refused.count)
+    }
+
+    private func noteRefusal(of folder: WorktreeDetails) {
+        refusedFolders[folder.key] = RefusedFolder(worktree: folder.worktree, count: (refusedFolders[folder.key]?.count ?? 0) + 1)
+        cleanUpItems = cleanUpItems.map(withRefusal)
     }
 
     private nonisolated static func ordered(_ items: [CleanUpItem]) async -> [CleanUpItem] {
@@ -124,6 +139,8 @@ extension AppModel {
     func showWorktrees(_ details: [WorktreeDetails]) {
         let unread = Dictionary(details.filter { !$0.inspected }.map { ($0.key, $0.worktree) }, uniquingKeysWith: { first, _ in first })
         checkedFolders = checkedFolders.filter { $0.value.readError == nil && unread[$0.key] == $0.value.worktree }
+        let listed = Dictionary(details.map { ($0.key, $0.worktree) }, uniquingKeysWith: { first, _ in first })
+        refusedFolders = refusedFolders.filter { (listed[$0.key] ?? $0.value.worktree) == $0.value.worktree }
         worktreeDetails = Self.withCheckedFolders(details, checkedFolders)
     }
 
@@ -149,6 +166,7 @@ extension AppModel {
                     if Task.isCancelled { break }
                     let result = await CleanUpRunner.run(item) { await reread(item) }
                     recordCleanUp(of: item, result)
+                    if result.foundRepoInside, let folder = item.folder { noteRefusal(of: folder) }
                     results.append((item, result.outcome))
                     advanceActionProgress(done: results.count, total: items.count)
                 }

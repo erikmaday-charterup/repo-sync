@@ -81,7 +81,7 @@ final class LocalWorkEndToEndTests: XCTestCase {
 
     func testASquashMergedBranchStillCheckedOutLeavesLocalWorkAndIsNotReady() async throws {
         let api = try world.folder("Code").appendingPathComponent("api")
-        let tip = try world.makeLeftoverBranch("feature/login-form", in: api, org: "acme-web", name: "api", merged: .squash)
+        let tip = try world.makeBranchDeletedOnGitHub("feature/login-form", in: api, org: "acme-web", name: "api", merged: .squash)
         try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, state: .merged)
         try world.git(["switch", "feature/login-form"], in: api)
         world.setOffline(true)
@@ -99,7 +99,7 @@ final class LocalWorkEndToEndTests: XCTestCase {
     }
 
     private func mergedGoneBranch(in api: URL) throws {
-        let tip = try world.makeLeftoverBranch("feature/login-form", in: api, org: "acme-web", name: "api", merged: .squash)
+        let tip = try world.makeBranchDeletedOnGitHub("feature/login-form", in: api, org: "acme-web", name: "api", merged: .squash)
         try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, state: .merged)
     }
 
@@ -238,7 +238,7 @@ final class LocalWorkEndToEndTests: XCTestCase {
 
     func testAPullRequestMergedIntoAnotherBranchStillLeavesItsCommitsOutOfLocalWork() async throws {
         let api = try world.folder("Code").appendingPathComponent("api")
-        let tip = try world.makeLeftoverBranch("feature/login-form", in: api, org: "acme-web", name: "api", merged: .squash)
+        let tip = try world.makeBranchDeletedOnGitHub("feature/login-form", in: api, org: "acme-web", name: "api", merged: .squash)
         try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, state: .merged, base: "release/2.4")
         world.setOffline(true)
         let model = try await world.launch()
@@ -264,7 +264,7 @@ final class LocalWorkEndToEndTests: XCTestCase {
 
     func testOneCommitAfterAMergedPullRequestReadsAsOneCommit() async throws {
         let api = try world.folder("Code").appendingPathComponent("api")
-        let tip = try world.makeLeftoverBranch("feature/login-form", in: api, org: "acme-web", name: "api", merged: .squash)
+        let tip = try world.makeBranchDeletedOnGitHub("feature/login-form", in: api, org: "acme-web", name: "api", merged: .squash)
         try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, state: .merged)
         try world.git(["switch", "feature/login-form"], in: api)
         try world.git(["commit", "--allow-empty", "-m", "after the merge"], in: api)
@@ -276,7 +276,7 @@ final class LocalWorkEndToEndTests: XCTestCase {
 
     func testOfflineAGoneBranchStaysListed() async throws {
         let api = try world.folder("Code").appendingPathComponent("api")
-        let tip = try world.makeLeftoverBranch("feature/login-form", in: api, org: "acme-web", name: "api", merged: .squash)
+        let tip = try world.makeBranchDeletedOnGitHub("feature/login-form", in: api, org: "acme-web", name: "api", merged: .squash)
         try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, state: .merged)
         try world.git(["switch", "feature/login-form"], in: api)
         world.setOffline(true)
@@ -288,7 +288,7 @@ final class LocalWorkEndToEndTests: XCTestCase {
 
     func testABranchReadyToCleanUpIsNotInLocalWork() async throws {
         let api = try world.folder("Code").appendingPathComponent("api")
-        let tip = try world.makeLeftoverBranch("feature/login-form", in: api, org: "acme-web", name: "api", merged: .squash)
+        let tip = try world.makeBranchDeletedOnGitHub("feature/login-form", in: api, org: "acme-web", name: "api", merged: .squash)
         try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, state: .merged)
         let model = try await world.launch()
         await sync(model)
@@ -312,7 +312,7 @@ final class LocalWorkEndToEndTests: XCTestCase {
 
     func testAMergedBranchGetsNoUnpushedNote() async throws {
         let api = try world.folder("Code").appendingPathComponent("api")
-        let tip = try world.makeLeftoverBranch("feature/login-form", in: api, org: "acme-web", name: "api", merged: .squash)
+        let tip = try world.makeBranchDeletedOnGitHub("feature/login-form", in: api, org: "acme-web", name: "api", merged: .squash)
         try world.recordPullRequest("acme-web", "api", number: 88, head: "feature/login-form", headSHA: tip, state: .merged)
         try world.git(["switch", "feature/login-form"], in: api)
         world.setOffline(true)
@@ -326,7 +326,7 @@ final class LocalWorkEndToEndTests: XCTestCase {
 
     func testTheUnpushedNoteIgnoresTheNameAGoneBranchWasAskedAs() async throws {
         let api = try world.folder("Code").appendingPathComponent("api")
-        try world.makeLeftoverBranch("other-name", in: api, org: "acme-web", name: "api", merged: .squash)
+        try world.makeBranchDeletedOnGitHub("other-name", in: api, org: "acme-web", name: "api", merged: .squash)
         let pushed = try world.git(["rev-parse", "other-name"], in: api).trimmingCharacters(in: .whitespacesAndNewlines)
         try world.recordPullRequest("acme-web", "api", number: 88, head: "other-name", headSHA: pushed, state: .merged)
         try world.git(["branch", "-m", "other-name", "fix/x"], in: api)

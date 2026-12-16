@@ -212,6 +212,7 @@ enum ActionSummary {
         case .changed: return "it changed since it was checked"
         case .inUse: return "it's checked out"
         case .failed(let reason): return reason
+        case .refused: return gitRefusedDelete
         }
     }
 
@@ -337,7 +338,7 @@ enum ActionSummary {
     static let gitRefusedFolder = "git wouldn't remove its folder. The log has the details"
     static let gitRefusedEntry = "git wouldn't clear the entry of its missing folder. The log has the details"
     static let nothingDeleted = "Nothing was deleted."
-    static let gitRefusedDelete = "git couldn't delete it"
+    static let gitRefusedDelete = "git couldn't delete it. The log has the details"
 
     static let waitingForSync = "A sync is running, so nothing changed. Try again when it finishes."
 }

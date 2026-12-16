@@ -42,7 +42,7 @@ enum CleanUpCopy {
         case .folderUnreadable: return "Couldn't read its folder"
         case .hasSubmodules: return "Its folder has submodules"
         case .keepsUnusedSubmodule: return "Its folder keeps an unused submodule"
-        case .holdsRepo: return WorktreeRemoval.holdsRepo
+        case .holdsRepo, .foundRepoInside: return WorktreeRemoval.holdsRepo
         case .inSeveralFolders(let count): return "Checked out in \(LocalWorkCopy.plural(count, "folder"))"
         case .stashed: return "Has stashed changes"
         case .openPullRequest(let number): return "#\(number) is open"
@@ -116,6 +116,11 @@ enum CleanUpCopy {
     static func foldersGo(_ count: Int, ignored: String?) -> String {
         let start = count == 1 ? "The folder goes for good" : "The folders go for good"
         return ignored.map { "\(start), with the files git ignores in \(count == 1 ? "it" : "them"), such as \($0)." } ?? "\(start)."
+    }
+
+    static func missingFolders(_ count: Int) -> String {
+        count == 1 ? "Git's record of a missing folder goes too. If you moved that folder, git won't work in it afterwards."
+            : "Git's records of \(count) missing folders go too. If you moved one of them, git won't work in it afterwards."
     }
 
     static func hidden(_ count: Int) -> String {

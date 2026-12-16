@@ -63,7 +63,7 @@ final class LocalWorkReaderBranchTests: XCTestCase {
     }
 
     func testAGoneBranchIsListedUntilItHasMergedProof() async throws {
-        let tip = try world.makeLeftoverBranch("feature/login-form", in: clone, org: "acme-web", name: "api", merged: .squash)
+        let tip = try world.makeBranchDeletedOnGitHub("feature/login-form", in: clone, org: "acme-web", name: "api", merged: .squash)
         let found = await work()
         XCTAssertEqual(found.items.map(\.branch), ["feature/login-form"])
         if case .goneOnGitHub = found.items[0].kind {} else { XCTFail("not gone") }
@@ -72,7 +72,7 @@ final class LocalWorkReaderBranchTests: XCTestCase {
     }
 
     func testCommitsAddedAfterAMergedPullRequestAreCountedAlone() async throws {
-        let merged = try world.makeLeftoverBranch("feature/login-form", in: clone, org: "acme-web", name: "api", merged: .squash)
+        let merged = try world.makeBranchDeletedOnGitHub("feature/login-form", in: clone, org: "acme-web", name: "api", merged: .squash)
         try world.git(["switch", "feature/login-form"], in: clone)
         try world.git(["commit", "--allow-empty", "-m", "after the merge"], in: clone)
         let proof = MergedProof(merged: false, mergedHeads: [merged, String(repeating: "f", count: 40)])  // the second head isn't in the clone

@@ -281,6 +281,8 @@ final class AppModel: ObservableObject {
     var cleanUpShownFromRead = 0
     // What was found in folders outside the repos folders, read only when the person asked.
     var checkedFolders: [WorktreeKey: WorktreeDetails] = [:]
+    // The folders a delete found another repo inside, and how often, until the app quits or the worktree changes.
+    var refusedFolders: [WorktreeKey: RefusedFolder] = [:]
     let sameChanges = SameChangesCache()
     let cleanUpMemory = CleanUpMemory()
     let cleanUpReadLimit = ReadLimit(cleanUpReadsAtOnce)

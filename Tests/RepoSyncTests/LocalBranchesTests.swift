@@ -26,7 +26,7 @@ final class LocalBranchesTests: XCTestCase {
         try world.git(["commit", "--allow-empty", "-m", "two"], in: clone)
         try world.git(["switch", "-c", "spike/new-cache", "main"], in: clone)
         try world.git(["switch", "-c", "chore/typos", "--track", "main"], in: clone)
-        try world.makeLeftoverBranch("fix/rate-limits", in: clone, org: "acme-web", name: "api", merged: .none)
+        try world.makeBranchDeletedOnGitHub("fix/rate-limits", in: clone, org: "acme-web", name: "api", merged: .none)
         try world.advanceOrigin("acme-web", "api")
         try world.git(["fetch", "origin"], in: clone)
         guard case .listed(let branches) = await LocalBranches.list(in: clone) else { return XCTFail("unreadable") }
@@ -42,7 +42,7 @@ final class LocalBranchesTests: XCTestCase {
     }
 
     func testOnlyABranchGitHubHadAndNoLongerHasIsGone() async throws {
-        try world.makeLeftoverBranch("fix/rate-limits", in: clone, org: "acme-web", name: "api", merged: .none)
+        try world.makeBranchDeletedOnGitHub("fix/rate-limits", in: clone, org: "acme-web", name: "api", merged: .none)
         try world.git(["switch", "-q", "-c", "feature/open"], in: clone)
         try world.git(["push", "-q", "-u", "origin", "feature/open"], in: clone)
         try world.git(["switch", "-q", "-c", "local-only", "main"], in: clone)

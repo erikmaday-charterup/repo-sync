@@ -19,11 +19,14 @@ struct CleanUpResult: Equatable {
     var savedCommit: DeletedBranch?
     // git's own words, for the log.
     var gitSaid: String?
+    // The folder stayed because another repo is inside it, which only the search right before a delete can find.
+    var foundRepoInside = false
 
-    init(_ outcome: CleanUpOutcome, savedCommit: DeletedBranch? = nil, gitSaid: String? = nil) {
+    init(_ outcome: CleanUpOutcome, savedCommit: DeletedBranch? = nil, gitSaid: String? = nil, foundRepoInside: Bool = false) {
         self.outcome = outcome
         self.savedCommit = savedCommit
         self.gitSaid = gitSaid
+        self.foundRepoInside = foundRepoInside
     }
 }
 
@@ -57,14 +60,16 @@ enum CleanUpRunner {
         }
         let outcome = await BranchDelete.delete(branch, tip: item.tip, repo: repo)
         if outcome == .deleted { return CleanUpResult(.deleted(saved)) }
+        var gitSaid: String?
+        if case .refused(let said) = outcome { gitSaid = said }
         // git can fail with the branch already gone, and then the saved commit is all that's left of it.
         switch await isThere(branch, in: repo) {
         case false?: return CleanUpResult(.deleted(saved))
-        case nil: return CleanUpResult(branchStayed(ActionSummary.branchUnknown, item), savedCommit: saved)
+        case nil: return CleanUpResult(branchStayed(ActionSummary.branchUnknown, item), savedCommit: saved, gitSaid: gitSaid)
         case true?: await DeletedBranches.forget(saved)
         }
         if item.folder == nil, outcome == .changed || outcome == .inUse { return CleanUpResult(.changed) }
-        return CleanUpResult(branchStayed(ActionSummary.whyNotDeleted(outcome), item))
+        return CleanUpResult(branchStayed(ActionSummary.whyNotDeleted(outcome), item), gitSaid: gitSaid)
     }
 
     private static func branchStayed(_ reason: String, _ item: CleanUpItem) -> CleanUpOutcome {
@@ -85,6 +90,7 @@ enum CleanUpRunner {
         case .removed: return nil
         case .changed: return CleanUpResult(.changed)
         case .failed(let reason): return CleanUpResult(.failed(reason))
+        case .holdsRepo(let path): return CleanUpResult(.failed(WorktreeRemoval.repoInside(at: path)), foundRepoInside: true)
         case .refused(let gitSaid):
             return CleanUpResult(.failed(item.branch == nil ? ActionSummary.gitRefused : ActionSummary.gitRefusedFolder), gitSaid: gitSaid)
         case .filesLeft(let gitSaid): return CleanUpResult(.filesLeft, gitSaid: gitSaid)

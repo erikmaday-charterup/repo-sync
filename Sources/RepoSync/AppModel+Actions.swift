@@ -109,9 +109,8 @@ extension AppModel {
                 return (ActionSummary.removedWorktree(branch: branch, repo: confirmed.repoName), false)
             case .changed:
                 return (ActionSummary.worktreeChanged(folder: confirmed.worktree.folderName), true)
-            case .failed(let reason):
-                log("Couldn't remove the worktree at \(confirmed.worktree.path): \(reason)")
-                return (ActionSummary.worktreeNotRemoved(branch: branch, repo: confirmed.repoName, reason: reason), true)
+            case .failed(let reason): return worktreeKept(confirmed, reason: reason)
+            case .holdsRepo(let path): return worktreeKept(confirmed, reason: WorktreeRemoval.repoInside(at: path))
             case .refused(let gitSaid):
                 log("git wouldn't remove the worktree at \(confirmed.worktree.path): \(gitSaid)")
                 return (ActionSummary.worktreeRefused(branch: branch, repo: confirmed.repoName), true)
@@ -126,6 +125,11 @@ extension AppModel {
                 return (ActionSummary.worktreeUnfinished(branch: branch, repo: confirmed.repoName, path: confirmed.worktree.path), true)
             }
         }
+    }
+
+    private func worktreeKept(_ confirmed: WorktreeDetails, reason: String) -> (summary: String, failed: Bool) {
+        log("Couldn't remove the worktree at \(confirmed.worktree.path): \(reason)")
+        return (ActionSummary.worktreeNotRemoved(branch: confirmed.worktree.branch, repo: confirmed.repoName, reason: reason), true)
     }
 
     func clearWorktreeEntry(_ confirmed: WorktreeDetails) {

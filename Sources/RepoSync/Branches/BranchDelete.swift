@@ -1,7 +1,8 @@
 import Foundation
 
 enum BranchDelete {
-    enum Outcome: Equatable { case deleted, changed, inUse, failed(String) }
+    // `gitSaid` is for the log.
+    enum Outcome: Equatable { case deleted, changed, inUse, failed(String), refused(gitSaid: String) }
 
     private static let configSectionPrefix = "branch."
     private static let commitIdLengths: Set<Int> = [40, 64]
@@ -21,7 +22,7 @@ enum BranchDelete {
             let current = await Git.run(["rev-parse", "--verify", "--quiet", ref], in: repo, timeout: 10)
             let stillThere = current.ok && current.trimmed == tip
             let unreadable = !current.ok && !current.stderr.isEmpty
-            return stillThere || unreadable ? .failed(ActionSummary.gitRefusedDelete) : .changed
+            return stillThere || unreadable ? .refused(gitSaid: WorktreeActions.failureText(deleted)) : .changed
         }
         // As `git branch -d` does; a section left behind does no harm.
         _ = await Git.run(["config", "--remove-section", configSectionPrefix + name], in: repo, timeout: 10)

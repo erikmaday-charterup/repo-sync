@@ -80,9 +80,32 @@ final class CleanUpBarTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(content([folderOnly]).question).details, ["The folder goes for good."])
     }
 
-    func testTheQuestionNamesOneIgnoredFileWhicheverFolderHasIt() throws {
-        let ticked = [CleanUpItem.sample("fix/a", folder: .sample()), CleanUpItem.sample("fix/b", folder: .sample(ignored: ["dist/", ".env"]))]
-        XCTAssertTrue(try XCTUnwrap(content(ticked).question).details[0].hasSuffix("such as dist/."))
+    func testTheQuestionNamesTheIgnoredFileThatMattersMostInAnyOfTheFolders() throws {
+        func named(_ ignored: [String]...) throws -> String {
+            let ticked = ignored.enumerated().map { CleanUpItem.sample("fix/\($0)", folder: .sample(branch: "fix/\($0)", ignored: $1)) }
+            return try XCTUnwrap(content(ticked).question).details[0]
+        }
+        XCTAssertTrue(try named([], ["dist/", "notes.txt"], ["config/.env.local"]).hasSuffix("such as config/.env.local."))
+        XCTAssertTrue(try named(["dist/"], [".envrc", ".env"]).hasSuffix("such as .envrc."), "the first of several")
+        XCTAssertTrue(try named(["dist/", "notes.txt"]).hasSuffix("such as notes.txt."), "a file before a folder")
+        XCTAssertTrue(try named([".env/", "notes.txt"]).hasSuffix("such as notes.txt."), "a folder named .env is still a folder")
+        XCTAssertTrue(try named([".DS_Store", "docs/.DS_Store", "dist/"]).hasSuffix("such as dist/."))
+        XCTAssertEqual(try named([".DS_Store", "docs/._notes.txt", "Icon\r", ".localized", ".Spotlight-V100/"]), "The folder goes for good.", "macOS made them all")
+    }
+
+    func testGitsRecordOfAMissingFolderIsAskedAbout() throws {
+        func away(_ branch: String) -> CleanUpItem { .sample(branch, missingEntry: .sample(branch: branch), startsTicked: true) }
+        let one = content([away("fix/a"), merged(1)[0]])
+        XCTAssertEqual(one.button, "Delete 2 branches")
+        XCTAssertEqual(try XCTUnwrap(one.question).details, [
+            "Git's record of a missing folder goes too. If you moved that folder, git won't work in it afterwards.", "Branches can be put back for 30 days."
+        ])
+        XCTAssertEqual(try XCTUnwrap(content([away("fix/a"), away("fix/b")]).question).details, [
+            "Git's records of 2 missing folders go too. If you moved one of them, git won't work in it afterwards.", "Branches can be put back for 30 days."
+        ])
+        let both = try XCTUnwrap(content([away("fix/a"), .sample("fix/b", folder: .sample(branch: "fix/b"))]).question)
+        XCTAssertEqual(both.details.count, 3)
+        XCTAssertEqual(CleanUpTicks().reading([away("fix/a")], loaded: true).ticked(in: [away("fix/a")]).count, 1, "it still starts ticked")
     }
 
     func testUnmergedCommitsThatAreElsewhereTooAreSaidOnce() throws {

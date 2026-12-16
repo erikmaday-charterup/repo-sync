@@ -8,18 +8,20 @@ struct CleanUpTicks: Equatable {
         let tip: String
         let group: CleanUpGroup
         let needsFolderCheck: Bool
+        let refusals: Int?
 
         init(_ item: CleanUpItem) {
             tip = item.tip
             group = item.reason.group
             needsFolderCheck = item.needsFolderCheck
+            refusals = item.refusal?.count
         }
 
         // The person's own tick asked for its folder to be read, so it outlasts the move that brings.
         func holds(for item: CleanUpItem) -> Bool {
             guard item.canBeTicked, item.tip == tip else { return false }
             if needsFolderCheck { return true }
-            return !item.needsFolderCheck && item.reason.group == group
+            return !item.needsFolderCheck && item.reason.group == group && item.refusal?.count == refusals
         }
     }
 
