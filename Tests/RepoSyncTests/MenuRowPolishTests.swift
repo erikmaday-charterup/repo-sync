@@ -62,7 +62,7 @@ final class MenuRowPolishTests: XCTestCase {
         func warning(changes: Int = 0, hasSubmodules: Bool = false, readError: String? = nil) -> String {
             ActionPaneCopy.removalWarning(WorktreeDetails(
                 repoName: "api", repoPath: "/repo", worktree: Worktree(path: "/repo-fix", branch: "fix/rate-limits"),
-                changes: (0..<changes).map { ChangedFile(status: "M", path: "\($0).txt") }, ignoredCount: 0, firstIgnored: nil,
+                changes: (0..<changes).map { ChangedFile(status: "M", path: "\($0).txt") }, ignored: [],
                 hasSubmodules: hasSubmodules, headIsKept: true, lastCommit: nil, driveConnected: true, readError: readError
             ))
         }

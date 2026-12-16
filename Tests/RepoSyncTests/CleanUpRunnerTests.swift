@@ -116,6 +116,24 @@ final class CleanUpRunnerTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
     }
 
+    // git can delete nothing in a folder closed this way, and gives up with the rest already gone.
+    private func close(_ folder: URL) throws {
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        locked.append(folder)
+    }
+
+    // A tracked file in a folder of its own, so closing that folder leaves the file behind.
+    private func addKeptFile(in folder: URL) throws -> URL {
+        let inner = folder.appendingPathComponent("inner", isDirectory: true)
+        try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
+        try commit("inner/kept.txt", in: folder)
+        return inner
+    }
+
+    private func logged(_ model: AppModel) throws -> String {
+        try String(contentsOf: model.logURL, encoding: .utf8)
+    }
+
     // MARK: Looking
 
     private func branches() throws -> [String] {
@@ -292,6 +310,30 @@ final class CleanUpRunnerTests: XCTestCase {
         try ".env\n".write(to: api.appendingPathComponent(".git/info/exclude"), atomically: true, encoding: .utf8)
         try write(".env", in: folder)
         try await assertKept(model, item, folder: folder)
+    }
+
+    // As many ignored files as before, with the same one first.
+    func testAFolderWhoseIgnoredFilesAreOthersNowIsKept() async throws {
+        try makeMergedBranch()
+        let folder = try addFolder()
+        try "*.env\n".write(to: api.appendingPathComponent(".git/info/exclude"), atomically: true, encoding: .utf8)
+        try write("a.env", in: folder)
+        try write("b.env", in: folder)
+        let model = try await launched()
+        let item = try item(model)
+        try FileManager.default.moveItem(at: folder.appendingPathComponent("b.env"), to: folder.appendingPathComponent("c.env"))
+        try await assertKept(model, item, folder: folder)
+    }
+
+    func testAFolderWithAnEditHiddenFromStatusSinceIsKept() async throws {
+        try makeMergedBranch()
+        let folder = try addFolder(), model = try await launched()
+        let item = try item(model)
+        try git("update-index", "--skip-worktree", "fix-rate-limits-1.txt", in: folder)
+        try Data("mine".utf8).write(to: folder.appendingPathComponent("fix-rate-limits-1.txt"))
+        XCTAssertEqual(try git("status", "--porcelain", in: folder), "")
+        try await assertKept(model, item, folder: folder)
+        XCTAssertEqual(try self.item(model).reason, .changedFiles(1))
     }
 
     func testAFolderLockedSinceIsKept() async throws {
@@ -474,8 +516,8 @@ final class CleanUpRunnerTests: XCTestCase {
         let model = try await launched()
         let wrong = forged(try item(model), reason: .mergedInto("main"))
         XCTAssertEqual(wrong.folder?.changes.count, 1)
-        let outcome = await CleanUpRunner.run(wrong) { .item(wrong) }
-        XCTAssertEqual(outcome, .changed)
+        let result = await CleanUpRunner.run(wrong) { .item(wrong) }
+        XCTAssertEqual(result, CleanUpResult(.changed))
         XCTAssertTrue(exists(folder.appendingPathComponent("draft.txt")))
         XCTAssertEqual(try branches(), [Self.branch, "main"])
         XCTAssertEqual(try hiddenRefs(), [])
@@ -551,25 +593,119 @@ final class CleanUpRunnerTests: XCTestCase {
     }
 
     // git takes the folder before its own record of it, so it can fail with the folder already gone.
-    func testAFolderThatWentAlthoughGitFailedIsSaid() async throws {
+    func testAFolderThatWentAlthoughGitStillListsItIsSaid() async throws {
         try makeMergedBranch()
         let folder = try addFolder(), model = try await launched()
-        let records = api.appendingPathComponent(".git/worktrees")
-        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: records.path)
-        locked.append(records)
+        try close(api.appendingPathComponent(".git/worktrees/\(folder.lastPathComponent)"))
         await model.cleanUp([try item(model)])?.value
         XCTAssertFalse(exists(folder))
         XCTAssertEqual(try branches(), [Self.branch, "main"])
         XCTAssertEqual(try hiddenRefs(), [])
-        let said = try XCTUnwrap(model.actionResult)
-        XCTAssertTrue(said.hasPrefix("Removed the folder \(folder.path.abbreviatingHome) from api, but couldn't delete its branch fix/rate-limits: "), said)
+        XCTAssertEqual(
+            model.actionResult,
+            "Removed the folder \(folder.path.abbreviatingHome) from api, but couldn't delete its branch fix/rate-limits: git still lists the folder."
+        )
+    }
+
+    // Only an empty folder of git's own is left, so nothing is in the branch's way.
+    func testAFolderAndItsRecordThatWentAlthoughGitFailedCountAsGone() async throws {
+        let tip = try makeMergedBranch()
+        let folder = try addFolder(), model = try await launched()
+        try close(api.appendingPathComponent(".git/worktrees"))
+        await model.cleanUp([try item(model)])?.value
+        XCTAssertFalse(exists(folder))
+        XCTAssertEqual(try branches(), ["main"])
+        XCTAssertEqual(model.actionHistory.map(\.summary), [wasDeleted(tip) + " with its folder \(folder.path.abbreviatingHome)"])
+    }
+
+    // git has no record of the worktree any more, so no later try could remove what is left.
+    func testAFolderThatWasOnlyPartlyDeletedIsSaidAndItsBranchStays() async throws {
+        try makeMergedBranch()
+        let folder = try addFolder(), inner = try addKeptFile(in: folder)
+        try merge()
+        let model = try await launched()
+        let item = try item(model)
+        try close(inner)
+        await model.cleanUp([item])?.value
+
+        XCTAssertEqual(try listedFolders(), 1)
+        XCTAssertTrue(exists(inner.appendingPathComponent("kept.txt")))
+        XCTAssertEqual(try branches(), [Self.branch, "main"])
+        XCTAssertEqual(try hiddenRefs(), [])
+        XCTAssertEqual(model.lastDeleted, [])
+        let line = "Removed the folder \(folder.path.abbreviatingHome) from api, but some files are left in it, so its branch fix/rate-limits was kept"
+        XCTAssertEqual(model.actionHistory.map(\.summary), [line])
+        XCTAssertEqual(savedHistory().map(\.failed), [true])
+        XCTAssertEqual(model.actionResult, line + ".")
+        XCTAssertTrue(try logged(model).contains("Permission denied"))
+    }
+
+    func testAFolderOnNoBranchThatWasOnlyPartlyDeletedIsSaid() async throws {
+        let folder = try world.folder("Code").appendingPathComponent("api-look")
+        try makeBranch()
+        let inner = try { try git("switch", "-q", Self.branch); return try addKeptFile(in: api) }()
+        try git("switch", "-q", "main")
+        try git("worktree", "add", "-q", "--detach", folder.path, Self.branch)
+        let model = try await launched()
+        XCTAssertFalse(exists(inner))
+        let item = try item(model, nil)
+        try close(folder.appendingPathComponent("inner"))
+        await model.cleanUp([item])?.value
+        XCTAssertEqual(try listedFolders(), 1)
+        let line = "Removed the folder \(folder.path.abbreviatingHome) from api, but some files are left in it"
+        XCTAssertEqual(model.actionHistory.map(\.summary), [line])
+        XCTAssertEqual(model.actionHistory.map(\.failed), [true])
+        XCTAssertEqual(model.actionResult, line + ".")
+    }
+
+    // The Worktrees page removes a folder the same way.
+    func testTheWorktreesPageSaysWhenFilesAreLeft() async throws {
+        try makeMergedBranch()
+        let folder = try addFolder(), inner = try addKeptFile(in: folder), model = try await launched()
+        let details = try XCTUnwrap(model.worktreeDetails.first { $0.worktree.branch == Self.branch })
+        try close(inner)
+        model.removeWorktree(details)
+        await waitUntil("the removal to end") { !model.isActing }
+        let line = "Removed the fix/rate-limits worktree from api, but some files are left in \(folder.path.abbreviatingHome)."
+        XCTAssertEqual(model.actionResult, line)
+        XCTAssertEqual(model.actionHistory.map(\.summary), [line])
+        XCTAssertTrue(try logged(model).contains("Permission denied"))
+    }
+
+    // With git's record closed too, the worktree is still listed, and some of its files are gone.
+    func testAFolderGitDidntFinishRemovingIsSaid() async throws {
+        try makeMergedBranch()
+        let folder = try addFolder(), inner = try addKeptFile(in: folder)
+        try merge()
+        let model = try await launched()
+        let item = try item(model)
+        try close(inner)
+        try close(api.appendingPathComponent(".git/worktrees/\(folder.lastPathComponent)"))
+        try await assertKept(
+            model, item, folder: inner.appendingPathComponent("kept.txt"),
+            line: "Couldn't delete fix/rate-limits in api: git didn't finish removing its folder, "
+                + "so some files in \(folder.path.abbreviatingHome) may already be gone"
+        )
+    }
+
+    // git runs a second git to look for changes before it removes a folder, and here that one always fails.
+    func testAFolderGitRefusesToRemoveIsSaidPlainlyAndGitsWordsGoToTheLog() async throws {
+        try makeMergedBranch()
+        let folder = try addFolder(), model = try await launched()
+        let item = try item(model)
+        let tools = try world.folder("tools"), broken = tools.appendingPathComponent("git")
+        try "#!/bin/sh\nexit 1\n".write(to: broken, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: broken.path)
+        Git.environment["GIT_EXEC_PATH"] = tools.path
+        try await assertKept(
+            model, item, folder: folder, line: "Couldn't delete fix/rate-limits in api: git wouldn't remove its folder. The log has the details"
+        )
+        XCTAssertTrue(try logged(model).contains("git said: "))
     }
 
     func testAFolderOnNoBranchThatWentAlthoughGitFailedCountsAsGone() async throws {
         let folder = try addFolderOnNoBranch(at: "main"), model = try await launched()
-        let records = api.appendingPathComponent(".git/worktrees")
-        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: records.path)
-        locked.append(records)
+        try close(api.appendingPathComponent(".git/worktrees/\(folder.lastPathComponent)"))
         await model.cleanUp([try item(model, nil)])?.value
         XCTAssertFalse(exists(folder))
         XCTAssertEqual(model.actionResult, "Removed the folder \(folder.path.abbreviatingHome) from api.")
@@ -594,6 +730,30 @@ final class CleanUpRunnerTests: XCTestCase {
         XCTAssertEqual(model.actionHistory.map(\.summary), [wasDeleted(tip)])
         XCTAssertEqual(try hiddenRefs(), model.lastDeleted.map { "\(tip) \($0.ref)" })
         XCTAssertEqual(try hiddenRefs().count, 1)
+    }
+
+    // The branch went, and git can't be asked about it, so its saved commit is offered in case.
+    func testABranchThatMayBeGoneCanBePutBackFromItsHistoryLine() async throws {
+        let tip = try makeBranch()
+        let model = try await launched()
+        let item = try item(model)
+        // A branch on a commit that isn't here stops git from listing any.
+        let broken = api.appendingPathComponent(".git/refs/heads/broken")
+        try addHook(when: "committed", "echo \(String(repeating: "12", count: 20)) > '\(broken.path)'; kill -9 $PPID")
+        await model.cleanUp([item])?.value
+        try FileManager.default.removeItem(at: broken)
+
+        XCTAssertEqual(try branches(), ["main"])
+        XCTAssertEqual(model.actionHistory.map(\.summary), ["Couldn't delete fix/rate-limits in api: git couldn't say whether it's gone"])
+        XCTAssertEqual(model.actionHistory.map(\.failed), [true])
+        let saved = try XCTUnwrap(model.actionHistory.first?.deleted)
+        XCTAssertEqual(try hiddenRefs(), ["\(tip) \(saved.ref)"])
+        XCTAssertEqual(savedHistory(), model.actionHistory)
+        XCTAssertEqual(model.actionHistory.first?.branchToPutBack(repoKeys: [RepoPaths.key(api.path)]), saved)
+        try FileManager.default.removeItem(at: api.appendingPathComponent(".git/hooks/reference-transaction"))
+        await model.putBack([saved])?.value
+        XCTAssertEqual(try git("rev-parse", Self.branch), tip)
+        XCTAssertEqual(try hiddenRefs(), [])
     }
 
     func testARepoThatCantBeReadSaysWhy() async throws {
@@ -660,6 +820,37 @@ final class CleanUpRunnerTests: XCTestCase {
         await model.cleanUp(try names.map { try item(model, $0) })?.value
         watching.cancel()
         XCTAssertEqual(saved, [0: [], 1: [names[0]], 2: [names[1], names[0]], 3: [names[2], names[1], names[0]]])
+    }
+
+    // Quit lets the item being deleted finish, its line in History included, and starts no more.
+    func testQuitDuringACleanUpWaitsForTheItemBeingDeletedAndStartsNoMore() async throws {
+        let names = (1...3).map { "fix/cache-\($0)" }
+        for name in names { try makeMergedBranch(name) }
+        let model = try await launched()
+        let items = try names.map { try item(model, $0) }
+        let hold = world.root.appendingPathComponent("hold"), reached = world.root.appendingPathComponent("reached")
+        try Data().write(to: hold)
+        try addHook(when: "prepared", "touch '\(reached.path)'; while [ -e '\(hold.path)' ]; do sleep 0.02; done")
+        let deleting = try XCTUnwrap(model.cleanUp(items))
+        await waitUntil("the first branch to be held") { self.exists(reached) }
+
+        var replies = 0
+        var savedAtReply: [String?] = []
+        let waits = model.prepareForQuit(within: 60) { [unowned self] in
+            replies += 1
+            savedAtReply = savedHistory().map(\.deleted?.branch)
+        }
+        XCTAssertTrue(waits, "Quit didn't wait for the delete")
+        XCTAssertEqual(replies, 0)
+        try FileManager.default.removeItem(at: hold)
+        await deleting.value
+        await waitUntil("Quit to get its answer") { replies > 0 }
+
+        XCTAssertEqual(savedAtReply, [names[0]])
+        XCTAssertEqual(try branches(), [names[1], names[2], "main"])
+        XCTAssertEqual(model.actionHistory.count, 1)
+        XCTAssertEqual(replies, 1)
+        XCTAssertFalse(model.prepareForQuit {}, "Quit waits for a delete that has ended")
     }
 
     func testNoGitCommandIsForced() async throws {

@@ -482,18 +482,20 @@ extension AppModel {
 @MainActor
 extension AppModel {
     // Returns false when nothing needs time, so Quit goes ahead at once; otherwise `reply` runs once, later: when the clones in flight
-    // have ended and the repo being moved is done, or when `limit` passes.
+    // have ended and the repo being moved or the item being deleted is done, or when `limit` passes.
     func prepareForQuit(within limit: TimeInterval = 10, then reply: @escaping () -> Void) -> Bool {
         let clones = clonesNeedEndingBeforeQuit
         let move = moveNeedsFinishingBeforeQuit
-        guard clones || move else { return false }
-        var waiting = [clones, move].filter { $0 }.count
+        let cleanUp = cleanUpTask != nil
+        guard clones || move || cleanUp else { return false }
+        var waiting = [clones, move, cleanUp].filter { $0 }.count
         let oneEnded = {
             waiting -= 1
             if waiting == 0 { reply() }
         }
         if clones { endCloningForQuit(within: limit, then: oneEnded) }
         if move { finishMovingForQuit(within: limit, then: oneEnded) }
+        if cleanUp { finishCleanUpForQuit(within: limit, then: oneEnded) }
         return true
     }
 
@@ -515,6 +517,14 @@ extension AppModel {
         guard let moveTask else { return reply() }
         moveTask.cancel()
         answerOnce(reply, when: { _ = await moveTask.value }, within: limit)
+    }
+
+    // A Quit between a branch's delete and its line in History would leave nothing to put it back with, so Quit lets that item finish
+    // and starts no more. `reply` runs once, as for the clones.
+    func finishCleanUpForQuit(within limit: TimeInterval = 10, then reply: @escaping () -> Void) {
+        guard let cleanUpTask else { return reply() }
+        cleanUpTask.cancel()
+        answerOnce(reply, when: { _ = await cleanUpTask.value }, within: limit)
     }
 
     private func answerOnce(_ reply: @escaping () -> Void, when ended: @escaping () async -> Void, within limit: TimeInterval) {

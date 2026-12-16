@@ -11,7 +11,7 @@ final class WorktreeListingTests: XCTestCase {
             repoName: repo, repoPath: repoPath ?? "/Users/someone/Code/\(repo)",
             worktree: Worktree(path: path, branch: branch, locked: locked, prunable: prunable),
             changes: (0..<changes).map { ChangedFile(status: "M", path: "f\($0)") },
-            ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: headIsKept,
+            ignored: [], hasSubmodules: false, headIsKept: headIsKept,
             lastCommit: nil, driveConnected: connected, readError: readError, folderCheck: prunable ? folderCheck : nil
         )
     }
@@ -66,8 +66,7 @@ final class WorktreeListingTests: XCTestCase {
         XCTAssertEqual(WorktreeAbsence(details(prunable: true, folderCheck: .unsure)), .cantTell)
         XCTAssertEqual(WorktreeChanges(details(prunable: true, folderCheck: .unsure)).text, "Folder not found")
         let unchecked = WorktreeDetails(
-            repoName: "api", repoPath: "/r", worktree: Worktree(path: "/x/a", branch: "b", prunable: true), changes: [], ignoredCount: 0,
-            firstIgnored: nil, hasSubmodules: false, headIsKept: true, lastCommit: nil, driveConnected: true, readError: nil
+            repoName: "api", repoPath: "/r", worktree: Worktree(path: "/x/a", branch: "b", prunable: true), changes: [], ignored: [], hasSubmodules: false, headIsKept: true, lastCommit: nil, driveConnected: true, readError: nil
         )
         XCTAssertEqual(WorktreeAbsence(unchecked), .cantTell, "an entry nobody checked is never read as gone")
         XCTAssertNil(WorktreeAbsence(details()))

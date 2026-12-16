@@ -112,6 +112,18 @@ extension AppModel {
             case .failed(let reason):
                 log("Couldn't remove the worktree at \(confirmed.worktree.path): \(reason)")
                 return (ActionSummary.worktreeNotRemoved(branch: branch, repo: confirmed.repoName, reason: reason), true)
+            case .refused(let gitSaid):
+                log("git wouldn't remove the worktree at \(confirmed.worktree.path): \(gitSaid)")
+                return (ActionSummary.worktreeRefused(branch: branch, repo: confirmed.repoName), true)
+            case .filesLeft(let gitSaid):
+                log("Some files are left of the worktree at \(confirmed.worktree.path): \(gitSaid)")
+                return (ActionSummary.worktreeFilesLeft(branch: branch, repo: confirmed.repoName, path: confirmed.worktree.path), true)
+            case .entryLeft(let gitSaid):
+                log("git still lists the removed worktree at \(confirmed.worktree.path): \(gitSaid)")
+                return (ActionSummary.worktreeStillListed(branch: branch, repo: confirmed.repoName), true)
+            case .unfinished(let gitSaid):
+                log("git didn't finish removing the worktree at \(confirmed.worktree.path): \(gitSaid)")
+                return (ActionSummary.worktreeUnfinished(branch: branch, repo: confirmed.repoName, path: confirmed.worktree.path), true)
             }
         }
     }

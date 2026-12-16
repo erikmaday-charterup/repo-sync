@@ -168,6 +168,26 @@ final class ActionHistoryTests: XCTestCase {
         )
     }
 
+    func testWorktreeRemovalsThatWentPartWay() {
+        let path = NSHomeDirectory() + "/Code/api-fix"
+        XCTAssertEqual(
+            ActionSummary.worktreeFilesLeft(branch: "fix/a", repo: "api", path: path),
+            "Removed the fix/a worktree from api, but some files are left in ~/Code/api-fix."
+        )
+        XCTAssertEqual(
+            ActionSummary.worktreeUnfinished(branch: "fix/a", repo: "api", path: path),
+            "Couldn't remove the fix/a worktree from api: git didn't finish removing its folder, so some files in ~/Code/api-fix may already be gone."
+        )
+        XCTAssertEqual(
+            ActionSummary.worktreeStillListed(branch: "fix/a", repo: "api"),
+            "Removed the folder of the fix/a worktree in api, but git still lists the folder."
+        )
+        XCTAssertEqual(
+            ActionSummary.worktreeRefused(branch: "fix/a", repo: "api"),
+            "Couldn't remove the fix/a worktree from api: git wouldn't remove its folder. The log has the details."
+        )
+    }
+
     func testRefusalSummaries() {
         XCTAssertEqual(ActionSummary.couldNotMoveBack(repo: "infra", reason: "Rebase in progress"), "Couldn't move infra back: Rebase in progress.")
         XCTAssertEqual(ActionSummary.nothingToMoveBack(repo: "api"), "Nothing to move back in api.")
@@ -415,7 +435,7 @@ final class ActionHistoryTests: XCTestCase {
         let details = folder.map {
             WorktreeDetails(
                 repoName: "api", repoPath: "/code/api", worktree: Worktree(path: $0, branch: branch ?? WorktreeActions.detached, head: "abc"), changes: [],
-                ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: true, lastCommit: nil, driveConnected: true, readError: nil
+                ignored: [], hasSubmodules: false, headIsKept: true, lastCommit: nil, driveConnected: true, readError: nil
             )
         }
         return CleanUpItem(
@@ -438,8 +458,12 @@ final class ActionHistoryTests: XCTestCase {
             (both, .changed, "Kept fix/a in api: it changed since it was checked"),
             (folder, .changed, "Kept the folder ~/Code/api-fix in api: it changed since it was checked"),
             (both, .folderOnly("it's checked out"), "Removed the folder ~/Code/api-fix from api, but couldn't delete its branch fix/a: it's checked out"),
+            (both, .filesLeft, "Removed the folder ~/Code/api-fix from api, but some files are left in it, so its branch fix/a was kept"),
+            (folder, .filesLeft, "Removed the folder ~/Code/api-fix from api, but some files are left in it"),
+            (both, .unfinished, "Couldn't delete fix/a in api: git didn't finish removing its folder, so some files in ~/Code/api-fix may already be gone"),
+            (folder, .unfinished, "Couldn't remove the folder ~/Code/api-fix from api: git didn't finish, so some of its files may already be gone"),
             (both, .failed("Locked: on a usb stick"), "Couldn't delete fix/a in api: locked: on a usb stick"),
-            (folder, .failed("fatal: can't do that."), "Couldn't remove the folder ~/Code/api-fix from api: fatal: can't do that"),
+            (folder, .failed(ActionSummary.gitRefused), "Couldn't remove the folder ~/Code/api-fix from api: git refused. The log has the details"),
         ]
         for (item, outcome, line) in lines {
             XCTAssertEqual(ActionSummary.cleanUpLine(item, outcome: outcome), line)
@@ -463,5 +487,18 @@ final class ActionHistoryTests: XCTestCase {
             cleaned([(both, .folderOnly("no")), (cleanUpItem("fix/d", folder: "/code/api-d"), .folderOnly("no"))]),
             "Removed the folders of fix/b and fix/d, but couldn't delete the branches. See History."
         )
+        XCTAssertEqual(
+            cleaned([(branch, gone), (both, .filesLeft)]),
+            "Deleted 1 branch. Removed the folder /code/api-b, but some files are left in it. Kept fix/b. See History."
+        )
+        XCTAssertEqual(
+            cleaned([(folder, .filesLeft), (both, .filesLeft)]),
+            "Removed the folders /code/api-c and /code/api-b, but some files are left in them. Kept fix/b. See History."
+        )
+        XCTAssertEqual(
+            cleaned([(branch, gone), (both, .unfinished), (branch, .failed("no"))]),
+            "Deleted 1 branch. Couldn't delete 2. Some files in /code/api-b may already be gone. See History."
+        )
+        XCTAssertEqual(cleaned([]), "Nothing was deleted.", "Quit came before the first")
     }
 }

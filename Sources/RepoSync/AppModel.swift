@@ -250,6 +250,8 @@ final class AppModel: ObservableObject {
     var sleptWhilePulling = false
     // The repos being moved, which Quit waits for.
     var moveTask: Task<[MoveResult], Never>?
+    // The branches and folders being deleted, which Quit waits for.
+    var cleanUpTask: Task<[(item: CleanUpItem, outcome: CleanUpOutcome)], Never>?
     var discoveryTask: Task<Void, Never>?
     var diagnosticsTask: Task<Void, Never>?
     private var timer: Timer?

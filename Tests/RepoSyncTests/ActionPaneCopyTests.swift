@@ -193,7 +193,7 @@ final class ActionPaneCopyTests: XCTestCase {
         WorktreeDetails(
             repoName: "web-app", repoPath: "/Users/jdoe/Code/web-app",
             worktree: Worktree(path: "/Users/jdoe/Code/team-share/web-app-demo", branch: branch, head: head, locked: locked, prunable: true),
-            changes: [], ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: headIsKept, lastCommit: nil,
+            changes: [], ignored: [], hasSubmodules: false, headIsKept: headIsKept, lastCommit: nil,
             driveConnected: connected, readError: nil, folderCheck: folderCheck
         )
     }

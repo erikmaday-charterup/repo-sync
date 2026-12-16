@@ -612,7 +612,7 @@ enum Headless {
             live.map { repo in
                 WorktreeDetails(
                     repoName: repo.name, repoPath: repo.path, worktree: Worktree(path: repo.path + "-tree", branch: repo.branch, head: "9d04c2a"),
-                    changes: [], ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: true, lastCommit: now, driveConnected: true,
+                    changes: [], ignored: [], hasSubmodules: false, headIsKept: true, lastCommit: now, driveConnected: true,
                     readError: nil
                 )
             }
@@ -716,13 +716,13 @@ enum Headless {
         var worktrees: [WorktreeDetails] {
             [
                 WorktreeDetails(
-                    repoName: "docs", repoPath: path("Code/infra/docs"), worktree: preview, changes: [], ignoredCount: 0, firstIgnored: nil,
+                    repoName: "docs", repoPath: path("Code/infra/docs"), worktree: preview, changes: [], ignored: [],
                     hasSubmodules: false, headIsKept: true, lastCommit: now.addingTimeInterval(-7200), driveConnected: true, readError: nil
                 ),
                 WorktreeDetails(
                     repoName: "docs", repoPath: path("Code/docs"),
                     worktree: Worktree(path: path("Code/docs-search"), branch: "feature/search", head: "9d04c2a"),
-                    changes: [ChangedFile(status: "M", path: "search/index.ts")], ignoredCount: 0, firstIgnored: nil,
+                    changes: [ChangedFile(status: "M", path: "search/index.ts")], ignored: [],
                     hasSubmodules: false, headIsKept: true, lastCommit: now.addingTimeInterval(-3 * 3600), driveConnected: true, readError: nil
                 )
             ]
@@ -992,11 +992,11 @@ enum Headless {
             return [justStashed, all[0], all[7]]
         }
 
-        private func details(_ repo: String, _ tree: Worktree, changes: [ChangedFile] = [], ignored: Int = 0, firstIgnored: String? = nil,
+        private func details(_ repo: String, _ tree: Worktree, changes: [ChangedFile] = [], ignored: [String] = [],
                              readError: String? = nil, driveConnected: Bool = true, headIsKept: Bool = true,
                              folderCheck: FolderCheck = .gone, worktreeInside: String? = nil, isRebasing: Bool = false) -> WorktreeDetails {
             WorktreeDetails(
-                repoName: repo, repoPath: path(repo), worktree: tree, changes: changes, ignoredCount: ignored, firstIgnored: firstIgnored,
+                repoName: repo, repoPath: path(repo), worktree: tree, changes: changes, ignored: ignored,
                 hasSubmodules: false, headIsKept: headIsKept, lastCommit: now.addingTimeInterval(-7200), driveConnected: driveConnected,
                 readError: readError, folderCheck: tree.prunable ? folderCheck : nil, worktreeInside: worktreeInside, isRebasing: isRebasing
             )
@@ -1007,8 +1007,8 @@ enum Headless {
             return [
                 WorktreeEntry(name: "clean", details: details("billing-service", totals)),
                 WorktreeEntry(name: "clean-ignored", details: details("api", Worktree(path: path("api-hotfix"), branch: "hotfix/token-refresh", head: "09fc5e1"),
-                                                                     ignored: 1, firstIgnored: ".env")),
-                WorktreeEntry(name: "changes", details: details("billing-service", refunds, changes: changes, ignored: 3, firstIgnored: ".env")),
+                                                                     ignored: [".env"])),
+                WorktreeEntry(name: "changes", details: details("billing-service", refunds, changes: changes, ignored: [".env", "build/", "node_modules/"])),
                 WorktreeEntry(name: "unreadable", details: details("web-app", Worktree(path: path("web-app-spike"), branch: "spike/charts", head: "e90b1d7"),
                                                                   readError: "Timed out")),
                 WorktreeEntry(name: "locked", details: details("mobile-app", Worktree(path: path("mobile-app-release"), branch: "release/2.4", head: "5a2c8f1",

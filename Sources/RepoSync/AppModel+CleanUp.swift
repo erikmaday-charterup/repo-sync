@@ -136,28 +136,38 @@ extension AppModel {
     func cleanUp(_ items: [CleanUpItem]) -> Task<Void, Never>? {
         guard !items.isEmpty else { return nil }
         return runAction(total: items.count, recordsSummary: false) { [self] in
-            await askAgain(about: items)
-            var results: [(item: CleanUpItem, outcome: CleanUpOutcome)] = []
-            for item in items {
-                let outcome = await CleanUpRunner.run(item) { await reread(item) }
-                recordCleanUp(of: item, outcome: outcome)
-                results.append((item, outcome))
-                advanceActionProgress(done: results.count, total: items.count)
+            // In a task of its own, so Quit can let the item being deleted finish and start no more.
+            let deleting = Task {
+                await askAgain(about: items)
+                var results: [(item: CleanUpItem, outcome: CleanUpOutcome)] = []
+                for item in items {
+                    if Task.isCancelled { break }
+                    let result = await CleanUpRunner.run(item) { await reread(item) }
+                    recordCleanUp(of: item, result)
+                    results.append((item, result.outcome))
+                    advanceActionProgress(done: results.count, total: items.count)
+                }
+                return results
             }
+            cleanUpTask = deleting
+            let results = await deleting.value
+            cleanUpTask = nil
             lastDeleted = results.compactMap { if case .deleted(let branch) = $0.outcome { return branch } else { return nil } }
             return ActionSummary.cleanUp(results)
         }
     }
 
     // Saved at once, since a quit before the next item would leave a saved commit that nothing offers.
-    private func recordCleanUp(of item: CleanUpItem, outcome: CleanUpOutcome) {
-        let line = ActionSummary.cleanUpLine(item, outcome: outcome)
-        guard case .deleted(let branch) = outcome else {
-            if outcome != .changed { log(line) }
-            return recordAction(ActionRun(started: Date(), summary: line, failed: true))
+    private func recordCleanUp(of item: CleanUpItem, _ result: CleanUpResult) {
+        let line = ActionSummary.cleanUpLine(item, outcome: result.outcome)
+        if case .deleted(let branch) = result.outcome {
+            recordAction(ActionRun(started: Date(), summary: line, deleted: branch))
+            log(branch.map { ActionSummary.deletedBranchLog($0.branch, repo: $0.repoName, commit: $0.tip) } ?? line)
+        } else {
+            recordAction(ActionRun(started: Date(), summary: line, failed: true, deleted: result.savedCommit))
+            if result.outcome != .changed { log(line) }
         }
-        recordAction(ActionRun(started: Date(), summary: line, deleted: branch))
-        log(branch.map { ActionSummary.deletedBranchLog($0.branch, repo: $0.repoName, commit: $0.tip) } ?? line)
+        if let gitSaid = result.gitSaid { log("git said: \(gitSaid)") }
     }
 
     private func reread(_ shown: CleanUpItem) async -> CleanUpReread {
@@ -185,7 +195,11 @@ extension AppModel {
 
     // Nil for a repo that isn't among those found at the last scan, or that the person left out of syncing, maybe since.
     func syncedRepo(at path: String) -> RepoRef? {
-        repos.first { RepoPaths.key($0.url.path) == RepoPaths.key(path) && !$0.excluded && !RepoPaths.contains(exclusions, path) }
+        syncedRepos.first { RepoPaths.key($0.url.path) == RepoPaths.key(path) }
+    }
+
+    private var syncedRepos: [RepoRef] {
+        repos.filter { !$0.excluded && !RepoPaths.contains(exclusions, $0.url.path) }
     }
 
     // MARK: Deleted branches
@@ -228,8 +242,7 @@ extension AppModel {
 
     // What fails is only logged, since the next sync tries it again.
     func expireDeletedBranches(now: Date = Date()) async {
-        let synced = repos.filter { !$0.excluded && !RepoPaths.contains(exclusions, $0.url.path) }
-        let failures = await concurrentMap(synced, limit: Self.inspectionConcurrency) { repo in
+        let failures = await concurrentMap(syncedRepos, limit: Self.inspectionConcurrency) { repo in
             await DeletedBranches.expire(in: repo.url, now: now).map { ActionSummary.savedCommitNotDropped(repo: repo.name, reason: $0) }
         }
         failures.compactMap { $0 }.forEach(log)

@@ -78,6 +78,80 @@ enum RepoInspector {
         return (parseStatus(result.stdout), nil)
     }
 
+    // MARK: Edits status doesn't show
+
+    private struct FlaggedFile {
+        let path: String
+        let mode: String
+        let blob: String
+    }
+
+    private static let edited = "M"
+    private static let skipsWorktree: Character = "S"
+    private static let linkMode = "120000"
+    private static let submoduleMode = "160000"
+    private static let filesPerCall = 500
+
+    // Files flagged `--skip-worktree` or `--assume-unchanged` that differ from the index all the same. One that isn't on disk was left out by a sparse checkout.
+    static func hiddenEdits(in folder: URL) async -> (files: [ChangedFile], failure: String?) {
+        let listing = await Git.run(["ls-files", "-v", "-s", "-z"], in: folder, timeout: 30)
+        guard listing.ok else { return ([], failureMessage(listing)) }
+        var files: [FlaggedFile] = [], edits: [String] = []
+        for flagged in listing.stdout.split(separator: "\0").compactMap({ Self.flaggedFile($0) }) {
+            let full = folder.appendingPathComponent(flagged.path).path
+            var info = stat()
+            guard lstat(full, &info) == 0 else {
+                if errno == ENOENT || errno == ENOTDIR { continue }
+                return ([], String(cString: strerror(errno)))
+            }
+            switch info.st_mode & S_IFMT {
+            case S_IFREG where flagged.mode != linkMode:
+                files.append(flagged)
+            case S_IFLNK where flagged.mode == linkMode:
+                let saved = await Git.run(["cat-file", "blob", flagged.blob], in: folder, timeout: 10)
+                guard saved.ok else { return ([], failureMessage(saved)) }
+                guard let target = try? FileManager.default.destinationOfSymbolicLink(atPath: full) else { return ([], "Couldn't read \(flagged.path)") }
+                if target != saved.stdout { edits.append(flagged.path) }
+            default:
+                edits.append(flagged.path)
+            }
+        }
+        // As the path's filters would store it, or byte for byte when the index holds line endings those filters would change.
+        for options in [[], ["--no-filters"]] {
+            let differing = await Self.differing(files, options: options, in: folder)
+            if let failure = differing.failure { return ([], failure) }
+            files = differing.files
+        }
+        return ((edits + files.map(\.path)).map { ChangedFile(status: edited, path: $0) }, nil)
+    }
+
+    private static func differing(_ files: [FlaggedFile], options: [String], in folder: URL) async -> (files: [FlaggedFile], failure: String?) {
+        var found: [FlaggedFile] = []
+        for start in stride(from: 0, to: files.count, by: filesPerCall) {
+            let batch = files[start..<min(start + filesPerCall, files.count)]
+            let hashes = await Git.run(["hash-object"] + options + ["--"] + batch.map(\.path), in: folder, timeout: 30)
+            let onDisk = hashes.stdout.split(separator: "\n")
+            guard hashes.ok, onDisk.count == batch.count else { return ([], failureMessage(hashes)) }
+            found += zip(batch, onDisk).filter { $0.blob != $1 }.map(\.0)
+        }
+        return (found, nil)
+    }
+
+    // "S 100644 <blob> 0<tab>path". A lowercase letter is `--assume-unchanged`. Submodules are told about on their own.
+    private static func flaggedFile(_ entry: Substring) -> FlaggedFile? {
+        guard let tag = entry.first, tag == skipsWorktree || tag.isLowercase, let tab = entry.firstIndex(of: "\t") else { return nil }
+        let fields = entry[..<tab].split(separator: " ").map(String.init)
+        guard fields.count == 4, fields[1] != submoduleMode else { return nil }
+        return FlaggedFile(path: String(entry[entry.index(after: tab)...]), mode: fields[1], blob: fields[2])
+    }
+
+    // A file that is staged and also edited behind a flag is already listed once.
+    static func merged(_ shown: [ChangedFile], _ hidden: [ChangedFile]) -> [ChangedFile] {
+        let paths = Set(shown.map(\.path))
+        let new = hidden.filter { !paths.contains($0.path) }
+        return new.isEmpty ? shown : (shown + new).sorted { $0.path < $1.path }
+    }
+
     static func failureMessage(_ result: CommandResult) -> String {
         let message = SyncEngine.firstLine(result.stderr)
         return result.timedOut || message.isEmpty ? "Timed out" : message

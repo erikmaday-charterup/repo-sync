@@ -140,6 +140,26 @@ enum ActionSummary {
         return worktreeReasonsShown.contains(where: reason.hasPrefix) ? "\(summary). \(reason)." : summary
     }
 
+    static func worktreeRefused(branch: String, repo: String) -> String {
+        "Couldn't remove the \(branch) worktree from \(repo): \(gitRefusedFolder)."
+    }
+
+    static func worktreeFilesLeft(branch: String, repo: String, path: String) -> String {
+        "Removed the \(branch) worktree from \(repo), but some files are left in \(path.abbreviatingHome)."
+    }
+
+    static func worktreeStillListed(branch: String, repo: String) -> String {
+        "Removed the folder of the \(branch) worktree in \(repo), but \(folderStillListed)."
+    }
+
+    static func worktreeUnfinished(branch: String, repo: String, path: String) -> String {
+        "Couldn't remove the \(branch) worktree from \(repo): \(unfinished(path))."
+    }
+
+    private static func unfinished(_ path: String) -> String {
+        "git didn't finish removing its folder, so some files in \(path.abbreviatingHome) may already be gone"
+    }
+
     static func clearedEntry(branch: String, repo: String) -> String {
         branch == WorktreeActions.detached
             ? "Cleared a detached worktree entry from \(repo). Its commits stay in \(repo)."
@@ -213,13 +233,25 @@ enum ActionSummary {
             return "Kept \(item.branch ?? folder) in \(item.repoName): \(whyNotDeleted(.changed))"
         case .folderOnly(let reason):
             return "Removed \(folder) from \(item.repoName), but couldn't delete its branch \(item.branch ?? ""): \(clause(reason))"
+        case .filesLeft:
+            let left = "Removed \(folder) from \(item.repoName), but some files are left in it"
+            return item.branch.map { "\(left), so its branch \($0) was kept" } ?? left
+        case .unfinished:
+            guard let branch = item.branch else {
+                return "Couldn't remove \(folder) from \(item.repoName): git didn't finish, so some of its files may already be gone"
+            }
+            return "Couldn't delete \(branch) in \(item.repoName): \(unfinished(item.folder?.worktree.path ?? ""))"
         case .failed(let reason):
             guard let branch = item.branch else { return "Couldn't remove \(folder) from \(item.repoName): \(clause(reason))" }
             return "Couldn't delete \(branch) in \(item.repoName): \(clause(reason))"
         }
     }
 
-    // A reason written as a sentence of its own, or by git, as the end of another one.
+    private static func paths(_ items: [CleanUpItem]) -> String {
+        MoveSummary.names(items.compactMap { $0.folder?.worktree.path.abbreviatingHome })
+    }
+
+    // A reason written as a sentence of its own, as the end of another one.
     private static func clause(_ reason: String) -> String {
         let text = reason.trimmingCharacters(in: CharacterSet(charactersIn: ".").union(.whitespaces))
         return text.prefix(1).lowercased() + text.dropFirst()
@@ -228,9 +260,11 @@ enum ActionSummary {
     static func cleanUp(_ results: [(item: CleanUpItem, outcome: CleanUpOutcome)]) -> (summary: String, failed: Bool) {
         let deleted = results.filter { if case .deleted = $0.outcome { return true } else { return false } }.map(\.item)
         let isPartial = deleted.count < results.count
+        guard !results.isEmpty else { return (nothingDeleted, true) }
         if results.count == 1 { return (cleanUpLine(results[0].item, outcome: results[0].outcome) + ".", isPartial) }
         let stayed = results.filter { if case .folderOnly = $0.outcome { return true } else { return false } }.compactMap(\.item.branch)
-        let failed = results.filter { if case .failed = $0.outcome { return true } else { return false } }.count
+        let left = results.filter { $0.outcome == .filesLeft }.map(\.item), unfinished = results.filter { $0.outcome == .unfinished }.map(\.item)
+        let failed = unfinished.count + results.filter { if case .failed = $0.outcome { return true } else { return false } }.count
         let changed = results.filter { $0.outcome == .changed }.count
 
         let branches = deleted.filter { $0.branch != nil }.count, folders = deleted.filter { $0.folder != nil }.count
@@ -242,8 +276,14 @@ enum ActionSummary {
             let one = stayed.count == 1
             sentences.append("Removed the \(one ? "folder" : "folders") of \(MoveSummary.names(stayed)), but couldn't delete the \(one ? "branch" : "branches").")
         }
+        if !left.isEmpty {
+            let one = left.count == 1, kept = left.compactMap(\.branch)
+            sentences.append("Removed the \(one ? "folder" : "folders") \(paths(left)), but some files are left in \(one ? "it" : "them").")
+            if !kept.isEmpty { sentences.append("Kept \(MoveSummary.names(kept)).") }
+        }
         if failed > 0 { sentences.append("Couldn't delete \(failed).") }
-        if failed > 0 || !stayed.isEmpty { sentences.append("See History.") }
+        if !unfinished.isEmpty { sentences.append("Some files in \(paths(unfinished)) may already be gone.") }
+        if failed > 0 || !stayed.isEmpty || !left.isEmpty { sentences.append("See History.") }
         return (sentences.joined(separator: " "), isPartial)
     }
 
@@ -307,6 +347,12 @@ enum ActionSummary {
     static let stashesNotListed = "its stashes couldn't be listed"
     static let commitsNotCounted = "its commits couldn't be counted"
     static let commitNotSaved = "its last commit couldn't be saved"
+    static let branchUnknown = "git couldn't say whether it's gone"
+    static let folderStillListed = "git still lists the folder"
+    static let gitRefused = "git refused. The log has the details"
+    static let gitRefusedFolder = "git wouldn't remove its folder. The log has the details"
+    static let gitRefusedEntry = "git wouldn't clear the entry of its missing folder. The log has the details"
+    static let nothingDeleted = "Nothing was deleted."
     static let gitRefusedDelete = "git couldn't delete it"
 
     static let waitingForSync = "A sync is running, so nothing changed. Try again when it finishes."

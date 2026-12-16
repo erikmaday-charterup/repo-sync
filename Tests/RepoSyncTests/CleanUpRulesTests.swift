@@ -16,7 +16,7 @@ final class CleanUpRulesTests: XCTestCase {
     ) -> WorktreeDetails {
         WorktreeDetails(
             repoName: "api", repoPath: "/code/api", worktree: Worktree(path: "/code/api-fix", branch: branch, head: "abc", locked: locked, prunable: prunable),
-            changes: (0..<changed).map { ChangedFile(status: "M", path: "\($0).txt") }, ignoredCount: 0, firstIgnored: nil,
+            changes: (0..<changed).map { ChangedFile(status: "M", path: "\($0).txt") }, ignored: [],
             hasSubmodules: hasSubmodules, headIsKept: true, lastCommit: nil, driveConnected: driveConnected, readError: readError, inspected: inspected,
             folderCheck: folderCheck, worktreeInside: worktreeInside, isRebasing: isRebasing, isRebaseUnknown: isRebaseUnknown
         )
