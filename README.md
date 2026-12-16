@@ -28,7 +28,7 @@ From then on it keeps the default branch current on a schedule. It never deletes
 - It never changes your git or gh settings on its own. It only tells you what to run.
 - It never clones a repo you didn't choose. Cloning starts only after you've looked through an organization's repos in Choose repos and pressed the button.
 - It never deletes a repo folder, and it never stashes unless you ask.
-- It never deletes a branch unless you click, and only a local branch whose commits are already on GitHub. Nothing is ever deleted on GitHub.
+- It never deletes a branch or a worktree folder unless you click. A branch with commits only on this Mac can go too, after it asks, and can be put back for 30 days. Nothing on GitHub is ever changed.
 - It never pushes or commits. Local work only shows what's there.
 
 ## Organizations and folders
@@ -65,7 +65,7 @@ A hold stops scheduled syncs only. The Sync button, **Sync this repo**, and the 
 
 ## The window
 
-**All repos** in the menu opens the Repo Sync window. The sidebar has a page for each thing to look at: All repos, Not pulled, Off main, Worktrees, Local work, Branches, History and Settings. All repos lists each repo with its branch, how its last sync went and its last commit. Click a column to sort by it.
+**All repos** in the menu opens the Repo Sync window. The sidebar has a page for each thing to look at: All repos, Not pulled, Off main, Worktrees, Local work, Clean up, History and Settings. All repos lists each repo with its branch, how its last sync went and its last commit. Click a column to sort by it.
 
 ## When a repo stops syncing
 
@@ -107,21 +107,35 @@ Changes it stashed are listed under **Stashed** in the menu. **Restore** switche
 
 ## Worktrees
 
-A linked worktree is shown under its repo, never as a repo of its own. The Worktrees page in the window lists them with their folder and changes. From there you can open one in Terminal, remove one you're done with (its branch stays in the repo), and clear entries whose folders are gone. When a repo moves to another folder, the worktrees inside it go along and git's links to the others are repaired.
+A linked worktree is shown under its repo, never as a repo of its own. The Worktrees page in the window lists them with their folder and changes. From there you can open one in Terminal, remove one you're done with (its branch stays in the repo), and clear entries whose folders are gone. Remove refuses a folder with another worktree inside it, or with a separate repo inside it that holds work, and names it. When a repo moves to another folder, the worktrees inside it go along and git's links to the others are repaired.
 
-## Branches
+## Clean up
 
-When a branch is deleted on GitHub, your local copy of it stays behind. The **Branches** page lists those leftovers and says which ones are safe to delete: a branch whose commits are all in the default branch, or one whose pull request GitHub recorded as merged and that has nothing on it the pull request didn't. Everything else is listed and kept, with the reason. If GitHub can't be reached for a branch, it says so and is checked again at the next sync. When at least one branch can be deleted, the menu shows a quiet row that opens the page.
+The **Clean up** page lists finished branches and their worktree folders in three groups, with the reason on each row. The menu shows "6 branches ready to clean up" for the rows that start ticked.
 
-Deleting removes only the local branch. History records each deleted branch with its last commit, so you can bring one back while git still has it:
+- **Ready to delete**: all of the branch's work is already on the default branch, or GitHub says its pull request was merged. Its folder, if any, has no changes and isn't locked.
+- **Look first**: the branch may hold the only copy of some work, or Repo Sync couldn't tell, such as "2 commits only on this Mac". Click a row to see its newest commits, up to five. These rows are ticked one at a time.
+- **In use**: can't be ticked, and the group starts closed. The row says why, such as "#420 is open" or "2 changed files".
+
+A Ready row starts ticked when GitHub has answered about its pull requests and none is open, GitHub no longer has the branch or it was never pushed, and it last moved over a day ago. A branch still on GitHub, like `staging`, stays unticked, and so does one that only says "Same changes are on main".
+
+Delete asks first when a folder would go or commits exist only on this Mac. A folder goes for good, with the files git ignores in it, such as `.env`. A folder with changed files is never removed here, and neither is one with another worktree inside it, or a separate repo that holds work found nowhere else. Folders outside your chosen folders are read only when you ask, by ticking one or with the button on the Look first heading, because macOS may ask for access. Each item is read again right before it goes, and kept if it changed.
+
+**Put branches back** on the result line, or right-click the branch in History, brings one back for 30 days. Before a branch goes, its last commit is saved under a hidden name in the same repo, so git's tidy-up can't drop it. If that fails, the branch stays. The first sync after 30 days removes the name. By hand:
 
 ```
-git branch fix/rate-limits a1b2c3d
+git for-each-ref refs/repo-sync/deleted/
+git branch fix/rate-limits refs/repo-sync/deleted/1797394971-6d61c28a/fix/rate-limits
 ```
 
-Git keeps a deleted branch's commits for a while, not forever. A branch that was merged into the default branch is always there. For one merged by pull request, GitHub keeps its commits on the pull request.
+That brings back the commits only, not the folder or what the branch tracked.
 
-A branch that was pushed without tracking set up looks like it was never pushed, so it isn't listed.
+### Clean up limits
+
+- A repo set to copy every ref from a remote can't have branches deleted here, because a fetch would erase the saved commit.
+- git can stop partway through a folder, for example while a dev server writes to it. The result says some files are left and where.
+- A pull request answer can be up to an hour old when a delete starts.
+- Edits hidden with `skip-worktree` or `assume-unchanged` count as changes here and on Worktrees, but not on Local work.
 
 ## Local work
 
@@ -201,4 +215,10 @@ scripts/make-sandbox.sh ~/RepoSyncSandbox
 scripts/build-app.sh --no-install && open -n ".build/Repo Sync.app" --args --sandbox ~/RepoSyncSandbox
 ```
 
-`make-sandbox.sh` builds three organizations and a `Code` folder with a repo for each back to main, stash and worktree case. `--empty` leaves the folder empty so you can walk through setup, and `--legacy` seeds settings from 1.0.1 so you can try the update. A sandbox run never reads your settings, never reaches GitHub and never touches the installed app.
+`make-sandbox.sh` builds three organizations and a `Code` folder with a repo for each back to main, stash and worktree case. `api`, `web-app` and `docs-site` also have branches to try on Clean up, with their pull requests in each origin's `repo-sync-pulls.json`:
+
+- `api`: `fix/rate-limits` was merged with a merge commit, and `feature/login-form` was squashed in by pull request 98. `fix/nav-focus` has a clean folder, `fix/env-config` a folder holding an ignored `.env`, and `fix/old-layout` a folder outside `Code`. `chore/cache-headers` was cut a minute ago, and `staging` is still on GitHub.
+- `web-app`: `spike/new-cache` has two commits never pushed and `spike/long-history` has twelve, for "and 7 more". `feature/offline` has a closed pull request and `feature/checkout-v2` an open one.
+- `docs-site`: `fix/footer-links` has changes in its folder and `fix/search-box` a locked folder. `feature/previews` has another worktree inside its folder, and `feature/vendor-copy` a separate repo with unsaved work.
+
+Filter by `docs-site` and the button says how many ticked rows the filter hides. `--empty` leaves the folder empty so you can walk through setup, and `--legacy` seeds settings from 1.0.1 so you can try the update. A sandbox run never reads your settings, never reaches GitHub and never touches the installed app.
