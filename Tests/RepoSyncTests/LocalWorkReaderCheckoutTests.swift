@@ -31,7 +31,7 @@ final class LocalWorkReaderCheckoutTests: XCTestCase {
         modified: @escaping @Sendable (String) -> Date? = { LocalWorkReader.modificationDate($0) }
     ) async -> LocalWork {
         let entry = await SyncEngine.live(RepoRef(name: "api", url: clone, owner: "acme-web", folder: clone.deletingLastPathComponent().path))
-        return await LocalWorkReader.checkoutWork(repoName: "api", repo: clone, entry: entry, inspect: inspect, modified: modified)
+        return await LocalWorkReader.checkoutWork(repoName: "api", repo: clone, entry: entry, stashes: await Stashes.list(in: clone), inspect: inspect, modified: modified)
     }
 
     func testAFailedWorktreeListingIsToldApartFromAnEmptyOne() async throws {
@@ -239,7 +239,7 @@ final class LocalWorkReaderCheckoutTests: XCTestCase {
 
     func testADetachedCheckoutWhoseGitFolderIsNotFoundAndWhoseHeadIsKeptIsAFailure() async throws {
         let entry = try unmatchedDetachedCheckout(head: try world.git(["rev-parse", "main"], in: clone))
-        let found = await LocalWorkReader.checkoutWork(repoName: "api", repo: clone, entry: entry, inspect: { _ in false })
+        let found = await LocalWorkReader.checkoutWork(repoName: "api", repo: clone, entry: entry, stashes: await Stashes.list(in: clone), inspect: { _ in false })
         XCTAssertEqual(found.items, [])
         XCTAssertEqual(found.failures.map(\.part), [.worktrees])
         XCTAssertEqual(found.failures.map(\.reason), [LocalWorkCopy.gitFolderUnread])
@@ -248,7 +248,7 @@ final class LocalWorkReaderCheckoutTests: XCTestCase {
     func testADetachedCheckoutWhoseGitFolderIsNotFoundStillListsCommitsNothingKeeps() async throws {
         let loose = try world.git(["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "loose"], in: clone)
         let entry = try unmatchedDetachedCheckout(head: loose)
-        let found = await LocalWorkReader.checkoutWork(repoName: "api", repo: clone, entry: entry, inspect: { _ in false })
+        let found = await LocalWorkReader.checkoutWork(repoName: "api", repo: clone, entry: entry, stashes: await Stashes.list(in: clone), inspect: { _ in false })
         XCTAssertEqual(found.items.map(\.kind), [.detached(1)])
         XCTAssertEqual(found.failures, [])
     }
@@ -266,7 +266,7 @@ final class LocalWorkReaderCheckoutTests: XCTestCase {
     func testADetachedLinkedWorktreeWithNoHeadIsAFailure() async throws {
         let tree = Worktree(path: try world.folder("Elsewhere").appendingPathComponent("api-detached").path, branch: BackToMainItem.detachedLabel, head: "")
         let entry = RepoLive(name: "api", path: clone.path, branch: "main", defaultBranch: "main", worktrees: [tree])
-        let found = await LocalWorkReader.checkoutWork(repoName: "api", repo: clone, entry: entry, inspect: { _ in false })
+        let found = await LocalWorkReader.checkoutWork(repoName: "api", repo: clone, entry: entry, stashes: await Stashes.list(in: clone), inspect: { _ in false })
         XCTAssertEqual(found.items, [])
         XCTAssertEqual(found.failures.map(\.part), [.worktrees])
     }
@@ -287,13 +287,15 @@ final class LocalWorkReaderCheckoutTests: XCTestCase {
         try world.git(["init", "-b", "main"], in: empty)
         let entry = await SyncEngine.live(RepoRef(name: "fresh", url: empty, owner: "acme-web", folder: empty.deletingLastPathComponent().path))
         let listing = await LocalBranches.list(in: empty)
-        let found = await LocalWorkReader.read(repoName: "fresh", repo: empty, entry: entry, listing: listing, proofs: [:], inspect: { _ in true })
+        let found = await LocalWorkReader.read(
+            repoName: "fresh", repo: empty, entry: entry, listing: listing, stashes: await Stashes.list(in: empty), proofs: [:], inspect: { _ in true }
+        )
         XCTAssertEqual(found, LocalWork())
     }
 
     func testUnlistedWorktreesAreAFailureNeverADetachedCheckout() async throws {
         let entry = RepoLive(name: "api", path: clone.path, branch: "detached", defaultBranch: "main", worktrees: [], worktreesListed: false)
-        let found = await LocalWorkReader.checkoutWork(repoName: "api", repo: clone, entry: entry, inspect: { _ in true })
+        let found = await LocalWorkReader.checkoutWork(repoName: "api", repo: clone, entry: entry, stashes: await Stashes.list(in: clone), inspect: { _ in true })
         XCTAssertEqual(found.items, [])
         XCTAssertEqual(found.failures.map(\.part), [.worktrees])
     }
@@ -301,7 +303,7 @@ final class LocalWorkReaderCheckoutTests: XCTestCase {
     func testAFolderThatIsGoneIsAFailureForEachPartThatCouldNotBeRead() async throws {
         let gone = try world.folder("Code").appendingPathComponent("vanished")
         let entry = RepoLive(name: "vanished", path: gone.path, branch: "main", defaultBranch: "main", worktrees: [], worktreesListed: true)
-        let found = await LocalWorkReader.checkoutWork(repoName: "vanished", repo: gone, entry: entry, inspect: { _ in true })
+        let found = await LocalWorkReader.checkoutWork(repoName: "vanished", repo: gone, entry: entry, stashes: await Stashes.list(in: gone), inspect: { _ in true })
         XCTAssertEqual(found.items, [])
         XCTAssertEqual(Set(found.failures.map(\.part)), [.uncommittedFiles, .stashes])
     }

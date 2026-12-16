@@ -112,7 +112,6 @@ extension LocalWorkReader {
     private static let commitsOnNoRef = ["rev-list", "--count"]
     private static let noRefs = ["--not", "--branches", "--tags", "--remotes"]
     private static let commitDate = ["log", "-1", "--format=%ct"]
-    private static let stashDates = ["stash", "list", "--format=%ct"]
     private static let commonDirRead = ["rev-parse", "--path-format=absolute", "--git-common-dir"]
     private static let adminFolders = "worktrees"
     private static let adminPointer = "gitdir"
@@ -150,16 +149,16 @@ extension LocalWorkReader {
     }
 
     static func read(
-        repoName: String, repo: URL, entry: RepoLive, listing: LocalBranches.Listing, proofs: [String: MergedProof],
+        repoName: String, repo: URL, entry: RepoLive, listing: LocalBranches.Listing, stashes: Stashes.Listing, proofs: [String: MergedProof],
         inspect: @Sendable (String) -> Bool
     ) async -> LocalWork {
         let branches = await branchWork(repoName: repoName, repo: repo, listing: listing, proofs: proofs)
-        let checkouts = await checkoutWork(repoName: repoName, repo: repo, entry: entry, inspect: inspect)
+        let checkouts = await checkoutWork(repoName: repoName, repo: repo, entry: entry, stashes: stashes, inspect: inspect)
         return LocalWork(items: branches.items + checkouts.items, failures: branches.failures + checkouts.failures)
     }
 
     static func checkoutWork(
-        repoName: String, repo: URL, entry: RepoLive, inspect: @Sendable (String) -> Bool,
+        repoName: String, repo: URL, entry: RepoLive, stashes: Stashes.Listing, inspect: @Sendable (String) -> Bool,
         modified: @Sendable (String) -> Date? = { LocalWorkReader.modificationDate($0) }
     ) async -> LocalWork {
         guard entry.worktreesListed else {
@@ -173,7 +172,7 @@ extension LocalWorkReader {
         for checkout in checkouts where checkout.branch == nil {
             work = merged(work, await detachedWork(repoName: repoName, repo: repo, checkout: checkout))
         }
-        return merged(work, await stashWork(repoName: repoName, repo: repo))
+        return merged(work, stashWork(repoName: repoName, repo: repo, stashes: stashes))
     }
 
     private static func uncommittedWork(
@@ -290,16 +289,16 @@ extension LocalWorkReader {
         return String(pathSeparator) + folded.joined(separator: String(pathSeparator))
     }
 
-    private static func stashWork(repoName: String, repo: URL) async -> LocalWork {
-        let result = await Git.run(stashDates, in: repo, timeout: timeout)
-        guard result.ok else {
-            return LocalWork(items: [], failures: [failure(repoName, repo, .stashes, RepoInspector.failureMessage(result))])
+    private static func stashWork(repoName: String, repo: URL, stashes: Stashes.Listing) -> LocalWork {
+        let entries: [Stashes.Entry]
+        switch stashes {
+        case .unreadable(let reason): return LocalWork(items: [], failures: [failure(repoName, repo, .stashes, reason)])
+        case .listed(let listed): entries = listed
         }
-        let dates = result.stdout.split(separator: "\n").map { TimeInterval($0).map { Date(timeIntervalSince1970: $0) } }
-        guard !dates.isEmpty else { return LocalWork() }
+        guard !entries.isEmpty else { return LocalWork() }
         let stash = LocalWorkItem(
             repoName: repoName, repoPath: repo.path, folder: repo.path, branch: nil, worktreeName: nil,
-            kind: .stashes(dates.count), lastTouched: dates.compactMap { $0 }.min()
+            kind: .stashes(entries.count), lastTouched: entries.map(\.created).min()
         )
         return LocalWork(items: [stash], failures: [])
     }

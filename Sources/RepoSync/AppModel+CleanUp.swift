@@ -51,18 +51,17 @@ extension AppModel {
 
     // MARK: Reading
 
-    // `live` and `listings` hold each repo's entry at the same index, as `loadLive` reads them.
-    func loadCleanUp(_ repos: [RepoRef], live: [RepoLive], listings: [LocalBranches.Listing], folders: [WorktreeDetails], from read: Int) async {
+    // `live`, `listings` and `stashes` hold each repo's entry at the same index, as `loadLive` reads them.
+    func loadCleanUp(
+        _ repos: [RepoRef], live: [RepoLive], listings: [LocalBranches.Listing], stashes: [Stashes.Listing], folders: [WorktreeDetails], from read: Int
+    ) async {
         guard !isPreview else { return }
         let foldersByRepo = Dictionary(grouping: folders, by: \.repoPath)
-        let listed = zip(zip(repos, live), listings).compactMap { pair, listing -> (repo: RepoRef, entry: RepoLive, branches: [LocalBranch])? in
-            guard !pair.0.excluded, case .listed(let branches) = listing else { return nil }
-            return (pair.0, pair.1, branches)
-        }
-        let reads = await concurrentMap(listed, limit: Self.inspectionConcurrency) { read in
-            CleanUpRead(
-                repo: read.repo, entry: read.entry, branches: read.branches, folders: foldersByRepo[read.repo.url.path] ?? [],
-                stashed: await Stashes.stashedBranches(in: read.repo.url)
+        let reads = zip(zip(repos, live), zip(listings, stashes)).compactMap { pair, lists -> CleanUpRead? in
+            guard !pair.0.excluded, case .listed(let branches) = lists.0 else { return nil }
+            return CleanUpRead(
+                repo: pair.0, entry: pair.1, branches: branches, folders: foldersByRepo[pair.0.url.path] ?? [],
+                stashed: Stashes.stashedBranches(in: lists.1)
             )
         }
         // A slower, older read shows nothing once a newer one has.
@@ -220,7 +219,7 @@ extension AppModel {
         let entry = await SyncEngine.live(repo)
         guard entry.worktreesListed else { return .unreadable(ActionSummary.worktreesNotListed) }
         guard case .listed(let branches) = await LocalBranches.list(in: repo.url) else { return .unreadable(ActionSummary.branchesNotListed) }
-        guard let stashed = await Stashes.stashedBranches(in: repo.url) else { return .unreadable(ActionSummary.stashesNotListed) }
+        guard let stashed = Stashes.stashedBranches(in: await Stashes.list(in: repo.url)) else { return .unreadable(ActionSummary.stashesNotListed) }
         // Only its own folders matter, and only the one that was shown may be read.
         let shownPath = shown.folder?.worktree.path
         let own = entry.worktrees.filter { $0.path == shownPath || (shown.branch != nil && $0.branch == shown.branch) }

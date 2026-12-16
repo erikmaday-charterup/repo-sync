@@ -412,6 +412,16 @@ final class AppModelEndToEndTests: XCTestCase {
         try await assert101ClonesNothing()
     }
 
+    func testARefreshListsEachReposStashesOnce() async throws {
+        try world.makeOrigin("acme-web", "api")
+        try world.clone("acme-web", "api", into: "Code")
+        world.save(RepoSources(orgs: [OrgFolder(owner: "acme-web", folderPath: world.path("Code"), enabled: true)], other: nil))
+        let model = try await world.launch()
+        let trace = try GitTrace(in: world.root)
+        await model.loadLive()
+        XCTAssertEqual(try trace.count(of: "stash"), 1)
+    }
+
     func testAfterMovingTheFirstOrg101ClonesNothing() async throws {
         _ = try await moveToOwnFolder("acme-web", to: "Work/web")
 

@@ -658,12 +658,12 @@ final class CleanUpEndToEndTests: XCTestCase {
         try makeBranch("fix/rate-limits", files: ["limits.txt"])
         let model = try await launchedOffline()
         let older = model.beginLocalWorkRead()
-        let live = model.live, listing = await LocalBranches.list(in: api)
+        let live = model.live, listing = await LocalBranches.list(in: api), stashes = await Stashes.list(in: api)
         try makeBranch("fix/nav-focus", files: ["focus.txt"])
         await model.loadLive()
         XCTAssertEqual(model.cleanUpItems.map(\.branch), ["fix/nav-focus", "fix/rate-limits"])
 
-        await model.loadCleanUp(model.repos, live: live, listings: [listing], folders: [], from: older)
+        await model.loadCleanUp(model.repos, live: live, listings: [listing], stashes: [stashes], folders: [], from: older)
         XCTAssertEqual(model.cleanUpItems.map(\.branch), ["fix/nav-focus", "fix/rate-limits"])
     }
 

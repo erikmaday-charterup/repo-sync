@@ -12,16 +12,24 @@ struct RepoSyncStash: Equatable, Identifiable {
 }
 
 enum Stashes {
+    struct Entry: Equatable {
+        let hash: String
+        let subject: String
+        let created: Date
+    }
+
+    enum Listing: Equatable { case listed([Entry]), unreadable(String) }
+
     private static let detachedPrefix = "\(BackToMainItem.detachedLabel) "
     private static let subjectPrefix = "On "
     private static let subjectSeparator = ": "
     private static let listArguments = ["stash", "list", "--format=%H%x09%gs%x09%ct"]
 
-    static func parseList(_ output: String) -> [(hash: String, subject: String, created: Date)] {
-        output.split(separator: "\n").compactMap { line -> (hash: String, subject: String, created: Date)? in
+    static func parseList(_ output: String) -> [Entry] {
+        output.split(separator: "\n").compactMap { line -> Entry? in
             let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
             guard fields.count == 3, let seconds = TimeInterval(fields[2]) else { return nil }
-            return (String(fields[0]), String(fields[1]), Date(timeIntervalSince1970: seconds))
+            return Entry(hash: String(fields[0]), subject: String(fields[1]), created: Date(timeIntervalSince1970: seconds))
         }
     }
 
@@ -35,11 +43,19 @@ enum Stashes {
         return .some(rest)
     }
 
-    static func load(repoName: String, repo: URL) async -> [RepoSyncStash] {
+    static func list(in repo: URL) async -> Listing {
         let list = await Git.run(listArguments, in: repo, timeout: 30)
-        guard list.ok else { return [] }
+        return list.ok ? .listed(parseList(list.stdout)) : .unreadable(RepoInspector.failureMessage(list))
+    }
+
+    static func load(repoName: String, repo: URL) async -> [RepoSyncStash] {
+        await load(repoName: repoName, repo: repo, from: await list(in: repo))
+    }
+
+    static func load(repoName: String, repo: URL, from listing: Listing) async -> [RepoSyncStash] {
+        guard case .listed(let entries) = listing else { return [] }
         var stashes: [RepoSyncStash] = []
-        for entry in parseList(list.stdout) {
+        for entry in entries {
             guard let branch = branch(fromSubject: entry.subject) else { continue }
             let base = await Git.run(["rev-parse", "\(entry.hash)^1"], in: repo, timeout: 10)
             let shown = await Git.run(["stash", "show", "--name-status", entry.hash], in: repo, timeout: 30)
@@ -53,10 +69,9 @@ enum Stashes {
     }
 
     // Nil when git couldn't list the stashes, which `load` would otherwise read as having none.
-    static func stashedBranches(in repo: URL) async -> Set<String>? {
-        let list = await Git.run(listArguments, in: repo, timeout: 30)
-        guard list.ok else { return nil }
-        return Set(parseList(list.stdout).compactMap { branch(fromSubject: $0.subject) ?? nil })
+    static func stashedBranches(in listing: Listing) -> Set<String>? {
+        guard case .listed(let entries) = listing else { return nil }
+        return Set(entries.compactMap { branch(fromSubject: $0.subject) ?? nil })
     }
 
     static func newestFirst(_ stashes: [RepoSyncStash]) -> [RepoSyncStash] {

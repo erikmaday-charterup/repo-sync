@@ -63,8 +63,9 @@ extension AppModel {
         let results = await concurrentMap(snapshot, limit: 12) { await SyncEngine.live($0) }
         live = results
 
-        let loadedStashes = await concurrentMap(snapshot, limit: Self.inspectionConcurrency) {
-            await Stashes.load(repoName: $0.name, repo: $0.url)
+        let stashListings = await concurrentMap(snapshot, limit: Self.inspectionConcurrency) { await Stashes.list(in: $0.url) }
+        let loadedStashes = await concurrentMap(Array(zip(snapshot, stashListings)), limit: Self.inspectionConcurrency) { repo, listing in
+            await Stashes.load(repoName: repo.name, repo: repo.url, from: listing)
         }.flatMap { $0 }
         let modes = await concurrentMap(loadedStashes, limit: Self.inspectionConcurrency) { stash -> (String, RestoreMode) in
             let read = await RestorePlanner.facts(for: stash, mayRead: scope)
@@ -73,7 +74,9 @@ extension AppModel {
         stashes = Stashes.newestFirst(loadedStashes)
         let listings = await concurrentMap(snapshot, limit: Self.inspectionConcurrency) { await LocalBranches.list(in: $0.url) }
         goneBranches = Self.goneBranches(snapshot, live: results, listings: listings)
-        publishLocalWork(await readLocalWork(snapshot, live: results, listings: listings, folders: folders, inspect: scope), from: read)
+        publishLocalWork(
+            await readLocalWork(snapshot, live: results, listings: listings, stashes: stashListings, folders: folders, inspect: scope), from: read
+        )
         restoreModes = Dictionary(modes, uniquingKeysWith: { first, _ in first })
 
         let names = Dictionary(snapshot.map { ($0.url.path, $0.name) }, uniquingKeysWith: { first, _ in first })
@@ -88,7 +91,7 @@ extension AppModel {
 
         backToMainPlan = await inspectedPlan(paths: BackToMainPlanner.inspectionPaths(results))
         liveLoaded = true
-        await loadCleanUp(snapshot, live: results, listings: listings, folders: folderDetails, from: read)
+        await loadCleanUp(snapshot, live: results, listings: listings, stashes: stashListings, folders: folderDetails, from: read)
         if wasScanned { cleanUpLoaded = true }
     }
 

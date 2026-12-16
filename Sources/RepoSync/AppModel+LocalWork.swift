@@ -2,18 +2,20 @@ import Foundation
 
 @MainActor
 extension AppModel {
-    // `live` and `listings` hold each repo's entry at the same index, as `loadLive` reads them.
+    // `live`, `listings` and `stashes` hold each repo's entry at the same index, as `loadLive` reads them.
     func readLocalWork(
-        _ repos: [RepoRef], live: [RepoLive], listings: [LocalBranches.Listing], folders: [String], inspect: @escaping @Sendable (String) -> Bool
+        _ repos: [RepoRef], live: [RepoLive], listings: [LocalBranches.Listing], stashes: [Stashes.Listing], folders: [String],
+        inspect: @escaping @Sendable (String) -> Bool
     ) async -> LocalWork {
         guard !isPreview else { return LocalWork() }
-        let reads = zip(zip(repos, live), listings).map { pair, listing in
-            let proofs = mergedProofs(repoPath: pair.0.url.path, defaultBranch: pair.1.defaultBranch, branches: Self.branches(in: listing))
-            return (repo: pair.0, entry: pair.1, listing: listing, proofs: proofs)
+        let reads = zip(zip(repos, live), zip(listings, stashes)).map { pair, lists in
+            let proofs = mergedProofs(repoPath: pair.0.url.path, defaultBranch: pair.1.defaultBranch, branches: Self.branches(in: lists.0))
+            return (repo: pair.0, entry: pair.1, listing: lists.0, stashes: lists.1, proofs: proofs)
         }
         let found = await concurrentMap(reads, limit: Self.inspectionConcurrency) { read in
             await LocalWorkReader.read(
-                repoName: read.repo.name, repo: read.repo.url, entry: read.entry, listing: read.listing, proofs: read.proofs, inspect: inspect
+                repoName: read.repo.name, repo: read.repo.url, entry: read.entry, listing: read.listing, stashes: read.stashes, proofs: read.proofs,
+                inspect: inspect
             )
         }
         return LocalWork(items: found.flatMap(\.items), failures: found.flatMap(\.failures) + folderFailures(folders))
