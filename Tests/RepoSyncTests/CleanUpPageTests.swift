@@ -37,20 +37,20 @@ final class CleanUpPageTests: XCTestCase {
     // Rows of the table: each group's heading comes before its items, and In use is closed.
     private let readyHeading = 0, mergedRow = 1, stagingRow = 2, unmergedRow = 4
 
-    private func show(_ items: [CleanUpItem]) throws {
+    private func show(_ items: [CleanUpItem], width: CGFloat = 620) throws {
         model.showPreviewOrganizations(
             RepoSources(orgs: [], other: OtherRepos(enabled: true, folderPath: "/code")), memberships: nil, problems: [:], repoCount: 4
         )
         model.showPreviewCleanUp(items)
         held.session.ticks = CleanUpTicks().reading(items, loaded: true)
-        show(model)
+        show(model, width: width)
         table = try XCTUnwrap(Self.table(in: window.contentView))
     }
 
-    private func show(_ model: AppModel) {
+    private func show(_ model: AppModel, width: CGFloat = 620) {
         OffScreenWindow.startAccessibility()
         let host = NSHostingView(rootView: Host(held: held).environmentObject(model))
-        host.frame = NSRect(x: 0, y: 0, width: 620, height: 460)
+        host.frame = NSRect(x: 0, y: 0, width: width, height: 460)
         window = OffScreenWindow(content: host)
         settle()
     }
@@ -147,6 +147,26 @@ final class CleanUpPageTests: XCTestCase {
         held.session.showsInUse = true
         settle()
         XCTAssertEqual(table.numberOfRows, 7)
+    }
+
+    private func columnStarts() -> [CGFloat] {
+        let heads = [CleanUpCopy.repoHead, CleanUpCopy.branchHead, CleanUpCopy.reasonHead]
+        return heads.compactMap { head in window.elements.first { ($0.value ?? $0.label) == head }?.frame.minX }
+    }
+
+    func testTheColumnsStayWhileTypingAndWhileInUseOpens() throws {
+        let long = CleanUpItem.sample("chore/typos", repo: "billing-service"), longest = CleanUpItem.sample("release/2.4", repo: "acme-web-storefront", reason: .checkedOut)
+        try show([merged, long, longest], width: 500)
+        let before = columnStarts()
+        XCTAssertEqual(before.count, 3)
+        for query in ["r", "rate", "billing", ""] {
+            held.query = query
+            settle()
+            XCTAssertEqual(columnStarts(), before, "typed \(query)")
+        }
+        held.session.showsInUse = true
+        settle()
+        XCTAssertEqual(columnStarts(), before, "with In use open")
     }
 
     func testSpaceTicksTheSelectionAndReturnDoesNothing() throws {

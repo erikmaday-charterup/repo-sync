@@ -26,7 +26,7 @@ struct CleanUpPage: View {
             if isOff {
                 EmptyPage(title: MenuListCopy.nothingSyncs, note: MenuListCopy.turnOneOn)
             } else {
-                if let empty { EmptyPage(title: empty.title, note: empty.note) } else { table(list) }
+                if let empty { EmptyPage(title: empty.title, note: empty.note) } else { table(list, of: items) }
                 if session.showsBar(items, hasResult: model.actionResult != nil) { bar(list, items: items) }
             }
         }
@@ -47,10 +47,10 @@ struct CleanUpPage: View {
 
     // MARK: The list
 
-    private func table(_ list: CleanUpList) -> some View {
+    private func table(_ list: CleanUpList, of items: [CleanUpItem]) -> some View {
         let hints = model.folderHints
         return GeometryReader { geometry in
-            let columns = CleanUpColumns(width: geometry.size.width - Metric.menuInset * 2, longestName: longestName(list, hints: hints))
+            let columns = CleanUpColumns(width: geometry.size.width - Metric.menuInset * 2, longestName: longestName(items, hints: hints))
             VStack(spacing: 0) {
                 CleanUpHeads(columns: columns)
                 List(selection: $selection) {
@@ -78,8 +78,9 @@ struct CleanUpPage: View {
         }
     }
 
-    private func longestName(_ list: CleanUpList, hints: FolderHints) -> CGFloat {
-        let names = Dictionary(rows(list).map { ($0.repoPath, $0.repoName) }) { first, _ in first }
+    // Of every row on the page, shown or not, so the columns stay put while the person types or opens In use.
+    private func longestName(_ items: [CleanUpItem], hints: FolderHints) -> CGFloat {
+        let names = Dictionary(items.map { ($0.repoPath, $0.repoName) }) { first, _ in first }
         return names.map { path, name in RepoLabel.width(name, hint: hints.hint(for: path)) }.max() ?? 0
     }
 
