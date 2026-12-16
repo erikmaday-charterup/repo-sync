@@ -174,12 +174,14 @@ extension AppModel {
 
     func dismissActionResult() {
         actionResult = nil
+        lastDeleted = []
     }
 
     // The result line shows it until the second menu open after this.
-    func showResult(_ summary: String, failed: Bool) {
+    func showResult(_ summary: String, failed: Bool, offering deleted: [DeletedBranch] = []) {
         actionResult = summary
         actionResultFailed = failed
+        lastDeleted = deleted
         menuOpensSinceResult = 0
     }
 
@@ -189,7 +191,7 @@ extension AppModel {
         checkForUpdateIfDue()
         guard actionResult != nil else { return }
         menuOpensSinceResult += 1
-        if menuOpensSinceResult >= Self.resultMenuOpens { actionResult = nil }
+        if menuOpensSinceResult >= Self.resultMenuOpens { dismissActionResult() }
     }
 
     private func startBackToMain(_ entries: [(item: BackToMainItem, stash: Bool)], skipped: [String], blocked: [BackToMainItem] = []) {
@@ -287,7 +289,7 @@ extension AppModel {
         isActing = true
         movingPaths = moving
         actionProgress = (0, total)
-        actionResult = nil
+        dismissActionResult()
         // The bulk pane shows the run's progress, so it returns to the menu only when the run ends.
         if pane != .backToMainAll { pane = .main }
         let started = Date()
@@ -295,7 +297,7 @@ extension AppModel {
             let (summary, failed, settling) = await work()
             if recordsSummary { recordAction(ActionRun(started: started, summary: summary, failed: failed)) }
             let settled = failed ? nil : settling
-            if let settled { showSettled(settled) } else { showResult(summary, failed: failed) }
+            if let settled { showSettled(settled) } else { showResult(summary, failed: failed, offering: lastDeleted) }
             if pane == .backToMainAll { pane = .main }
             if actionGate.takeDeferredDiscovery() { await refreshRepos() } else { await loadLive() }
             if let settled { stashSettler.reloadFinished(settled) }

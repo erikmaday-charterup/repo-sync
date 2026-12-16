@@ -479,6 +479,7 @@ final class WorktreeActionsTests: XCTestCase {
         let change = [ChangedFile(status: "M", path: "a.txt")]
         XCTAssertTrue(WorktreeActions.decisionChanged(from: details(changes: change), to: details(changes: change, hasSubmodules: true)))
         XCTAssertFalse(WorktreeActions.decisionChanged(from: details(changes: change), to: details(changes: change)))
+        XCTAssertTrue(WorktreeActions.decisionChanged(from: details(branch: "fix/a"), to: details(branch: "fix/b")))
     }
 
     // MARK: A submodule's git folder that outlived its folder
@@ -537,21 +538,57 @@ final class WorktreeActionsTests: XCTestCase {
         XCTAssertEqual(second, .failed(reason: "A submodule it no longer uses has unpushed commits: lib/deep"))
     }
 
-    func testAnUnusedSubmoduleGitCantReadKeepsTheFolder() async throws {
+    // A worktree on a branch without the submodule, whose own git folder still holds the submodule's, cloned from GitHub and with nothing unpushed.
+    private func makeWorktreeWithAnUnusedSubmodule(_ name: String = "lib") async throws -> (found: WorktreeDetails, folder: URL, modules: URL) {
         let (repo, folder) = try makeWorktree()
         try sandbox.git(["switch", "-q", "-c", "with-lib"], in: folder)
-        _ = try addSubmodule(to: folder)
+        _ = try addSubmodule("lib", named: name, to: folder)
         try sandbox.git(["switch", "-q", "--recurse-submodules", "wip"], in: folder)
-        let modules = repo.appendingPathComponent(".git/worktrees/wt-wip/modules/lib")
+        return (try await confirmed(repo, folder), folder, repo.appendingPathComponent(".git/worktrees/wt-wip/modules/\(name)"))
+    }
+
+    func testAnUnusedSubmoduleGitCantReadKeepsTheFolderAndIsNamed() async throws {
+        let (found, folder, modules) = try await makeWorktreeWithAnUnusedSubmodule("libs/one")
+        let refusal = WorktreeRemovalResult.failed(reason: "Couldn't check a submodule it no longer uses: libs/one")
         try "[broken".write(to: modules.appendingPathComponent("config"), atomically: true, encoding: .utf8)
-        try write("new.txt", in: folder)
-        let found = try await confirmed(repo, folder)
-        let result = await WorktreeActions.remove(confirmed: found)
-        XCTAssertEqual(result, .failed(reason: WorktreeRemoval.notSearched))
+        let broken = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(broken, refusal)
 
         try FileManager.default.removeItem(at: modules.appendingPathComponent("HEAD"))
         let headless = await WorktreeActions.remove(confirmed: found)
-        XCTAssertEqual(headless, .failed(reason: WorktreeRemoval.notSearched))
+        XCTAssertEqual(headless, refusal)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    // With changed files the removal is forced, so nothing but this check stands between the damaged git folder and being deleted.
+    func testADamagedUnusedSubmoduleIsntPassedOver() async throws {
+        let (_, folder, modules) = try await makeWorktreeWithAnUnusedSubmodule("libs/one")
+        try write("new.txt", in: folder)
+        let found = try await confirmed(sandbox.folder.appendingPathComponent("app"), folder)
+        let aside = sandbox.root.appendingPathComponent("aside")
+        for part in ["objects", "refs"] {
+            try FileManager.default.moveItem(at: modules.appendingPathComponent(part), to: aside)
+            let result = await WorktreeActions.remove(confirmed: found)
+            XCTAssertEqual(result, .failed(reason: "Couldn't check a submodule it no longer uses: libs/one"), part)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path), part)
+            guard FileManager.default.fileExists(atPath: modules.path) else { return }
+            try FileManager.default.moveItem(at: aside, to: modules.appendingPathComponent(part))
+        }
+        // Finder leaves its own file in any folder it has shown, and that is no submodule.
+        try write(".DS_Store", in: modules.deletingLastPathComponent())
+        let harmless = await WorktreeActions.remove(confirmed: found)
+        XCTAssertEqual(harmless, .removed)
+    }
+
+    // git won't take such a folder without force, whatever the submodule holds.
+    func testAHarmlessUnusedSubmoduleIsGivenAsTheReasonGitRefuses() async throws {
+        let (found, folder, _) = try await makeWorktreeWithAnUnusedSubmodule("libs/one")
+        XCTAssertEqual(WorktreeActions.removal(for: found), .clean)
+        for allowsForce in [true, false] {
+            let result = await WorktreeActions.remove(confirmed: found, allowsForce: allowsForce)
+            XCTAssertEqual(result, .failed(reason: "Git won't remove a folder that keeps a submodule it no longer uses: libs/one"))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
+        }
     }
 
     // Taken out of the folder but still registered, so the submodule warning covers it.

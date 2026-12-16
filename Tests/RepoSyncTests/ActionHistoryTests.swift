@@ -151,6 +151,14 @@ final class ActionHistoryTests: XCTestCase {
             "Couldn't remove the fix/a worktree from api. A submodule it no longer uses has unpushed commits: lib."
         )
         XCTAssertEqual(
+            ActionSummary.worktreeNotRemoved(branch: "fix/a", repo: "api", reason: WorktreeRemoval.submoduleNotChecked(named: "lib")),
+            "Couldn't remove the fix/a worktree from api. Couldn't check a submodule it no longer uses: lib."
+        )
+        XCTAssertEqual(
+            ActionSummary.worktreeNotRemoved(branch: "fix/a", repo: "api", reason: WorktreeRemoval.submoduleInTheWay(named: "lib")),
+            "Couldn't remove the fix/a worktree from api. Git won't remove a folder that keeps a submodule it no longer uses: lib."
+        )
+        XCTAssertEqual(
             ActionSummary.worktreeNotRemoved(branch: "fix/a", repo: "api", reason: WorktreeRemoval.notSearched),
             "Couldn't remove the fix/a worktree from api. Couldn't check its folder for other repos."
         )
@@ -398,6 +406,62 @@ final class ActionHistoryTests: XCTestCase {
         XCTAssertEqual(
             text,
             "Moved 2 repos back to main. Stashed web-app, skipped core-api. feature/login-form in api keeps 2 commits that aren't on GitHub. docs-site failed: boom."
+        )
+    }
+
+    // MARK: Cleaning up
+
+    private func cleanUpItem(_ branch: String?, folder: String? = nil) -> CleanUpItem {
+        let details = folder.map {
+            WorktreeDetails(
+                repoName: "api", repoPath: "/code/api", worktree: Worktree(path: $0, branch: branch ?? WorktreeActions.detached, head: "abc"), changes: [],
+                ignoredCount: 0, firstIgnored: nil, hasSubmodules: false, headIsKept: true, lastCommit: nil, driveConnected: true, readError: nil
+            )
+        }
+        return CleanUpItem(
+            repoName: "api", repoPath: "/code/api", branch: branch, tip: "0123456789abcdef", tracking: nil, folder: details, missingEntry: nil,
+            reason: .mergedInto("main"), startsTicked: false, unmergedCommits: 0, onlyHereCommits: 0, lastMoved: nil
+        )
+    }
+
+    private func cleaned(_ outcomes: [(CleanUpItem, CleanUpOutcome)]) -> String {
+        ActionSummary.cleanUp(outcomes.map { (item: $0.0, outcome: $0.1) }).summary
+    }
+
+    func testCleanUpLines() {
+        let home = NSHomeDirectory() + "/Code/api-fix"
+        let branch = cleanUpItem("fix/a"), both = cleanUpItem("fix/a", folder: home), folder = cleanUpItem(nil, folder: home)
+        let lines: [(CleanUpItem, CleanUpOutcome, String)] = [
+            (branch, .deleted(nil), "Deleted fix/a in api (was 0123456)"),
+            (both, .deleted(nil), "Deleted fix/a in api (was 0123456) with its folder ~/Code/api-fix"),
+            (folder, .deleted(nil), "Removed the folder ~/Code/api-fix from api"),
+            (both, .changed, "Kept fix/a in api: it changed since it was checked"),
+            (folder, .changed, "Kept the folder ~/Code/api-fix in api: it changed since it was checked"),
+            (both, .folderOnly("it's checked out"), "Removed the folder ~/Code/api-fix from api, but couldn't delete its branch fix/a: it's checked out"),
+            (both, .failed("Locked: on a usb stick"), "Couldn't delete fix/a in api: locked: on a usb stick"),
+            (folder, .failed("fatal: can't do that."), "Couldn't remove the folder ~/Code/api-fix from api: fatal: can't do that"),
+        ]
+        for (item, outcome, line) in lines {
+            XCTAssertEqual(ActionSummary.cleanUpLine(item, outcome: outcome), line)
+            let one = ActionSummary.cleanUp([(item: item, outcome: outcome)])
+            XCTAssertEqual(one.summary, line + ".")
+            if case .deleted = outcome { XCTAssertFalse(one.failed) } else { XCTAssertTrue(one.failed) }
+        }
+    }
+
+    func testCleanUpSummaries() {
+        let branch = cleanUpItem("fix/a"), both = cleanUpItem("fix/b", folder: "/code/api-b"), folder = cleanUpItem(nil, folder: "/code/api-c")
+        let gone = CleanUpOutcome.deleted(nil)
+        XCTAssertEqual(cleaned(Array(repeating: (branch, gone), count: 4) + [(both, gone), (both, gone)]), "Deleted 6 branches and 2 folders.")
+        XCTAssertEqual(cleaned([(folder, gone), (folder, gone)]), "Deleted 2 folders.")
+        XCTAssertEqual(cleaned([(branch, .changed), (branch, .changed)]), "Kept 2 that changed.")
+        XCTAssertEqual(
+            cleaned([(both, gone), (branch, .changed), (branch, .failed("no"))]),
+            "Deleted 1 branch and 1 folder. Kept 1 that changed. Couldn't delete 1. See History."
+        )
+        XCTAssertEqual(
+            cleaned([(both, .folderOnly("no")), (cleanUpItem("fix/d", folder: "/code/api-d"), .folderOnly("no"))]),
+            "Removed the folders of fix/b and fix/d, but couldn't delete the branches. See History."
         )
     }
 }

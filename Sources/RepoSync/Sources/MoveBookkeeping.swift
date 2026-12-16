@@ -39,14 +39,18 @@ enum MoveBookkeeping {
     }
 
     static func following(_ result: MoveResult, in actions: [ActionRun]) -> [ActionRun] {
-        guard let newPath = result.outcome.newPath else { return actions }
-        let oldKey = RepoPaths.key(result.item.repo.url.path)
-        return actions.map { run in
-            guard let path = run.deleted?.repoPath, RepoPaths.key(path) == oldKey else { return run }
+        actions.map { run in
             var followed = run
-            followed.deleted?.repoPath = newPath
+            followed.deleted = run.deleted.map { Self.following(result, $0) }
             return followed
         }
+    }
+
+    static func following(_ result: MoveResult, _ deleted: DeletedBranch) -> DeletedBranch {
+        guard let newPath = result.outcome.newPath, RepoPaths.key(deleted.repoPath) == RepoPaths.key(result.item.repo.url.path) else { return deleted }
+        var followed = deleted
+        followed.repoPath = newPath
+        return followed
     }
 
     private static func moving(_ oldPath: String, to newPath: String, in state: MovePathState) -> MovePathState {

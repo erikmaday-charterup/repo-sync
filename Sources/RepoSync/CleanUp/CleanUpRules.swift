@@ -103,6 +103,20 @@ enum CleanUpRules {
         return true
     }
 
+    // Whether what the person chose to delete is still what's there: the same commit and folder, no less settled, and no more to lose.
+    static func isAsShown(_ fresh: CleanUpItem, _ shown: CleanUpItem) -> Bool {
+        let isSettledSince = shown.reason.group == .lookFirst && fresh.reason.group == .ready
+        guard fresh.reason.group != .inUse, fresh.reason.group == shown.reason.group || isSettledSince else { return false }
+        return fresh.id == shown.id && fresh.tip == shown.tip && hasSameFolder(fresh, shown)
+            && fresh.unmergedCommits <= shown.unmergedCommits && fresh.onlyHereCommits <= shown.onlyHereCommits
+    }
+
+    private static func hasSameFolder(_ fresh: CleanUpItem, _ shown: CleanUpItem) -> Bool {
+        guard fresh.missingEntry?.worktree == shown.missingEntry?.worktree else { return false }
+        guard let now = fresh.folder, let before = shown.folder else { return fresh.folder == nil && shown.folder == nil }
+        return now.inspected && before.inspected && now.worktree == before.worktree && !WorktreeActions.decisionChanged(from: before, to: now)
+    }
+
     // By repo, then branch, with folders on no branch last.
     static func ordered(_ items: [CleanUpItem]) -> [CleanUpItem] {
         items.sorted { lhs, rhs in

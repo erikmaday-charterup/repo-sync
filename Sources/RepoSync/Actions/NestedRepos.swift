@@ -4,7 +4,16 @@ import Foundation
 // `git worktree remove` deletes ignored files without a word and misses a repo in a folder it tracks, so either can take a second worktree or a separate repo along.
 enum NestedRepos {
     // Paths are inside the folder; a submodule goes by its name, since it has no folder.
-    enum Finding: Equatable { case none, worktree(String), work(String), unusedSubmodule(String), unsure }
+    enum Finding: Equatable { case none, worktree(String), work(String), unusedSubmodule(String), uncheckedSubmodule(String), unsure
+
+        // Something would be lost, rather than nothing found or nothing known.
+        var isWork: Bool {
+            switch self {
+            case .worktree, .work, .unusedSubmodule: return true
+            case .none, .uncheckedSubmodule, .unsure: return false
+            }
+        }
+    }
 
     private enum RepoKind { case checkout, bare, unusedSubmodule }
 
@@ -28,12 +37,15 @@ enum NestedRepos {
         var isRepo: Bool { folders.contains(dotGit) || others.contains(dotGit) }
         var hasGitStorage: Bool { bareRepoFolders.isSubset(of: folders) }
         var isBareRepo: Bool { others.contains("HEAD") && hasGitStorage }
+        // A folder that is only part of a submodule's name holds no files, so one with files is a git folder, whatever it's missing.
+        var isSubmoduleGitFolder: Bool { hasGitStorage || others.contains { $0 != finderFile } }
     }
 
     static let timeLimit: TimeInterval = 10
     private static let checksAtOnce = 8
     private static let separator = "/"
     private static let dotGit = ".git"
+    private static let finderFile = ".DS_Store"
     private static let bareRepoFolders: Set<String> = ["objects", "refs"]
     private static let submoduleFolder = "modules"
     private static let submoduleMode = "160000 "
@@ -63,20 +75,31 @@ enum NestedRepos {
         if let listed = worktree(among: present, inside: root) { return .worktree(listed) }
 
         let submodules = await registeredSubmodules(in: URL(fileURLWithPath: root), timeout: deadline.timeIntervalSinceNow) ?? []
-        let gitFolder = pointedGitFolder(root) ?? root + separator + dotGit
-        let found = await search(root, gitFolder: gitFolder, submodules: submodules, until: deadline)
+        let superproject = superproject(at: root, submodules: submodules)
+        let found = await search(root, gitFolder: superproject.gitFolder, submodules: submodules, until: deadline)
         if let worktree = found.worktree { return .worktree(worktree) }
-        let unused = await unusedSubmodules(
-            in: Superproject(
-                gitFolder: gitFolder, checkout: root, place: URL(fileURLWithPath: root), here: repoHere, submodules: submodules, name: ""
-            ),
-            until: deadline
-        )
+        let unused = await unusedSubmodules(in: superproject, until: deadline)
         let findings = await concurrentMap(found.repos + unused.repos, limit: checksAtOnce) { repo in
             await Self.finding(for: repo, in: root, until: deadline)
         }
-        if let work = findings.first(where: { $0 != .none && $0 != .unsure }) { return work }
+        if let work = findings.first(where: \.isWork) { return work }
+        if let unchecked = findings.first(where: { if case .uncheckedSubmodule = $0 { return true } else { return false } }) { return unchecked }
         return found.isComplete && unused.isComplete && !findings.contains(.unsure) ? .none : .unsure
+    }
+
+    // The name of a submodule whose git folder stayed behind, whatever is in it. git won't remove a worktree with one unless it's forced.
+    static func firstUnusedSubmodule(in folder: URL, timeLimit: TimeInterval = NestedRepos.timeLimit) async -> String? {
+        let deadline = Date().addingTimeInterval(timeLimit)
+        let root = resolved(folder.path)
+        let submodules = await registeredSubmodules(in: URL(fileURLWithPath: root), timeout: deadline.timeIntervalSinceNow) ?? []
+        return await unusedSubmodules(in: superproject(at: root, submodules: submodules), until: deadline).repos.first?.path
+    }
+
+    private static func superproject(at root: String, submodules: [String]) -> Superproject {
+        Superproject(
+            gitFolder: pointedGitFolder(root) ?? root + separator + dotGit, checkout: root, place: URL(fileURLWithPath: root), here: repoHere,
+            submodules: submodules, name: ""
+        )
     }
 
     // Compares the paths as text and reads nothing, so it's fine for a folder outside the chosen ones.
@@ -267,8 +290,7 @@ enum NestedRepos {
                 isComplete = false
                 continue
             }
-            // One with no HEAD still counts, so a damaged one is reported rather than missed.
-            if entries.hasGitStorage { paths.append(path) } else { waiting += entries.folders.map { path + separator + $0 } }
+            if entries.isSubmoduleGitFolder { paths.append(path) } else { waiting += entries.folders.map { path + separator + $0 } }
         }
         return (paths.sorted(), isComplete)
     }
@@ -277,11 +299,11 @@ enum NestedRepos {
 
     private static func finding(for repo: FoundRepo, in root: String, until deadline: Date) async -> Finding {
         let here: [String]
-        let work: Finding
+        let work: Finding, unsure: Finding
         switch repo.kind {
-        case .checkout: (here, work) = (repoHere, .work(repo.path))
-        case .bare: (here, work) = (bareRepoHere, .work(repo.path))
-        case .unusedSubmodule: (here, work) = (submoduleHere, .unusedSubmodule(repo.path))
+        case .checkout: (here, work, unsure) = (repoHere, .work(repo.path), .unsure)
+        case .bare: (here, work, unsure) = (bareRepoHere, .work(repo.path), .unsure)
+        case .unusedSubmodule: (here, work, unsure) = (submoduleHere, .unusedSubmodule(repo.path), .uncheckedSubmodule(repo.path))
         }
         func read(_ arguments: [String], mayBeNothing: Bool = false) async -> String? {
             let left = deadline.timeIntervalSinceNow
@@ -294,30 +316,30 @@ enum NestedRepos {
             await read(["rev-list", "--count"] + arguments + [revisionsEnd]).flatMap { Int($0) }.map { $0 > 0 }
         }
 
-        guard let listing = await read(["worktree", "list", "--porcelain"]) else { return .unsure }
+        guard let listing = await read(["worktree", "list", "--porcelain"]) else { return unsure }
         let linked = linkedWorktrees(listing)
         if let inside = worktree(among: linked.map(resolved), inside: root) { return .worktree(inside) }
-        guard let remotes = await read(["remote"]) else { return .unsure }
+        guard let remotes = await read(["remote"]) else { return unsure }
         if !linked.isEmpty || remotes.isEmpty { return work }
 
         if repo.kind == .checkout {
-            guard let changes = await read(["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"]) else { return .unsure }
+            guard let changes = await read(["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"]) else { return unsure }
             if !changes.isEmpty { return work }
         }
-        guard let stash = await read(["for-each-ref", "--count=1", "refs/stash"]) else { return .unsure }
+        guard let stash = await read(["for-each-ref", "--count=1", "refs/stash"]) else { return unsure }
         if !stash.isEmpty { return work }
 
         if repo.kind == .bare {
-            guard let fetches = await read(["config", "--local", "--get-regexp", #"^remote\..*\.fetch$"#], mayBeNothing: true) else { return .unsure }
+            guard let fetches = await read(["config", "--local", "--get-regexp", #"^remote\..*\.fetch$"#], mayBeNothing: true) else { return unsure }
             // A mirror keeps the remote's branches as its own, so none of them can be told apart as unpushed.
             if fetches.split(separator: "\n").contains(where: { $0.hasSuffix(" " + mirrorFetch) }) { return .none }
         }
-        guard let branchesAhead = await countsCommits(["--branches", "--not", "--remotes"]) else { return .unsure }
+        guard let branchesAhead = await countsCommits(["--branches", "--not", "--remotes"]) else { return unsure }
         if branchesAhead { return work }
-        guard let branch = await read(["symbolic-ref", "--quiet", "HEAD"], mayBeNothing: true) else { return .unsure }
+        guard let branch = await read(["symbolic-ref", "--quiet", "HEAD"], mayBeNothing: true) else { return unsure }
         if !branch.isEmpty { return .none }
         // Package tools check out a tag on no branch, so here a tag counts as well as a remote.
-        guard let headAhead = await countsCommits(["HEAD", "--not", "--remotes", "--tags"]) else { return .unsure }
+        guard let headAhead = await countsCommits(["HEAD", "--not", "--remotes", "--tags"]) else { return unsure }
         return headAhead ? work : .none
     }
 

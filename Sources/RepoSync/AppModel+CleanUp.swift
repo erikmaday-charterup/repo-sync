@@ -14,6 +14,8 @@ struct CleanUpRead {
 @MainActor
 extension AppModel {
     static let pullRequestConcurrency = 4
+    // For a branch about to be deleted; a sync leaves a merged answer alone for a day.
+    static let askAgainAfter: TimeInterval = 60 * 60
     // More than this measured no faster, with one repo or eight.
     nonisolated static let cleanUpReadsAtOnce = 8
 
@@ -127,6 +129,65 @@ extension AppModel {
         }
     }
 
+    // MARK: Deleting
+
+    // The items are what the person saw and chose. Each is read again right before it goes, and only that decides.
+    @discardableResult
+    func cleanUp(_ items: [CleanUpItem]) -> Task<Void, Never>? {
+        guard !items.isEmpty else { return nil }
+        return runAction(total: items.count, recordsSummary: false) { [self] in
+            await askAgain(about: items)
+            var results: [(item: CleanUpItem, outcome: CleanUpOutcome)] = []
+            for item in items {
+                let outcome = await CleanUpRunner.run(item) { await reread(item) }
+                recordCleanUp(of: item, outcome: outcome)
+                results.append((item, outcome))
+                advanceActionProgress(done: results.count, total: items.count)
+            }
+            lastDeleted = results.compactMap { if case .deleted(let branch) = $0.outcome { return branch } else { return nil } }
+            return ActionSummary.cleanUp(results)
+        }
+    }
+
+    // Saved at once, since a quit before the next item would leave a saved commit that nothing offers.
+    private func recordCleanUp(of item: CleanUpItem, outcome: CleanUpOutcome) {
+        let line = ActionSummary.cleanUpLine(item, outcome: outcome)
+        guard case .deleted(let branch) = outcome else {
+            if outcome != .changed { log(line) }
+            return recordAction(ActionRun(started: Date(), summary: line, failed: true))
+        }
+        recordAction(ActionRun(started: Date(), summary: line, deleted: branch))
+        log(branch.map { ActionSummary.deletedBranchLog($0.branch, repo: $0.repoName, commit: $0.tip) } ?? line)
+    }
+
+    private func reread(_ shown: CleanUpItem) async -> CleanUpReread {
+        guard let repo = syncedRepo(at: shown.repoPath) else { return .notListed }
+        let entry = await SyncEngine.live(repo)
+        guard entry.worktreesListed else { return .unreadable(ActionSummary.worktreesNotListed) }
+        guard case .listed(let branches) = await LocalBranches.list(in: repo.url) else { return .unreadable(ActionSummary.branchesNotListed) }
+        guard let stashed = await Stashes.stashedBranches(in: repo.url) else { return .unreadable(ActionSummary.stashesNotListed) }
+        // Only its own folders matter, and only the one that was shown may be read.
+        let shownPath = shown.folder?.worktree.path
+        let own = entry.worktrees.filter { $0.path == shownPath || (shown.branch != nil && $0.branch == shown.branch) }
+        var folders: [WorktreeDetails] = []
+        for worktree in own {
+            folders.append(await WorktreeActions.details(
+                repoName: repo.name, repo: repo.url, worktree: worktree, others: entry.worktrees, inspect: worktree.path == shownPath
+            ))
+        }
+        // The page shows a folder outside the repos folders as it was last read.
+        for folder in folders where folder.inspected && checkedFolders[folder.key] != nil { checkedFolders[folder.key] = folder }
+        return await CleanUpReader.reread(
+            shown, repo: repo, entry: entry, branches: branches, worktrees: folders, stashed: stashed, checks: branchChecks, failedTips: failedBranchTips,
+            reach: githubReach, now: Date()
+        )
+    }
+
+    // Nil for a repo that isn't among those found at the last scan, or that the person left out of syncing, maybe since.
+    func syncedRepo(at path: String) -> RepoRef? {
+        repos.first { RepoPaths.key($0.url.path) == RepoPaths.key(path) && !$0.excluded && !RepoPaths.contains(exclusions, path) }
+    }
+
     // MARK: Deleted branches
 
     @discardableResult
@@ -158,6 +219,7 @@ extension AppModel {
     }
 
     func followMove(_ result: MoveResult) {
+        lastDeleted = lastDeleted.map { MoveBookkeeping.following(result, $0) }
         let followed = MoveBookkeeping.following(result, in: actionHistory)
         guard followed != actionHistory else { return }
         actionHistory = followed
@@ -181,7 +243,7 @@ extension AppModel {
         let defaultBranch: String
         let key: String
         // The Branches page's row for it, if it has one.
-        let leftover: LeftoverBranch?
+        var leftover: LeftoverBranch? = nil
 
         func saved(in checks: [String: BranchCheck]) -> BranchCheck? {
             BranchCheckCache.check(repoPath: repo.url.path, for: branch, defaultBranch: defaultBranch, in: checks)
@@ -201,20 +263,7 @@ extension AppModel {
         let answers = asking.isEmpty ? [] : await ask(about: asking, now: now)
 
         let before = branchChecks, failedBefore = failedBranchTips
-        let listed = cleanUpReads.values.reduce(into: [String: String]()) { tips, read in
-            tips.merge(BranchCheckCache.tips(of: read.branches, repoPath: read.repo.url.path), uniquingKeysWith: { first, _ in first })
-        }
-        let found = answers.compactMap { answer in answer.check.map { (answer.ask.key, $0) } }
-        let failures = answers.filter { $0.check == nil }.map { ($0.ask.key, $0.ask.branch.tip) }
-        let asked = Set(answers.map(\.ask.key))
-        // An answer for a branch that has moved since is dropped, and a branch not asked about this time keeps the failure it had.
-        let kept = BranchCheckCache.pruned(before.merging(found, uniquingKeysWith: { _, new in new }), keeping: listed)
-        failedBranchTips = failedBefore.filter { !asked.contains($0.key) && listed[$0.key] == $0.value }
-            .merging(failures, uniquingKeysWith: { _, new in new })
-        if kept != before {
-            branchChecks = kept
-            branchCheckStore.save(kept)
-        }
+        save(answers)
         leftoverBranches = leftoverBranches.map(settledAgain)
 
         let changed = answers.filter { answer in
@@ -230,6 +279,42 @@ extension AppModel {
         }
         let changedPaths = Set(changed.map(\.ask.repo.url.path))
         if !changedPaths.isEmpty { await rebuildCleanUp(in: changedPaths).value }
+    }
+
+    // Only a branch that is still as it was shown; the lists are read again once the delete is done.
+    private func askAgain(about items: [CleanUpItem]) async {
+        let now = Date()
+        let tips = Dictionary(grouping: items, by: \.repoPath).mapValues { items in
+            Dictionary(items.compactMap { item in item.branch.map { ($0, item.tip) } }, uniquingKeysWith: { first, _ in first })
+        }
+        var asking: [BranchAsk] = []
+        for (path, tips) in tips {
+            guard let repo = syncedRepo(at: path), case .listed(let branches) = await LocalBranches.list(in: repo.url) else { continue }
+            let defaultBranch = await SyncEngine.defaultBranch(of: repo.url)
+            asking += branches.filter { tips[$0.name] == $0.tip }.map {
+                BranchAsk(repo: repo, branch: $0, defaultBranch: defaultBranch, key: BranchCheckCache.key(repoPath: repo.url.path, branch: $0.name))
+            }.filter { ask in ask.saved(in: branchChecks).map { now.timeIntervalSince($0.checked) >= Self.askAgainAfter } ?? true }
+        }
+        guard !asking.isEmpty else { return }
+        save(await ask(about: asking, now: now))
+    }
+
+    private func save(_ answers: [BranchAnswer]) {
+        let before = branchChecks
+        let listed = cleanUpReads.values.reduce(into: [String: String]()) { tips, read in
+            tips.merge(BranchCheckCache.tips(of: read.branches, repoPath: read.repo.url.path), uniquingKeysWith: { first, _ in first })
+        }
+        let found = answers.compactMap { answer in answer.check.map { (answer.ask.key, $0) } }
+        let failures = answers.filter { $0.check == nil }.map { ($0.ask.key, $0.ask.branch.tip) }
+        let asked = Set(answers.map(\.ask.key))
+        // An answer for a branch that has moved since is dropped, and a branch not asked about this time keeps the failure it had.
+        let kept = BranchCheckCache.pruned(before.merging(found, uniquingKeysWith: { _, new in new }), keeping: listed)
+        failedBranchTips = failedBranchTips.filter { !asked.contains($0.key) && listed[$0.key] == $0.value }
+            .merging(failures, uniquingKeysWith: { _, new in new })
+        if kept != before {
+            branchChecks = kept
+            branchCheckStore.save(kept)
+        }
     }
 
     // Every listed branch that git alone doesn't keep, and the leftovers that the Branches page or Local work needs an answer for.

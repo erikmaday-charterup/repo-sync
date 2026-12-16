@@ -8,9 +8,10 @@ final class CleanUpEndToEndTests: XCTestCase {
     private var world: SandboxWorld!
     private var api: URL!
 
+    // In the temp folder, since no repo is around it for git to find by mistake when one of these is deleted from.
     override func setUp() async throws {
         try await super.setUp()
-        world = try SandboxWorld()
+        world = try SandboxWorld(inTemporaryFolder: true)
         try world.makeOrigin("acme-web", "api")
         api = try world.clone("acme-web", "api", into: "Code")
         world.save(RepoSources(orgs: [org(leftIn: [])], other: nil))
@@ -580,6 +581,98 @@ final class CleanUpEndToEndTests: XCTestCase {
 
         await model.loadCleanUp(model.repos, live: live, listings: [listing], folders: [], from: older)
         XCTAssertEqual(model.cleanUpItems.map(\.branch), ["fix/nav-focus", "fix/rate-limits"])
+    }
+
+    // MARK: Deleting
+
+    private func item(_ branch: String, _ model: AppModel) throws -> CleanUpItem {
+        try XCTUnwrap(model.cleanUpItems.first { $0.branch == branch })
+    }
+
+    // As if GitHub had last been asked that long ago.
+    private func launched(answered age: TimeInterval) async throws -> AppModel {
+        let model = try await launchedOffline()
+        await model.askAboutBranches(now: Date().addingTimeInterval(-age))
+        return model
+    }
+
+    func testAnAnswerUnderAnHourOldIsNotAskedAgain() async throws {
+        try makeSquashedBranch("feature/login-form", number: 98)
+        let model = try await launched(answered: AppModel.askAgainAfter - 120)
+        let asked = world.pullRequestLookups
+        await model.cleanUp([try item("feature/login-form", model)])?.value
+        XCTAssertEqual(world.pullRequestLookups, asked)
+        XCTAssertEqual(try branches(), ["main"])
+    }
+
+    // A merged answer is good for a day at a sync, but not here.
+    func testOnlyTheChosenBranchesWithOlderAnswersAreAskedAboutAgain() async throws {
+        for (index, name) in ["feature/login-form", "fix/nav-focus", "fix/rate-limits"].enumerated() { try makeSquashedBranch(name, number: 90 + index) }
+        let model = try await launched(answered: AppModel.askAgainAfter + 120)
+        XCTAssertEqual(world.pullRequestLookups, 3)
+        await model.cleanUp([try item("feature/login-form", model), try item("fix/nav-focus", model)])?.value
+        XCTAssertEqual(world.pullRequestLookups, 5)
+        XCTAssertEqual(try branches(), ["fix/rate-limits", "main"])
+    }
+
+    func testAPullRequestOpenedSinceKeepsItsBranchAndTheNewAnswerIsSaved() async throws {
+        let tip = try makeBranch("spike/new-cache", files: ["cache.txt"])
+        let model = try await launched(answered: AppModel.askAgainAfter + 120)
+        let shown = try item("spike/new-cache", model)
+        XCTAssertEqual(shown.reason, .onlyHere(1))
+        try world.recordPullRequest("acme-web", "api", number: 420, head: "spike/new-cache", headSHA: tip, state: .open)
+        await model.cleanUp([shown])?.value
+        XCTAssertEqual(try branches(), ["main", "spike/new-cache"])
+        XCTAssertEqual(try hiddenRefs(), [])
+        XCTAssertEqual(model.actionResult, "Kept spike/new-cache in api: it changed since it was checked.")
+        XCTAssertEqual(reasons(model), ["spike/new-cache": .openPullRequest(420)])
+
+        world.setOffline(true)
+        let relaunched = try await world.launch()
+        XCTAssertEqual(reasons(relaunched), ["spike/new-cache": .openPullRequest(420)])
+    }
+
+    func testABranchGitHubWasNeverAskedAboutIsAskedAboutFirst() async throws {
+        let tip = try makeBranch("chore/typos", files: [])
+        try world.recordPullRequest("acme-web", "api", number: 420, head: "chore/typos", headSHA: tip, state: .open)
+        let model = try await launchedOffline()
+        let shown = try item("chore/typos", model)
+        XCTAssertEqual(shown.reason, .mergedInto("main"))
+        await model.cleanUp([shown])?.value
+        XCTAssertEqual(try branches(), ["chore/typos", "main"])
+    }
+
+    func testWhenGitHubCantAnswerTheLastAnswerStands() async throws {
+        let outages: [(name: String, set: (Bool) -> Void)] = [
+            ("unreachable", world.setPullsUnreachable), ("offline", world.setOffline), ("signed out", world.setSignedOut),
+            ("rate limited", { [unowned self] in world.setGitHubError($0 ? SandboxGitHub.rateLimitAnswer : nil) }),
+        ]
+        for (index, outage) in outages.enumerated() {
+            let name = "fix/outage-\(index)"
+            try makeSquashedBranch(name, number: 200 + index)
+            let model = try await launched(answered: AppModel.askAgainAfter + 120)
+            let shown = try item(name, model)
+            XCTAssertEqual(shown.reason, .mergedInPullRequest(200 + index), outage.name)
+            outage.set(true)
+            await model.cleanUp([shown])?.value
+            outage.set(false)
+            XCTAssertEqual(try branches(), ["main"], outage.name)
+            XCTAssertEqual(model.lastDeleted.map(\.branch), [name], outage.name)
+        }
+    }
+
+    func testDeletedBranchesAreAllPutBackFromTheResult() async throws {
+        let names = ["spike/cache-1", "spike/cache-2"]
+        let tips = try names.map { try makeBranch($0, files: [$0.replacingOccurrences(of: "/", with: "-")]) }
+        let model = try await launched(answered: 0)
+        await model.cleanUp(try names.map { try item($0, model) })?.value
+        XCTAssertEqual(model.actionResult, "Deleted 2 branches.")
+        XCTAssertEqual(offered(model), model.lastDeleted.reversed().map(\.ref))
+        await model.putBack(model.lastDeleted)?.value
+        XCTAssertEqual(model.actionResult, "Put 2 branches back.")
+        XCTAssertEqual(try names.map { try world.git(["rev-parse", $0], in: api) }, tips)
+        XCTAssertEqual(model.lastDeleted, [])
+        XCTAssertEqual(try hiddenRefs(), [])
     }
 
     // MARK: Putting branches back

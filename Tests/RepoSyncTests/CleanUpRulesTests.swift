@@ -299,4 +299,48 @@ final class CleanUpRulesTests: XCTestCase {
             XCTAssertFalse(startsTicked(finished(), reason), "\(reason)")
         }
     }
+
+    // MARK: Still as it was shown
+
+    private func item(
+        branch: String? = "fix/rate-limits", tip: String = "abc", folder: WorktreeDetails? = nil, missing: WorktreeDetails? = nil,
+        reason: CleanUpReason = .mergedInto("main"), unmerged: Int = 2, onlyHere: Int = 2
+    ) -> CleanUpItem {
+        CleanUpItem(
+            repoName: "api", repoPath: "/code/api", branch: branch, tip: tip, tracking: nil, folder: folder, missingEntry: missing, reason: reason,
+            startsTicked: true, unmergedCommits: unmerged, onlyHereCommits: onlyHere, lastMoved: nil
+        )
+    }
+
+    func testWhatIsStillAsItWasShown() {
+        let notMerged = CleanUpReason.onlyHere(2), gone = folder(prunable: true, folderCheck: .gone)
+        let same: [(shown: CleanUpItem, now: CleanUpItem)] = [
+            (item(), item()),
+            (item(), item(reason: .mergedInPullRequest(98))),
+            (item(reason: notMerged), item(unmerged: 0, onlyHere: 0)),
+            (item(reason: notMerged), item(reason: notMerged, unmerged: 1, onlyHere: 1)),
+            (item(folder: folder()), item(folder: folder())),
+            (item(missing: gone), item(missing: gone)),
+        ]
+        for (shown, now) in same { XCTAssertTrue(CleanUpRules.isAsShown(now, shown), "\(shown) \(now)") }
+
+        let different: [(shown: CleanUpItem, now: CleanUpItem)] = [
+            (item(), item(tip: "def")),
+            (item(), item(branch: "fix/other")),
+            (item(), item(reason: notMerged)),
+            (item(), item(reason: .stashed)),
+            (item(reason: .stashed), item(reason: .stashed)),
+            (item(reason: notMerged), item(reason: notMerged, unmerged: 3)),
+            (item(reason: notMerged), item(reason: notMerged, onlyHere: 3)),
+            (item(), item(folder: folder())),
+            (item(folder: folder()), item()),
+            (item(folder: folder()), item(folder: folder(changed: 1))),
+            (item(folder: folder()), item(folder: folder(branch: "fix/other"))),
+            (item(folder: folder(inspected: false)), item(folder: folder())),
+            (item(folder: folder()), item(folder: folder(inspected: false))),
+            (item(), item(missing: gone)),
+            (item(missing: gone), item()),
+        ]
+        for (shown, now) in different { XCTAssertFalse(CleanUpRules.isAsShown(now, shown), "\(shown) \(now)") }
+    }
 }

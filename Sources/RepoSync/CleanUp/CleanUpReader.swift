@@ -27,6 +27,14 @@ enum CleanUpReader {
         let now: Date
     }
 
+    // What the repo has to offer, before anything is read about it.
+    private struct Listed {
+        // The details that are still about the folders git lists.
+        let folders: [WorktreeDetails]
+        let onNoBranch: [WorktreeDetails]
+        let branches: [LocalBranch]
+    }
+
     private struct RemoteRefs {
         let originBranches: Set<String>
         // Changes when any remote's branch does.
@@ -56,39 +64,67 @@ enum CleanUpReader {
         checks: [String: BranchCheck], failedTips: [String: String], reach: GitHubReach, same: SameChangesCache, memory: CleanUpMemory, limit: ReadLimit, now: Date
     ) async -> [CleanUpItem] {
         guard entry.worktreesListed else { return [] }
-        // Details read before a folder changed branch, commit or lock say nothing about it now, so its branch is left out.
-        let current = worktrees.filter { entry.worktrees.contains($0.worktree) }
-        let unread = Set(entry.worktrees).subtracting(current.map(\.worktree)).map(\.branch)
-        let onNoBranch = current.filter { $0.worktree.branch == WorktreeActions.detached && $0.headIsKept && !WorktreeListing.canClear($0) }
-        let folders = onNoBranch.map { Self.folderItem($0, repo: repo, entry: entry) }
-
-        // A branch that is really named "detached" can't be told from a folder on no branch.
-        let leftOut = Set(unread + [WorktreeActions.detached])
-        let listed = branches.count == 1 ? [] : branches.filter {
-            !CleanUpRules.isLongLived($0.name, defaultBranch: entry.defaultBranch) && !leftOut.contains($0.name)
-        }
-        guard !listed.isEmpty else {
+        let listed = listed(entry: entry, branches: branches, worktrees: worktrees)
+        let folders = listed.onNoBranch.map { Self.folderItem($0, repo: repo, entry: entry) }
+        guard !listed.branches.isEmpty else {
             await memory.remember([:], of: repo.url)
             return CleanUpRules.ordered(folders)
         }
 
-        // The remotes are read before anything counted against them, so a fetch in between is noticed at the next read.
-        let shared = await limit.run {
-            RepoFacts(
-                remotes: await Self.remoteRefs(in: repo.url), merged: await Self.mergedBranches(defaultBranch: entry.defaultBranch, in: repo.url),
-                rebases: await RebaseState.read(in: repo.url)
-            )
-        }
+        let shared = await limit.run { await Self.repoFacts(repo, entry: entry) }
         let sources = BranchSources(
-            repo: repo, entry: entry, folders: current, stashed: stashed, checks: checks, failedTips: failedTips, reach: reach, same: same,
+            repo: repo, entry: entry, folders: listed.folders, stashed: stashed, checks: checks, failedTips: failedTips, reach: reach, same: same,
             shared: shared, known: await memory.readings(of: repo.url), now: now
         )
         // The results keep the order of the branches, whichever is read first.
-        let rows = await concurrentMap(listed, limit: listed.count) { branch in
+        let rows = await concurrentMap(listed.branches, limit: listed.branches.count) { branch in
             await limit.run { await Self.row(branch, from: sources) }
         }
         await memory.remember(Dictionary(rows.compactMap { row in row.item.branch.map { ($0, row.readings) } }, uniquingKeysWith: { first, _ in first }), of: repo.url)
         return CleanUpRules.ordered(folders + rows.map(\.item))
+    }
+
+    // One item read afresh, with nothing remembered and nothing to remember. The worktrees have to be listed.
+    static func reread(
+        _ shown: CleanUpItem, repo: RepoRef, entry: RepoLive, branches: [LocalBranch], worktrees: [WorktreeDetails], stashed: Set<String>,
+        checks: [String: BranchCheck], failedTips: [String: String], reach: GitHubReach, now: Date
+    ) async -> CleanUpReread {
+        let listed = listed(entry: entry, branches: branches, worktrees: worktrees)
+        guard let name = shown.branch else {
+            return listed.onNoBranch.map { Self.folderItem($0, repo: repo, entry: entry) }.first { $0.id == shown.id }.map(CleanUpReread.item) ?? .notListed
+        }
+        guard let branch = listed.branches.first(where: { $0.name == name }) else { return .notListed }
+        let sources = BranchSources(
+            repo: repo, entry: entry, folders: listed.folders, stashed: stashed, checks: checks, failedTips: failedTips, reach: reach, same: SameChangesCache(),
+            shared: await repoFacts(repo, entry: entry), known: [:], now: now
+        )
+        let (item, readings) = await row(branch, from: sources)
+        // With everything merged there is nothing to count.
+        let isCounted = readings.onlyHereCommits != nil && (item.unmergedCommits == 0 || readings.unmergedCommits != nil)
+        return isCounted || item.reason.group == .inUse ? .item(item) : .unreadable(ActionSummary.commitsNotCounted)
+    }
+
+    private static func listed(entry: RepoLive, branches: [LocalBranch], worktrees: [WorktreeDetails]) -> Listed {
+        // Details read before a folder changed branch, commit or lock say nothing about it now, so its branch is left out.
+        let current = worktrees.filter { entry.worktrees.contains($0.worktree) }
+        let unread = Set(entry.worktrees).subtracting(current.map(\.worktree)).map(\.branch)
+        // A branch that is really named "detached" can't be told from a folder on no branch.
+        let leftOut = Set(unread + [WorktreeActions.detached])
+        return Listed(
+            folders: current,
+            onNoBranch: current.filter { $0.worktree.branch == WorktreeActions.detached && $0.headIsKept && !WorktreeListing.canClear($0) },
+            branches: branches.count == 1 ? [] : branches.filter {
+                !CleanUpRules.isLongLived($0.name, defaultBranch: entry.defaultBranch) && !leftOut.contains($0.name)
+            }
+        )
+    }
+
+    // The remotes are read before anything counted against them, so a fetch in between is noticed at the next read.
+    private static func repoFacts(_ repo: RepoRef, entry: RepoLive) async -> RepoFacts {
+        RepoFacts(
+            remotes: await remoteRefs(in: repo.url), merged: await mergedBranches(defaultBranch: entry.defaultBranch, in: repo.url),
+            rebases: await RebaseState.read(in: repo.url)
+        )
     }
 
     private static func row(_ branch: LocalBranch, from sources: BranchSources) async -> (item: CleanUpItem, readings: BranchReadings) {

@@ -223,6 +223,8 @@ final class AppModel: ObservableObject {
     @Published var actionProgress = (done: 0, total: 0)
     @Published var actionResult: String?
     @Published var actionResultFailed = false
+    // What the result shown can put back, so it goes with that result.
+    @Published var lastDeleted: [DeletedBranch] = []
     @Published var actionHistory: [ActionRun] = []
     @Published var pane: Pane = .main {
         didSet {

@@ -76,9 +76,19 @@ enum WorktreeRemoval: Equatable {
     static let notSearched = "Couldn't check its folder for other repos"
 
     static let unusedSubmodule = "A submodule it no longer uses has unpushed commits"
+    static let submoduleNotChecked = "Couldn't check a submodule it no longer uses"
+    static let submoduleInTheWay = "Git won't remove a folder that keeps a submodule it no longer uses"
 
     static func unusedSubmodule(named name: String) -> String {
         "\(unusedSubmodule): \(name)"
+    }
+
+    static func submoduleNotChecked(named name: String) -> String {
+        "\(submoduleNotChecked): \(name)"
+    }
+
+    static func submoduleInTheWay(named name: String) -> String {
+        "\(submoduleInTheWay): \(name)"
     }
 
     static func repoInside(at path: String?) -> String {
@@ -212,14 +222,21 @@ enum WorktreeActions {
         case .none: break
         case .worktree(let path), .work(let path): return .failed(reason: WorktreeRemoval.repoInside(at: path))
         case .unusedSubmodule(let name): return .failed(reason: WorktreeRemoval.unusedSubmodule(named: name))
+        case .uncheckedSubmodule(let name): return .failed(reason: WorktreeRemoval.submoduleNotChecked(named: name))
         case .unsure: return .failed(reason: WorktreeRemoval.notSearched)
         }
         let result = await Git.run(["worktree", "remove"] + force + [fresh.worktree.path], in: repo, timeout: 60)
-        return result.ok ? .removed : .failed(reason: failureText(result))
+        if result.ok { return .removed }
+        // git's own words for this are about submodules the folder does use.
+        if force.isEmpty, !result.timedOut, let name = await NestedRepos.firstUnusedSubmodule(in: URL(fileURLWithPath: current.path)) {
+            return .failed(reason: WorktreeRemoval.submoduleInTheWay(named: name))
+        }
+        return .failed(reason: failureText(result))
     }
 
     static func decisionChanged(from confirmed: WorktreeDetails, to fresh: WorktreeDetails) -> Bool {
         removal(for: confirmed) != removal(for: fresh)
+            || confirmed.worktree.branch != fresh.worktree.branch
             || confirmed.worktree.head != fresh.worktree.head
             || confirmed.worktree.locked != fresh.worktree.locked
             || confirmed.changes != fresh.changes

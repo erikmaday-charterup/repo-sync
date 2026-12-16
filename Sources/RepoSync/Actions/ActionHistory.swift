@@ -131,8 +131,8 @@ enum ActionSummary {
     }
 
     private static let worktreeReasonsShown: Set<String> = [
-        WorktreeRemoval.holdsRepo, WorktreeRemoval.unusedSubmodule, WorktreeRemoval.notSearched, WorktreeRemoval.rebasing,
-        WorktreeRemoval.rebaseUnknown
+        WorktreeRemoval.holdsRepo, WorktreeRemoval.unusedSubmodule, WorktreeRemoval.submoduleNotChecked, WorktreeRemoval.submoduleInTheWay,
+        WorktreeRemoval.notSearched, WorktreeRemoval.rebasing, WorktreeRemoval.rebaseUnknown
     ]
 
     static func worktreeNotRemoved(branch: String, repo: String, reason: String) -> String {
@@ -189,10 +189,62 @@ enum ActionSummary {
     static func branchLine(_ name: String, repo: String, commit: String, outcome: BranchDelete.Outcome) -> String {
         switch outcome {
         case .deleted: return deletedBranch(name, repo: repo, commit: commit)
-        case .changed: return "Kept \(name) in \(repo): it changed since it was checked"
-        case .inUse: return "Kept \(name) in \(repo): it's checked out"
-        case .failed(let reason): return "Couldn't delete \(name) in \(repo): \(reason)"
+        case .changed, .inUse: return "Kept \(name) in \(repo): \(whyNotDeleted(outcome))"
+        case .failed: return "Couldn't delete \(name) in \(repo): \(whyNotDeleted(outcome))"
         }
+    }
+
+    static func whyNotDeleted(_ outcome: BranchDelete.Outcome) -> String {
+        switch outcome {
+        case .deleted: return ""
+        case .changed: return "it changed since it was checked"
+        case .inUse: return "it's checked out"
+        case .failed(let reason): return reason
+        }
+    }
+
+    static func cleanUpLine(_ item: CleanUpItem, outcome: CleanUpOutcome) -> String {
+        let folder = item.folder.map { "the folder \($0.worktree.path.abbreviatingHome)" } ?? ""
+        switch outcome {
+        case .deleted:
+            guard let branch = item.branch else { return "Removed \(folder) from \(item.repoName)" }
+            return deletedBranch(branch, repo: item.repoName, commit: item.tip) + (item.folder.map { " with its folder \($0.worktree.path.abbreviatingHome)" } ?? "")
+        case .changed:
+            return "Kept \(item.branch ?? folder) in \(item.repoName): \(whyNotDeleted(.changed))"
+        case .folderOnly(let reason):
+            return "Removed \(folder) from \(item.repoName), but couldn't delete its branch \(item.branch ?? ""): \(clause(reason))"
+        case .failed(let reason):
+            guard let branch = item.branch else { return "Couldn't remove \(folder) from \(item.repoName): \(clause(reason))" }
+            return "Couldn't delete \(branch) in \(item.repoName): \(clause(reason))"
+        }
+    }
+
+    // A reason written as a sentence of its own, or by git, as the end of another one.
+    private static func clause(_ reason: String) -> String {
+        let text = reason.trimmingCharacters(in: CharacterSet(charactersIn: ".").union(.whitespaces))
+        return text.prefix(1).lowercased() + text.dropFirst()
+    }
+
+    static func cleanUp(_ results: [(item: CleanUpItem, outcome: CleanUpOutcome)]) -> (summary: String, failed: Bool) {
+        let deleted = results.filter { if case .deleted = $0.outcome { return true } else { return false } }.map(\.item)
+        let isPartial = deleted.count < results.count
+        if results.count == 1 { return (cleanUpLine(results[0].item, outcome: results[0].outcome) + ".", isPartial) }
+        let stayed = results.filter { if case .folderOnly = $0.outcome { return true } else { return false } }.compactMap(\.item.branch)
+        let failed = results.filter { if case .failed = $0.outcome { return true } else { return false } }.count
+        let changed = results.filter { $0.outcome == .changed }.count
+
+        let branches = deleted.filter { $0.branch != nil }.count, folders = deleted.filter { $0.folder != nil }.count
+        let gone = [branches > 0 ? BranchCopy.branches(branches) : nil, folders > 0 ? LocalWorkCopy.plural(folders, "folder") : nil].compactMap { $0 }
+        var sentences: [String] = []
+        if !gone.isEmpty { sentences.append("Deleted \(gone.joined(separator: " and ")).") }
+        if changed > 0 { sentences.append("Kept \(changed) that changed.") }
+        if !stayed.isEmpty {
+            let one = stayed.count == 1
+            sentences.append("Removed the \(one ? "folder" : "folders") of \(MoveSummary.names(stayed)), but couldn't delete the \(one ? "branch" : "branches").")
+        }
+        if failed > 0 { sentences.append("Couldn't delete \(failed).") }
+        if failed > 0 || !stayed.isEmpty { sentences.append("See History.") }
+        return (sentences.joined(separator: " "), isPartial)
     }
 
     // The full commit, since a short one can be ambiguous when the branch is made again from it.
@@ -253,6 +305,8 @@ enum ActionSummary {
     static let worktreesNotListed = "its worktrees couldn't be listed"
     static let worktreeStateUnreadable = "couldn't tell whether a worktree is rebasing or bisecting it"
     static let stashesNotListed = "its stashes couldn't be listed"
+    static let commitsNotCounted = "its commits couldn't be counted"
+    static let commitNotSaved = "its last commit couldn't be saved"
     static let gitRefusedDelete = "git couldn't delete it"
 
     static let waitingForSync = "A sync is running, so nothing changed. Try again when it finishes."

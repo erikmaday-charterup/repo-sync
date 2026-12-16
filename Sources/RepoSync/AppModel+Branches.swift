@@ -103,15 +103,13 @@ extension AppModel {
             guard let current = leftovers.first(where: { $0.name == branch.name }), current.tip == branch.tip, current.verdict.isDeletable else {
                 return .changed
             }
-            return await BranchDelete.delete(current, repo: URL(fileURLWithPath: current.repoPath))
+            return await BranchDelete.delete(current.name, tip: current.tip, repo: URL(fileURLWithPath: current.repoPath))
         }
     }
 
     // An excluded or unknown repo lists nothing, so its branches are kept as changed.
     private func freshLeftovers(at path: String) async -> FreshLeftovers {
-        let key = RepoPaths.key(path)
-        guard let repo = repos.first(where: { RepoPaths.key($0.url.path) == key }), !repo.excluded,
-              !exclusions.contains(where: { RepoPaths.key($0) == key }) else { return .listed([]) }
+        guard let repo = syncedRepo(at: path) else { return .listed([]) }
         let entry = await SyncEngine.live(repo)
         guard entry.worktreesListed else { return .unreadable(ActionSummary.worktreesNotListed) }
         guard let stashed = await Stashes.stashedBranches(in: repo.url) else { return .unreadable(ActionSummary.stashesNotListed) }
