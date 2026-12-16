@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   release:
@@ -24,8 +25,19 @@ jobs:
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
 
+      # Not knowing, for whatever reason, means testing.
+      - name: See whether this commit already passed its tests
+        id: tested
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PASSED="$(gh run list --workflow test.yml --commit "$(git rev-parse HEAD)" --event push --status success --json databaseId --jq length || true)"
+          echo "Passing test runs for this commit: ${PASSED:-unknown}"
+          if [ "${PASSED:-0}" -gt 0 ]; then echo "passed=true" >> "$GITHUB_OUTPUT"; fi
+
       - name: Test
-        run: swift test
+        if: steps.tested.outputs.passed != 'true'
+        run: swift test --parallel
 
       - name: Build
         run: scripts/build-app.sh --universal --version "${GITHUB_REF_NAME#v}" --no-install

@@ -33,4 +33,4 @@ jobs:
           /usr/bin/git --version
 
       - name: Test
-        run: swift test
+        run: swift test --parallel
