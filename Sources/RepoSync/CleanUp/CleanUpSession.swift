@@ -59,7 +59,13 @@ struct CleanUpSession {
 
     func asking(about question: CleanUpQuestion, by press: Press, isBusy: Bool, now: Date) -> Step {
         guard !isBusy, !press.isLaterClick, !question.isReading else { return Step(session: self) }
-        return question.isNeeded ? Step(session: showing(question, now: now)) : Step(session: self, deletes: question.items)
+        return question.isNeeded ? Step(session: showing(question, now: now)) : deleting(question.items)
+    }
+
+    private func deleting(_ items: [CleanUpItem]) -> Step {
+        var copy = self
+        copy.ticks = ticks.fixed()
+        return Step(session: copy, deletes: items)
     }
 
     // Deletes only what the question says. When that has changed, the question as it is now takes its place.
@@ -67,7 +73,7 @@ struct CleanUpSession {
         guard !isBusy, let question, !press.isLaterClick else { return Step(session: self) }
         guard hasBeenRead(by: press, now: now) else { return Step(session: self) }
         let current = question.following(ticks, in: items)
-        return current == question ? Step(session: cancelled(), deletes: question.items) : Step(session: showing(current, now: now))
+        return current == question ? cancelled().deleting(question.items) : Step(session: showing(current, now: now))
     }
 
     // A click was made when the mouse went down. Let go of later, it still belongs to what was there then.

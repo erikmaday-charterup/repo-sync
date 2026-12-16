@@ -118,6 +118,27 @@ final class CleanUpEndToEndTests: XCTestCase {
         XCTAssertEqual(reasons(relaunched), ["feature/login-form": .mergedInPullRequest(98)], "the answer was saved")
     }
 
+    // What the window does with the model's rows, from the moment it opens.
+    private func openedTicks(_ model: AppModel) -> CleanUpTicks {
+        CleanUpTicks().reading(model.cleanUpItems, loaded: model.cleanUpLoaded)
+    }
+
+    func testTicksChosenBeforeGitHubsFirstAnswerStartWithThatAnswer() async throws {
+        try daysAgo(3) { try makeSquashedBranch("feature/login-form", number: 98) }
+        let model = try await launchedOffline()
+        let early = openedTicks(model)
+        XCTAssertEqual(early.ticked(in: model.cleanUpItems), [])
+        await sync(model)
+        XCTAssertEqual(model.readyToCleanUp, 1)
+        let answered = early.reading(model.cleanUpItems, loaded: true)
+        XCTAssertEqual(answered.ticked(in: model.cleanUpItems).map(\.branch), ["feature/login-form"])
+
+        try daysAgo(2) { try makeSquashedBranch("fix/nav-focus", number: 99) }
+        await sync(model)
+        XCTAssertEqual(model.readyToCleanUp, 2)
+        XCTAssertEqual(answered.reading(model.cleanUpItems, loaded: true).ticked(in: model.cleanUpItems).map(\.branch), ["feature/login-form"], "fixed from then on")
+    }
+
     func testNothingIsAskedWhileOffline() async throws {
         try makeSquashedBranch("feature/login-form", number: 98)
         world.setOffline(true)

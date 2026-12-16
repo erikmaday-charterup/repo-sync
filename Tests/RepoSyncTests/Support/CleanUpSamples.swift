@@ -14,12 +14,12 @@ extension CleanUpItem {
     static func sample(
         _ branch: String? = "fix/rate-limits", repo: String = "api", path: String? = nil, tip: String = "abc", folder: WorktreeDetails? = nil, missingEntry: WorktreeDetails? = nil,
         reason: CleanUpReason = .mergedInto("main"), startsTicked: Bool = false, unmerged: Int = 0, onlyHere: Int = 0,
-        isUnmergedCounted: Bool = true, isOnlyHereCounted: Bool = true
+        isUnmergedCounted: Bool = true, isOnlyHereCounted: Bool = true, isAnswered: Bool = true
     ) -> CleanUpItem {
         CleanUpItem(
             repoName: repo, repoPath: path ?? "/code/\(repo)", branch: branch, tip: tip, tracking: nil, folder: folder, missingEntry: missingEntry, reason: reason,
             startsTicked: startsTicked, unmergedCommits: unmerged, onlyHereCommits: onlyHere, lastMoved: nil,
-            isUnmergedCounted: isUnmergedCounted, isOnlyHereCounted: isOnlyHereCounted
+            isUnmergedCounted: isUnmergedCounted, isOnlyHereCounted: isOnlyHereCounted, isAnswered: isAnswered
         )
     }
 }

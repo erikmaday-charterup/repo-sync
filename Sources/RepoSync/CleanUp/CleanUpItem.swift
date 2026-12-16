@@ -63,6 +63,8 @@ struct CleanUpItem: Identifiable, Equatable {
     // False when git couldn't count them, and then the count above only stands for some.
     var isUnmergedCounted = true
     var isOnlyHereCounted = true
+    // False until GitHub has answered about this commit.
+    var isAnswered = true
     private(set) var refusal: Refusal?
 
     // A path can't contain a NUL, and a branch name can't start with a slash, so no two items share an id.

@@ -25,6 +25,40 @@ final class CleanUpTicksTests: XCTestCase {
         XCTAssertEqual(branches(second, in: [merged, kept, later]), ["fix/rate-limits"], "a row that arrives later starts unticked")
     }
 
+    // Merged as far as git can tell, with GitHub's answer still to come.
+    private let early = CleanUpItem.sample("fix/rate-limits", isAnswered: false)
+    private let earlyUnmerged = CleanUpItem.sample("spike/new-cache", reason: .notAskedYet, unmerged: 2, onlyHere: 2, isAnswered: false)
+
+    func testTheStartingTicksWaitForGitHubsFirstAnswers() {
+        let waiting = CleanUpTicks().reading([early, earlyUnmerged], loaded: true)
+        XCTAssertEqual(branches(waiting, in: [early, earlyUnmerged]), [])
+        XCTAssertTrue(waiting.startedEmpty, "the note above the list says why nothing is ticked")
+        let still = waiting.reading([early, earlyUnmerged, inUse], loaded: true)
+        XCTAssertEqual(still, waiting, "a branch in use is never asked about")
+
+        let answered = still.reading([merged, earlyUnmerged], loaded: true)
+        XCTAssertEqual(branches(answered, in: [merged, earlyUnmerged]), ["fix/rate-limits"])
+        XCTAssertFalse(answered.startedEmpty)
+        let later = CleanUpItem.sample("chore/typos", startsTicked: true)
+        XCTAssertEqual(branches(answered.reading([merged, later], loaded: true), in: [merged, later]), ["fix/rate-limits"], "fixed from then on")
+    }
+
+    func testAnAnswerThatLeavesNothingToTickEndsTheWait() {
+        let ticks = CleanUpTicks().reading([early], loaded: true).reading([kept], loaded: true).reading([merged], loaded: true)
+        XCTAssertEqual(branches(ticks, in: [merged]), [])
+        XCTAssertEqual(branches(CleanUpTicks().reading([inUse], loaded: true).reading([merged], loaded: true), in: [merged]), [], "nothing was waiting for an answer")
+    }
+
+    func testAnyTickOfThePersonsEndsTheWait() {
+        let items = [early, earlyUnmerged], waiting = CleanUpTicks().reading(items, loaded: true), answered = [merged, earlyUnmerged]
+        let ticked = waiting.toggling([earlyUnmerged.id], in: items)
+        XCTAssertEqual(branches(ticked.reading(answered, loaded: true), in: answered), ["spike/new-cache"])
+        let unticked = ticked.toggling([earlyUnmerged.id], in: items)
+        XCTAssertEqual(branches(unticked.reading(answered, loaded: true), in: answered), [])
+        XCTAssertEqual(branches(waiting.togglingGroup(items).togglingGroup(items).reading(answered, loaded: true), in: answered), [])
+        XCTAssertEqual(branches(waiting.toggling([inUse.id], in: [early, inUse]).reading(answered, loaded: true), in: answered), ["fix/rate-limits"], "that ticked nothing")
+    }
+
     func testARowThatLeavesAndComesBackIsUnticked() {
         let ticks = CleanUpTicks().reading([merged], loaded: true).reading([], loaded: true).reading([merged], loaded: true)
         XCTAssertEqual(branches(ticks, in: [merged]), [])

@@ -32,10 +32,29 @@ struct CleanUpTicks: Equatable {
 
     func reading(_ items: [CleanUpItem], loaded: Bool) -> CleanUpTicks {
         guard loaded else { return self }
-        guard isStarted else { return starting(items) }
+        guard isStarted else { return Self.isWaiting(for: items) ? waiting() : starting(items) }
         let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let kept = ticks.compactMap { id, tick in byID[id].flatMap { tick.holds(for: $0) ? (id, Tick($0)) : nil } }
         return with(Dictionary(uniqueKeysWithValues: kept))
+    }
+
+    // Before GitHub's first answers nothing starts ticked, so the choice is left until they're here.
+    private static func isWaiting(for items: [CleanUpItem]) -> Bool {
+        let asked = items.filter { $0.branch != nil && $0.reason.dependsOnGitHub }
+        return !asked.isEmpty && !asked.contains(where: \.isAnswered)
+    }
+
+    private func waiting() -> CleanUpTicks {
+        var copy = self
+        copy.startedEmpty = true
+        return copy
+    }
+
+    // Once the person has ticked or deleted something, no more ticks are chosen for them.
+    func fixed() -> CleanUpTicks {
+        var copy = self
+        copy.isStarted = true
+        return copy
     }
 
     private func starting(_ items: [CleanUpItem]) -> CleanUpTicks {
@@ -74,7 +93,8 @@ struct CleanUpTicks: Equatable {
     }
 
     private func turningAround(_ items: [CleanUpItem]) -> CleanUpTicks {
-        mark(of: items) == .all ? removing(items) : adding(items)
+        guard !items.isEmpty else { return self }
+        return (mark(of: items) == .all ? removing(items) : adding(items)).fixed()
     }
 
     private func adding(_ items: [CleanUpItem]) -> CleanUpTicks {

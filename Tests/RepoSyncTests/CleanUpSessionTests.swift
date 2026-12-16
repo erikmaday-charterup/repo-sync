@@ -69,6 +69,18 @@ final class CleanUpSessionTests: XCTestCase {
         XCTAssertEqual(asks.session.question?.items, [withFolder])
     }
 
+    func testADeleteEndsTheWaitForTheStartingTicksAndAQuestionAloneDoesnt() {
+        let early = CleanUpItem.sample("fix/rate-limits", isAnswered: false), folder = CleanUpItem.sample("fix/login-form", folder: .sample(), isAnswered: false)
+        let open = session([early, folder])
+        func ticked(_ session: CleanUpSession) -> [CleanUpItem] { session.ticks.reading([merged], loaded: true).ticked(in: [merged]) }
+        XCTAssertEqual(ticked(open.asking(about: CleanUpQuestion(items: [early], isAboutOneRow: true), by: .key, isBusy: false, now: start).session), [])
+        let asks = open.asking(about: CleanUpQuestion(items: [folder], isAboutOneRow: true), by: .key, isBusy: false, now: start).session
+        XCTAssertEqual(ticked(asks.cancelled()), [merged], "nothing was deleted")
+        let step = asks.confirming(by: .key, in: [early, folder], isBusy: false, now: later)
+        XCTAssertEqual(step.deletes, [folder])
+        XCTAssertEqual(ticked(step.session), [])
+    }
+
     func testALaterClickNeitherDeletesNorAsks() {
         for items in [[merged], [withFolder]] {
             for count in [2, 3] {
