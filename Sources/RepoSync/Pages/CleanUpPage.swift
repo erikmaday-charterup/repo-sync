@@ -36,6 +36,7 @@ struct CleanUpPage: View {
         .onChange(of: session.question != nil) { isAsking in isListFocused = !isAsking }
         .onChange(of: session.spokenQuestion(under: list)) { spoken in spoken.map(VoiceOver.announce) }
         .onDisappear { session = session.cancelled() }
+        .background(PressWatch())
     }
 
     private var isBusy: Bool { model.isSyncing || model.isActing }

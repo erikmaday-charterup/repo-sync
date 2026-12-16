@@ -19,7 +19,7 @@ struct CleanUpSession {
         var deletes: [CleanUpItem] = []
     }
 
-    // A click this soon after the question appears or changes was made before anyone could read it.
+    // A press this soon after the question changes was made before anyone could read it, and so was a click this soon after it appears.
     static let readingTime: TimeInterval = 0.5
 
     var ticks = CleanUpTicks()
@@ -29,6 +29,8 @@ struct CleanUpSession {
     var showsInUse = false
     private(set) var question: CleanUpQuestion?
     private var askedAt = Date.distantPast
+    // Nil while the question is as it first was.
+    private var changedAt: Date?
     // The row whose folder is being read before it's asked about.
     private var awaited: String?
 
@@ -63,7 +65,8 @@ struct CleanUpSession {
     // Deletes only what the question says. When that has changed, the question as it is now takes its place.
     func confirming(by press: Press, in items: [CleanUpItem], isBusy: Bool, now: Date) -> Step {
         guard !isBusy, let question, !press.isLaterClick else { return Step(session: self) }
-        guard press == .key || now.timeIntervalSince(askedAt) > Self.readingTime else { return Step(session: self) }
+        let shownAt = press == .key ? changedAt : askedAt
+        guard shownAt.map({ now.timeIntervalSince($0) > Self.readingTime }) ?? true else { return Step(session: self) }
         let current = question.following(ticks, in: items)
         return current == question ? Step(session: cancelled(), deletes: question.items) : Step(session: showing(current, now: now))
     }
@@ -101,6 +104,7 @@ struct CleanUpSession {
         var copy = cancelled()
         copy.question = question
         copy.askedAt = now
+        copy.changedAt = self.question == nil ? nil : now
         return copy
     }
 }

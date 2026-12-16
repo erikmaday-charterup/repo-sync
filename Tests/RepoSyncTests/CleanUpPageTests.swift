@@ -73,7 +73,10 @@ final class CleanUpPageTests: XCTestCase {
         let up = try XCTUnwrap(window.mouse(.leftMouseUp, at: point, modifiers: modifiers))
         let target = try XCTUnwrap(window.target(at: point))
         NSApplication.shared.postEvent(up, atStart: false)
-        target.mouseDown(with: try XCTUnwrap(window.mouse(.leftMouseDown, at: point, modifiers: modifiers)))
+        let down = try XCTUnwrap(window.mouse(.leftMouseDown, at: point, modifiers: modifiers))
+        // Only whatever watches the app's events gets it, since the window isn't on screen.
+        NSApp.sendEvent(down)
+        target.mouseDown(with: down)
         while let left = NSApp.nextEvent(matching: [.leftMouseUp], until: nil, inMode: .default, dequeue: true) { target.mouseUp(with: left) }
         settle()
     }

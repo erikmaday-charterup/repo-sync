@@ -43,7 +43,7 @@ struct CleanUpBar: View {
 
     // VoiceOver's press has its own action, since the app's current event is still whatever the mouse did last.
     private func deleteButton(_ title: String, _ action: @escaping (Press) -> Void) -> some View {
-        Button(title) { action(Press(NSApp.currentEvent)) }.accessibilityAction { action(.key) }
+        Button(title) { Press(NSApp.currentEvent).map(action) }.accessibilityAction { action(.key) }
     }
 
     @ViewBuilder private func notes(_ content: CleanUpBarContent) -> some View {

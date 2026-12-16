@@ -1,6 +1,7 @@
 import AppKit
+import XCTest
 
-// Never put on screen, but says it's visible and key, since views hold clicks and scrolling back until their window is.
+// Never seen on screen, but says it's visible and key, since views hold clicks and scrolling back until their window is.
 final class OffScreenWindow: NSPanel {
     override var isVisible: Bool { true }
     override var isKeyWindow: Bool { true }
@@ -47,15 +48,47 @@ final class OffScreenWindow: NSPanel {
         return (view, event)
     }
 
+    // MARK: Real clicks
+
+    static func skipWithoutADisplay() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty || CGDisplayIsAsleep(CGMainDisplayID()) != 0, "No display is awake, and no click reaches a window then")
+    }
+
+    // SwiftUI runs a button only in a window that's ordered in, so this puts it beyond every display, where no one sees it. It never becomes key.
+    func orderInOffScreen() {
+        let displays = NSScreen.screens.map(\.frame).reduce(NSRect.null) { $0.union($1) }
+        alphaValue = 0.01
+        collectionBehavior = [.transient, .ignoresCycle]
+        setFrameOrigin(NSPoint(x: displays.minX - frame.width - 2000, y: displays.minY - frame.height - 2000))
+        orderFrontRegardless()
+        XCTAssertFalse(NSScreen.screens.contains { $0.frame.intersects(frame) }, "it's on a display")
+        XCTAssertFalse(NSApp.isActive, "it took the focus")
+        XCTAssertNil(NSApp.keyWindow, "it took the keys")
+    }
+
+    // Through the app's own queue, as a mouse's are. AppKit counts 0 clicks on a mouse up that comes long after its mouse down.
+    func click(at point: NSPoint, count: Int = 1, isHeld: Bool = false) throws {
+        let up = try XCTUnwrap(mouse(.leftMouseUp, at: point, clickCount: isHeld ? 0 : count))
+        let moved = try XCTUnwrap(mouse(.mouseMoved, at: point, clickCount: 0))
+        NSApp.postEvent(try XCTUnwrap(mouse(.leftMouseDown, at: point, clickCount: count)), atStart: false)
+        // Posted from the run loop, since a table waits for the mouse up inside its own mouse down. The pointer moves on at once.
+        let release = Timer(timeInterval: 0.05, repeats: false) { _ in [up, moved].forEach { NSApp.postEvent($0, atStart: false) } }
+        RunLoop.main.add(release, forMode: .common)
+        let end = Date().addingTimeInterval(0.15)
+        while let event = NSApp.nextEvent(matching: .any, until: end, inMode: .default, dequeue: true) { NSApp.sendEvent(event) }
+    }
+
     // MARK: What VoiceOver sees
 
     struct Element {
         let role: String?
         let label: String?
         let value: String?
+        // In screen coordinates.
+        let frame: NSRect
         fileprivate let node: NSObject
 
-        // Runs the action as VoiceOver does. No mouse button works off screen.
+        // Runs the action as VoiceOver does.
         @discardableResult
         func press() -> Bool { unsafeBitCast(node, to: (any Pressable).self).accessibilityPerformPress() }
     }
@@ -73,7 +106,8 @@ final class OffScreenWindow: NSPanel {
         func read(_ key: String) -> Any? { node.responds(to: NSSelectorFromString(key)) ? node.value(forKey: key) : nil }
         let children = read("accessibilityChildren") as? [NSObject] ?? []
         let own = Element(
-            role: read("accessibilityRole") as? String, label: read("accessibilityLabel") as? String, value: read("accessibilityValue") as? String, node: node
+            role: read("accessibilityRole") as? String, label: read("accessibilityLabel") as? String, value: read("accessibilityValue") as? String,
+            frame: (read("accessibilityFrame") as? NSValue)?.rectValue ?? .zero, node: node
         )
         return [own] + children.flatMap { Self.elements(under: $0) }
     }
