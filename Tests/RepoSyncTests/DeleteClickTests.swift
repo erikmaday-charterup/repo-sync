@@ -123,6 +123,22 @@ final class DeleteClickTests: XCTestCase {
 
     // MARK: A second click
 
+    // Nothing happening proves little unless the click arrived and the button works.
+    private func assertASecondClickDeletesNothing(at point: NSPoint, isHeld: Bool, file: StaticString = #filePath, line: UInt = #line) throws {
+        try click(point, count: 2, isHeld: isHeld)
+        XCTAssertEqual(PressWatch.Watcher.down?.clicks, 2, "the second click never arrived", file: file, line: line)
+        assertNothingWasDeleted("held: \(isHeld)", file: file, line: line)
+        settle()
+        settle()
+        assertNothingWasDeleted("held: \(isHeld), and a moment later", file: file, line: line)
+    }
+
+    private func assertAClickDeletes(at point: NSPoint, file: StaticString = #filePath, line: UInt = #line) throws {
+        try click(point)
+        XCTAssertNotNil(model.actionResult, "a single click on the same button", file: file, line: line)
+        model.dismissActionResult()
+    }
+
     private func assertNothingWasDeleted(_ message: String, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertFalse(model.isActing, message, file: file, line: line)
         XCTAssertNil(model.actionResult, message, file: file, line: line)
@@ -135,8 +151,8 @@ final class DeleteClickTests: XCTestCase {
             try click(cancel)
             XCTAssertNil(held.session.question)
             XCTAssertTrue(try frame(of: "Delete 2 branches").contains(cancel), "the bar's Delete is under the pointer now")
-            try click(cancel, count: 2, isHeld: isHeld)
-            assertNothingWasDeleted("held: \(isHeld)")
+            try assertASecondClickDeletesNothing(at: cancel, isHeld: isHeld)
+            try assertAClickDeletes(at: cancel)
             window.close()
         }
     }
@@ -150,8 +166,8 @@ final class DeleteClickTests: XCTestCase {
             try click(close)
             XCTAssertNil(model.actionResult)
             XCTAssertTrue(try frame(of: "Delete 2 branches").contains(close), "the bar's Delete is under the pointer now")
-            try click(close, count: 2, isHeld: isHeld)
-            assertNothingWasDeleted("held: \(isHeld)")
+            try assertASecondClickDeletesNothing(at: close, isHeld: isHeld)
+            try assertAClickDeletes(at: close)
             window.close()
         }
     }
@@ -167,23 +183,44 @@ final class DeleteClickTests: XCTestCase {
             // Past the reading time, so only the click itself can stop it.
             settle()
             XCTAssertTrue(try frame(of: "Delete 1 branch and 1 folder").contains(point), "the red Delete is under the pointer now")
-            try click(point, count: 2, isHeld: isHeld)
-            assertNothingWasDeleted("held: \(isHeld)")
+            try assertASecondClickDeletesNothing(at: point, isHeld: isHeld)
             XCTAssertNotNil(held.session.question)
+            try assertAClickDeletes(at: point)
             window.close()
         }
     }
 
-    func testAClickOnTheRedDeleteRightAfterTheQuestionChangedDeletesNothing() throws {
+    private func askAgain(now: Date) {
+        held.session = held.session.asking(about: CleanUpQuestion(items: [withFolder], isAboutOneRow: true), by: .key, isBusy: false, now: now).session
+    }
+
+    func testAClickOnTheRedDeleteBeforeTheQuestionCouldBeReadDeletesNothing() throws {
         try showPage([withFolder], asking: withFolder)
         let delete = try middle(of: "Delete fix/login-form and its folder from web-app")
-        held.session = held.session.asking(about: CleanUpQuestion(items: [withFolder], isAboutOneRow: true), by: .key, isBusy: false, now: Date()).session
+        // Far ahead, so a slow machine can't make the click late enough to count.
+        askAgain(now: Date().addingTimeInterval(3_600))
         try click(delete)
+        XCTAssertEqual(PressWatch.Watcher.down?.clicks, 1, "the click never arrived")
         assertNothingWasDeleted("a first click, but too soon")
+        askAgain(now: .distantPast)
         settle()
+        try assertAClickDeletes(at: delete)
+    }
+
+    func testAPressThatBeganOnTheOldQuestionNeverConfirmsTheNewOne() throws {
+        try showPage([withFolder], asking: withFolder)
+        let delete = try middle(of: "Delete fix/login-form and its folder from web-app")
+        var changed: Date?
+        try window.click(at: delete, for: CleanUpSession.readingTime + 0.3) {
+            self.askAgain(now: Date())
+            changed = Date()
+        }
+        XCTAssertGreaterThan(Date().timeIntervalSince(try XCTUnwrap(changed)), CleanUpSession.readingTime, "let go once the new one could be read")
         settle()
-        try click(delete)
-        XCTAssertNotNil(model.actionResult)
+        assertNothingWasDeleted("it began on the old question")
+        XCTAssertNotNil(held.session.question)
+        settle()
+        try assertAClickDeletes(at: delete)
     }
 
     // MARK: What watches the mouse
@@ -202,10 +239,10 @@ final class DeleteClickTests: XCTestCase {
         try showPage([merged])
         let inWindow = try watcher()
         try click(NSPoint(x: 2, y: 2), count: 2)
-        XCTAssertEqual(PressWatch.Watcher.clicks, 2)
+        XCTAssertEqual(PressWatch.Watcher.down?.clicks, 2)
         window.close()
         XCTAssertNil(inWindow.monitor, "its window is closed, though it's kept for the next time")
-        XCTAssertNil(PressWatch.Watcher.clicks)
+        XCTAssertNil(PressWatch.Watcher.down)
         NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
         XCTAssertNotNil(inWindow.monitor, "its window is open again")
         window.close()

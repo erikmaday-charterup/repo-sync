@@ -10,7 +10,9 @@ final class CleanUpSessionTests: XCTestCase {
 
     private let start = Date(timeIntervalSinceReferenceDate: 0)
     private var later: Date { start.addingTimeInterval(CleanUpSession.readingTime + 0.1) }
-    private let click = Press.click(count: 1)
+    private var click: Press { click(at: later) }
+
+    private func click(_ count: Int = 1, at began: Date) -> Press { .click(count: count, began: began) }
 
     private func session(_ items: [CleanUpItem]) -> CleanUpSession {
         var session = CleanUpSession()
@@ -26,21 +28,34 @@ final class CleanUpSessionTests: XCTestCase {
 
     func testAClickCountsAsTheMouseDownThatBeganItDid() {
         for type in [NSEvent.EventType.leftMouseUp, .leftMouseDown] {
-            XCTAssertEqual(Press(type, began: 1), .click(count: 1))
-            XCTAssertEqual(Press(type, began: 2), .click(count: 2))
-            for unknown in [nil, 0] { XCTAssertNil(Press(type, began: unknown), "no one saw how it began") }
+            for count in [1, 2] { XCTAssertEqual(Press(type, began: MouseDown(clicks: count, at: start)), click(count, at: start)) }
+            for unknown in [nil, MouseDown(clicks: 0, at: start)] { XCTAssertNil(Press(type, began: unknown), "no one saw how it began") }
         }
-        for type in [NSEvent.EventType.keyDown, .keyUp] { XCTAssertEqual(Press(type, began: 2), .key) }
+        for type in [NSEvent.EventType.keyDown, .keyUp] { XCTAssertEqual(Press(type, began: MouseDown(clicks: 2, at: start)), .key) }
     }
 
     func testAnEventThatStartsNoPressIsNone() {
         for type in [NSEvent.EventType.mouseMoved, .leftMouseDragged, .rightMouseUp, .scrollWheel, .applicationDefined, nil] {
-            XCTAssertNil(Press(type, began: 1))
+            XCTAssertNil(Press(type, began: MouseDown(clicks: 1, at: start)))
         }
     }
 
     func testOnlyTheFirstClickOfSeveralCounts() {
-        XCTAssertEqual([Press.click(count: 1), .click(count: 2), .click(count: 3), .key].map(\.isLaterClick), [false, true, true, false])
+        let presses = [click(1, at: start), click(2, at: start), click(3, at: start), .key]
+        XCTAssertEqual(presses.map(\.isLaterClick), [false, true, true, false])
+        XCTAssertEqual(presses.map(\.isFirstClick), [true, false, false, false])
+    }
+
+    func testAMouseDownIsTimedFromItsEventNotFromWhenItWasSeen() throws {
+        func down(at timestamp: TimeInterval) throws -> MouseDown {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: timestamp, windowNumber: 0, context: nil, eventNumber: 0,
+                clickCount: 2, pressure: 1
+            ))
+            return MouseDown(event, now: later, uptime: 100)
+        }
+        XCTAssertEqual(try down(at: 98), MouseDown(clicks: 2, at: later.addingTimeInterval(-2)), "it waited in the queue")
+        XCTAssertEqual(try down(at: 101), MouseDown(clicks: 2, at: later), "never ahead of now")
     }
 
     // MARK: Asking
@@ -57,7 +72,7 @@ final class CleanUpSessionTests: XCTestCase {
     func testALaterClickNeitherDeletesNorAsks() {
         for items in [[merged], [withFolder]] {
             for count in [2, 3] {
-                let step = session(items).asking(about: CleanUpQuestion(items: items), by: .click(count: count), isBusy: false, now: later)
+                let step = session(items).asking(about: CleanUpQuestion(items: items), by: click(count, at: later), isBusy: false, now: later)
                 XCTAssertEqual(step.deletes, [])
                 XCTAssertNil(step.session.question)
             }
@@ -76,7 +91,7 @@ final class CleanUpSessionTests: XCTestCase {
     func testTheSecondClickOnCancelDeletesNothing() {
         let closed = asked([merged, withFolder]).cancelled()
         XCTAssertNil(closed.question)
-        XCTAssertEqual(closed.asking(about: CleanUpQuestion(items: [merged]), by: .click(count: 2), isBusy: false, now: later).deletes, [])
+        XCTAssertEqual(closed.asking(about: CleanUpQuestion(items: [merged]), by: click(2, at: later), isBusy: false, now: later).deletes, [])
     }
 
     // MARK: Confirming
@@ -89,7 +104,7 @@ final class CleanUpSessionTests: XCTestCase {
 
     func testALaterClickNeverConfirmsHoweverLongTheQuestionWasOpen() {
         for count in [2, 3] {
-            let step = asked([withFolder]).confirming(by: .click(count: count), in: [withFolder], isBusy: false, now: start.addingTimeInterval(60))
+            let step = asked([withFolder]).confirming(by: click(count, at: later), in: [withFolder], isBusy: false, now: start.addingTimeInterval(60))
             XCTAssertEqual(step.deletes, [])
             XCTAssertNotNil(step.session.question)
         }
@@ -97,14 +112,20 @@ final class CleanUpSessionTests: XCTestCase {
 
     func testAPressRightAfterTheQuestionAppearsOrChangesIsNotForItUnlessAKeyOpenedIt() {
         let items = [merged, withFolder]
-        XCTAssertEqual(asked(items).confirming(by: click, in: items, isBusy: false, now: start.addingTimeInterval(0.1)).deletes, [])
+        let long = start.addingTimeInterval(60)
+        for began in [-1, 0, 0.1, CleanUpSession.readingTime] {
+            let press = click(at: start.addingTimeInterval(began))
+            XCTAssertEqual(asked(items).confirming(by: press, in: items, isBusy: false, now: long).deletes, [], "down at \(began), let go much later")
+        }
+        XCTAssertEqual(asked(items).confirming(by: click(at: later), in: items, isBusy: false, now: long).deletes, items)
         XCTAssertEqual(asked(items).confirming(by: .key, in: items, isBusy: false, now: start).deletes, items)
 
         let changed = asked(items).following([withFolder], now: later)
         XCTAssertEqual(changed.question?.items, [withFolder])
-        for press in [click, .key] {
-            XCTAssertEqual(changed.confirming(by: press, in: [withFolder], isBusy: false, now: later.addingTimeInterval(0.1)).deletes, [])
-            XCTAssertEqual(changed.confirming(by: press, in: [withFolder], isBusy: false, now: later.addingTimeInterval(1)).deletes, [withFolder])
+        let soon = later.addingTimeInterval(0.1), read = later.addingTimeInterval(1)
+        for (early, late) in [(click(at: soon), click(at: read)), (.key, .key)] {
+            XCTAssertEqual(changed.confirming(by: early, in: [withFolder], isBusy: false, now: soon).deletes, [])
+            XCTAssertEqual(changed.confirming(by: late, in: [withFolder], isBusy: false, now: read).deletes, [withFolder])
         }
 
         let closedAndAskedAgain = changed.cancelled().asking(about: CleanUpQuestion(items: [withFolder]), by: .key, isBusy: false, now: later).session

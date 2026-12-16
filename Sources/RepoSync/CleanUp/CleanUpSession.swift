@@ -65,10 +65,17 @@ struct CleanUpSession {
     // Deletes only what the question says. When that has changed, the question as it is now takes its place.
     func confirming(by press: Press, in items: [CleanUpItem], isBusy: Bool, now: Date) -> Step {
         guard !isBusy, let question, !press.isLaterClick else { return Step(session: self) }
-        let shownAt = press == .key ? changedAt : askedAt
-        guard shownAt.map({ now.timeIntervalSince($0) > Self.readingTime }) ?? true else { return Step(session: self) }
+        guard hasBeenRead(by: press, now: now) else { return Step(session: self) }
         let current = question.following(ticks, in: items)
         return current == question ? Step(session: cancelled(), deletes: question.items) : Step(session: showing(current, now: now))
+    }
+
+    // A click was made when the mouse went down. Let go of later, it still belongs to what was there then.
+    private func hasBeenRead(by press: Press, now: Date) -> Bool {
+        switch press {
+        case .click(_, let began): return began.timeIntervalSince(askedAt) > Self.readingTime
+        case .key: return changedAt.map { now.timeIntervalSince($0) > Self.readingTime } ?? true
+        }
     }
 
     func following(_ items: [CleanUpItem], now: Date) -> CleanUpSession {

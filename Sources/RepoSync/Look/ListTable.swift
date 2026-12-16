@@ -259,7 +259,7 @@ struct RowClick: NSViewRepresentable {
 
         @objc private func clicked(_ table: NSTableView) {
             action.map { _ = NSApp.sendAction($0, to: target, from: table) }
-            guard let event = NSApp.currentEvent, Press(event) == .click(count: 1), event.modifierFlags.isDisjoint(with: Self.notPlain),
+            guard let event = NSApp.currentEvent, Press(event)?.isFirstClick == true, event.modifierFlags.isDisjoint(with: Self.notPlain),
                   table.clickedRow >= 0 else { return }
             table.rowView(atRow: table.clickedRow, makeIfNecessary: false).flatMap(Self.finder)?.action?()
         }

@@ -67,14 +67,15 @@ final class OffScreenWindow: NSPanel {
     }
 
     // Through the app's own queue, as a mouse's are. AppKit counts 0 clicks on a mouse up that comes long after its mouse down.
-    func click(at point: NSPoint, count: Int = 1, isHeld: Bool = false) throws {
+    func click(at point: NSPoint, count: Int = 1, isHeld: Bool = false, for seconds: TimeInterval = 0.05, whileDown: @escaping () -> Void = {}) throws {
         let up = try XCTUnwrap(mouse(.leftMouseUp, at: point, clickCount: isHeld ? 0 : count))
         let moved = try XCTUnwrap(mouse(.mouseMoved, at: point, clickCount: 0))
         NSApp.postEvent(try XCTUnwrap(mouse(.leftMouseDown, at: point, clickCount: count)), atStart: false)
         // Posted from the run loop, since a table waits for the mouse up inside its own mouse down. The pointer moves on at once.
-        let release = Timer(timeInterval: 0.05, repeats: false) { _ in [up, moved].forEach { NSApp.postEvent($0, atStart: false) } }
-        RunLoop.main.add(release, forMode: .common)
-        let end = Date().addingTimeInterval(0.15)
+        let change = Timer(timeInterval: 0.02, repeats: false) { _ in whileDown() }
+        let release = Timer(timeInterval: seconds, repeats: false) { _ in [up, moved].forEach { NSApp.postEvent($0, atStart: false) } }
+        [change, release].forEach { RunLoop.main.add($0, forMode: .common) }
+        let end = Date().addingTimeInterval(seconds + 0.1)
         while let event = NSApp.nextEvent(matching: .any, until: end, inMode: .default, dequeue: true) { NSApp.sendEvent(event) }
     }
 
