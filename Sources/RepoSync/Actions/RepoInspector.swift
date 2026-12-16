@@ -93,8 +93,26 @@ enum RepoInspector {
     private static let filesPerCall = 500
 
     // Files flagged `--skip-worktree` or `--assume-unchanged` that differ from the index all the same. One that isn't on disk was left out by a sparse checkout.
-    static func hiddenEdits(in folder: URL) async -> (files: [ChangedFile], failure: String?) {
-        let listing = await Git.run(["ls-files", "-v", "-s", "-z"], in: folder, timeout: 30)
+    // `options` go before git's command, for a repo that has to be read with care.
+    static func hiddenEdits(
+        in folder: URL, options: [String] = [], until deadline: Date = .distantFuture
+    ) async -> (files: [ChangedFile], failure: String?) {
+        func git(_ arguments: [String], timeout: TimeInterval) async -> CommandResult {
+            await Git.run(options + arguments, in: folder, timeout: max(0, min(timeout, deadline.timeIntervalSinceNow)))
+        }
+        func differing(_ files: [FlaggedFile], filters: [String]) async -> (files: [FlaggedFile], failure: String?) {
+            var found: [FlaggedFile] = []
+            for start in stride(from: 0, to: files.count, by: filesPerCall) {
+                let batch = files[start..<min(start + filesPerCall, files.count)]
+                let hashes = await git(["hash-object"] + filters + ["--"] + batch.map(\.path), timeout: 30)
+                let onDisk = hashes.stdout.split(separator: "\n")
+                guard hashes.ok, onDisk.count == batch.count else { return ([], failureMessage(hashes)) }
+                found += zip(batch, onDisk).filter { $0.blob != $1 }.map(\.0)
+            }
+            return (found, nil)
+        }
+
+        let listing = await git(["ls-files", "-v", "-s", "-z"], timeout: 30)
         guard listing.ok else { return ([], failureMessage(listing)) }
         var files: [FlaggedFile] = [], edits: [String] = []
         for flagged in listing.stdout.split(separator: "\0").compactMap({ Self.flaggedFile($0) }) {
@@ -108,7 +126,7 @@ enum RepoInspector {
             case S_IFREG where flagged.mode != linkMode:
                 files.append(flagged)
             case S_IFLNK where flagged.mode == linkMode:
-                let saved = await Git.run(["cat-file", "blob", flagged.blob], in: folder, timeout: 10)
+                let saved = await git(["cat-file", "blob", flagged.blob], timeout: 10)
                 guard saved.ok else { return ([], failureMessage(saved)) }
                 guard let target = try? FileManager.default.destinationOfSymbolicLink(atPath: full) else { return ([], "Couldn't read \(flagged.path)") }
                 if target != saved.stdout { edits.append(flagged.path) }
@@ -116,25 +134,13 @@ enum RepoInspector {
                 edits.append(flagged.path)
             }
         }
-        // As the path's filters would store it, or byte for byte when the index holds line endings those filters would change.
-        for options in [[], ["--no-filters"]] {
-            let differing = await Self.differing(files, options: options, in: folder)
-            if let failure = differing.failure { return ([], failure) }
-            files = differing.files
+        // Byte for byte first, since a path's filters can be programs the repo's settings name, then as those filters would store it.
+        for filters in [["--no-filters"], []] {
+            let result = await differing(files, filters: filters)
+            if let failure = result.failure { return ([], failure) }
+            files = result.files
         }
         return ((edits + files.map(\.path)).map { ChangedFile(status: edited, path: $0) }, nil)
-    }
-
-    private static func differing(_ files: [FlaggedFile], options: [String], in folder: URL) async -> (files: [FlaggedFile], failure: String?) {
-        var found: [FlaggedFile] = []
-        for start in stride(from: 0, to: files.count, by: filesPerCall) {
-            let batch = files[start..<min(start + filesPerCall, files.count)]
-            let hashes = await Git.run(["hash-object"] + options + ["--"] + batch.map(\.path), in: folder, timeout: 30)
-            let onDisk = hashes.stdout.split(separator: "\n")
-            guard hashes.ok, onDisk.count == batch.count else { return ([], failureMessage(hashes)) }
-            found += zip(batch, onDisk).filter { $0.blob != $1 }.map(\.0)
-        }
-        return (found, nil)
     }
 
     // "S 100644 <blob> 0<tab>path". A lowercase letter is `--assume-unchanged`. Submodules are told about on their own.

@@ -325,6 +325,9 @@ enum NestedRepos {
         if repo.kind == .checkout {
             guard let changes = await read(["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"]) else { return unsure }
             if !changes.isEmpty { return work }
+            let hidden = await RepoInspector.hiddenEdits(in: repo.place, options: here, until: deadline)
+            if hidden.failure != nil { return unsure }
+            if !hidden.files.isEmpty { return work }
         }
         guard let stash = await read(["for-each-ref", "--count=1", "refs/stash"]) else { return unsure }
         if !stash.isEmpty { return work }

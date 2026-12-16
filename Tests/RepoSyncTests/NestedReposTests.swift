@@ -3,6 +3,7 @@ import XCTest
 
 final class NestedReposTests: XCTestCase {
     private static let hidden = ".claude"
+    private static let tracked = "settings.txt"
 
     private var sandbox: TestRepos!
     private var repo: URL!
@@ -102,6 +103,41 @@ final class NestedReposTests: XCTestCase {
         try write("draft", to: nested.appendingPathComponent("notes.txt"))
         let found = await check()
         XCTAssertEqual(found, .work(".claude/deep/api"))
+    }
+
+    // A clean clone with one file, which the remote has too.
+    private func nestedCloneWithAFile() throws -> (nested: URL, file: URL) {
+        let nested = try nestedClone(".claude/api"), file = nested.appendingPathComponent(Self.tracked)
+        try write("line\n", to: file)
+        try sandbox.git(["add", Self.tracked], in: nested)
+        try sandbox.git(["commit", "-q", "-m", "file"], in: nested)
+        try sandbox.git(["push", "-q", "origin", "main"], in: nested)
+        return (nested, file)
+    }
+
+    func testAnEditHiddenFromGitStatusIsWork() async throws {
+        let (nested, file) = try nestedCloneWithAFile()
+        for flag in ["skip-worktree", "assume-unchanged"] {
+            try sandbox.git(["update-index", "--\(flag)", Self.tracked], in: nested)
+            let unedited = await check()
+            XCTAssertEqual(unedited, .none, flag)
+
+            try write("mine\n", to: file)
+            XCTAssertEqual(try sandbox.git(["status", "--porcelain"], in: nested), "", flag)
+            let edited = await check()
+            XCTAssertEqual(edited, .work(".claude/api"), flag)
+
+            try write("line\n", to: file)
+            try sandbox.git(["update-index", "--no-\(flag)", Self.tracked], in: nested)
+        }
+    }
+
+    func testAFlaggedFileThatCantBeReadIsUnsure() async throws {
+        let (nested, file) = try nestedCloneWithAFile()
+        try sandbox.git(["update-index", "--skip-worktree", Self.tracked], in: nested)
+        try makeUnreadable(file)
+        let found = await check()
+        XCTAssertEqual(found, .unsure)
     }
 
     func testAStashIsWork() async throws {
@@ -429,6 +465,17 @@ final class NestedReposTests: XCTestCase {
         let nested = try nestedClone(".claude/api")
         let ran = sandbox.root.appendingPathComponent("ran")
         try sandbox.git(["config", "core.fsmonitor", "touch '\(ran.path)'; false"], in: nested)
+        let found = await check()
+        XCTAssertEqual(found, .none)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ran.path))
+    }
+
+    func testAnUneditedFlaggedFileRunsNoFilterAFoundReposSettingsName() async throws {
+        let (nested, _) = try nestedCloneWithAFile()
+        let ran = sandbox.root.appendingPathComponent("ran")
+        try sandbox.git(["update-index", "--skip-worktree", Self.tracked], in: nested)
+        try sandbox.git(["config", "filter.mine.clean", "touch '\(ran.path)'; cat"], in: nested)
+        try write("* filter=mine\n", to: nested.appendingPathComponent(".git/info/attributes"))
         let found = await check()
         XCTAssertEqual(found, .none)
         XCTAssertFalse(FileManager.default.fileExists(atPath: ran.path))

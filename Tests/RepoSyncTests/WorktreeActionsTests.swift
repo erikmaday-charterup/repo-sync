@@ -711,6 +711,12 @@ final class WorktreeActionsTests: XCTestCase {
         XCTAssertNotNil(found.readError)
     }
 
+    func testLookingForHiddenEditsStopsWhenTheTimeIsUp() async throws {
+        let (_, folder) = try await makeWorktreeWithFiles()
+        let found = await RepoInspector.hiddenEdits(in: folder, until: Date())
+        XCTAssertEqual(found.failure, "Timed out")
+    }
+
     func testLookingForHiddenEditsIsOneCallWhenNothingIsFlagged() async throws {
         let (_, folder) = try await makeWorktreeWithFiles()
         let trace = try GitTrace(in: sandbox.root)
