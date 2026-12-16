@@ -33,6 +33,7 @@ enum HistoryCopy {
     static let emptyTitle = "Nothing synced yet"
     static let openLog = "Open log"
     static let nothingNew = "Nothing new"
+    static let putBranchBack = "Put branch back"
     private static let namesShown = 2
     private static let minute = 60
 
@@ -181,9 +182,11 @@ private struct TimeCell: View {
 }
 
 private struct ActionRow: View {
+    @EnvironmentObject private var model: AppModel
     let run: ActionRun
 
     var body: some View {
+        let deleted = run.branchToPutBack()
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             TimeCell(date: run.started)
             HStack(alignment: .firstTextBaseline, spacing: 7) {
@@ -194,7 +197,20 @@ private struct ActionRow: View {
         }
         .padding(.horizontal, Metric.menuInset)
         .padding(.vertical, 6)
+        .contentShape(Rectangle())
+        .contextMenu {
+            if let deleted { putBackButton(deleted).disabled(isBusy) }
+        }
         .accessibilityElement(children: .combine)
+        .accessibilityActions {
+            if let deleted, !isBusy { putBackButton(deleted) }
+        }
+    }
+
+    private var isBusy: Bool { model.isSyncing || model.isActing }
+
+    private func putBackButton(_ deleted: DeletedBranch) -> some View {
+        Button(HistoryCopy.putBranchBack) { model.putBack([deleted]) }
     }
 }
 

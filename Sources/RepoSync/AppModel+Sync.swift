@@ -241,6 +241,7 @@ extension AppModel {
         announce(news)
         await loadLive()
         await askAboutBranches()
+        await expireDeletedBranches()
     }
 
     // In a task of its own, so going to sleep cancels the pulls and never the rest of the sync.

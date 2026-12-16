@@ -189,6 +189,97 @@ final class ActionHistoryTests: XCTestCase {
         XCTAssertFalse(loaded[0].failed)
     }
 
+    // What 1.2.0's own encoder writes.
+    func testAFileFrom120StillLoads() throws {
+        let url = try tempDir().appendingPathComponent("actions.json")
+        let written = """
+        [{"started":819072729.786965,"summary":"Deleted fix\\/rate-limits in api","id":"092862F2-AFA1-4F2D-914D-EDA157A10681","failed":false},\
+        {"started":819072729.786969,"summary":"Plain","id":"E07475D8-0FB7-414E-98B0-03428CD0B243","failed":true}]
+        """
+        try Data(written.utf8).write(to: url)
+        let loaded = ActionHistoryStore(url: url).load()
+        XCTAssertEqual(loaded.map(\.summary), ["Deleted fix/rate-limits in api", "Plain"])
+        XCTAssertEqual(loaded.map(\.failed), [false, true])
+        XCTAssertEqual(loaded.map(\.deleted), [nil, nil])
+    }
+
+    private func deletedRun(_ deleted: Date, remote: String? = "origin") -> ActionRun {
+        ActionRun(started: deleted, summary: "Deleted fix/rate-limits in api (was a1b2c3d)", deleted: DeletedBranch(
+            repoPath: "/Users/me/Code/api", repoName: "api", branch: "fix/rate-limits", tip: String(repeating: "a", count: 40),
+            ref: "refs/repo-sync/deleted/1797000000-abcd1234/fix/rate-limits", remote: remote, merge: remote.map { _ in "refs/heads/fix/rate-limits" },
+            deleted: deleted
+        ))
+    }
+
+    func testADeletedBranchRoundTrips() throws {
+        let store = ActionHistoryStore(url: try tempDir().appendingPathComponent("actions.json"))
+        let runs = [deletedRun(Date(timeIntervalSince1970: 1_797_000_000)), deletedRun(Date(timeIntervalSince1970: 1_796_000_000), remote: nil), action(0)]
+        store.save(runs)
+        XCTAssertEqual(store.load(), runs)
+    }
+
+    // How 1.2.0 decodes a line of actions.json, copied from `git show v1.2.0:Sources/RepoSync/Actions/ActionHistory.swift`.
+    private struct ActionRun120: Decodable {
+        let id: UUID
+        let started: Date
+        let summary: String
+        let failed: Bool
+
+        private enum CodingKeys: String, CodingKey {
+            case id, started, summary, failed
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(UUID.self, forKey: .id)
+            started = try container.decode(Date.self, forKey: .started)
+            summary = try container.decode(String.self, forKey: .summary)
+            failed = try container.decodeIfPresent(Bool.self, forKey: .failed) ?? false
+        }
+    }
+
+    func test120LoadsAFileWithADeletedBranchInIt() throws {
+        let url = try tempDir().appendingPathComponent("actions.json")
+        let runs = [deletedRun(Date(timeIntervalSince1970: 1_797_000_000)), action(0)]
+        ActionHistoryStore(url: url).save(runs)
+        let read = try JSONDecoder().decode([ActionRun120].self, from: Data(contentsOf: url))
+        XCTAssertEqual(read.map(\.id), runs.map(\.id))
+        XCTAssertEqual(read.map(\.started), runs.map(\.started))
+        XCTAssertEqual(read.map(\.summary), runs.map(\.summary))
+    }
+
+    func testABranchIsOfferedForThirtyDaysWhileItsRepoIsThere() {
+        let deleted = Date(timeIntervalSince1970: 1_797_000_000), run = deletedRun(deleted)
+        func offered(after seconds: TimeInterval, _ run: ActionRun, folderExists: Bool = true) -> Bool {
+            run.branchToPutBack(now: deleted.addingTimeInterval(seconds), folderExists: { $0.path == "/Users/me/Code/api" && folderExists }) != nil
+        }
+        XCTAssertTrue(offered(after: 0, run))
+        XCTAssertTrue(offered(after: DeletedBranches.keptFor - 1, run))
+        XCTAssertFalse(offered(after: DeletedBranches.keptFor, run))
+        XCTAssertFalse(offered(after: 0, run, folderExists: false))
+        XCTAssertFalse(offered(after: 0, action(0)))
+    }
+
+    func testThePutBackSummaries() {
+        func summary(_ results: [(String, DeletedBranches.PutBack)]) -> [String] {
+            let (text, failed) = ActionSummary.putBack(results.map { (branch: $0.0, repo: "api", result: $0.1) })
+            return [text, failed ? "failed" : "fine"]
+        }
+        XCTAssertEqual(summary([("fix/nav-focus", .done)]), ["Put fix/nav-focus back in api.", "fine"])
+        XCTAssertEqual(summary([("fix/nav-focus", .nameTaken)]), ["Couldn't put fix/nav-focus back in api: a branch with that name is already there.", "failed"])
+        XCTAssertEqual(summary([("fix/nav-focus", .gone)]), ["Couldn't put fix/nav-focus back in api: its saved commit is gone.", "failed"])
+        XCTAssertEqual(
+            summary([("feature", .failed(ActionSummary.branchInTheWay("feature/x")))]),
+            ["Couldn't put feature back in api: the branch feature/x is in the way.", "failed"]
+        )
+        XCTAssertEqual(summary([("a", .done), ("b", .done), ("c", .done)]), ["Put 3 branches back.", "fine"])
+        XCTAssertEqual(
+            summary([("a", .done), ("b", .gone), ("c", .done)]), ["Put 2 branches back. Couldn't put b back in api: its saved commit is gone.", "failed"]
+        )
+        XCTAssertEqual(summary([("a", .done), ("b", .gone), ("c", .nameTaken)]), ["Put 1 branch back. Couldn't put back 2; Repo Sync's log says why.", "failed"])
+        XCTAssertEqual(summary([("b", .gone), ("c", .nameTaken)]), ["Couldn't put back 2 branches; Repo Sync's log says why.", "failed"])
+    }
+
     func testUnreadableFileLoadsEmpty() throws {
         let url = try tempDir().appendingPathComponent("actions.json")
         try Data("not json".utf8).write(to: url)

@@ -5,20 +5,29 @@ struct ActionRun: Codable, Identifiable, Equatable {
     let started: Date
     let summary: String
     var failed = false
+    var deleted: DeletedBranch? = nil
 }
 
 extension ActionRun {
     private enum CodingKeys: String, CodingKey {
-        case id, started, summary, failed
+        case id, started, summary, failed, deleted
     }
 
-    // actions.json files written before the failure flag existed still load.
+    // actions.json files written before the failure flag or deleted branches existed still load.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
         started = try container.decode(Date.self, forKey: .started)
         summary = try container.decode(String.self, forKey: .summary)
         failed = try container.decodeIfPresent(Bool.self, forKey: .failed) ?? false
+        deleted = try container.decodeIfPresent(DeletedBranch.self, forKey: .deleted)
+    }
+
+    // Nil once its saved commit is due to go, or while its repo's folder isn't there.
+    func branchToPutBack(now: Date = Date(), folderExists: (URL) -> Bool = CloneStep.directoryExists) -> DeletedBranch? {
+        guard let deleted, now.timeIntervalSince(deleted.deleted) < DeletedBranches.keptFor,
+              folderExists(URL(fileURLWithPath: deleted.repoPath)) else { return nil }
+        return deleted
     }
 }
 
@@ -196,6 +205,40 @@ enum ActionSummary {
         }
     }
 
+    static func putBack(_ results: [(branch: String, repo: String, result: DeletedBranches.PutBack)]) -> (summary: String, failed: Bool) {
+        let done = results.filter { $0.result == .done }, kept = results.filter { $0.result != .done }
+        if results.count == 1, let only = done.first { return ("Put \(only.branch) back in \(only.repo).", false) }
+        let putBack = done.isEmpty ? [] : ["Put \(BranchCopy.branches(done.count)) back."]
+        if kept.count == 1, let line = notPutBack(kept[0].branch, repo: kept[0].repo, result: kept[0].result) {
+            return ((putBack + [line + "."]).joined(separator: " "), true)
+        }
+        guard !kept.isEmpty else { return (putBack.joined(), false) }
+        let count = done.isEmpty ? BranchCopy.branches(kept.count) : "\(kept.count)"
+        return ((putBack + ["Couldn't put back \(count); Repo Sync's log says why."]).joined(separator: " "), true)
+    }
+
+    // Nil for one that is back.
+    static func notPutBack(_ branch: String, repo: String, result: DeletedBranches.PutBack) -> String? {
+        let reason: String
+        switch result {
+        case .done: return nil
+        case .nameTaken: reason = "a branch with that name is already there"
+        case .gone: reason = "its saved commit is gone"
+        case .failed(let why): reason = why
+        }
+        return "Couldn't put \(branch) back in \(repo): \(reason)"
+    }
+
+    static func branchInTheWay(_ name: String) -> String { "the branch \(name) is in the way" }
+
+    static func savedCommitNotDropped(repo: String, reason: String) -> String {
+        "Couldn't drop an old deleted branch's commit in \(repo): \(reason)"
+    }
+
+    static let repoFolderMissing = "its folder is missing"
+    static let savedCommitUnreadable = "git couldn't read its saved commit"
+    static let branchesNotListed = "its repo's branches couldn't be listed"
+    static let gitRefusedPutBack = "git couldn't make the branch again"
     static let worktreesNotListed = "its worktrees couldn't be listed"
     static let worktreeStateUnreadable = "couldn't tell whether a worktree is rebasing or bisecting it"
     static let stashesNotListed = "its stashes couldn't be listed"

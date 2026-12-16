@@ -80,7 +80,7 @@ enum BranchCopy {
         "\(count) merged \(count == 1 ? "branch" : "branches")"
     }
 
-    private static func branches(_ count: Int) -> String {
+    static func branches(_ count: Int) -> String {
         "\(count) \(count == 1 ? "branch" : "branches")"
     }
 

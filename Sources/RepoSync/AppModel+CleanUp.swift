@@ -127,6 +127,43 @@ extension AppModel {
         }
     }
 
+    // MARK: Deleted branches
+
+    @discardableResult
+    func putBack(_ branches: [DeletedBranch]) -> Task<Void, Never>? {
+        guard !branches.isEmpty else { return nil }
+        return runAction(total: branches.count) { [self] in
+            var results: [(branch: String, repo: String, result: DeletedBranches.PutBack)] = []
+            for branch in branches {
+                let result = await DeletedBranches.putBack(branch)
+                if result == .done { stopOffering(branch) }
+                if let line = ActionSummary.notPutBack(branch.branch, repo: branch.repoName, result: result) { log(line) }
+                results.append((branch.branch, branch.repoName, result))
+                advanceActionProgress(done: results.count, total: branches.count)
+            }
+            return ActionSummary.putBack(results)
+        }
+    }
+
+    private func stopOffering(_ branch: DeletedBranch) {
+        actionHistory = actionHistory.map { run in
+            guard run.deleted == branch else { return run }
+            var used = run
+            used.deleted = nil
+            return used
+        }
+        actionHistoryStore.save(actionHistory)
+    }
+
+    // What fails is only logged, since the next sync tries it again.
+    func expireDeletedBranches(now: Date = Date()) async {
+        let synced = repos.filter { !$0.excluded && !RepoPaths.contains(exclusions, $0.url.path) }
+        let failures = await concurrentMap(synced, limit: Self.inspectionConcurrency) { repo in
+            await DeletedBranches.expire(in: repo.url, now: now).map { ActionSummary.savedCommitNotDropped(repo: repo.name, reason: $0) }
+        }
+        failures.compactMap { $0 }.forEach(log)
+    }
+
     // MARK: Asking GitHub
 
     private struct BranchAsk {

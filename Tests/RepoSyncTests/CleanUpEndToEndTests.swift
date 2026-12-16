@@ -582,6 +582,184 @@ final class CleanUpEndToEndTests: XCTestCase {
         XCTAssertEqual(model.cleanUpItems.map(\.branch), ["fix/nav-focus", "fix/rate-limits"])
     }
 
+    // MARK: Putting branches back
+
+    // Deleted and written into History, as the page will.
+    private func deleteKeeping(_ branch: String, in clone: URL? = nil, daysAgo days: Double = 0, _ model: AppModel) async throws -> DeletedBranch {
+        let clone = clone ?? api!
+        let tip = try world.git(["rev-parse", branch], in: clone)
+        let found = await DeletedBranches.keep(
+            branch: branch, tip: tip, repoName: "api", repo: clone, now: Date().addingTimeInterval(-days * 86_400)
+        )
+        let kept = try XCTUnwrap(found)
+        try world.git(["branch", "-q", "-D", branch], in: clone)
+        model.recordAction(ActionRun(started: kept.deleted, summary: ActionSummary.deletedBranch(branch, repo: "api", commit: tip), deleted: kept))
+        return kept
+    }
+
+    private func branches(in clone: URL? = nil) throws -> Set<String> {
+        Set(try world.git(["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"], in: clone ?? api).split(separator: "\n").map(String.init))
+    }
+
+    private func hiddenRefs(in clone: URL? = nil) throws -> [String] {
+        try world.git(["for-each-ref", "--format=%(refname)", "refs/repo-sync"], in: clone ?? api).split(separator: "\n").map(String.init)
+    }
+
+    private func offered(_ model: AppModel) -> [String] {
+        model.actionHistory.compactMap { $0.branchToPutBack()?.ref }
+    }
+
+    private func savedHistory() -> [ActionRun] {
+        ActionHistoryStore(url: world.support.appendingPathComponent("actions.json")).load()
+    }
+
+    func testHistoryPutsABranchBackOnce() async throws {
+        let tip = try makeBranch("fix/rate-limits", files: ["limits.txt"])
+        let model = try await launchedOffline()
+        let kept = try await deleteKeeping("fix/rate-limits", model)
+        await model.loadLive()
+        XCTAssertEqual(model.cleanUpItems, [])
+        XCTAssertEqual(offered(model), [kept.ref])
+
+        await model.putBack([kept])?.value
+        XCTAssertEqual(try world.git(["rev-parse", "fix/rate-limits"], in: api), tip)
+        XCTAssertEqual(try hiddenRefs(), [])
+        XCTAssertEqual(model.actionResult, "Put fix/rate-limits back in api.")
+        XCTAssertFalse(model.actionResultFailed)
+        XCTAssertEqual(model.cleanUpItems.map(\.branch), ["fix/rate-limits"])
+        XCTAssertEqual(model.actionHistory.map(\.summary), ["Put fix/rate-limits back in api.", ActionSummary.deletedBranch("fix/rate-limits", repo: "api", commit: tip)])
+        XCTAssertEqual(offered(model), [])
+        XCTAssertEqual(savedHistory(), model.actionHistory)
+    }
+
+    func testTheBranchThatComesBackIsTheOneInItsOwnFolder() async throws {
+        let other = try world.clone("acme-web", "api", into: "Work")
+        try makeBranch("fix/rate-limits", files: ["limits.txt"])
+        let otherTip = try makeBranch("fix/rate-limits", files: ["other.txt"], in: other)
+        let model = try await launchedOffline()
+        let here = try await deleteKeeping("fix/rate-limits", model)
+        let there = try await deleteKeeping("fix/rate-limits", in: other, model)
+
+        await model.putBack([there])?.value
+        XCTAssertEqual(try branches(), ["main"])
+        XCTAssertEqual(try world.git(["rev-parse", "fix/rate-limits"], in: other), otherTip)
+        XCTAssertEqual(offered(model), [here.ref])
+    }
+
+    func testPuttingSeveralBackActsOnEachAndReportsOnce() async throws {
+        for name in ["spike/cache-1", "spike/cache-2", "spike/cache-3"] { try makeBranch(name, files: [name.replacingOccurrences(of: "/", with: "-")]) }
+        let model = try await launchedOffline()
+        let first = try await deleteKeeping("spike/cache-1", model)
+        let second = try await deleteKeeping("spike/cache-2", model)
+        let third = try await deleteKeeping("spike/cache-3", model)
+        try world.git(["branch", "-q", "spike/cache-2", "main"], in: api)
+
+        await model.putBack([first, second, third])?.value
+        XCTAssertEqual(try branches(), ["main", "spike/cache-1", "spike/cache-2", "spike/cache-3"])
+        XCTAssertEqual(try hiddenRefs(), [second.ref])
+        XCTAssertEqual(offered(model), [second.ref])
+        XCTAssertEqual(model.actionResult, "Put 2 branches back. Couldn't put spike/cache-2 back in api: a branch with that name is already there.")
+        XCTAssertTrue(model.actionResultFailed)
+        XCTAssertEqual(model.actionHistory.count, 4)
+        XCTAssertNil(model.putBack([]))
+    }
+
+    func testALineWhoseRefHasGoneSaysSo() async throws {
+        try makeBranch("fix/rate-limits", files: ["limits.txt"])
+        let model = try await launchedOffline()
+        let kept = try await deleteKeeping("fix/rate-limits", model)
+        try world.git(["update-ref", "-d", kept.ref], in: api)
+        await model.putBack([kept])?.value
+        XCTAssertEqual(model.actionResult, "Couldn't put fix/rate-limits back in api: its saved commit is gone.")
+        XCTAssertTrue(model.actionResultFailed)
+        XCTAssertEqual(try branches(), ["main"])
+    }
+
+    func testNothingIsPutBackWhileSyncingOrActing() async throws {
+        try makeBranch("fix/rate-limits", files: ["limits.txt"])
+        let model = try await launchedOffline()
+        let kept = try await deleteKeeping("fix/rate-limits", model)
+        let syncing = model.syncNow()
+        XCTAssertTrue(model.isSyncing)
+        XCTAssertNil(model.putBack([kept]))
+        XCTAssertEqual(model.actionResult, ActionSummary.waitingForSync)
+        await syncing?.value
+        await world.settle(model)
+
+        let acting = model.runAction { ("Something else", false) }
+        XCTAssertNil(model.putBack([kept]))
+        await acting?.value
+        XCTAssertEqual(try branches(), ["main"])
+        XCTAssertEqual(offered(model), [kept.ref])
+    }
+
+    func testASyncDropsSavedCommitsPastThirtyDaysQuietlyAndLeavesExcludedReposAlone() async throws {
+        try world.makeOrigin("acme-web", "docs-site")
+        let docs = try world.clone("acme-web", "docs-site", into: "Code")
+        for name in ["spike/old", "spike/stuck", "spike/recent"] { try makeBranch(name, files: [name.replacingOccurrences(of: "/", with: "-")]) }
+        try makeBranch("spike/excluded", files: ["excluded.txt"], in: docs)
+        let model = try await launchedOffline()
+        model.exclude(path: docs.path)
+        _ = try await deleteKeeping("spike/old", daysAgo: 31, model)
+        let stuck = try await deleteKeeping("spike/stuck", daysAgo: 31, model)
+        let recent = try await deleteKeeping("spike/recent", daysAgo: 29, model)
+        let excluded = try await deleteKeeping("spike/excluded", in: docs, daysAgo: 31, model)
+        XCTAssertEqual(offered(model), [recent.ref])
+        let lock = api.appendingPathComponent(".git/\(stuck.ref).lock")
+        try Data().write(to: lock)
+        let before = model.actionHistory, resultBefore = model.actionResult
+
+        await sync(model)
+        XCTAssertEqual(Set(try hiddenRefs()), [stuck.ref, recent.ref])
+        XCTAssertEqual(try hiddenRefs(in: docs), [excluded.ref])
+        XCTAssertEqual(model.actionHistory, before)
+        XCTAssertEqual(model.actionResult, resultBefore)
+        XCTAssertEqual(model.history.first?.failed.count, 0)
+        let log = try String(contentsOf: model.logURL, encoding: .utf8)
+        XCTAssertTrue(log.contains("Couldn't drop an old deleted branch's commit in api"), log)
+
+        try FileManager.default.removeItem(at: lock)
+        await sync(model)
+        XCTAssertEqual(try hiddenRefs(), [recent.ref])
+    }
+
+    // Local work, the worktrees, the stashes, the way back to main and this page, each read afresh with nothing remembered.
+    func testSavedCommitsChangeNothingElseTheAppReads() async throws {
+        let tip = try makeBranch("spike/new-cache", files: ["cache.txt", "more.txt"])
+        try world.makeLeftoverBranch("feature/login-form", in: api, org: "acme-web", name: "api", merged: .none)
+        let look = try world.folder("Code").appendingPathComponent("api-look")
+        try world.git(["worktree", "add", "-q", "--detach", look.path], in: api)
+        try world.git(["commit", "-q", "--allow-empty", "-m", "Only here"], in: look)
+        try world.git(["switch", "-q", "spike/new-cache"], in: api)
+        try Data("changed".utf8).write(to: api.appendingPathComponent("cache.txt"))
+        try world.git(["stash", "push", "-q", "-m", BackToMainRunner.stashMessage(branch: "spike/new-cache", head: tip)], in: api)
+        try world.git(["switch", "-q", "--detach", "main"], in: api)
+        try world.git(["commit", "-q", "--allow-empty", "-m", "Only here too"], in: api)
+
+        let before = try await launchedOffline()
+        for kind in [LocalWorkKind.neverPushed(2), .goneOnGitHub(1), .detached(1), .stashes(1)] {
+            XCTAssertTrue(before.localWork.items.contains { $0.kind == kind }, "\(kind)")
+        }
+        XCTAssertEqual(before.worktreeDetails.map(\.headIsKept), [false])
+        XCTAssertEqual(before.stashes.count, 1)
+        XCTAssertEqual(before.backToMainPlan?.blocked.count, 1)
+        XCTAssertEqual(before.cleanUpItems.map(\.branch), ["feature/login-form", "spike/new-cache"])
+
+        let commits = [tip, "feature/login-form", "stash@{0}", "HEAD"] + [try world.git(["rev-parse", "HEAD"], in: look)]
+        for (index, commit) in commits.enumerated() {
+            try world.git(["update-ref", DeletedBranches.refPrefix + "\(Int(Date().timeIntervalSince1970))-abcd\(index)/spike", commit], in: api)
+        }
+        let after = try await launchedOffline()
+        XCTAssertEqual(after.localWork, before.localWork)
+        XCTAssertEqual(after.worktreeDetails, before.worktreeDetails)
+        XCTAssertEqual(after.stashes, before.stashes)
+        XCTAssertEqual(after.restoreModes, before.restoreModes)
+        XCTAssertEqual(after.backToMainPlan, before.backToMainPlan)
+        XCTAssertEqual(after.leftoverBranches, before.leftoverBranches)
+        XCTAssertEqual(after.cleanUpItems, before.cleanUpItems)
+        XCTAssertEqual(try hiddenRefs().count, commits.count)
+    }
+
     // MARK: What stays as it was
 
     // Its commits are on no remote, whatever a pull request under the same name says.
