@@ -35,6 +35,10 @@ extension AppModel {
 
     // A round that fails leaves the snapshot, the board and the file as they were, so nothing reads as every pull request gone.
     private func runPullRound(now: Date) async {
+        guard watchesPullRequests else {
+            isCheckingPulls = false
+            return
+        }
         guard let me = githubLogin, let client = await githubClient() else {
             pullClock = pullClock.checked(at: now)
             isCheckingPulls = false
@@ -65,7 +69,7 @@ extension AppModel {
         pullStore.save(result.snapshot)
         pullBoard = PullBoard.make(result.snapshot, me: me, now: now)
         pullsChecked = now
-        await announcePulls(result.notices)
+        await announcePulls(result.notices, me: me)
     }
 
     private func failPullRound(_ error: Error, now: Date) {
@@ -93,14 +97,14 @@ extension AppModel {
     }
 
     // The first notice to post asks macOS, if the switch never did; a no turns the switch off.
-    private func announcePulls(_ notices: [PullNotice]) async {
+    private func announcePulls(_ notices: [PullNotice], me: String) async {
         guard notifiesPullRequests, isSetupFinished, !notices.isEmpty else { return }
         guard await notifier.requestPermission() else {
             notifiesPullRequests = false
             pullNotificationsRefused = true
             return
         }
-        guard notifiesPullRequests, watchesPullRequests else { return }
+        guard notifiesPullRequests, watchesPullRequests, githubLogin == me else { return }
         switch PullChanges.delivery(notices) {
         case .each(let each): each.forEach(notifier.postPull)
         case .summary(let count): notifier.postPullSummary(count)

@@ -339,27 +339,93 @@ final class PullRequestsEndToEndTests: XCTestCase {
         await model.pullRound?.value
         XCTAssertEqual(world.graphQLQueries.count, 0)
 
-        model.macDidWake()
+        let woke = Date()
+        model.macDidWake(at: woke)
+        let due = woke.addingTimeInterval(SyncSchedule.wakeDelay)
         world.setOffline(true)
-        model.pullsIfDue(now: Date())
+        model.pullsIfDue(now: due)
         await model.pullRound?.value
         XCTAssertEqual(world.graphQLQueries.count, 0)
 
         world.setOffline(false)
-        model.pullsIfDue(now: Date())
+        model.pullsIfDue(now: due)
         await model.pullRound?.value
         XCTAssertEqual(world.graphQLQueries.count, 1)
     }
 
-    func testWakeBringsTheNextRoundCloser() async throws {
+    func testWakeWaitsBeforeAnOverdueRound() async throws {
         try world.setPulls(PullAnswer.search(yours: [ready]))
         let model = try await launched()
         let now = Date()
         model.pullsIfDue(now: now)
         await model.pullRound?.value
-        let woke = now.addingTimeInterval(10)
+        let soon = now.addingTimeInterval(10)
+        model.macDidWake(at: soon)
+        XCTAssertEqual(model.pullClock.next, now.addingTimeInterval(PullClock.interval), "A round not yet due keeps its time")
+
+        let woke = now.addingTimeInterval(3600)
         model.macDidWake(at: woke)
         XCTAssertEqual(model.pullClock.next, woke.addingTimeInterval(SyncSchedule.wakeDelay))
+        model.timerTicked(at: woke)
+        await model.pullRound?.value
+        XCTAssertEqual(world.graphQLQueries.count, 1, "The wake tick itself doesn't check")
+        model.pullsIfDue(now: woke.addingTimeInterval(SyncSchedule.wakeDelay))
+        await model.pullRound?.value
+        XCTAssertEqual(world.graphQLQueries.count, 2)
+    }
+
+    func testRateLimitWaitOutlastsAWake() async throws {
+        let model = try await baseline([ready])
+        world.setGitHubError(SandboxGitHub.rateLimitAnswer)
+        let now = try XCTUnwrap(model.pullClock.next)
+        model.pullsIfDue(now: now)
+        await model.pullRound?.value
+        model.macDidWake(at: now.addingTimeInterval(60))
+        XCTAssertEqual(model.pullClock.next, now.addingTimeInterval(PullClock.rateLimitWait))
+    }
+
+    func testSwitchedOffBeforeTheRoundStartsSendsNothing() async throws {
+        try world.setPulls(PullAnswer.search(yours: [ready]))
+        let model = try await launched()
+        model.pullsIfDue(now: Date())
+        model.setWatchesPullRequests(false)
+        await model.pullRound?.value
+        XCTAssertEqual(world.graphQLQueries.count, 0)
+        XCTAssertNil(savedSnapshot())
+        XCTAssertEqual(model.pullBoard, .empty)
+    }
+
+    func testSetAsideDuringTheSearchIsKept() async throws {
+        let model = try await baseline([ready])
+        let row = try XCTUnwrap(model.pullBoard.groups[.readyToMerge]?.first)
+        world.holdGraphQL(SandboxGitHub.heldSearch)
+        model.pullsIfDue(now: try XCTUnwrap(model.pullClock.next))
+        await waitUntil("the search to reach GitHub") { self.world.graphQLQueries.count == 2 }
+        model.setAside(row)
+        world.holdGraphQL(nil)
+        await model.pullRound?.value
+        XCTAssertEqual(model.pullBoard.groups[.setAside]?.map(\.id), ["PR_1"])
+        XCTAssertEqual(model.pullSnapshot?.setAside.keys.sorted(), ["PR_1"])
+    }
+
+    func testSetAsideDuringTheOutcomeLookupIsKept() async throws {
+        var dropped = PullAnswer()
+        dropped.id = "PR_2"
+        dropped.number = 39
+        let model = try await baseline([ready, dropped])
+        let row = try XCTUnwrap(model.pullBoard.groups[.readyToMerge]?.first { $0.id == "PR_1" })
+        try world.setPulls(PullAnswer.search(yours: [ready]))
+        try world.setPullOutcomes(PullAnswer.merged("PR_2", by: "dana"))
+        world.holdGraphQL(SandboxGitHub.heldOutcomes)
+        model.pullsIfDue(now: try XCTUnwrap(model.pullClock.next))
+        await waitUntil("the outcome lookup to reach GitHub") { self.world.pullOutcomeLookups == 1 }
+        model.setAside(row)
+        world.holdGraphQL(nil)
+        await model.pullRound?.value
+        XCTAssertEqual(posted.titles, ["Merged by dana"])
+        XCTAssertEqual(model.pullBoard.groups[.setAside]?.map(\.id), ["PR_1"])
+        XCTAssertEqual(model.pullSnapshot?.setAside.keys.sorted(), ["PR_1"])
+        XCTAssertNil(model.pullSnapshot?.pulls["PR_2"])
     }
 
     func testSetAsideIsSaved() async throws {

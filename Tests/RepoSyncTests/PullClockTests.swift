@@ -28,15 +28,24 @@ final class PullClockTests: XCTestCase {
         XCTAssertEqual(PullClock.rateLimitWait, 900)
     }
 
-    func testWakeBringsItForward() {
-        let clock = PullClock(next: now.addingTimeInterval(170)).woke(at: now)
-        XCTAssertFalse(clock.isDue(at: now.addingTimeInterval(SyncSchedule.wakeDelay - 1)))
-        XCTAssertTrue(clock.isDue(at: now.addingTimeInterval(SyncSchedule.wakeDelay)))
+    func testOverdueWaitsTheWakeDelay() {
+        let clock = PullClock(next: now.addingTimeInterval(-3600)).woke(at: now)
+        XCTAssertEqual(clock.next, now.addingTimeInterval(SyncSchedule.wakeDelay))
+        XCTAssertFalse(clock.isDue(at: now))
     }
 
-    func testWakeNeverPushesItBack() {
-        let clock = PullClock(next: now.addingTimeInterval(5)).woke(at: now)
-        XCTAssertTrue(clock.isDue(at: now.addingTimeInterval(5)))
-        XCTAssertEqual(clock.next, now.addingTimeInterval(5))
+    func testNeverCheckedWaitsTheWakeDelay() {
+        XCTAssertEqual(PullClock().woke(at: now).next, now.addingTimeInterval(SyncSchedule.wakeDelay))
+    }
+
+    func testWakeNeverBringsItForward() {
+        let clock = PullClock(next: now.addingTimeInterval(170)).woke(at: now)
+        XCTAssertEqual(clock.next, now.addingTimeInterval(170))
+    }
+
+    func testRateLimitWaitOutlastsAWake() {
+        let limited = PullClock().rateLimited(at: now, retryAfter: nil)
+        let woke = limited.woke(at: now.addingTimeInterval(60))
+        XCTAssertEqual(woke.next, now.addingTimeInterval(PullClock.rateLimitWait))
     }
 }

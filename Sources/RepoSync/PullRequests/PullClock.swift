@@ -20,9 +20,9 @@ struct PullClock: Equatable {
         PullClock(next: now.addingTimeInterval(retryAfter ?? Self.rateLimitWait))
     }
 
+    // The network needs a moment after wake, and a rate-limit wait still holds.
     func woke(at now: Date) -> PullClock {
         let soon = now.addingTimeInterval(SyncSchedule.wakeDelay)
-        guard let next else { return self }
-        return PullClock(next: min(next, soon))
+        return PullClock(next: next.map { max($0, soon) } ?? soon)
     }
 }

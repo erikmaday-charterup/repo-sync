@@ -177,6 +177,11 @@ final class SandboxWorld {
         return files.compactMap { try? String(contentsOf: $0, encoding: .utf8) }
     }
 
+    // GraphQL requests of this kind (`SandboxGitHub.heldSearch` or `heldOutcomes`) wait until it's nil.
+    func holdGraphQL(_ kind: String?) {
+        setMarker(SandboxGitHub.graphQLHeldMarker, kind != nil, contents: kind ?? "")
+    }
+
     var pullOutcomeLookups: Int { graphQLQueries.filter { $0 == PullQuery.outcomesQuery }.count }
 
     // GitHub's API answers with an HTTP status ("500", "401") asks for single sign-on ("sso") or for fewer requests ("rate-limited"); nil answers normally.
@@ -308,8 +313,9 @@ final class SandboxWorld {
     func settle(_ model: AppModel) async {
         while let sync = model.syncTask {
             await sync.value
-            if model.syncTask == sync { return }
+            if model.syncTask == sync { break }
         }
+        await model.pullRound?.value
     }
 
     @discardableResult
@@ -319,6 +325,7 @@ final class SandboxWorld {
 
     // The root goes before the real git environment comes back, so nothing still running can reach a repo with it.
     func cleanup() async {
+        holdGraphQL(nil)
         for model in models {
             model.stopWatchingSystem()
             model.discoveryTask?.cancel()

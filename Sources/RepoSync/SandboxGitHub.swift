@@ -34,6 +34,11 @@ enum SandboxGitHub {
     static let pullOutcomesAnswerName = "pull-outcomes.json"
     // In the sandbox folder: one file per GraphQL request the stand-in GitHub received, holding its query.
     static let graphQLRequestsFolderName = "repo-sync-graphql-requests"
+    // In the sandbox folder: GraphQL requests of the kind it names wait, once recorded, until it's removed.
+    static let graphQLHeldMarker = "repo-sync-graphql-held"
+    static let heldSearch = "search"
+    static let heldOutcomes = "outcomes"
+    private static let heldPoll: UInt64 = 10_000_000
     static let offlineDetail = "Could not resolve host: github.com"
     static let downDetail = "ssh: connect to host github.com port 22: Connection timed out"
     private static let serverErrorStatus = 500
@@ -144,6 +149,12 @@ enum SandboxGitHub {
         FileManager.default.createFile(atPath: folder.appendingPathComponent(UUID().uuidString).path, contents: Data((graphQLQuery(body) ?? "").utf8))
     }
 
+    private static func isHeld(_ body: Data?, root: URL) -> Bool {
+        guard let data = FileManager.default.contents(atPath: root.appendingPathComponent(graphQLHeldMarker).path) else { return false }
+        let kind = graphQLQuery(body) == PullQuery.outcomesQuery ? heldOutcomes : heldSearch
+        return String(decoding: data, as: UTF8.self) == kind
+    }
+
     static func graphQLQuery(_ body: Data?) -> String? {
         let object = body.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
         return object?[PullQuery.queryKey] as? String
@@ -172,7 +183,10 @@ enum SandboxGitHub {
             if isOffline(root: root) { throw URLError(.notConnectedToInternet) }
             if has(githubDownMarker, root: root) { throw URLError(.timedOut) }
             let isGraphQL = url.host == apiHost && url.path == graphQLPath
-            if isGraphQL { noteGraphQLRequest(request.httpBody, root: root) }
+            if isGraphQL {
+                noteGraphQLRequest(request.httpBody, root: root)
+                while isHeld(request.httpBody, root: root) { try await Task.sleep(nanoseconds: heldPoll) }
+            }
             if isPullsLookup(url) {
                 notePullsRequest(url, root: root)
                 if has(pullsUnreachableMarker, root: root) { throw URLError(.timedOut) }
