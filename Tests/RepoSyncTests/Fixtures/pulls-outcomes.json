@@ -1,0 +1,59 @@
+{
+  "data": {
+    "nodes": [
+      {
+        "id": "PR_1",
+        "state": "MERGED",
+        "mergedBy": {
+          "login": "dana",
+          "__typename": "User"
+        },
+        "timelineItems": {
+          "nodes": [
+            {
+              "actor": {
+                "login": "dana",
+                "__typename": "User"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "PR_2",
+        "state": "CLOSED",
+        "mergedBy": null,
+        "timelineItems": {
+          "nodes": [
+            {
+              "actor": {
+                "login": "lee",
+                "__typename": "User"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "PR_3",
+        "state": "MERGED",
+        "mergedBy": {
+          "login": "merge-queue",
+          "__typename": "Bot"
+        },
+        "timelineItems": {
+          "nodes": []
+        }
+      },
+      {
+        "id": "PR_4",
+        "state": "OPEN",
+        "mergedBy": null,
+        "timelineItems": {
+          "nodes": []
+        }
+      },
+      null
+    ]
+  }
+}

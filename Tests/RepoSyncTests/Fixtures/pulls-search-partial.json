@@ -1,0 +1,138 @@
+{
+  "data": {
+    "rateLimit": {
+      "cost": 2
+    },
+    "yours": {
+      "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+      },
+      "nodes": [
+        {
+          "id": "PR_1",
+          "number": 38,
+          "title": "Change 38",
+          "url": "https://github.com/acme/acme-web/pull/38",
+          "isDraft": false,
+          "mergeable": "MERGEABLE",
+          "reviewDecision": "APPROVED",
+          "updatedAt": "2026-12-17T15:04:05Z",
+          "headRefOid": "aaa",
+          "repository": {
+            "name": "acme-web",
+            "owner": {
+              "login": "acme"
+            }
+          },
+          "author": {
+            "login": "you"
+          },
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "oid": "aaa",
+                  "statusCheckRollup": {
+                    "state": "SUCCESS"
+                  },
+                  "author": {
+                    "user": {
+                      "login": "you"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "latestOpinionatedReviews": {
+            "nodes": [
+              {
+                "state": "APPROVED",
+                "author": {
+                  "login": "dana"
+                }
+              }
+            ]
+          },
+          "reviews": {
+            "nodes": [
+              {
+                "id": "R1",
+                "state": "COMMENTED",
+                "body": "",
+                "author": {
+                  "login": "dana"
+                },
+                "comments": {
+                  "nodes": [
+                    {
+                      "replyTo": {
+                        "id": "c0"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "R2",
+                "state": "COMMENTED",
+                "body": "Looks good to me",
+                "author": {
+                  "login": "dana"
+                },
+                "comments": {
+                  "nodes": [
+                    {
+                      "replyTo": {
+                        "id": "c0"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "R3",
+                "state": "COMMENTED",
+                "body": "  ",
+                "author": {
+                  "login": "sam"
+                },
+                "comments": {
+                  "nodes": [
+                    {
+                      "replyTo": null
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "yourReviews": {
+            "nodes": []
+          },
+          "reviewRequests": {
+            "nodes": [
+              {
+                "requestedReviewer": {
+                  "login": "lee"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "asked": null,
+    "reviewed": null
+  },
+  "errors": [
+    {
+      "type": "FORBIDDEN",
+      "path": [
+        "asked"
+      ],
+      "message": "Resource protected by organization SAML enforcement."
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "data": {
+    "rateLimit": {
+      "cost": 1
+    },
+    "yours": {
+      "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+      },
+      "nodes": [
+        {
+          "id": "PR_5",
+          "number": 39,
+          "title": "Change 39",
+          "url": "https://github.com/acme/acme-web/pull/39",
+          "isDraft": false,
+          "mergeable": "MERGEABLE",
+          "reviewDecision": null,
+          "updatedAt": "2026-12-17T15:04:05Z",
+          "headRefOid": "ggg",
+          "repository": {
+            "name": "acme-web",
+            "owner": {
+              "login": "acme"
+            }
+          },
+          "author": {
+            "login": "you"
+          },
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "oid": "ggg",
+                  "statusCheckRollup": {
+                    "state": "SUCCESS"
+                  },
+                  "author": {
+                    "user": {
+                      "login": "you"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "latestOpinionatedReviews": {
+            "nodes": []
+          },
+          "reviews": {
+            "nodes": []
+          },
+          "yourReviews": {
+            "nodes": []
+          },
+          "reviewRequests": {
+            "nodes": []
+          }
+        }
+      ]
+    }
+  }
+}
