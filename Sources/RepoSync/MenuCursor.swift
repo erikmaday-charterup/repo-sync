@@ -24,6 +24,9 @@ enum MenuRowID: Hashable {
     case worktree(path: String)
     case stash(hash: String)
     case showAll(MenuSection)
+    case pull(id: String)
+    case pullGroupShowAll(PullGroup)
+    case pullsShowAll
 }
 
 // Which rows the arrow keys reach, and in what order.
@@ -48,6 +51,16 @@ enum MenuCursor {
             case .deleted: return []
             }
         }
+    }
+
+    static func pullRows(_ board: PullBoard, expanded: Set<PullGroup>) -> [MenuRowID] {
+        let sections = PullMenuTab.sections.flatMap { group -> [MenuRowID] in
+            let rows = board.groups[group] ?? []
+            let isExpanded = expanded.contains(group)
+            let shown = rows.prefix(SectionCap.shown(count: rows.count, expanded: isExpanded)).map { MenuRowID.pull(id: $0.id) }
+            return SectionCap.showAll(count: rows.count, expanded: isExpanded) == nil ? shown : shown + [.pullGroupShowAll(group)]
+        }
+        return board.moreOpen > 0 ? sections + [.pullsShowAll] : sections
     }
 
     static func moved(_ current: MenuRowID?, _ key: MenuKey, in rows: [MenuRowID]) -> MenuRowID? {
@@ -107,6 +120,7 @@ extension AppModel {
 final class MenuHighlight: ObservableObject {
     @Published private(set) var row: MenuRowID?
     @Published private(set) var expanded: Set<MenuSection> = []
+    @Published private(set) var expandedPulls: Set<PullGroup> = []
     private let pointer: () -> CGPoint
     private var pointerAtKey: CGPoint?
 
@@ -122,9 +136,21 @@ final class MenuHighlight: ObservableObject {
         expanded.insert(section)
     }
 
+    func expand(_ group: PullGroup) {
+        expandedPulls.insert(group)
+    }
+
     func clear() {
         row = nil
         expanded = []
+        expandedPulls = []
+    }
+
+    // The rows of the tab that's up.
+    func rows(on model: AppModel) -> [MenuRowID] {
+        model.showsPullRequestsTab
+            ? MenuCursor.pullRows(model.pullBoard, expanded: expandedPulls)
+            : MenuCursor.rows(model.menuLists.cursor, expanded: expanded)
     }
 
     // A row that left the menu can't stay highlighted, or it would keep the pointer's light off.
@@ -141,10 +167,10 @@ final class MenuHighlight: ObservableObject {
     // False leaves the key to whatever else wants it.
     func press(_ key: MenuKey, on model: AppModel) -> Bool {
         guard model.showsMenuLists else { return false }
-        let rows = MenuCursor.rows(model.menuLists.cursor, expanded: expanded)
-        guard let target = MenuCursor.moved(row, key, in: rows) else { return false }
+        let shown = rows(on: model)
+        guard let target = MenuCursor.moved(row, key, in: shown) else { return false }
         pointerAtKey = pointer()
-        if key == .open { open(target, on: model, rows: rows) } else { row = target }
+        if key == .open { open(target, on: model, rows: shown) } else { row = target }
         return true
     }
 
@@ -156,10 +182,20 @@ final class MenuHighlight: ObservableObject {
             model.pane = .restore(hash: hash)
         case .showAll(let section):
             expand(section)
-            // The first row it revealed takes its place.
-            let revealed = MenuCursor.rows(model.menuLists.cursor, expanded: expanded)
-            row = rows.firstIndex(of: target).map { revealed[$0] }
+            reveal(target, on: model, rows: rows)
+        case .pull(let id):
+            if let pull = model.pullBoard.row(id: id) { model.openPull(pull) }
+        case .pullGroupShowAll(let group):
+            expand(group)
+            reveal(target, on: model, rows: rows)
+        case .pullsShowAll: PullMenuTab.showAll(model: model)
         }
+    }
+
+    // The first row it revealed takes its place.
+    private func reveal(_ target: MenuRowID, on model: AppModel, rows: [MenuRowID]) {
+        let revealed = self.rows(on: model)
+        row = rows.firstIndex(of: target).map { revealed[$0] }
     }
 }
 

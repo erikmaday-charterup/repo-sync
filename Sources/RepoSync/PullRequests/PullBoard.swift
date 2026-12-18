@@ -39,6 +39,10 @@ struct PullBoard: Equatable {
         return board
     }
 
+    func row(id: String) -> PullRow? {
+        groups.values.lazy.compactMap { $0.first { $0.id == id } }.first
+    }
+
     private static func rows(_ board: PullBoard, _ groups: [PullGroup]) -> Int {
         groups.reduce(0) { $0 + (board.groups[$1]?.count ?? 0) }
     }

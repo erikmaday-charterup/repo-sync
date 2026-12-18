@@ -19,3 +19,24 @@ enum PullSamples {
         )
     }
 }
+
+extension PullSamples {
+    static func row(
+        id: String, repo: String = "acme-web", number: Int = 38, title: String = "Keep emails out of log lines",
+        state: PullState = .reviewRequested, updated: Date? = nil
+    ) -> PullRow {
+        PullRow(
+            id: id, repo: repo, number: number, title: title, url: URL(string: "https://github.com/acme/\(repo)/pull/\(number)")!,
+            state: state, author: "dana", lastActivity: Date(timeIntervalSince1970: 1_800_000_000), updated: updated
+        )
+    }
+
+    static func board(needsYou: [PullRow] = [], readyToMerge: [PullRow] = [], moreOpen: Int = 0) -> PullBoard {
+        var board = PullBoard.empty
+        board.groups[.needsYou] = needsYou
+        board.groups[.readyToMerge] = readyToMerge
+        board.count = needsYou.count + readyToMerge.count
+        board.moreOpen = moreOpen
+        return board
+    }
+}

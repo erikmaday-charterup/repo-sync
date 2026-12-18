@@ -158,6 +158,15 @@ extension AppModel {
     }
 
     func showMenuTab(_ tab: MenuTab) {
-        menuTab = watchesPullRequests ? tab : .repos
+        menuTab = PullMenuTab.shown(tab, watching: watchesPullRequests)
+    }
+
+    var showsPullRequestsTab: Bool {
+        PullMenuTab.shown(menuTab, watching: watchesPullRequests) == .pullRequests
+    }
+
+    // The menu opens on Repos every time.
+    func menuClosed() {
+        menuTab = .repos
     }
 }
