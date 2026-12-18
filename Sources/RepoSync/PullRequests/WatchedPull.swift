@@ -11,6 +11,7 @@ struct WatchedPull: Codable, Equatable, Identifiable {
         let author: String
         // A COMMENTED review with a body or a comment that starts a thread; thread replies alone don't count.
         let isNewReview: Bool
+        let requestsChanges: Bool
     }
 
     let id: String

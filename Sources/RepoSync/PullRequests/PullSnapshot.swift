@@ -12,7 +12,7 @@ struct PullMemory: Codable, Equatable {
     var state: PullState
     // The last result other than .pending, for this head.
     var checks: WatchedPull.Checks
-    // The last value other than .unknown.
+    // The last value other than .unknown on this head.
     var mergeable: WatchedPull.Mergeable
     // States already notified, or already known, on `head`.
     var notified: Set<PullState>

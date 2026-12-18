@@ -270,7 +270,19 @@
             ]
           },
           "reviews": {
-            "nodes": []
+            "nodes": [
+              {
+                "id": "R4",
+                "state": "CHANGES_REQUESTED",
+                "body": "Please split this up",
+                "author": {
+                  "login": "sam"
+                },
+                "comments": {
+                  "nodes": []
+                }
+              }
+            ]
           },
           "yourReviews": {
             "nodes": [
@@ -411,7 +423,19 @@
             ]
           },
           "reviews": {
-            "nodes": []
+            "nodes": [
+              {
+                "id": "R4",
+                "state": "CHANGES_REQUESTED",
+                "body": "Please split this up",
+                "author": {
+                  "login": "sam"
+                },
+                "comments": {
+                  "nodes": []
+                }
+              }
+            ]
           },
           "yourReviews": {
             "nodes": [

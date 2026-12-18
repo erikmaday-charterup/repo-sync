@@ -37,7 +37,7 @@ final class PullChangesTests: XCTestCase {
     }
 
     func testBaselineRecordsTheRoundAndOwesNoPushNotice() {
-        let review = WatchedPull.Review(id: "R_1", author: "dana", isNewReview: true)
+        let review = WatchedPull.Review(id: "R_1", author: "dana", isNewReview: true, requestsChanges: false)
         let result = PullChanges.round(previous: nil, read: [PullSamples.pull(reviews: [review])], outcomes: [], me: "you", now: now)
         let memory = result.snapshot.pulls["PR_1"]
         XCTAssertEqual(result.snapshot.version, PullSnapshot.version)
@@ -168,6 +168,87 @@ final class PullChangesTests: XCTestCase {
         XCTAssertEqual(stillConflicting.notices, [])
     }
 
+    private func changes(_ id: String, by author: String) -> WatchedPull.Review {
+        WatchedPull.Review(id: id, author: author, isNewReview: false, requestsChanges: true)
+    }
+
+    func testChangesRequestedAgainAfterAPushNotifies() {
+        let first = [changes("R1", by: "dana")]
+        let requested = round(after: waitingSnapshot, read: [PullSamples.pull(decision: .changesRequested, opinions: ["dana": .changesRequested], reviews: first)])
+        XCTAssertEqual(requested.notices.map(\.kind), [.changesRequested(by: "dana")])
+
+        let pushed = round(
+            after: requested.snapshot, read: [PullSamples.pull(head: "bbb", decision: .changesRequested, opinions: ["dana": .changesRequested], reviews: first)], at: 360
+        )
+        XCTAssertEqual(pushed.notices, [])
+
+        let again = [PullSamples.pull(
+            head: "bbb", decision: .changesRequested, opinions: ["dana": .changesRequested, "lee": .changesRequested],
+            reviews: first + [changes("R2", by: "lee")]
+        )]
+        let requestedAgain = round(after: pushed.snapshot, read: again, at: 540)
+        XCTAssertEqual(requestedAgain.notices.map(\.kind), [.changesRequested(by: "lee")])
+        XCTAssertEqual(requestedAgain.notices.first?.title, "Changes requested by lee")
+        XCTAssertEqual(requestedAgain.snapshot.pulls["PR_1"]?.updated, later(540))
+
+        let same = round(after: requestedAgain.snapshot, read: again, at: 720)
+        XCTAssertEqual(same.notices, [])
+    }
+
+    func testASecondReviewerRequestingChangesOnTheSameHeadNotifiesOnce() {
+        let first = [changes("R1", by: "dana")]
+        let requested = round(after: waitingSnapshot, read: [PullSamples.pull(decision: .changesRequested, opinions: ["dana": .changesRequested], reviews: first)])
+        XCTAssertEqual(requested.notices.map(\.kind), [.changesRequested(by: "dana")])
+
+        let second = [PullSamples.pull(
+            decision: .changesRequested, opinions: ["dana": .changesRequested, "sam": .changesRequested], reviews: first + [changes("R2", by: "sam")]
+        )]
+        let secondResult = round(after: requested.snapshot, read: second, at: 360)
+        XCTAssertEqual(secondResult.notices.map(\.kind), [.changesRequested(by: "sam")])
+        XCTAssertEqual(round(after: secondResult.snapshot, read: second, at: 540).notices, [])
+    }
+
+    func testChangesRequestedReviewsAlreadyThereAtTheBaselineStaySilent() {
+        let pull = PullSamples.pull(decision: .changesRequested, opinions: ["dana": .changesRequested], reviews: [changes("R1", by: "dana")])
+        let start = baseline([pull])
+        XCTAssertEqual(round(after: start, read: [pull]).notices, [])
+    }
+
+    func testYourNewPRWithChangesRequestedStaysSilent() {
+        let pull = PullSamples.pull(decision: .changesRequested, opinions: ["dana": .changesRequested], reviews: [changes("R1", by: "dana")])
+        XCTAssertEqual(round(after: baseline([]), read: [pull]).notices, [])
+    }
+
+    func testANewChangesRequestNamesItsReviewerWhenTheStateChangesToo() {
+        let pull = PullSamples.pull(decision: .changesRequested, opinions: ["dana": .changesRequested, "sam": .changesRequested], reviews: [changes("R2", by: "sam")])
+        XCTAssertEqual(round(after: waitingSnapshot, read: [pull]).notices.map(\.kind), [.changesRequested(by: "sam")])
+    }
+
+    // MARK: Settling after a push
+
+    func testNoChecksRightAfterAPushWaitsARound() {
+        let pushed = round(after: readySnapshot, read: [PullSamples.pull(head: "bbb", checks: .none, decision: .approved)])
+        XCTAssertEqual(pushed.notices, [])
+        XCTAssertEqual(pushed.snapshot.pulls["PR_1"]?.state, .waiting)
+        let next = round(after: pushed.snapshot, read: [PullSamples.pull(head: "bbb", checks: .none, decision: .approved)], at: 360)
+        XCTAssertEqual(next.notices.map(\.kind), [.readyToMerge])
+    }
+
+    func testMergeabilityIsNotCarriedToANewHead() {
+        let conflict = round(after: waitingSnapshot, read: [PullSamples.pull(mergeable: .conflicting)])
+        let pushed = round(after: conflict.snapshot, read: [PullSamples.pull(head: "bbb", mergeable: .unknown)], at: 360)
+        XCTAssertEqual(pushed.snapshot.pulls["PR_1"]?.mergeable, .unknown)
+        XCTAssertEqual(pushed.snapshot.pulls["PR_1"]?.state, .waiting)
+    }
+
+    func testUnknownMergeableAfterAPushThenConflictNotifiesOnlyTheConflict() {
+        let pushed = round(after: readySnapshot, read: [PullSamples.pull(head: "bbb", checks: .success, mergeable: .unknown, decision: .approved)])
+        XCTAssertEqual(pushed.notices, [])
+        XCTAssertEqual(pushed.snapshot.pulls["PR_1"]?.mergeable, .unknown)
+        let conflict = round(after: pushed.snapshot, read: [PullSamples.pull(head: "bbb", checks: .success, mergeable: .conflicting, decision: .approved)], at: 360)
+        XCTAssertEqual(conflict.notices.map(\.kind), [.mergeConflict])
+    }
+
     // MARK: Head bookkeeping
 
     func testHeadSeenMovesOnlyWithTheHead() {
@@ -179,7 +260,7 @@ final class PullChangesTests: XCTestCase {
     }
 
     func testSeenReviewsFollowTheRead() {
-        let review = WatchedPull.Review(id: "R_9", author: "dana", isNewReview: false)
+        let review = WatchedPull.Review(id: "R_9", author: "dana", isNewReview: false, requestsChanges: false)
         let result = round(after: waitingSnapshot, read: [PullSamples.pull(reviews: [review])])
         XCTAssertEqual(result.snapshot.pulls["PR_1"]?.seenReviews, ["R_9"])
     }

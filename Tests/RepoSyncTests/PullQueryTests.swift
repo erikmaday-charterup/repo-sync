@@ -110,6 +110,15 @@ final class PullQueryTests: XCTestCase {
         XCTAssertEqual(reviews.map(\.isNewReview), [false, true, true])
     }
 
+    func testChangesRequestedReviewIsFlagged() async throws {
+        let read = try await read()
+        XCTAssertEqual(try XCTUnwrap(read.pulls.first { $0.number == 38 }).reviews.map(\.requestsChanges), [false, false, false])
+        let changes = try XCTUnwrap(read.pulls.first { $0.number == 12 }).reviews
+        XCTAssertEqual(changes.map(\.id), ["R4"])
+        XCTAssertEqual(changes.map(\.requestsChanges), [true])
+        XCTAssertEqual(changes.map(\.isNewReview), [false])
+    }
+
     func testMapsChecksMergeableAndDecision() async throws {
         let read = try await read()
         let success = try XCTUnwrap(read.pulls.first { $0.number == 38 })

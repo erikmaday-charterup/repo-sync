@@ -38,6 +38,7 @@ enum PullQuery {
         (yoursAlias, yours), (askedAlias, askedOfYou), (reviewedAlias, reviewedByYou)
     ]
     private static let botTypename = "Bot"
+    private static let changesRequestedReviewState = "CHANGES_REQUESTED"
     private static let rateLimitedType = "RATE_LIMITED"
 
     static func searchQuery(cursors: [String: String]) -> String {
@@ -288,7 +289,10 @@ enum PullQuery {
                 let commented = node.state == "COMMENTED"
                 let startsThread = node.comments.nodes.contains { $0?.replyTo == nil }
                 let hasBody = !node.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                return WatchedPull.Review(id: node.id, author: login, isNewReview: commented && (hasBody || startsThread))
+                return WatchedPull.Review(
+                    id: node.id, author: login, isNewReview: commented && (hasBody || startsThread),
+                    requestsChanges: node.state == PullQuery.changesRequestedReviewState
+                )
             }
         }
 
