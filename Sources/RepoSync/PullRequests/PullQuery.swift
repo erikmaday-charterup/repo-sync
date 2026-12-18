@@ -30,7 +30,8 @@ enum PullQuery {
     static let idsVariable = "ids"
     static let queryKey = "query"
     static let variablesKey = "variables"
-    static let pageSize = 100
+    static let pageSize = 50
+    static let reviewsRead = 5
     static let outcomeBatchSize = 100
 
     private static let searches: [(alias: String, text: String)] = [
@@ -60,7 +61,7 @@ enum PullQuery {
           author { login }
           commits(last: 1) { nodes { commit { oid statusCheckRollup { state } author { user { login } } } } }
           latestOpinionatedReviews(first: 20) { nodes { state author { login } } }
-          reviews(last: 20) { nodes { id state body author { login } comments(first: 20) { nodes { replyTo { id } } } } }
+          reviews(last: \(reviewsRead)) { nodes { id state body author { login } comments(first: 20) { nodes { replyTo { id } } } } }
           yourReviews: reviews(last: 1, author: $\(meVariable)) { nodes { commit { oid } } }
           reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } ... on Team { slug } } } }
         }
