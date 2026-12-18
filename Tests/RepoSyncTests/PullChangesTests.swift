@@ -19,11 +19,12 @@ final class PullChangesTests: XCTestCase {
     }
 
     private func theirs(
-        id: String = "PR_2", head: String = "aaa", requestedDirectly: Bool = false, askedOfYou: Bool = false, yourReviewCommit: String? = nil
+        id: String = "PR_2", head: String = "aaa", headAuthor: String? = "dana", reviews: [WatchedPull.Review] = [],
+        requestedDirectly: Bool = false, askedOfYou: Bool = false, yourReviewCommit: String? = nil
     ) -> WatchedPull {
         PullSamples.pull(
-            id: id, repo: "api", number: 12, title: "Retry webhooks", author: "dana", head: head, headAuthor: "dana",
-            requestedDirectly: requestedDirectly, askedOfYou: askedOfYou, yourReviewCommit: yourReviewCommit
+            id: id, repo: "api", number: 12, title: "Retry webhooks", author: "dana", head: head, headAuthor: headAuthor,
+            reviews: reviews, requestedDirectly: requestedDirectly, askedOfYou: askedOfYou, yourReviewCommit: yourReviewCommit
         )
     }
 
@@ -394,6 +395,258 @@ final class PullChangesTests: XCTestCase {
         previous.setAside = ["PR_1": SetAside(state: .waiting, head: "aaa")]
         let result = round(after: previous, read: [PullSamples.pull()])
         XCTAssertEqual(result.snapshot.setAside, previous.setAside)
+    }
+
+    func testLoginChangeIsSilentBaseline() {
+        let previous = baseline([PullSamples.pull(), theirs()])
+        let read = [PullSamples.pull(author: "other", decision: .approved), theirs(requestedDirectly: true)]
+        let result = PullChanges.round(previous: previous, read: read, outcomes: [], me: "other", now: later(180))
+        XCTAssertEqual(result.notices, [])
+        XCTAssertEqual(result.snapshot.login, "other")
+        XCTAssertNil(result.snapshot.pulls["PR_1"]?.updated)
+        XCTAssertNil(result.snapshot.pulls["PR_2"]?.updated)
+    }
+
+    // MARK: Pushes
+
+    private func pushedTheirs(_ head: String = "bbb", requestedDirectly: Bool = false) -> WatchedPull {
+        theirs(head: head, requestedDirectly: requestedDirectly, yourReviewCommit: "aaa")
+    }
+
+    func testNewCommitsSinceYourReviewWaitForPushesToSettle() {
+        let reviewed = baseline([theirs(yourReviewCommit: "aaa")])
+        let moved = round(after: reviewed, read: [pushedTheirs()], at: 180)
+        XCTAssertEqual(moved.notices, [])
+        XCTAssertEqual(moved.snapshot.pulls["PR_2"]?.updated, later(180))
+        XCTAssertEqual(moved.snapshot.pulls["PR_2"]?.commitsNotified, false)
+        let early = round(after: moved.snapshot, read: [pushedTheirs()], at: 779)
+        XCTAssertEqual(early.notices, [])
+        let settled = round(after: early.snapshot, read: [pushedTheirs()], at: 780)
+        XCTAssertEqual(settled.notices.map(\.kind), [.commitsSinceYourReview])
+        XCTAssertEqual(settled.notices.first?.title, "New commits since your review")
+        XCTAssertEqual(settled.snapshot.pulls["PR_2"]?.updated, later(780))
+        XCTAssertEqual(settled.snapshot.pulls["PR_2"]?.commitsNotified, true)
+        XCTAssertEqual(round(after: settled.snapshot, read: [pushedTheirs()], at: 1080).notices, [])
+    }
+
+    func testAnotherPushRestartsTheSettleClock() {
+        let reviewed = baseline([theirs(yourReviewCommit: "aaa")])
+        let first = round(after: reviewed, read: [pushedTheirs("bbb")], at: 180)
+        let second = round(after: first.snapshot, read: [pushedTheirs("ccc")], at: 480)
+        XCTAssertEqual(second.notices, [])
+        XCTAssertEqual(second.snapshot.pulls["PR_2"]?.headSeen, later(480))
+        let tooSoon = round(after: second.snapshot, read: [pushedTheirs("ccc")], at: 780)
+        XCTAssertEqual(tooSoon.notices, [])
+        let settled = round(after: tooSoon.snapshot, read: [pushedTheirs("ccc")], at: 1080)
+        XCTAssertEqual(settled.notices.map(\.kind), [.commitsSinceYourReview])
+    }
+
+    func testCommitsFromSomeoneElseOnYourPR() {
+        let pushed = round(after: waitingSnapshot, read: [PullSamples.pull(head: "bbb", headAuthor: "dana")], at: 180)
+        XCTAssertEqual(pushed.notices, [])
+        XCTAssertEqual(pushed.snapshot.pulls["PR_1"]?.updated, later(180))
+        let settled = round(after: pushed.snapshot, read: [PullSamples.pull(head: "bbb", headAuthor: "dana")], at: 780)
+        XCTAssertEqual(settled.notices.map(\.kind), [.commitsFrom("dana")])
+        XCTAssertEqual(settled.notices.first?.title, "New commits from dana")
+    }
+
+    func testYourOwnPushIsNothing() {
+        let pushed = round(after: waitingSnapshot, read: [PullSamples.pull(head: "bbb", headAuthor: "You", checks: .pending)], at: 180)
+        XCTAssertEqual(pushed.notices, [])
+        XCTAssertNil(pushed.snapshot.pulls["PR_1"]?.updated)
+        XCTAssertEqual(pushed.snapshot.pulls["PR_1"]?.commitsNotified, true)
+        let afterSettle = round(after: pushed.snapshot, read: [PullSamples.pull(head: "bbb", headAuthor: "You", checks: .pending)], at: 780)
+        XCTAssertEqual(afterSettle.notices, [])
+        XCTAssertNil(afterSettle.snapshot.pulls["PR_1"]?.updated)
+    }
+
+    func testYourPushToSomeoneElsesPRIsNothing() {
+        let reviewed = baseline([theirs(yourReviewCommit: "aaa")])
+        let read = [theirs(head: "bbb", headAuthor: "you", yourReviewCommit: "aaa")]
+        let pushed = round(after: reviewed, read: read, at: 180)
+        XCTAssertNil(pushed.snapshot.pulls["PR_2"]?.updated)
+        XCTAssertEqual(round(after: pushed.snapshot, read: read, at: 780).notices, [])
+    }
+
+    func testBotPushOnlyMarksUpdated() {
+        let pushed = round(after: waitingSnapshot, read: [PullSamples.pull(head: "bbb", headAuthor: nil)], at: 180)
+        XCTAssertEqual(pushed.notices, [])
+        XCTAssertEqual(pushed.snapshot.pulls["PR_1"]?.updated, later(180))
+        let settled = round(after: pushed.snapshot, read: [PullSamples.pull(head: "bbb", headAuthor: nil)], at: 780)
+        XCTAssertEqual(settled.notices, [])
+        XCTAssertEqual(round(after: settled.snapshot, read: [PullSamples.pull(head: "bbb", headAuthor: nil)], at: 1080).notices, [])
+    }
+
+    func testCommitsBeforeYouReviewedOnlyMark() {
+        let asked = baseline([theirs(requestedDirectly: true, askedOfYou: true)])
+        let read = [theirs(head: "bbb", requestedDirectly: true, askedOfYou: true)]
+        let pushed = round(after: asked, read: read, at: 180)
+        XCTAssertEqual(pushed.notices, [])
+        XCTAssertEqual(pushed.snapshot.pulls["PR_2"]?.updated, later(180))
+        XCTAssertEqual(round(after: pushed.snapshot, read: read, at: 780).notices, [])
+    }
+
+    func testHeadFirstSeenAfterAGapStillSettles() {
+        let woke = round(after: waitingSnapshot, read: [PullSamples.pull(head: "bbb", headAuthor: "dana")], at: 36_000)
+        XCTAssertEqual(woke.notices, [])
+        XCTAssertEqual(woke.snapshot.pulls["PR_1"]?.headSeen, later(36_000))
+        let early = round(after: woke.snapshot, read: [PullSamples.pull(head: "bbb", headAuthor: "dana")], at: 36_599)
+        XCTAssertEqual(early.notices, [])
+        let settled = round(after: early.snapshot, read: [PullSamples.pull(head: "bbb", headAuthor: "dana")], at: 36_600)
+        XCTAssertEqual(settled.notices.map(\.kind), [.commitsFrom("dana")])
+    }
+
+    func testReadyOnANewHeadWaitsWhileMergeabilityIsUnknown() {
+        let conflict = baseline([PullSamples.pull(mergeable: .conflicting, decision: .approved)])
+        XCTAssertEqual(conflict.pulls["PR_1"]?.state, .mergeConflict)
+        let pushed = round(after: conflict, read: [PullSamples.pull(head: "bbb", checks: .success, mergeable: .unknown, decision: .approved)])
+        XCTAssertEqual(pushed.notices, [])
+        XCTAssertEqual(pushed.snapshot.pulls["PR_1"]?.state, .waiting)
+        let stillConflicting = round(
+            after: pushed.snapshot, read: [PullSamples.pull(head: "bbb", checks: .success, mergeable: .conflicting, decision: .approved)], at: 360
+        )
+        XCTAssertEqual(stillConflicting.notices.map(\.kind), [.mergeConflict])
+    }
+
+    func testReadyOnANewHeadNotifiesOnceMergeabilityIsKnown() {
+        let conflict = baseline([PullSamples.pull(mergeable: .conflicting, decision: .approved)])
+        let pushed = round(after: conflict, read: [PullSamples.pull(head: "bbb", checks: .success, mergeable: .unknown, decision: .approved)])
+        let clean = round(after: pushed.snapshot, read: [PullSamples.pull(head: "bbb", checks: .success, mergeable: .mergeable, decision: .approved)], at: 360)
+        XCTAssertEqual(clean.notices.map(\.kind), [.readyToMerge])
+    }
+
+    // MARK: New reviews
+
+    private func comment(_ id: String, by author: String, isNewReview: Bool = true) -> WatchedPull.Review {
+        WatchedPull.Review(id: id, author: author, isNewReview: isNewReview, requestsChanges: false)
+    }
+
+    func testNewReviewWithBodyNotifies() {
+        let start = baseline([PullSamples.pull(reviews: [comment("R1", by: "sam")])])
+        let read = [PullSamples.pull(reviews: [comment("R1", by: "sam"), comment("R2", by: "dana")])]
+        let reviewed = round(after: start, read: read)
+        XCTAssertEqual(reviewed.notices.map(\.kind), [.newReview(from: "dana")])
+        XCTAssertEqual(reviewed.notices.first?.title, "New review from dana")
+        XCTAssertEqual(reviewed.snapshot.pulls["PR_1"]?.updated, later(180))
+        XCTAssertEqual(round(after: reviewed.snapshot, read: read, at: 360).notices, [])
+    }
+
+    func testThreadReplyReviewIsNothing() {
+        let result = round(after: waitingSnapshot, read: [PullSamples.pull(reviews: [comment("R2", by: "dana", isNewReview: false)])])
+        XCTAssertEqual(result.notices, [])
+        XCTAssertNil(result.snapshot.pulls["PR_1"]?.updated)
+    }
+
+    func testYourOwnReviewIsNothing() {
+        let result = round(after: waitingSnapshot, read: [PullSamples.pull(reviews: [comment("R2", by: "You")])])
+        XCTAssertEqual(result.notices, [])
+        XCTAssertNil(result.snapshot.pulls["PR_1"]?.updated)
+    }
+
+    func testReviewsOnSomeoneElsesPRAreNothing() {
+        let start = baseline([theirs(yourReviewCommit: "aaa")])
+        let read = [theirs(reviews: [comment("R2", by: "sam")], yourReviewCommit: "aaa")]
+        XCTAssertEqual(round(after: start, read: read).notices, [])
+    }
+
+    func testNewReviewOnYourNewPRIsNothing() {
+        XCTAssertEqual(round(after: baseline([]), read: [PullSamples.pull(reviews: [comment("R2", by: "dana")])]).notices, [])
+    }
+
+    // MARK: Updated marks
+
+    func testMarkOnlyChanges() {
+        let checksStart = round(after: waitingSnapshot, read: [PullSamples.pull(checks: .pending)])
+        let othersRequested = round(after: waitingSnapshot, read: [PullSamples.pull(requestedOthers: ["sam"])])
+        let running = baseline([PullSamples.pull(checks: .pending)])
+        let approvedWhileRunning = round(after: running, read: [PullSamples.pull(checks: .pending, decision: .approved)])
+        let renamed = round(after: waitingSnapshot, read: [PullSamples.pull(title: "Keep tokens out of log lines")])
+        for result in [checksStart, othersRequested, approvedWhileRunning, renamed] {
+            XCTAssertEqual(result.notices, [])
+            XCTAssertEqual(result.snapshot.pulls["PR_1"]?.updated, later(180))
+        }
+    }
+
+    func testRequestFromSomeoneElseDroppingIsNothing() {
+        let start = baseline([PullSamples.pull(requestedOthers: ["lee", "sam"])])
+        XCTAssertNil(round(after: start, read: [PullSamples.pull(requestedOthers: ["sam"])]).snapshot.pulls["PR_1"]?.updated)
+    }
+
+    func testUpdatedMarkIsKeptUntilTheNextChange() {
+        let marked = round(after: waitingSnapshot, read: [PullSamples.pull(title: "Keep tokens out of log lines")])
+        let quiet = round(after: marked.snapshot, read: [PullSamples.pull(title: "Keep tokens out of log lines")], at: 360)
+        XCTAssertEqual(quiet.snapshot.pulls["PR_1"]?.updated, later(180))
+        let next = round(after: quiet.snapshot, read: [PullSamples.pull(title: "Keep tokens out of log lines", requestedOthers: ["sam"])], at: 540)
+        XCTAssertEqual(next.snapshot.pulls["PR_1"]?.updated, later(540))
+    }
+
+    // MARK: Catching up and priority
+
+    func testCatchUpGivesOneNoticePerPRNamingItsNewestState() {
+        let read = [PullSamples.pull(head: "bbb", headAuthor: "dana", mergeable: .conflicting, reviews: [comment("R2", by: "dana")])]
+        let woke = round(after: waitingSnapshot, read: read, at: 36_000)
+        XCTAssertEqual(woke.notices.map(\.kind), [.mergeConflict])
+        XCTAssertEqual(woke.snapshot.pulls["PR_1"]?.updated, later(36_000))
+        XCTAssertEqual(round(after: woke.snapshot, read: read, at: 36_600).notices, [])
+    }
+
+    func testPriority() {
+        let pushed = round(after: waitingSnapshot, read: [PullSamples.pull(head: "bbb", headAuthor: "dana")]).snapshot
+        let read = [PullSamples.pull(
+            head: "bbb", headAuthor: "dana", checks: .failure, decision: .changesRequested,
+            reviews: [changes("R2", by: "lee"), comment("R3", by: "sam")]
+        )]
+        let settled = round(after: pushed, read: read, at: 780)
+        XCTAssertEqual(settled.notices.map(\.kind), [.checksFailed])
+        XCTAssertEqual(settled.snapshot.pulls["PR_1"]?.commitsNotified, true)
+        XCTAssertEqual(round(after: settled.snapshot, read: read, at: 1080).notices, [])
+    }
+
+    func testRequestedAgainOutranksSettledCommits() {
+        let reviewed = baseline([theirs(yourReviewCommit: "aaa")])
+        let pushed = round(after: reviewed, read: [pushedTheirs()], at: 180)
+        let requested = round(after: pushed.snapshot, read: [pushedTheirs(requestedDirectly: true)], at: 780)
+        XCTAssertEqual(requested.notices.map(\.kind), [.reviewRequested])
+        XCTAssertEqual(round(after: requested.snapshot, read: [pushedTheirs(requestedDirectly: true)], at: 1080).notices, [])
+    }
+
+    func testChangesRequestedReviewOutranksANewReview() {
+        let read = [PullSamples.pull(decision: .changesRequested, reviews: [changes("R2", by: "lee"), comment("R3", by: "sam")])]
+        XCTAssertEqual(round(after: waitingSnapshot, read: read).notices.map(\.kind), [.changesRequested(by: "lee")])
+    }
+
+    func testNewReviewOutranksSettledCommits() {
+        let pushed = round(after: waitingSnapshot, read: [PullSamples.pull(head: "bbb", headAuthor: "dana")]).snapshot
+        let read = [PullSamples.pull(head: "bbb", headAuthor: "dana", reviews: [comment("R2", by: "sam")])]
+        let settled = round(after: pushed, read: read, at: 780)
+        XCTAssertEqual(settled.notices.map(\.kind), [.newReview(from: "sam")])
+        XCTAssertEqual(round(after: settled.snapshot, read: read, at: 1080).notices, [])
+    }
+
+    func testANoticeWhileAPushSettlesStandsInForTheCommits() {
+        let pushed = round(after: waitingSnapshot, read: [PullSamples.pull(head: "bbb", headAuthor: "dana")]).snapshot
+        let failing = [PullSamples.pull(head: "bbb", headAuthor: "dana", checks: .failure)]
+        let failed = round(after: pushed, read: failing, at: 360)
+        XCTAssertEqual(failed.notices.map(\.kind), [.checksFailed])
+        XCTAssertEqual(round(after: failed.snapshot, read: failing, at: 780).notices, [])
+    }
+
+    // MARK: Delivery
+
+    private func notices(_ count: Int) -> [PullNotice] {
+        (1...count).map { PullNotice(kind: .checksFailed, pull: PullSamples.pull(id: "PR_\($0)")) }
+    }
+
+    func testFourNoticesBecomeASummary() {
+        XCTAssertEqual(PullChanges.summaryAfter, 3)
+        XCTAssertEqual(PullChanges.delivery(notices(4)), .summary(count: 4))
+        XCTAssertEqual(PullNoticeCopy.summaryTitle(count: 4), "4 pull requests changed")
+        XCTAssertEqual(PullNoticeCopy.summaryBody, "Open the menu to see them.")
+    }
+
+    func testThreeNoticesGoOutEach() {
+        XCTAssertEqual(PullChanges.delivery(notices(3)), .each(notices(3)))
+        XCTAssertEqual(PullChanges.delivery([]), .each([]))
     }
 
     // MARK: Copy

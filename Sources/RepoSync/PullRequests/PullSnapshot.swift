@@ -34,3 +34,17 @@ struct PullSnapshot: Codable, Equatable {
     var pulls: [String: PullMemory]
     var setAside: [String: SetAside]
 }
+
+extension PullSnapshot {
+    func settingAside(_ pull: WatchedPull, state: PullState) -> PullSnapshot {
+        var copy = self
+        copy.setAside[pull.id] = SetAside(state: state, head: pull.headSHA)
+        return copy
+    }
+
+    func bringingBack(_ id: String) -> PullSnapshot {
+        var copy = self
+        copy.setAside[id] = nil
+        return copy
+    }
+}

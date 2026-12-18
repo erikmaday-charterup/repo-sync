@@ -32,7 +32,10 @@ enum PullChanges {
 
         let steps = seen + dropped
         let pulls = Dictionary(steps.compactMap { step in step.memory.map { ($0.pull.id, $0) } }, uniquingKeysWith: { _, last in last })
-        let snapshot = PullSnapshot(version: PullSnapshot.version, login: me, pulls: pulls, setAside: previous.setAside)
+        let setAside = previous.setAside.filter { id, aside in
+            Self.staysAside(aside, memory: pulls[id], wasRequested: previous.pulls[id]?.pull.requestedDirectly ?? false)
+        }
+        let snapshot = PullSnapshot(version: PullSnapshot.version, login: me, pulls: pulls, setAside: setAside)
         return PullRoundResult(
             snapshot: snapshot,
             notices: steps.compactMap(\.notice).sorted { $0.pullID < $1.pullID },
@@ -62,23 +65,37 @@ enum PullChanges {
 
     private static func step(from memory: PullMemory?, to pull: WatchedPull, me: String, now: Date) -> Step {
         guard let memory else { return firstSight(of: pull, me: me, now: now) }
+        let mine = pull.isMine(me)
         let headMoved = memory.head != pull.headSHA
         let checks = settledChecks(pull.checks, known: memory.checks, headMoved: headMoved)
         let mergeable = pull.mergeable == .unknown && !headMoved ? memory.mergeable : pull.mergeable
-        let settledPull = pull.settled(checks: checks, mergeable: mergeable)
-        let state = PullStates.state(of: settledPull, me: me)
+        let settledState = PullStates.state(of: pull.settled(checks: checks, mergeable: mergeable), me: me)
+        let state = heldState(settledState, mergeable: mergeable, headMoved: headMoved)
         let alreadyNotified = headMoved ? [] : memory.notified
-        let changesReviewer = newChangesReviewer(in: pull, seen: memory.seenReviews, me: me)
-        let kind = newRequest(pull, wasRequested: memory.pull.requestedDirectly, me: me)
-            ?? stateKind(state, of: settledPull, previous: memory.state, alreadyNotified: alreadyNotified, headMoved: headMoved, newReviewer: changesReviewer)
+        let othersPush = headMoved && !isYou(pull.headAuthor, me: me)
+        let commits = commitsKind(pull, me: me)
+        let commitsSettled = !headMoved && !memory.commitsNotified && now.timeIntervalSince(memory.headSeen) >= settleTime
+        let newReviews = mine ? pull.reviews.filter { !memory.seenReviews.contains($0.id) && !Self.isYou($0.author, me: me) } : []
+        let changesReviewer = newReviews.last(where: \.requestsChanges)?.author
+
+        let kind = newRequest(mine: mine, requested: pull.requestedDirectly, wasRequested: memory.pull.requestedDirectly)
+            ?? stateKind(
+                state, previous: memory.state, alreadyNotified: alreadyNotified, headMoved: headMoved,
+                newReviewer: changesReviewer, opinions: pull.opinions
+            )
             ?? changesReviewer.map { .changesRequested(by: $0) }
-        let notice = kind.map { PullNotice(kind: $0, pull: pull) }
+            ?? newReviews.last(where: \.isNewReview).map { .newReview(from: $0.author) }
+            ?? (commitsSettled ? commits : nil)
+        // Any notice on the PR stands in for the commits one still owed, so a push never pings twice.
+        let commitsOwed = headMoved ? othersPush && commits != nil : !memory.commitsNotified && !commitsSettled
+        let marked = kind != nil || othersPush || changedQuietly(from: memory.pull, to: pull, settledChecks: checks, headMoved: headMoved)
+
         let next = PullMemory(
             pull: pull, state: state, checks: checks, mergeable: mergeable, notified: alreadyNotified.union([state]),
-            head: pull.headSHA, headSeen: headMoved ? now : memory.headSeen, commitsNotified: memory.commitsNotified,
-            seenReviews: Set(pull.reviews.map(\.id)), updated: notice == nil ? memory.updated : now
+            head: pull.headSHA, headSeen: headMoved ? now : memory.headSeen, commitsNotified: !commitsOwed || kind != nil,
+            seenReviews: Set(pull.reviews.map(\.id)), updated: marked ? now : memory.updated
         )
-        return Step(memory: next, notice: notice)
+        return Step(memory: next, notice: kind.map { PullNotice(kind: $0, pull: pull) })
     }
 
     private static func settledChecks(_ checks: WatchedPull.Checks, known: WatchedPull.Checks, headMoved: Bool) -> WatchedPull.Checks {
@@ -87,41 +104,65 @@ enum PullChanges {
         return checks == .pending ? known : checks
     }
 
-    // A reviewer asking for changes again leaves the state as it was, so the review itself is the news.
-    private static func newChangesReviewer(in pull: WatchedPull, seen: Set<String>, me: String) -> String? {
-        guard pull.isMine(me) else { return nil }
-        return pull.reviews.last { review in
-            review.requestsChanges && !seen.contains(review.id) && review.author.caseInsensitiveCompare(me) != .orderedSame
-        }?.author
+    // GitHub may not have worked out whether a new head merges cleanly, so Ready to merge waits a round.
+    private static func heldState(_ state: PullState, mergeable: WatchedPull.Mergeable, headMoved: Bool) -> PullState {
+        headMoved && mergeable == .unknown && state == .readyToMerge ? .waiting : state
+    }
+
+    private static func commitsKind(_ pull: WatchedPull, me: String) -> PullNoticeKind? {
+        if pull.isMine(me) {
+            guard let author = pull.headAuthor, !isYou(author, me: me) else { return nil }
+            return .commitsFrom(author)
+        }
+        guard let reviewed = pull.yourReviewCommit, reviewed != pull.headSHA else { return nil }
+        return .commitsSinceYourReview
+    }
+
+    // On a moved head the push rules decide, so checks starting after your own push stay quiet.
+    private static func changedQuietly(from old: WatchedPull, to pull: WatchedPull, settledChecks: WatchedPull.Checks, headMoved: Bool) -> Bool {
+        let checksStarted = !headMoved && pull.checks == .pending && old.checks != .pending
+        let othersRequested = !Set(pull.requestedOthers).isSubset(of: old.requestedOthers)
+        let approvedWhileRunning = pull.decision == .approved && old.decision != .approved && settledChecks == .pending
+        return checksStarted || othersRequested || approvedWhileRunning || pull.title != old.title
     }
 
     private static func firstSight(of pull: WatchedPull, me: String, now: Date) -> Step {
-        let kind = newRequest(pull, wasRequested: false, me: me)
+        let kind = newRequest(mine: pull.isMine(me), requested: pull.requestedDirectly, wasRequested: false)
         let memory = firstMemory(of: pull, state: PullStates.state(of: pull, me: me), now: now, updated: kind == nil ? nil : now)
         return Step(memory: memory, notice: kind.map { PullNotice(kind: $0, pull: pull) })
     }
 
-    private static func newRequest(_ pull: WatchedPull, wasRequested: Bool, me: String) -> PullNoticeKind? {
-        !pull.isMine(me) && pull.requestedDirectly && !wasRequested ? .reviewRequested : nil
+    private static func newRequest(mine: Bool, requested: Bool, wasRequested: Bool) -> PullNoticeKind? {
+        !mine && requested && !wasRequested ? .reviewRequested : nil
     }
 
     private static func stateKind(
-        _ state: PullState, of pull: WatchedPull, previous: PullState, alreadyNotified: Set<PullState>, headMoved: Bool, newReviewer: String?
+        _ state: PullState, previous: PullState, alreadyNotified: Set<PullState>, headMoved: Bool,
+        newReviewer: String?, opinions: [String: WatchedPull.Opinion]
     ) -> PullNoticeKind? {
         guard notifyingStates.contains(state), !alreadyNotified.contains(state) else { return nil }
         // A failure on a new head is news even when the old head had failed too.
         guard state != previous || (headMoved && state == .checksFailed) else { return nil }
         switch state {
         case .readyToMerge: return .readyToMerge
-        case .changesRequested: return .changesRequested(by: newReviewer ?? firstReviewer(asking: .changesRequested, in: pull))
+        case .changesRequested: return .changesRequested(by: newReviewer ?? firstReviewer(asking: .changesRequested, in: opinions))
         case .checksFailed: return .checksFailed
         case .mergeConflict: return .mergeConflict
         default: return nil
         }
     }
 
-    private static func firstReviewer(asking opinion: WatchedPull.Opinion, in pull: WatchedPull) -> String? {
-        pull.opinions.filter { $0.value == opinion }.keys.sorted().first
+    private static func firstReviewer(asking opinion: WatchedPull.Opinion, in opinions: [String: WatchedPull.Opinion]) -> String? {
+        opinions.filter { $0.value == opinion }.keys.sorted().first
+    }
+
+    private static func staysAside(_ aside: SetAside, memory: PullMemory?, wasRequested: Bool) -> Bool {
+        guard let memory else { return false }
+        return memory.state == aside.state && memory.head == aside.head && (wasRequested || !memory.pull.requestedDirectly)
+    }
+
+    private static func isYou(_ login: String?, me: String) -> Bool {
+        login?.caseInsensitiveCompare(me) == .orderedSame
     }
 
     private static func resolve(_ memory: PullMemory, outcome: PullOutcome?, me: String) -> Step {
@@ -138,7 +179,7 @@ enum PullChanges {
 
     // An empty actor is one GitHub couldn't name, so there's nobody to put in the title.
     private static func isSomeoneElse(_ actor: String, byBot: Bool, me: String) -> Bool {
-        !byBot && !actor.isEmpty && actor.caseInsensitiveCompare(me) != .orderedSame
+        !byBot && !actor.isEmpty && !isYou(actor, me: me)
     }
 }
 

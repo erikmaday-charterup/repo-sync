@@ -43,3 +43,24 @@ enum PullNoticeCopy {
         "\(pull.repo) #\(pull.number): \(pull.title)"
     }
 }
+
+enum PullDelivery: Equatable {
+    case each([PullNotice])
+    case summary(count: Int)
+}
+
+extension PullChanges {
+    static let summaryAfter = 3
+
+    static func delivery(_ notices: [PullNotice]) -> PullDelivery {
+        notices.count > summaryAfter ? .summary(count: notices.count) : .each(notices)
+    }
+}
+
+extension PullNoticeCopy {
+    static let summaryBody = "Open the menu to see them."
+
+    static func summaryTitle(count: Int) -> String {
+        "\(count) pull requests changed"
+    }
+}
