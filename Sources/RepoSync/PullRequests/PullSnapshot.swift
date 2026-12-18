@@ -51,3 +51,24 @@ extension PullSnapshot {
         return copy
     }
 }
+
+struct PullSnapshotStore {
+    static let fileName = "pull-requests.json"
+    let url: URL
+
+    func load() -> PullSnapshot? {
+        guard let data = try? Data(contentsOf: url), let snapshot = try? JSONDecoder().decode(PullSnapshot.self, from: data),
+              snapshot.version == PullSnapshot.version else { return nil }
+        return snapshot
+    }
+
+    func save(_ snapshot: PullSnapshot) {
+        if let data = try? JSONEncoder().encode(snapshot) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    func delete() {
+        try? FileManager.default.removeItem(at: url)
+    }
+}
