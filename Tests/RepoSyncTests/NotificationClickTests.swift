@@ -15,6 +15,15 @@ final class NotificationClickTests: XCTestCase {
         XCTAssertEqual(NotificationClicks.action(identifier: "pull-PR_1-x", userInfo: [NotificationClicks.urlKey: ""]), .none)
     }
 
+    func testOnlyWebLinksOpen() {
+        for text in ["file:///etc/hosts", "javascript:x", "not a url", "foo", "x-apple.systempreferences:", "https://"] {
+            XCTAssertEqual(NotificationClicks.action(identifier: "pull-PR_1-x", userInfo: [NotificationClicks.urlKey: text]), .none, text)
+        }
+        XCTAssertEqual(
+            NotificationClicks.action(identifier: "pull-PR_1-x", userInfo: [NotificationClicks.urlKey: "HTTP://github.com/a/b/pull/1"]),
+            .open(URL(string: "HTTP://github.com/a/b/pull/1")!))
+    }
+
     func testSummaryOpensPullRequests() {
         XCTAssertEqual(NotificationClicks.action(identifier: "pulls-summary-x", userInfo: [:]), .openPullRequests)
     }

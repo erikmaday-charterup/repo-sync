@@ -76,6 +76,7 @@ final class NotificationClicks: NSObject, UNUserNotificationCenterDelegate {
     static let pullPrefix = "pull-"
     static let pullSummaryPrefix = "pulls-summary-"
     static let urlKey = "url"
+    static let openableSchemes: Set<String> = ["https", "http"]
 
     // Set by the app at launch; shows the Pull requests tab.
     @MainActor static var showPullRequests: (@MainActor () -> Void)?
@@ -87,7 +88,8 @@ final class NotificationClicks: NSObject, UNUserNotificationCenterDelegate {
     static func action(identifier: String, userInfo: [AnyHashable: Any]) -> NotificationClick {
         if identifier.hasPrefix(pullSummaryPrefix) { return .openPullRequests }
         if identifier.hasPrefix(pullPrefix) {
-            guard let text = userInfo[urlKey] as? String, !text.isEmpty, let url = URL(string: text) else { return .none }
+            guard let text = userInfo[urlKey] as? String, !text.isEmpty, let url = URL(string: text),
+                  let scheme = url.scheme?.lowercased(), openableSchemes.contains(scheme), url.host != nil else { return .none }
             return .open(url)
         }
         return opensMenu(identifier: identifier) ? .openMenu : .none
