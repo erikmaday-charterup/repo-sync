@@ -155,6 +155,30 @@ final class SandboxWorld {
         return files.compactMap { try? String(contentsOf: $0, encoding: .utf8) }
     }
 
+    // What GitHub's GraphQL search for your pull requests answers with.
+    func setPulls(_ json: String) throws {
+        try writeGitHubAnswer(SandboxGitHub.pullsAnswerName, json)
+    }
+
+    // What GitHub's GraphQL lookup of merged or closed pull requests answers with.
+    func setPullOutcomes(_ json: String) throws {
+        try writeGitHubAnswer(SandboxGitHub.pullOutcomesAnswerName, json)
+    }
+
+    private func writeGitHubAnswer(_ name: String, _ json: String) throws {
+        let folder = try folder(SandboxGitHub.githubFolderName)
+        try Data(json.utf8).write(to: folder.appendingPathComponent(name))
+    }
+
+    // The query of each GraphQL request the stand-in GitHub received.
+    var graphQLQueries: [String] {
+        let folder = root.appendingPathComponent(SandboxGitHub.graphQLRequestsFolderName)
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        return files.compactMap { try? String(contentsOf: $0, encoding: .utf8) }
+    }
+
+    var pullOutcomeLookups: Int { graphQLQueries.filter { $0 == PullQuery.outcomesQuery }.count }
+
     // GitHub's API answers with an HTTP status ("500", "401") asks for single sign-on ("sso") or for fewer requests ("rate-limited"); nil answers normally.
     func setGitHubError(_ answer: String?) {
         setMarker(SandboxGitHub.githubErrorMarker, answer != nil, contents: answer ?? "")

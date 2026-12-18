@@ -32,6 +32,8 @@ final class AppModel: ObservableObject {
         static let waitsOnHotspots = "waitsOnHotspots"
         static let lastRunVersion = "lastRunVersion"
         static let updatedTo = "updatedTo"
+        static let watchesPullRequests = "watchesPullRequests"
+        static let notifiesPullRequests = "notifiesPullRequests"
     }
 
     enum StopReason {
@@ -95,6 +97,19 @@ final class AppModel: ObservableObject {
         didSet { if !isPreview { defaults.set(notifiesUpdates, forKey: Key.notifiesUpdates) } }
     }
     @Published var updateNotificationsRefused = false
+    // On until the person switches it off; off deletes the saved pull requests.
+    @Published var watchesPullRequests: Bool {
+        didSet { if !isPreview { defaults.set(watchesPullRequests, forKey: Key.watchesPullRequests) } }
+    }
+    // On until the person switches it off, and off again if macOS says no.
+    @Published var notifiesPullRequests: Bool {
+        didSet { if !isPreview { defaults.set(notifiesPullRequests, forKey: Key.notifiesPullRequests) } }
+    }
+    @Published var pullNotificationsRefused = false
+    @Published var pullBoard = PullBoard.empty
+    // The last round that read GitHub; a failed round doesn't move it.
+    @Published var pullsChecked: Date?
+    @Published var menuTab = MenuTab.repos
     // The setup window is up, so nothing may ask macOS for anything yet.
     @Published var isOnboardingOpen = false
     // The editor repos open in, by bundle identifier; nil picks the first one installed.
@@ -265,6 +280,13 @@ final class AppModel: ObservableObject {
     var cleanUpTask: Task<[(item: CleanUpItem, outcome: CleanUpOutcome)], Never>?
     var discoveryTask: Task<Void, Never>?
     var diagnosticsTask: Task<Void, Never>?
+    // The pull request round in flight, so a test can wait for it.
+    var pullRound: Task<Void, Never>?
+    var isCheckingPulls = false
+    var pullClock = PullClock()
+    var pullSnapshot: PullSnapshot?
+    var pullCostLogged = false
+    let pullStore: PullSnapshotStore
     private var timer: Timer?
     private var networkMonitor: NWPathMonitor?
     private var systemObservers: [NSObjectProtocol] = []
@@ -436,6 +458,7 @@ final class AppModel: ObservableObject {
         historyURL = support.appendingPathComponent("history.json")
         actionHistoryStore = ActionHistoryStore(url: support.appendingPathComponent("actions.json"))
         branchCheckStore = BranchCheckStore(url: support.appendingPathComponent(BranchCheckStore.fileName))
+        pullStore = PullSnapshotStore(url: support.appendingPathComponent(PullSnapshotStore.fileName))
 
         if let repos = folders.repos {
             try? fileManager.createDirectory(at: repos, withIntermediateDirectories: true)
@@ -450,6 +473,8 @@ final class AppModel: ObservableObject {
         pause = Self.savedPause(in: defaults)
         waitsInLowPower = defaults.object(forKey: Key.waitsInLowPower) as? Bool ?? true
         waitsOnHotspots = defaults.object(forKey: Key.waitsOnHotspots) as? Bool ?? true
+        watchesPullRequests = defaults.object(forKey: Key.watchesPullRequests) as? Bool ?? true
+        notifiesPullRequests = defaults.object(forKey: Key.notifiesPullRequests) as? Bool ?? true
         let storedInterval = defaults.integer(forKey: Key.intervalMinutes)
         intervalMinutes = Self.intervalChoices.contains(storedInterval) ? storedInterval : 60
         // Read before loading, which migrates 1.0.1's settings and saves them.
@@ -471,6 +496,7 @@ final class AppModel: ObservableObject {
         if case .unreachable = access { schedule = schedule.attempted(at: .distantPast, outcome: .unreachable) }
         loadActionHistory()
         if !isPreview { branchChecks = branchCheckStore.load() }
+        loadPullSnapshot()
         if sourcesRefused { log("Sandbox: refused the saved repo sources, which have a folder outside the sandbox folder") }
 
         openAtLogin = SMAppService.mainApp.status == .enabled
@@ -572,8 +598,13 @@ final class AppModel: ObservableObject {
         networkMonitor = nil
     }
 
-    // A long gap since the last tick means the Mac slept, even if the wake notification hasn't come yet.
     func timerTicked(at now: Date = Date()) {
+        syncTicked(at: now)
+        pullsIfDue(now: now)
+    }
+
+    // A long gap since the last tick means the Mac slept, even if the wake notification hasn't come yet.
+    private func syncTicked(at now: Date) {
         clearPauseIfOver(at: now)
         let previous = lastTick
         lastTick = now
@@ -603,6 +634,7 @@ final class AppModel: ObservableObject {
         sleepNoted = nil
         darkSince = nil
         schedule = schedule.woke(at: now)
+        pullClock = pullClock.woke(at: now)
         checkSyncDue(after: SyncSchedule.wakeDelay)
     }
 
