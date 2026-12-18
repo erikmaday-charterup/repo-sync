@@ -10,6 +10,7 @@ struct PullRoundResult: Equatable {
 
 enum PullChanges {
     static let settleTime: TimeInterval = 600
+    static let missingGrace: TimeInterval = 1800
     static let notifyingStates: Set<PullState> = [.readyToMerge, .changesRequested, .checksFailed, .mergeConflict]
 
     private struct Step {
@@ -24,16 +25,19 @@ enum PullChanges {
         }
         let readIDs = Set(read.map(\.id))
         let seen = read.map { Self.step(from: previous.pulls[$0.id], to: $0, me: me, now: now) }
-        let droppedMine = previous.pulls.filter { !readIDs.contains($0.key) && $0.value.pull.isMine(me) }
+        let unread = previous.pulls.filter { !readIDs.contains($0.key) }
+        let droppedMine = unread.filter { $0.value.pull.isMine(me) }
+        let missingTheirs = unread.values.filter { !$0.pull.isMine(me) }.map { Self.missing($0, now: now) }
         let outcomeByID = Dictionary(outcomes.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         let dropped = outcomes.isEmpty
             ? droppedMine.values.map { Step(memory: $0, notice: nil) }
             : droppedMine.map { Self.resolve($0.value, outcome: outcomeByID[$0.key], me: me) }
 
-        let steps = seen + dropped
+        let steps = seen + dropped + missingTheirs
         let pulls = Dictionary(steps.compactMap { step in step.memory.map { ($0.pull.id, $0) } }, uniquingKeysWith: { _, last in last })
+        let noticed = Set(steps.compactMap(\.notice?.pullID))
         let setAside = previous.setAside.filter { id, aside in
-            Self.staysAside(aside, memory: pulls[id], wasRequested: previous.pulls[id]?.pull.requestedDirectly ?? false)
+            !noticed.contains(id) && Self.staysAside(aside, memory: pulls[id])
         }
         let snapshot = PullSnapshot(version: PullSnapshot.version, login: me, pulls: pulls, setAside: setAside)
         return PullRoundResult(
@@ -93,7 +97,7 @@ enum PullChanges {
         let next = PullMemory(
             pull: pull, state: state, checks: checks, mergeable: mergeable, notified: alreadyNotified.union([state]),
             head: pull.headSHA, headSeen: headMoved ? now : memory.headSeen, commitsNotified: !commitsOwed || kind != nil,
-            seenReviews: Set(pull.reviews.map(\.id)), updated: marked ? now : memory.updated
+            seenReviews: memory.seenReviews.union(pull.reviews.map(\.id)), updated: marked ? now : memory.updated
         )
         return Step(memory: next, notice: kind.map { PullNotice(kind: $0, pull: pull) })
     }
@@ -156,9 +160,19 @@ enum PullChanges {
         opinions.filter { $0.value == opinion }.keys.sorted().first
     }
 
-    private static func staysAside(_ aside: SetAside, memory: PullMemory?, wasRequested: Bool) -> Bool {
+    // A new direct request always notifies, so the notice rule in `round` brings that back too.
+    private static func staysAside(_ aside: SetAside, memory: PullMemory?) -> Bool {
         guard let memory else { return false }
-        return memory.state == aside.state && memory.head == aside.head && (wasRequested || !memory.pull.requestedDirectly)
+        return memory.state == aside.state && memory.head == aside.head
+    }
+
+    // A search can miss a PR for a round, so someone else's is kept a while before it's forgotten.
+    private static func missing(_ memory: PullMemory, now: Date) -> Step {
+        let since = memory.missingSince ?? now
+        guard now.timeIntervalSince(since) < missingGrace else { return Step(memory: nil, notice: nil) }
+        var kept = memory
+        kept.missingSince = since
+        return Step(memory: kept, notice: nil)
     }
 
     private static func isYou(_ login: String?, me: String) -> Bool {

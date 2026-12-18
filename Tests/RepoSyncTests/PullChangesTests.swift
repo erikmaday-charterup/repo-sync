@@ -260,6 +260,17 @@ final class PullChangesTests: XCTestCase {
         XCTAssertEqual(moved.snapshot.pulls["PR_1"]?.headSeen, later(360))
     }
 
+    func testAReviewSlidingBackIntoTheWindowStaysSeen() {
+        let window = (1...5).map { comment("R\($0)", by: "dana") }
+        let start = baseline([PullSamples.pull(reviews: window)])
+        let slid = Array(window.dropFirst()) + [comment("R6", by: "sam")]
+        let sixth = round(after: start, read: [PullSamples.pull(reviews: slid)])
+        XCTAssertEqual(sixth.notices.map(\.kind), [.newReview(from: "sam")])
+        let deleted = round(after: sixth.snapshot, read: [PullSamples.pull(reviews: window)], at: 360)
+        XCTAssertEqual(deleted.notices, [])
+        XCTAssertEqual(deleted.snapshot.pulls["PR_1"]?.seenReviews, ["R1", "R2", "R3", "R4", "R5", "R6"])
+    }
+
     func testSeenReviewsFollowTheRead() {
         let review = WatchedPull.Review(id: "R_9", author: "dana", isNewReview: false, requestsChanges: false)
         let result = round(after: waitingSnapshot, read: [PullSamples.pull(reviews: [review])])
@@ -382,12 +393,41 @@ final class PullChangesTests: XCTestCase {
         XCTAssertEqual(result.needsOutcomes, [])
     }
 
-    func testOthersPRDroppingOutIsRemovedSilently() {
+    func testOthersPRMissingIsKeptThenForgottenSilently() {
         let previous = baseline([theirs(requestedDirectly: true)])
-        let result = round(after: previous, read: [])
-        XCTAssertNil(result.snapshot.pulls["PR_2"])
-        XCTAssertEqual(result.needsOutcomes, [])
-        XCTAssertEqual(result.notices, [])
+        let missing = round(after: previous, read: [])
+        XCTAssertEqual(missing.snapshot.pulls["PR_2"]?.missingSince, later(180))
+        XCTAssertEqual(missing.needsOutcomes, [])
+        XCTAssertEqual(missing.notices, [])
+        let stillMissing = round(after: missing.snapshot, read: [], at: 180 + 1799)
+        XCTAssertEqual(stillMissing.snapshot.pulls["PR_2"]?.missingSince, later(180))
+        let gone = round(after: stillMissing.snapshot, read: [], at: 180 + PullChanges.missingGrace)
+        XCTAssertNil(gone.snapshot.pulls["PR_2"])
+        XCTAssertEqual(gone.notices, [])
+    }
+
+    func testOthersPRBackAfterAMissedRoundIsComparedAsBefore() {
+        let requested = round(after: baseline([]), read: [theirs(requestedDirectly: true)])
+        XCTAssertEqual(requested.notices.map(\.kind), [.reviewRequested])
+        let missing = round(after: requested.snapshot, read: [], at: 360)
+        XCTAssertEqual(missing.snapshot.pulls["PR_2"]?.updated, later(180))
+        let back = round(after: missing.snapshot, read: [theirs(requestedDirectly: true)], at: 540)
+        XCTAssertEqual(back.notices, [])
+        XCTAssertNil(back.snapshot.pulls["PR_2"]?.missingSince)
+        XCTAssertEqual(back.snapshot.pulls["PR_2"]?.updated, later(180))
+    }
+
+    func testOthersPRBackAfterTheGraceIsFirstSight() {
+        let requested = round(after: baseline([]), read: [theirs(requestedDirectly: true)])
+        let missing = round(after: requested.snapshot, read: [], at: 360)
+        let gone = round(after: missing.snapshot, read: [], at: 360 + PullChanges.missingGrace)
+        XCTAssertNil(gone.snapshot.pulls["PR_2"])
+        let back = round(after: gone.snapshot, read: [theirs(requestedDirectly: true)], at: 360 + PullChanges.missingGrace + 180)
+        XCTAssertEqual(back.notices.map(\.kind), [.reviewRequested])
+    }
+
+    func testMissingGrace() {
+        XCTAssertEqual(PullChanges.missingGrace, 1800)
     }
 
     func testSetAsideCarriesOver() {

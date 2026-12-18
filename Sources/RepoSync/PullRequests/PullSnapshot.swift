@@ -24,6 +24,8 @@ struct PullMemory: Codable, Equatable {
     var seenReviews: Set<String>
     // The last change worth the Updated mark.
     var updated: Date?
+    // Someone else's PR not read since this round; forgotten after `PullChanges.missingGrace`.
+    var missingSince: Date?
 }
 
 struct PullSnapshot: Codable, Equatable {
@@ -36,9 +38,10 @@ struct PullSnapshot: Codable, Equatable {
 }
 
 extension PullSnapshot {
-    func settingAside(_ pull: WatchedPull, state: PullState) -> PullSnapshot {
+    func settingAside(id: String) -> PullSnapshot {
+        guard let memory = pulls[id] else { return self }
         var copy = self
-        copy.setAside[pull.id] = SetAside(state: state, head: pull.headSHA)
+        copy.setAside[id] = SetAside(state: memory.state, head: memory.head)
         return copy
     }
 
