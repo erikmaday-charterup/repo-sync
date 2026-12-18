@@ -34,6 +34,7 @@ final class AppModel: ObservableObject {
         static let updatedTo = "updatedTo"
         static let watchesPullRequests = "watchesPullRequests"
         static let notifiesPullRequests = "notifiesPullRequests"
+        static let pullGroupsOpened = "pullGroupsOpened"
     }
 
     enum StopReason {

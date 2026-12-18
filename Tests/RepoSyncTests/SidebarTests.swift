@@ -3,20 +3,20 @@ import XCTest
 @testable import RepoSync
 
 final class SidebarTests: XCTestCase {
-    private func counts(archived: Int, each: Int = 3) -> ScopeCounts {
-        ScopeCounts(all: each, notPulled: each, offMain: each, worktrees: each, cleanUp: each, localWork: each, archived: archived)
+    private func counts(archived: Int, each: Int = 3, pullRequests: Int? = 3) -> ScopeCounts {
+        ScopeCounts(all: each, notPulled: each, offMain: each, worktrees: each, cleanUp: each, localWork: each, archived: archived, pullRequests: pullRequests)
     }
 
     func testTheSidebarReadsInGroupsWithItsCounts() {
         let groups = SidebarCopy.groups(
-            ScopeCounts(all: 86, notPulled: 2, offMain: 3, worktrees: 4, cleanUp: 5, localWork: 6, archived: 7), defaultBranches: ["main"]
+            ScopeCounts(all: 86, notPulled: 2, offMain: 3, worktrees: 4, cleanUp: 5, localWork: 6, archived: 7, pullRequests: 8), defaultBranches: ["main"]
         )
 
-        XCTAssertEqual(groups.map { $0.map(\.scope) }, [[.all, .notPulled, .offMain, .worktrees], [.localWork, .cleanUp, .archived], [.history, .settings]])
+        XCTAssertEqual(groups.map { $0.map(\.scope) }, [[.all, .notPulled, .offMain, .worktrees], [.localWork, .cleanUp, .archived, .pullRequests], [.history, .settings]])
         XCTAssertEqual(groups.flatMap { $0 }.map(\.title), [
-            "All repos", "Not pulled", "Off main", "Worktrees", "Local work", "Clean up", "Archived", "History", "Settings"
+            "All repos", "Not pulled", "Off main", "Worktrees", "Local work", "Clean up", "Archived", "Pull requests", "History", "Settings"
         ])
-        XCTAssertEqual(groups.flatMap { $0 }.map(\.count), [86, 2, 3, 4, 6, 5, 7, nil, nil])
+        XCTAssertEqual(groups.flatMap { $0 }.map(\.count), [86, 2, 3, 4, 6, 5, 7, 8, nil, nil])
     }
 
     func testEveryPageHasItsOwnPlaceInTheSidebar() {
@@ -54,5 +54,28 @@ final class SidebarTests: XCTestCase {
         for name in ["main", "master", "trunk"] {
             XCTAssertEqual(SidebarCopy.offMain(defaultBranches: [name], count: 3).title, "Off \(name)")
         }
+    }
+
+    func testPullRequestsComesLastInTheSecondGroup() {
+        let groups = SidebarCopy.groups(counts(archived: 2, pullRequests: 4), defaultBranches: ["main"])
+        XCTAssertEqual(groups[1].map(\.scope), [.localWork, .cleanUp, .archived, .pullRequests])
+        XCTAssertEqual(groups[1].last?.title, "Pull requests")
+    }
+
+    func testPullRequestsComesAfterCleanUpWithoutArchived() {
+        let groups = SidebarCopy.groups(counts(archived: 0, pullRequests: 4), defaultBranches: ["main"])
+        XCTAssertEqual(groups[1].map(\.scope), [.localWork, .cleanUp, .pullRequests])
+    }
+
+    func testNoPullRequestsItemWhenOff() {
+        let scopes = SidebarCopy.groups(counts(archived: 2, pullRequests: nil), defaultBranches: ["main"]).joined().map(\.scope)
+        XCTAssertFalse(scopes.contains(.pullRequests))
+    }
+
+    func testSidebarCountIsTheTabCount() {
+        let board = PullSamples.board(needsYou: [PullSamples.row(id: "PR_1"), PullSamples.row(id: "PR_2")], readyToMerge: [PullSamples.row(id: "PR_3")], moreOpen: 5)
+        let item = SidebarCopy.groups(counts(archived: 0, pullRequests: board.count), defaultBranches: ["main"]).joined().first { $0.scope == .pullRequests }
+        XCTAssertEqual(item?.count, 3)
+        XCTAssertEqual(item.map(SidebarCopy.accessibilityLabel), "Pull requests, 3")
     }
 }

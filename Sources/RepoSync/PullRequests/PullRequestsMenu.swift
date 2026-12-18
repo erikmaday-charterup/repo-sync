@@ -11,23 +11,30 @@ enum PullMenuTab {
         watching ? tab : .repos
     }
 
+    static let showAllScope = RepoScope.pullRequests
+
     @MainActor static func showAll(model: AppModel) {
-        ReposWindow.open(.all, model: model)
+        ReposWindow.open(showAllScope, model: model)
     }
 }
 
 // A row's actions, also in its right-click menu and as VoiceOver actions.
 enum PullRowAction: Hashable {
-    case openOnGitHub, setAside
+    case openOnGitHub, setAside, bringBack
 
     static func actions(in group: PullGroup) -> [PullRowAction] {
-        group == .needsYou ? [.openOnGitHub, .setAside] : [.openOnGitHub]
+        switch group {
+        case .needsYou: return [.openOnGitHub, .setAside]
+        case .setAside: return [.openOnGitHub, .bringBack]
+        default: return [.openOnGitHub]
+        }
     }
 
     var title: String {
         switch self {
         case .openOnGitHub: return PullRequestsCopy.openOnGitHub
         case .setAside: return PullRequestsCopy.setAsideAction
+        case .bringBack: return PullRequestsCopy.bringBack
         }
     }
 
@@ -35,6 +42,7 @@ enum PullRowAction: Hashable {
         switch self {
         case .openOnGitHub: model.openPull(row)
         case .setAside: model.setAside(row)
+        case .bringBack: model.bringBack(row.id)
         }
     }
 }
@@ -174,7 +182,6 @@ private struct PullMenuRow: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction { model.openPull(row) }
         .accessibilityActions {
             ForEach(actions, id: \.self) { action in
                 Button(action.title) { action.perform(on: row, model: model) }

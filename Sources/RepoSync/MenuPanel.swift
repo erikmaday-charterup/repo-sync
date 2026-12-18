@@ -87,7 +87,7 @@ private struct MainPane: View {
                 VStack(alignment: .leading, spacing: 0) {
                     if PullMenuTab.showsTabs(watching: model.watchesPullRequests) { MenuTabBar() }
                     if model.showsPullRequestsTab {
-                        PullRequestsHeader()
+                        PullRequestsHeader().background(SyncShortcut { model.syncNow() })
                     } else {
                         StatusHeader()
                         ResultLine()
@@ -875,6 +875,19 @@ private struct MoreMenu: View {
         .onHover { hovering = $0 }
         .help("More")
         .accessibilityLabel("More")
+    }
+}
+
+// The Pull requests tab has no sync header, so ⌘R sits on a button that never shows.
+struct SyncShortcut: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button("Sync now", action: action)
+            .keyboardShortcut("r", modifiers: .command)
+            .opacity(0)
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
     }
 }
 

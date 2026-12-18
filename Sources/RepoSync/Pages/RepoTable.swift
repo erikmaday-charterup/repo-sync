@@ -1,7 +1,7 @@
 import Foundation
 
 enum RepoScope: String, CaseIterable, Identifiable {
-    case all, notPulled, offMain, worktrees, localWork, cleanUp, archived, history, settings
+    case all, notPulled, offMain, worktrees, localWork, cleanUp, archived, pullRequests, history, settings
     var id: String { rawValue }
 }
 
@@ -100,6 +100,7 @@ enum RepoTable {
         case .cleanUp: return (CleanUpCopy.emptyTitle, CleanUpCopy.emptyNote)
         case .localWork: return (LocalWorkCopy.emptyTitle, LocalWorkCopy.emptyNote)
         case .archived: return ("No archived repos", nil)
+        case .pullRequests: return (PullRequestsCopy.pageEmptyTitle, PullRequestsCopy.pageEmptyNote)
         case .history, .settings: return nil
         }
     }
@@ -109,6 +110,7 @@ enum RepoTable {
         case .worktrees: return "worktrees"
         case .cleanUp: return "branches"
         case .localWork: return "items"
+        case .pullRequests: return "pull requests"
         default: return "repos"
         }
     }

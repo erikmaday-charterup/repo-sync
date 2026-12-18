@@ -121,6 +121,17 @@ final class PullMenuTabTests: XCTestCase {
         XCTAssertGreaterThan(panel.contentView?.fittingSize.height ?? 0, empty)
     }
 
+    func testCommandRSyncsWhileThePullRequestsTabIsUp() {
+        var syncs = 0
+        let panel = makePanel(SyncShortcut { syncs += 1 })
+        let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: panel.windowNumber, context: nil,
+            characters: "r", charactersIgnoringModifiers: "r", isARepeat: false, keyCode: 15
+        )
+        XCTAssertTrue(panel.performKeyEquivalent(with: event!))
+        XCTAssertEqual(syncs, 1)
+    }
+
     // MARK: In the panel
 
     private func makePanel(_ view: some View) -> KeyPanel {
