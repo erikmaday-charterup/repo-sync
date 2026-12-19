@@ -41,15 +41,18 @@ extension AppModel {
         }
         // With no owners every search result would be dropped, and saving that would make the next round read everything as new.
         let owners = watchedOwners
-        guard let me = githubLogin, !owners.isEmpty, let client = await githubClient() else {
+        guard let asked = githubLogin, !owners.isEmpty, let client = await githubClient() else {
             pullClock = pullClock.checked(at: now)
             isCheckingPulls = false
             return
         }
         let result: PullRoundResult
+        let me: String
         do {
-            let read = try await client.watchedPulls(me: me, owners: owners)
+            let read = try await client.watchedPulls(me: asked, owners: owners)
             logPullCost(read.cost)
+            // The searches follow gh's token, which may now belong to another account; a new login starts a silent baseline.
+            me = read.login
             let first = PullChanges.round(previous: pullSnapshot, read: read.pulls, searched: read.searched, outcomes: nil, me: me, owners: owners, now: now)
             if first.needsOutcomes.isEmpty {
                 result = first
@@ -66,7 +69,8 @@ extension AppModel {
         pullClock = pullClock.checked(at: now)
         isCheckingPulls = false
         // Switched off or signed out while GitHub answered.
-        guard watchesPullRequests, githubLogin == me else { return }
+        guard watchesPullRequests, githubLogin == asked else { return }
+        if me != asked { githubLogin = me }
         pullSnapshot = result.snapshot
         pullStore.save(result.snapshot)
         pullBoard = PullBoard.make(result.snapshot, me: me, now: now)

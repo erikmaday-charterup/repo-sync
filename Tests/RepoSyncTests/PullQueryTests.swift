@@ -141,7 +141,7 @@ final class PullQueryTests: XCTestCase {
     func testErrorAndExpectedRollupsMapToFailureAndPending() throws {
         let text = String(decoding: try QueuedTransport.fixtureData("pulls-search"), as: UTF8.self)
             .replacingOccurrences(of: "\"FAILURE\"", with: "\"ERROR\"").replacingOccurrences(of: "\"PENDING\"", with: "\"EXPECTED\"")
-        let page = try PullQuery.decode(Data(text.utf8), me: "you", owners: ["acme"])
+        let page = try PullQuery.decode(Data(text.utf8), owners: ["acme"])
         XCTAssertEqual(page.read.pulls.first { $0.repo == "core-api" }?.checks, .failure)
         XCTAssertEqual(page.read.pulls.first { $0.repo == "api" }?.checks, .pending)
     }
@@ -158,6 +158,42 @@ final class PullQueryTests: XCTestCase {
         let read = try await read()
         XCTAssertEqual(read.searched, PullQuery.aliases)
         XCTAssertEqual(try pull("core-api", in: read).foundIn, [PullQuery.askedAlias, PullQuery.reviewedAlias])
+    }
+
+    func testReadsTheViewerLoginAndUsesItForDirectRequests() throws {
+        let text = String(decoding: try QueuedTransport.fixtureData("pulls-search"), as: UTF8.self)
+            .replacingOccurrences(of: "\"login\": \"you\"\n    }", with: "\"login\": \"lee\"\n    }")
+        let page = try PullQuery.decode(Data(text.utf8), owners: ["acme"])
+        XCTAssertEqual(page.read.login, "lee")
+        XCTAssertFalse(page.read.pulls.first { $0.repo == "core-api" }?.requestedOthers.contains("lee") ?? true, "The viewer is never someone else")
+    }
+
+    func testFirstPageViewerIsTheLogin() async throws {
+        let read = try await read()
+        XCTAssertEqual(read.login, "you")
+    }
+
+    func testAnswerWithoutTheViewerIsMalformed() throws {
+        let text = String(decoding: try QueuedTransport.fixtureData("pulls-search"), as: UTF8.self)
+            .replacingOccurrences(of: "\"viewer\"", with: "\"someoneElse\"")
+        XCTAssertThrowsError(try PullQuery.decode(Data(text.utf8), owners: ["acme"])) { error in
+            XCTAssertEqual(error as? GitHubError, .malformed)
+        }
+    }
+
+    func testQueryAsksForTheViewer() {
+        XCTAssertTrue(PullQuery.searchQuery(cursors: [:]).contains("viewer { login }"))
+    }
+
+    func testNullDataWithARateLimitErrorIsARateLimit() async throws {
+        let body = Data(#"{"data": null, "errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded"}]}"#.utf8)
+        let queued = QueuedTransport([.init(body: body)])
+        do {
+            _ = try await client(queued).watchedPulls(me: "you", owners: ["acme"])
+            XCTFail("expected rate limit")
+        } catch {
+            XCTAssertEqual(error as? PullWatchError, .rateLimited(retryAfter: nil))
+        }
     }
 
     func testNullDataIsMalformed() async throws {

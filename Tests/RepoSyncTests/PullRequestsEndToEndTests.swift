@@ -31,12 +31,14 @@ private struct PullAnswer {
     }
 
     // `askedUnanswered` answers that search with null next to an error, as for an org whose single sign-on isn't approved.
-    static func search(yours: [PullAnswer] = [], asked: [PullAnswer] = [], askedUnanswered: Bool = false) -> String {
+    static func search(yours: [PullAnswer] = [], asked: [PullAnswer] = [], askedUnanswered: Bool = false, viewer: String = SandboxGitHub.login) -> String {
         func block(_ pulls: [PullAnswer]) -> [String: Any] {
             ["pageInfo": ["hasNextPage": false, "endCursor": NSNull()], "nodes": pulls.map(\.node)]
         }
         let askedBlock: Any = askedUnanswered ? NSNull() : block(asked)
-        let data: [String: Any] = ["rateLimit": ["cost": 1], "yours": block(yours), "asked": askedBlock, "reviewed": block([])]
+        let data: [String: Any] = [
+            "viewer": ["login": viewer], "rateLimit": ["cost": 1], "yours": block(yours), "asked": askedBlock, "reviewed": block([])
+        ]
         let errors: [[String: Any]] = askedUnanswered ? [["type": "FORBIDDEN", "path": ["asked"], "message": "Resource protected by organization SAML enforcement."]] : []
         return text(["data": data, "errors": errors])
     }
@@ -66,9 +68,11 @@ private final class Posted {
     var summaries: [Int] = []
     var asks = 0
     var allows = true
+    // Runs while macOS is asked, as a person might switch accounts meanwhile.
+    var whileAsking: () -> Void = {}
 
     var notifier: Notifier {
-        var notifier = Notifier(requestPermission: { self.asks += 1; return self.allows }, post: { _ in }, postUpdate: { _ in })
+        var notifier = Notifier(requestPermission: { self.asks += 1; self.whileAsking(); return self.allows }, post: { _ in }, postUpdate: { _ in })
         notifier.postPull = { self.notices.append($0) }
         notifier.postPullSummary = { self.summaries.append($0) }
         return notifier
@@ -319,6 +323,29 @@ final class PullRequestsEndToEndTests: XCTestCase {
         try world.setPulls(PullAnswer.search(asked: [request("PR_A1", number: 1)]))
         await model.checkPullsNow(now: now.addingTimeInterval(PullChanges.missingGrace * 3))
         XCTAssertEqual(posted.notices.count, 1)
+    }
+
+    func testAnotherGitHubAccountIsASilentBaseline() async throws {
+        let model = try await baseline([ready])
+        var theirs = request("PR_L1", number: 1)
+        theirs.requested = ["lee"]
+        try world.setPulls(PullAnswer.search(yours: [changesRequested], asked: [theirs], viewer: "lee"))
+        await model.checkPullsNow()
+        XCTAssertEqual(posted.notices, [])
+        XCTAssertEqual(posted.summaries, [])
+        XCTAssertEqual(model.githubLogin, "lee")
+        XCTAssertEqual(model.pullSnapshot?.login, "lee")
+        XCTAssertEqual(model.pullSnapshot?.pulls["PR_L1"]?.state, .reviewRequested)
+        XCTAssertEqual(world.pullOutcomeLookups, 0)
+    }
+
+    func testAccountSwitchedWhileAskingToNotifyPostsNothing() async throws {
+        let model = try await baseline([ready])
+        posted.whileAsking = { model.githubLogin = "lee" }
+        try world.setPulls(PullAnswer.search(yours: [changesRequested]))
+        await model.checkPullsNow()
+        XCTAssertEqual(posted.asks, 1)
+        XCTAssertEqual(posted.notices, [])
     }
 
     func testRateLimitWaits() async throws {

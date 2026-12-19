@@ -1,6 +1,8 @@
 import Foundation
 
 struct PullRead: Equatable {
+    // The account gh's token belongs to, which the searches' @me follows.
+    let login: String
     // One per pull request id, kept only for watched owners.
     let pulls: [WatchedPull]
     // Aliases of the searches GitHub answered on every page; a null one (partial errors) is left out.
@@ -52,6 +54,7 @@ enum PullQuery {
         }
         return """
         query($\(meVariable): String!) {
+          viewer { login }
           rateLimit { cost }
         \(blocks.joined(separator: "\n"))
         }
@@ -88,9 +91,10 @@ enum PullQuery {
         try JSONSerialization.data(withJSONObject: [queryKey: query, variablesKey: variables])
     }
 
-    static func decode(_ data: Data, me: String, owners: Set<String>) throws -> (read: PullRead, nextCursors: [String: String]) {
+    static func decode(_ data: Data, owners: Set<String>) throws -> (read: PullRead, nextCursors: [String: String]) {
         let envelope: Envelope<SearchData> = try decodeEnvelope(data)
         let page = try unwrap(envelope)
+        let me = page.login
         let watched = Set(owners.map { $0.lowercased() })
         var pulls: [WatchedPull] = []
         var next: [String: String] = [:]
@@ -100,7 +104,7 @@ enum PullQuery {
             pulls = combine(pulls, found.map { $0.pull(me: me, alias: alias) })
             if search.pageInfo.hasNextPage, let cursor = search.pageInfo.endCursor { next[alias] = cursor }
         }
-        return (PullRead(pulls: pulls, searched: Set(page.searches.keys), cost: page.cost), next)
+        return (PullRead(login: me, pulls: pulls, searched: Set(page.searches.keys), cost: page.cost), next)
     }
 
     // The same pull request from two searches is one pull request, asked of you if any copy was.
@@ -162,13 +166,17 @@ enum PullQuery {
     private struct SearchData: Decodable {
         struct Cost: Decodable { let cost: Int }
 
+        let login: String
         let cost: Int?
         let searches: [String: SearchWire]
 
+        private static let viewerKey = "viewer"
         private static let rateLimitKey = "rateLimit"
 
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: DynamicKey.self)
+            guard let viewerKey = DynamicKey(stringValue: Self.viewerKey) else { throw GitHubError.malformed }
+            login = try container.decode(Login.self, forKey: viewerKey).login
             cost = try DynamicKey(stringValue: Self.rateLimitKey).flatMap { try container.decodeIfPresent(Cost.self, forKey: $0) }?.cost
             var found: [String: SearchWire] = [:]
             for (alias, _) in PullQuery.searches {

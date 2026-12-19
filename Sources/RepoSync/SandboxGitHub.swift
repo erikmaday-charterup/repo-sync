@@ -55,6 +55,8 @@ enum SandboxGitHub {
     private static let repoLookupPrefix = "/repos/"
     private static let graphQLPath = "/graphql"
     private static let dataKey = "data"
+    private static let viewerKey = "viewer"
+    private static let loginKey = "login"
     private static let nodesKey = "nodes"
     private static let pageInfoKey = "pageInfo"
     private static let hasNextPageKey = "hasNextPage"
@@ -166,7 +168,8 @@ enum SandboxGitHub {
         if let data = FileManager.default.contents(atPath: file.path) { return (200, data) }
         guard asksOutcomes else {
             let nothing: [String: Any] = [pageInfoKey: [hasNextPageKey: false, endCursorKey: NSNull()], nodesKey: [Any]()]
-            return json([dataKey: [PullQuery.yoursAlias: nothing, PullQuery.askedAlias: nothing, PullQuery.reviewedAlias: nothing]])
+            let viewer: [String: Any] = [loginKey: login]
+            return json([dataKey: [viewerKey: viewer, PullQuery.yoursAlias: nothing, PullQuery.askedAlias: nothing, PullQuery.reviewedAlias: nothing]])
         }
         return json([dataKey: [nodesKey: [Any]()]])
     }
