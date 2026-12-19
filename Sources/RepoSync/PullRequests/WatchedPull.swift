@@ -41,6 +41,8 @@ struct WatchedPull: Codable, Equatable, Identifiable {
     // The commit your latest review was on.
     let yourReviewCommit: String?
     let updatedAt: Date
+    // Aliases of the searches it came back from.
+    let foundIn: Set<String>
 
     func isMine(_ me: String) -> Bool {
         author.caseInsensitiveCompare(me) == .orderedSame

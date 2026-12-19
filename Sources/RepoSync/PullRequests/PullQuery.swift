@@ -3,6 +3,8 @@ import Foundation
 struct PullRead: Equatable {
     // One per pull request id, kept only for watched owners.
     let pulls: [WatchedPull]
+    // Aliases of the searches GitHub answered on every page; a null one (partial errors) is left out.
+    let searched: Set<String>
     // GraphQL rateLimit.cost of the first page, logged.
     let cost: Int?
 }
@@ -37,6 +39,7 @@ enum PullQuery {
     private static let searches: [(alias: String, text: String)] = [
         (yoursAlias, yours), (askedAlias, askedOfYou), (reviewedAlias, reviewedByYou)
     ]
+    static let aliases: Set<String> = Set(searches.map(\.alias))
     private static let botTypename = "Bot"
     private static let changesRequestedReviewState = "CHANGES_REQUESTED"
     private static let rateLimitedType = "RATE_LIMITED"
@@ -94,10 +97,10 @@ enum PullQuery {
         for (alias, _) in searches {
             guard let search = page.searches[alias] else { continue }
             let found = search.nodes.compactMap { $0 }.filter { watched.contains($0.repository.owner.login.lowercased()) }
-            pulls = combine(pulls, found.map { $0.pull(me: me, askedOfYou: alias == askedAlias) })
+            pulls = combine(pulls, found.map { $0.pull(me: me, alias: alias) })
             if search.pageInfo.hasNextPage, let cursor = search.pageInfo.endCursor { next[alias] = cursor }
         }
-        return (PullRead(pulls: pulls, cost: page.cost), next)
+        return (PullRead(pulls: pulls, searched: Set(page.searches.keys), cost: page.cost), next)
     }
 
     // The same pull request from two searches is one pull request, asked of you if any copy was.
@@ -106,7 +109,7 @@ enum PullQuery {
         var index = Dictionary(uniqueKeysWithValues: existing.enumerated().map { ($1.id, $0) })
         for pull in added {
             if let at = index[pull.id] {
-                if pull.askedOfYou && !result[at].askedOfYou { result[at] = result[at].asked() }
+                result[at] = result[at].joined(with: pull)
             } else {
                 index[pull.id] = result.count
                 result.append(pull)
@@ -256,7 +259,7 @@ enum PullQuery {
         let yourReviews: Nodes<YourReviewNode>
         let reviewRequests: Nodes<RequestNode>
 
-        func pull(me: String, askedOfYou: Bool) -> WatchedPull {
+        func pull(me: String, alias: String) -> WatchedPull {
             let head = commits.nodes.compactMap { $0 }.first?.commit
             let requested = reviewRequests.nodes.compactMap { $0?.requestedReviewer }
             let direct = requested.contains { $0.login?.caseInsensitiveCompare(me) == .orderedSame }
@@ -269,8 +272,8 @@ enum PullQuery {
                 author: author?.login ?? "", isDraft: isDraft, headSHA: headRefOid, headAuthor: head?.author?.user?.login,
                 checks: Self.checks(head?.statusCheckRollup?.state), mergeable: Self.mergeable(mergeable),
                 decision: Self.decision(reviewDecision), opinions: opinions, reviews: reviewList,
-                requestedDirectly: direct, requestedOthers: others.sorted(), askedOfYou: askedOfYou,
-                yourReviewCommit: yourReviews.nodes.compactMap { $0 }.first?.commit?.oid, updatedAt: updatedAt
+                requestedDirectly: direct, requestedOthers: others.sorted(), askedOfYou: alias == PullQuery.askedAlias,
+                yourReviewCommit: yourReviews.nodes.compactMap { $0 }.first?.commit?.oid, updatedAt: updatedAt, foundIn: [alias]
             )
         }
 
@@ -362,12 +365,13 @@ enum PullQuery {
 }
 
 private extension WatchedPull {
-    func asked() -> WatchedPull {
+    func joined(with other: WatchedPull) -> WatchedPull {
         WatchedPull(
             id: id, owner: owner, repo: repo, number: number, title: title, url: url, author: author, isDraft: isDraft,
             headSHA: headSHA, headAuthor: headAuthor, checks: checks, mergeable: mergeable, decision: decision,
             opinions: opinions, reviews: reviews, requestedDirectly: requestedDirectly, requestedOthers: requestedOthers,
-            askedOfYou: true, yourReviewCommit: yourReviewCommit, updatedAt: updatedAt
+            askedOfYou: askedOfYou || other.askedOfYou, yourReviewCommit: yourReviewCommit, updatedAt: updatedAt,
+            foundIn: foundIn.union(other.foundIn)
         )
     }
 }

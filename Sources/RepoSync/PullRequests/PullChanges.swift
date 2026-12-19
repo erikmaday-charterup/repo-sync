@@ -18,9 +18,9 @@ enum PullChanges {
         let notice: PullNotice?
     }
 
-    // Called with empty `outcomes` first; when `needsOutcomes` comes back non-empty, call again with the lookup's answers.
+    // Called with nil `outcomes` first; when `needsOutcomes` comes back non-empty, call again with the lookup's answers.
     static func round(
-        previous: PullSnapshot?, read: [WatchedPull], outcomes: [PullOutcome], me: String, owners: Set<String>, now: Date
+        previous: PullSnapshot?, read: [WatchedPull], searched: Set<String>, outcomes: [PullOutcome]?, me: String, owners: Set<String>, now: Date
     ) -> PullRoundResult {
         let watched = Set(owners.map { $0.lowercased() })
         guard let previous, continues(previous, me: me) else {
@@ -30,15 +30,18 @@ enum PullChanges {
         let seen = read.map { pull in
             Self.step(from: previous.pulls[pull.id], to: pull, me: me, ownerIsNew: !previous.owners.contains(pull.owner.lowercased()), now: now)
         }
-        let unread = previous.pulls.filter { !readIDs.contains($0.key) }
-        let droppedMine = unread.filter { $0.value.pull.isMine(me) }
-        let missingTheirs = unread.values.filter { !$0.pull.isMine(me) }.map { Self.missing($0, now: now) }
-        let outcomeByID = Dictionary(outcomes.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-        let dropped = outcomes.isEmpty
+        // A search that came back null (partial errors) says nothing about the pull requests it found before.
+        let unsearched = previous.pulls.values.filter { !readIDs.contains($0.pull.id) && $0.pull.foundIn.isDisjoint(with: searched) }
+        let unread = previous.pulls.filter { !readIDs.contains($0.key) && !$0.value.pull.foundIn.isDisjoint(with: searched) }
+        // Yours is looked up once, on the round it drops out; after that it waits out the grace like anyone's.
+        let droppedMine = unread.filter { $0.value.pull.isMine(me) && $0.value.missingSince == nil }
+        let stillMissing = unread.values.filter { !$0.pull.isMine(me) || $0.missingSince != nil }.map { Self.missing($0, now: now) }
+        let outcomeByID = Dictionary((outcomes ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        let dropped = outcomes == nil
             ? droppedMine.values.map { Step(memory: $0, notice: nil) }
-            : droppedMine.map { Self.resolve($0.value, outcome: outcomeByID[$0.key], me: me) }
+            : droppedMine.map { Self.resolve($0.value, outcome: outcomeByID[$0.key], me: me, owners: watched, now: now) }
 
-        let steps = seen + dropped + missingTheirs
+        let steps = seen + dropped + stillMissing + unsearched.map { Step(memory: $0, notice: nil) }
         let pulls = Dictionary(steps.compactMap { step in step.memory.map { ($0.pull.id, $0) } }, uniquingKeysWith: { _, last in last })
         let noticed = Set(steps.compactMap(\.notice?.pullID))
         let setAside = previous.setAside.filter { id, aside in
@@ -48,7 +51,7 @@ enum PullChanges {
         return PullRoundResult(
             snapshot: snapshot,
             notices: steps.compactMap(\.notice).sorted { $0.pullID < $1.pullID },
-            needsOutcomes: outcomes.isEmpty ? droppedMine.keys.sorted() : []
+            needsOutcomes: outcomes == nil ? droppedMine.keys.sorted() : []
         )
     }
 
@@ -172,7 +175,7 @@ enum PullChanges {
         return memory.state == aside.state && memory.head == aside.head
     }
 
-    // A search can miss a PR for a round, so someone else's is kept a while before it's forgotten.
+    // A search can miss a PR for a round, so it's kept, hidden, a while before it's forgotten.
     private static func missing(_ memory: PullMemory, now: Date) -> Step {
         let since = memory.missingSince ?? now
         guard now.timeIntervalSince(since) < missingGrace else { return Step(memory: nil, notice: nil) }
@@ -185,11 +188,12 @@ enum PullChanges {
         login?.caseInsensitiveCompare(me) == .orderedSame
     }
 
-    private static func resolve(_ memory: PullMemory, outcome: PullOutcome?, me: String) -> Step {
-        guard let outcome else { return Step(memory: memory, notice: nil) }
+    // Still open but out of the search (access lost, repo gone, or its owner no longer watched), or no answer at all.
+    private static func resolve(_ memory: PullMemory, outcome: PullOutcome?, me: String, owners: Set<String>, now: Date) -> Step {
+        guard let outcome else { return missing(memory, now: now) }
         switch outcome.state {
         case .open:
-            return Step(memory: memory, notice: nil)
+            return owners.contains(memory.pull.owner.lowercased()) ? missing(memory, now: now) : Step(memory: nil, notice: nil)
         case .merged(let actor):
             return Step(memory: nil, notice: isSomeoneElse(actor, byBot: outcome.byBot, me: me) ? PullNotice(kind: .merged(by: actor), pull: memory.pull) : nil)
         case .closed(let actor):
@@ -209,7 +213,7 @@ private extension WatchedPull {
             id: id, owner: owner, repo: repo, number: number, title: title, url: url, author: author, isDraft: isDraft,
             headSHA: headSHA, headAuthor: headAuthor, checks: checks, mergeable: mergeable, decision: decision,
             opinions: opinions, reviews: reviews, requestedDirectly: requestedDirectly, requestedOthers: requestedOthers,
-            askedOfYou: askedOfYou, yourReviewCommit: yourReviewCommit, updatedAt: updatedAt
+            askedOfYou: askedOfYou, yourReviewCommit: yourReviewCommit, updatedAt: updatedAt, foundIn: foundIn
         )
     }
 }

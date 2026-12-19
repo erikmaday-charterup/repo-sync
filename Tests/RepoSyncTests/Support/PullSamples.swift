@@ -8,14 +8,15 @@ enum PullSamples {
         checks: WatchedPull.Checks = .success, mergeable: WatchedPull.Mergeable = .mergeable, decision: WatchedPull.Decision? = .reviewRequired,
         opinions: [String: WatchedPull.Opinion] = [:], reviews: [WatchedPull.Review] = [], requestedDirectly: Bool = false,
         requestedOthers: [String] = [], askedOfYou: Bool = false, yourReviewCommit: String? = nil,
-        updatedAt: Date = Date(timeIntervalSince1970: 1_800_000_000)
+        updatedAt: Date = Date(timeIntervalSince1970: 1_800_000_000), foundIn: Set<String> = PullQuery.aliases
     ) -> WatchedPull {
         WatchedPull(
             id: id, owner: owner, repo: repo, number: number, title: title,
             url: URL(string: "https://github.com/\(owner)/\(repo)/pull/\(number)")!,
             author: author, isDraft: isDraft, headSHA: head, headAuthor: headAuthor, checks: checks, mergeable: mergeable,
             decision: decision, opinions: opinions, reviews: reviews, requestedDirectly: requestedDirectly,
-            requestedOthers: requestedOthers, askedOfYou: askedOfYou, yourReviewCommit: yourReviewCommit, updatedAt: updatedAt
+            requestedOthers: requestedOthers, askedOfYou: askedOfYou, yourReviewCommit: yourReviewCommit, updatedAt: updatedAt,
+            foundIn: foundIn
         )
     }
 }

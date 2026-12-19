@@ -50,13 +50,13 @@ extension AppModel {
         do {
             let read = try await client.watchedPulls(me: me, owners: owners)
             logPullCost(read.cost)
-            let first = PullChanges.round(previous: pullSnapshot, read: read.pulls, outcomes: [], me: me, owners: owners, now: now)
+            let first = PullChanges.round(previous: pullSnapshot, read: read.pulls, searched: read.searched, outcomes: nil, me: me, owners: owners, now: now)
             if first.needsOutcomes.isEmpty {
                 result = first
             } else {
                 let outcomes = try await client.pullOutcomes(ids: first.needsOutcomes)
                 // Read after the lookup, so a set aside made meanwhile is kept; the pull requests themselves only change in a round.
-                result = PullChanges.round(previous: pullSnapshot, read: read.pulls, outcomes: outcomes, me: me, owners: owners, now: now)
+                result = PullChanges.round(previous: pullSnapshot, read: read.pulls, searched: read.searched, outcomes: outcomes, me: me, owners: owners, now: now)
             }
         } catch {
             failPullRound(error, now: now)

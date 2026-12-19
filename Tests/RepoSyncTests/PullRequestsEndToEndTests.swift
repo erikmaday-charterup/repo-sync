@@ -30,12 +30,15 @@ private struct PullAnswer {
         ]
     }
 
-    static func search(yours: [PullAnswer] = [], asked: [PullAnswer] = []) -> String {
+    // `askedUnanswered` answers that search with null next to an error, as for an org whose single sign-on isn't approved.
+    static func search(yours: [PullAnswer] = [], asked: [PullAnswer] = [], askedUnanswered: Bool = false) -> String {
         func block(_ pulls: [PullAnswer]) -> [String: Any] {
             ["pageInfo": ["hasNextPage": false, "endCursor": NSNull()], "nodes": pulls.map(\.node)]
         }
-        let data: [String: Any] = ["rateLimit": ["cost": 1], "yours": block(yours), "asked": block(asked), "reviewed": block([])]
-        return text(["data": data])
+        let askedBlock: Any = askedUnanswered ? NSNull() : block(asked)
+        let data: [String: Any] = ["rateLimit": ["cost": 1], "yours": block(yours), "asked": askedBlock, "reviewed": block([])]
+        let errors: [[String: Any]] = askedUnanswered ? [["type": "FORBIDDEN", "path": ["asked"], "message": "Resource protected by organization SAML enforcement."]] : []
+        return text(["data": data, "errors": errors])
     }
 
     static func merged(_ id: String, by actor: String) -> String {
@@ -44,6 +47,13 @@ private struct PullAnswer {
         ]
         return text(["data": ["nodes": [node]]])
     }
+
+    static func stillOpen(_ id: String) -> String {
+        text(["data": ["nodes": [["id": id, "state": "OPEN", "mergedBy": NSNull(), "timelineItems": ["nodes": []]] as [String: Any]]]])
+    }
+
+    // Access lost or the repo deleted: GitHub answers the lookup with a null node.
+    static let noNode = text(["data": ["nodes": [NSNull()]]])
 
     private static func text(_ object: Any) -> String {
         String(decoding: (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data(), as: UTF8.self)
@@ -252,6 +262,62 @@ final class PullRequestsEndToEndTests: XCTestCase {
 
         await model.checkPullsNow()
         XCTAssertEqual(world.pullOutcomeLookups, 1, "A merged pull request is forgotten, so it isn't looked up again")
+        XCTAssertEqual(posted.notices.count, 1)
+    }
+
+    func testYourOpenPRInADisabledOrgIsGoneAtOnce() async throws {
+        _ = try await baseline([ready])
+        try world.makeOrigin("initech", "core-api")
+        world.save(RepoSources(orgs: [
+            OrgFolder(owner: "acme-web", folderPath: world.path("Code"), enabled: false),
+            OrgFolder(owner: "initech", folderPath: world.path("Initech"), enabled: true)
+        ], other: nil))
+        let model = try await launched()
+        XCTAssertFalse(model.watchedOwners.contains("acme-web"))
+        try world.setPullOutcomes(PullAnswer.stillOpen("PR_1"))
+        await model.checkPullsNow()
+        XCTAssertEqual(world.pullOutcomeLookups, 1)
+        XCTAssertNil(model.pullSnapshot?.pulls["PR_1"])
+        XCTAssertEqual(model.pullBoard.count, 0)
+        XCTAssertEqual(posted.notices, [])
+
+        await model.checkPullsNow()
+        XCTAssertEqual(world.pullOutcomeLookups, 1)
+    }
+
+    func testYourPRWithNoNodeIsHiddenThenForgottenAfterOneLookup() async throws {
+        let model = try await baseline([ready])
+        try world.setPulls(PullAnswer.search())
+        try world.setPullOutcomes(PullAnswer.noNode)
+        let now = Date()
+        await model.checkPullsNow(now: now)
+        XCTAssertEqual(world.pullOutcomeLookups, 1)
+        XCTAssertEqual(model.pullBoard.count, 0)
+        XCTAssertNotNil(model.pullSnapshot?.pulls["PR_1"]?.missingSince)
+
+        await model.checkPullsNow(now: now.addingTimeInterval(PullClock.interval))
+        XCTAssertEqual(world.pullOutcomeLookups, 1)
+        XCTAssertNotNil(model.pullSnapshot?.pulls["PR_1"])
+        await model.checkPullsNow(now: now.addingTimeInterval(PullChanges.missingGrace))
+        XCTAssertNil(model.pullSnapshot?.pulls["PR_1"])
+        XCTAssertEqual(world.pullOutcomeLookups, 1)
+        XCTAssertEqual(posted.notices, [])
+    }
+
+    func testAnUnansweredSearchDoesNotReplayItsRequests() async throws {
+        let model = try await baseline([])
+        try world.setPulls(PullAnswer.search(asked: [request("PR_A1", number: 1)]))
+        await model.checkPullsNow()
+        XCTAssertEqual(posted.titles, ["Review requested"])
+
+        try world.setPulls(PullAnswer.search(askedUnanswered: true))
+        let now = Date()
+        await model.checkPullsNow(now: now)
+        await model.checkPullsNow(now: now.addingTimeInterval(PullChanges.missingGrace * 2))
+        XCTAssertEqual(model.pullBoard.groups[.needsYou]?.map(\.id), ["PR_A1"])
+
+        try world.setPulls(PullAnswer.search(asked: [request("PR_A1", number: 1)]))
+        await model.checkPullsNow(now: now.addingTimeInterval(PullChanges.missingGrace * 3))
         XCTAssertEqual(posted.notices.count, 1)
     }
 

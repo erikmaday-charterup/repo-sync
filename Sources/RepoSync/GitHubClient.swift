@@ -283,16 +283,19 @@ extension GitHubClient {
     func watchedPulls(me: String, owners: Set<String>) async throws -> PullRead {
         var pulls: [WatchedPull] = []
         var cost: Int?
+        var searched = PullQuery.aliases
         var cursors: [String: String] = [:]
         for page in 0..<Self.maxSearchPages {
             let body = try PullQuery.body(query: PullQuery.searchQuery(cursors: cursors), variables: [PullQuery.meVariable: me])
             let read = try PullQuery.decode(try await graphQL(body), me: me, owners: owners)
             if page == 0 { cost = read.read.cost }
+            let asked = page == 0 ? PullQuery.aliases : Set(cursors.keys)
+            searched.subtract(asked.subtracting(read.read.searched))
             pulls = PullQuery.combine(pulls, read.read.pulls)
             cursors = read.nextCursors
             if cursors.isEmpty { break }
         }
-        return PullRead(pulls: pulls, cost: cost)
+        return PullRead(pulls: pulls, searched: searched, cost: cost)
     }
 
     func pullOutcomes(ids: [String]) async throws -> [PullOutcome] {

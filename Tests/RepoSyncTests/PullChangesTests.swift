@@ -6,16 +6,16 @@ final class PullChangesTests: XCTestCase {
     private func later(_ seconds: TimeInterval) -> Date { now.addingTimeInterval(seconds) }
 
     private func baseline(_ read: [WatchedPull]) -> PullSnapshot {
-        PullChanges.round(previous: nil, read: read, outcomes: [], me: "you", owners: ["acme"], now: now).snapshot
+        PullChanges.round(previous: nil, read: read, searched: PullQuery.aliases, outcomes: nil, me: "you", owners: ["acme"], now: now).snapshot
     }
 
     private var waitingSnapshot: PullSnapshot { baseline([PullSamples.pull()]) }
     private var readySnapshot: PullSnapshot { baseline([PullSamples.pull(decision: .approved)]) }
 
     private func round(
-        after previous: PullSnapshot?, read: [WatchedPull], outcomes: [PullOutcome] = [], at time: TimeInterval = 180
+        after previous: PullSnapshot?, read: [WatchedPull], outcomes: [PullOutcome]? = nil, at time: TimeInterval = 180
     ) -> PullRoundResult {
-        PullChanges.round(previous: previous, read: read, outcomes: outcomes, me: "you", owners: ["acme"], now: later(time))
+        PullChanges.round(previous: previous, read: read, searched: PullQuery.aliases, outcomes: outcomes, me: "you", owners: ["acme"], now: later(time))
     }
 
     private func theirs(
@@ -31,7 +31,7 @@ final class PullChangesTests: XCTestCase {
     // MARK: Baseline
 
     func testNoPreviousSnapshotIsSilent() {
-        let result = PullChanges.round(previous: nil, read: [PullSamples.pull(decision: .approved)], outcomes: [], me: "you", owners: ["acme"], now: now)
+        let result = PullChanges.round(previous: nil, read: [PullSamples.pull(decision: .approved)], searched: PullQuery.aliases, outcomes: nil, me: "you", owners: ["acme"], now: now)
         XCTAssertEqual(result.notices, [])
         XCTAssertNil(result.snapshot.pulls["PR_1"]?.updated)
         XCTAssertEqual(result.snapshot.pulls["PR_1"]?.notified, [.readyToMerge])
@@ -39,7 +39,7 @@ final class PullChangesTests: XCTestCase {
 
     func testBaselineRecordsTheRoundAndOwesNoPushNotice() {
         let review = WatchedPull.Review(id: "R_1", author: "dana", isNewReview: true, requestsChanges: false)
-        let result = PullChanges.round(previous: nil, read: [PullSamples.pull(reviews: [review])], outcomes: [], me: "you", owners: ["acme"], now: now)
+        let result = PullChanges.round(previous: nil, read: [PullSamples.pull(reviews: [review])], searched: PullQuery.aliases, outcomes: nil, me: "you", owners: ["acme"], now: now)
         let memory = result.snapshot.pulls["PR_1"]
         XCTAssertEqual(result.snapshot.version, PullSnapshot.version)
         XCTAssertEqual(result.snapshot.login, "you")
@@ -60,7 +60,7 @@ final class PullChangesTests: XCTestCase {
     }
 
     func testBaselineRecordsTheWatchedOwnersLowercased() {
-        let result = PullChanges.round(previous: nil, read: [], outcomes: [], me: "you", owners: ["Acme", "initech"], now: now)
+        let result = PullChanges.round(previous: nil, read: [], searched: PullQuery.aliases, outcomes: nil, me: "you", owners: ["Acme", "initech"], now: now)
         XCTAssertEqual(result.snapshot.owners, ["acme", "initech"])
     }
 
@@ -70,7 +70,7 @@ final class PullChangesTests: XCTestCase {
             id: "PR_7", owner: "Initech", repo: "core-api", number: 7, author: "dana", headAuthor: "dana", requestedDirectly: true
         )
         let result = PullChanges.round(
-            previous: previous, read: [fromNewOwner, theirs(requestedDirectly: true)], outcomes: [], me: "you", owners: ["acme", "initech"], now: later(180)
+            previous: previous, read: [fromNewOwner, theirs(requestedDirectly: true)], searched: PullQuery.aliases, outcomes: nil, me: "you", owners: ["acme", "initech"], now: later(180)
         )
         XCTAssertEqual(result.notices.map(\.pullID), ["PR_2"], "A new request in an owner already watched still notifies")
         XCTAssertEqual(result.snapshot.pulls["PR_7"]?.state, .reviewRequested)
@@ -78,7 +78,7 @@ final class PullChangesTests: XCTestCase {
         XCTAssertEqual(result.snapshot.owners, ["acme", "initech"])
 
         let next = PullChanges.round(
-            previous: result.snapshot, read: [fromNewOwner, theirs(requestedDirectly: true)], outcomes: [], me: "you", owners: ["acme", "initech"], now: later(360)
+            previous: result.snapshot, read: [fromNewOwner, theirs(requestedDirectly: true)], searched: PullQuery.aliases, outcomes: nil, me: "you", owners: ["acme", "initech"], now: later(360)
         )
         XCTAssertEqual(next.notices, [])
     }
@@ -402,19 +402,42 @@ final class PullChangesTests: XCTestCase {
         XCTAssertNil(result.snapshot.pulls["PR_1"])
     }
 
-    func testStillOpenKeepsMemory() {
-        let result = round(after: readySnapshot, read: [], outcomes: [PullOutcome(id: "PR_1", state: .open, byBot: false)])
-        XCTAssertEqual(result.notices, [])
-        XCTAssertEqual(result.snapshot.pulls["PR_1"], readySnapshot.pulls["PR_1"])
-        XCTAssertEqual(result.needsOutcomes, [])
+    func testStillOpenIsHiddenWithoutAskingAgainThenForgotten() {
+        let open = round(after: readySnapshot, read: [], outcomes: [PullOutcome(id: "PR_1", state: .open, byBot: false)])
+        XCTAssertEqual(open.notices, [])
+        XCTAssertEqual(open.snapshot.pulls["PR_1"]?.missingSince, later(180))
+        XCTAssertEqual(open.needsOutcomes, [])
+
+        let next = round(after: open.snapshot, read: [], at: 360)
+        XCTAssertEqual(next.needsOutcomes, [], "A pull request already missing isn't looked up again")
+        XCTAssertEqual(next.snapshot.pulls["PR_1"]?.missingSince, later(180))
+        let gone = round(after: next.snapshot, read: [], at: 180 + PullChanges.missingGrace)
+        XCTAssertNil(gone.snapshot.pulls["PR_1"])
+        XCTAssertEqual(gone.notices, [])
     }
 
-    func testMissingOutcomeKeepsMemory() {
+    func testNoOutcomeIsHiddenLikeStillOpen() {
         let previous = baseline([PullSamples.pull(id: "PR_1"), PullSamples.pull(id: "PR_3")])
         let result = round(after: previous, read: [], outcomes: [PullOutcome(id: "PR_3", state: .merged(by: "you"), byBot: false)])
-        XCTAssertEqual(result.snapshot.pulls["PR_1"], previous.pulls["PR_1"])
+        XCTAssertEqual(result.snapshot.pulls["PR_1"]?.missingSince, later(180))
         XCTAssertNil(result.snapshot.pulls["PR_3"])
         XCTAssertEqual(result.needsOutcomes, [])
+        XCTAssertEqual(round(after: previous, read: [], outcomes: []).snapshot.pulls["PR_1"]?.missingSince, later(180))
+    }
+
+    func testStillOpenInAnOwnerNoLongerWatchedIsDroppedAtOnce() {
+        let result = PullChanges.round(
+            previous: readySnapshot, read: [], searched: PullQuery.aliases, outcomes: [PullOutcome(id: "PR_1", state: .open, byBot: false)], me: "you", owners: ["initech"], now: later(180)
+        )
+        XCTAssertNil(result.snapshot.pulls["PR_1"])
+        XCTAssertEqual(result.notices, [])
+    }
+
+    func testYourMissingPRBackInTheSearchIsShownAgain() {
+        let open = round(after: readySnapshot, read: [], outcomes: [PullOutcome(id: "PR_1", state: .open, byBot: false)])
+        let back = round(after: open.snapshot, read: [PullSamples.pull(decision: .approved)], at: 360)
+        XCTAssertNil(back.snapshot.pulls["PR_1"]?.missingSince)
+        XCTAssertEqual(back.notices, [])
     }
 
     func testOthersPRMissingIsKeptThenForgottenSilently() {
@@ -450,6 +473,32 @@ final class PullChangesTests: XCTestCase {
         XCTAssertEqual(back.notices.map(\.kind), [.reviewRequested])
     }
 
+    func testAnUnansweredSearchKeepsWhatItFoundBefore() {
+        let asked = PullSamples.pull(id: "PR_2", author: "dana", headAuthor: "dana", requestedDirectly: true, askedOfYou: true, foundIn: [PullQuery.askedAlias])
+        let mine = PullSamples.pull(foundIn: [PullQuery.yoursAlias])
+        let previous = baseline([asked, mine])
+        let onlyReviewed: Set<String> = [PullQuery.reviewedAlias]
+        let partial = PullChanges.round(previous: previous, read: [], searched: onlyReviewed, outcomes: nil, me: "you", owners: ["acme"], now: later(180))
+        XCTAssertEqual(partial.snapshot.pulls, previous.pulls)
+        XCTAssertEqual(partial.needsOutcomes, [], "Yours isn't looked up while its search went unanswered")
+        let long = PullChanges.round(
+            previous: partial.snapshot, read: [], searched: onlyReviewed, outcomes: nil, me: "you", owners: ["acme"], now: later(180 + PullChanges.missingGrace * 2)
+        )
+        XCTAssertEqual(long.snapshot.pulls, previous.pulls)
+
+        let back = round(after: long.snapshot, read: [asked, mine], at: 180 + PullChanges.missingGrace * 3)
+        XCTAssertEqual(back.notices, [])
+    }
+
+    func testAPullFoundInTwoSearchesIsMissingOnlyWhenAnAnsweredOneLacksIt() {
+        let both = PullSamples.pull(id: "PR_2", author: "dana", headAuthor: "dana", foundIn: [PullQuery.askedAlias, PullQuery.reviewedAlias])
+        let previous = baseline([both])
+        let result = PullChanges.round(
+            previous: previous, read: [], searched: [PullQuery.yoursAlias, PullQuery.reviewedAlias], outcomes: nil, me: "you", owners: ["acme"], now: later(180)
+        )
+        XCTAssertEqual(result.snapshot.pulls["PR_2"]?.missingSince, later(180))
+    }
+
     func testMissingGrace() {
         XCTAssertEqual(PullChanges.missingGrace, 1800)
     }
@@ -464,7 +513,7 @@ final class PullChangesTests: XCTestCase {
     func testLoginChangeIsSilentBaseline() {
         let previous = baseline([PullSamples.pull(), theirs()])
         let read = [PullSamples.pull(author: "other", decision: .approved), theirs(requestedDirectly: true)]
-        let result = PullChanges.round(previous: previous, read: read, outcomes: [], me: "other", owners: ["acme"], now: later(180))
+        let result = PullChanges.round(previous: previous, read: read, searched: PullQuery.aliases, outcomes: nil, me: "other", owners: ["acme"], now: later(180))
         XCTAssertEqual(result.notices, [])
         XCTAssertEqual(result.snapshot.login, "other")
         XCTAssertNil(result.snapshot.pulls["PR_1"]?.updated)

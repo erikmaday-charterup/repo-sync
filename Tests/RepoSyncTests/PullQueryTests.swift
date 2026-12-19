@@ -150,6 +150,14 @@ final class PullQueryTests: XCTestCase {
         let read = try await read("pulls-search-partial")
         XCTAssertFalse(read.pulls.isEmpty)
         XCTAssertEqual(read.cost, 2)
+        XCTAssertEqual(read.searched, [PullQuery.yoursAlias], "A null search isn't counted as read")
+        XCTAssertEqual(read.pulls.first?.foundIn, [PullQuery.yoursAlias])
+    }
+
+    func testEverySearchAnsweredCountsAsRead() async throws {
+        let read = try await read()
+        XCTAssertEqual(read.searched, PullQuery.aliases)
+        XCTAssertEqual(try pull("core-api", in: read).foundIn, [PullQuery.askedAlias, PullQuery.reviewedAlias])
     }
 
     func testNullDataIsMalformed() async throws {

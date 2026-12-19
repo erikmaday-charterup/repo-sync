@@ -24,7 +24,7 @@ struct PullMemory: Codable, Equatable {
     var seenReviews: Set<String>
     // The last change worth the Updated mark.
     var updated: Date?
-    // Someone else's PR not read since this round; forgotten after `PullChanges.missingGrace`.
+    // Not read since this round, so hidden; forgotten after `PullChanges.missingGrace`.
     var missingSince: Date?
 }
 

@@ -994,7 +994,7 @@ enum Headless {
                 id: id, owner: "acme", repo: repo, number: number, title: title, url: URL(string: "https://github.com/acme/\(repo)/pull/\(number)")!,
                 author: author, isDraft: state == .draft, headSHA: "head", headAuthor: author, checks: state == .checksFailed ? .failure : .success,
                 mergeable: .mergeable, decision: nil, opinions: [:], reviews: [], requestedDirectly: state == .reviewRequested, requestedOthers: [],
-                askedOfYou: state == .teamReview, yourReviewCommit: nil, updatedAt: now.addingTimeInterval(-minutes * 60)
+                askedOfYou: state == .teamReview, yourReviewCommit: nil, updatedAt: now.addingTimeInterval(-minutes * 60), foundIn: PullQuery.aliases
             )
             return PullMemory(
                 pull: watched, state: state, checks: watched.checks, mergeable: .mergeable, notified: [], head: "head", headSeen: now,
