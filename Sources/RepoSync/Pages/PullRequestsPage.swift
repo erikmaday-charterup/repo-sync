@@ -158,20 +158,25 @@ struct PullRequestsPage: View {
     // MARK: Columns
 
     static let columns: [PullColumn] = [
-        PullColumn(title: "Repo", share: 110),
-        PullColumn(title: "Number", share: 52),
-        PullColumn(title: "Title", share: 250),
-        PullColumn(title: "State", share: 122),
-        PullColumn(title: "Author", share: 80),
-        PullColumn(title: "Last activity", share: 84, isTrailing: true),
-        PullColumn(title: "Updated", share: 96)
+        PullColumn(title: "Repo", share: 80),
+        PullColumn(title: "#", share: 44),
+        PullColumn(title: "Title", share: 150),
+        PullColumn(title: "State", share: 124),
+        PullColumn(title: "Author", share: 54),
+        PullColumn(title: "Activity", share: 70),
+        PullColumn(title: "Updated", share: 75)
     ]
+
+    // The last column has nothing after it to keep apart from.
+    static func gutter(_ index: Int) -> CGFloat {
+        index == columns.count - 1 ? 0 : ColumnFrame.gutter
+    }
 
     private func heads(_ widths: [CGFloat]) -> some View {
         HStack(spacing: 0) {
             ForEach(Self.columns.indices, id: \.self) { index in
                 Text(Self.columns[index].title).text(.tiny, .medium, Palette.ink3)
-                    .modifier(ColumnFrame(width: widths[index], isTrailing: Self.columns[index].isTrailing))
+                    .modifier(ColumnFrame(width: widths[index], isTrailing: Self.columns[index].isTrailing, gutter: Self.gutter(index)))
             }
         }
         .frame(height: 24)
@@ -267,7 +272,7 @@ private struct PullPageRow: View {
     }
 
     private func cell<Content: View>(_ index: Int, @ViewBuilder _ content: () -> Content) -> some View {
-        content().modifier(ColumnFrame(width: widths[index], isTrailing: PullRequestsPage.columns[index].isTrailing))
+        content().modifier(ColumnFrame(width: widths[index], isTrailing: PullRequestsPage.columns[index].isTrailing, gutter: PullRequestsPage.gutter(index)))
     }
 
     private var fill: Color {

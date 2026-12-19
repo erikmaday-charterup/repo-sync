@@ -31,6 +31,10 @@ extension AppModel {
         pullsChecked = checked
     }
 
+    func showPreviewMenuTab(_ tab: MenuTab) {
+        menuTab = tab
+    }
+
     func showPreviewMoving(_ paths: Set<String>) {
         movingPaths = paths
     }

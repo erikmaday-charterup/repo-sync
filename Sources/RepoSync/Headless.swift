@@ -53,6 +53,7 @@ enum Headless {
             renderGitHubChanges(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderCleanUp(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderLocalWork(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
+            renderPullRequests(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
             renderOnboarding(model: model, appearance: appearance, suffix: suffix, outDir: outDir)
         }
         // Last, so the renders above draw from the same state as before these were added.
@@ -923,6 +924,83 @@ enum Headless {
         snapshot(HistoryPage().pagePreview(height: 400).environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("history-empty-\(suffix).png"))
         model.loadPreviewHistory(previousHistory)
         model.pane = .main
+    }
+
+    @MainActor
+    private static func renderPullRequests(model: AppModel, appearance: NSAppearance.Name, suffix: String, outDir: URL) {
+        func render<V: View>(_ name: String, _ view: V) {
+            snapshot(view.environmentObject(model), appearance: appearance, to: outDir.appendingPathComponent("\(name)-\(suffix).png"))
+        }
+        let board = PullSample.board
+        let checked = Date().addingTimeInterval(-120)
+        model.showPreviewIdle()
+        model.pane = .main
+        model.showPreviewPulls(board, checked: checked)
+        model.showPreviewMenuTab(.pullRequests)
+        render("menu-pull-requests", MenuPanel())
+        model.showPreviewMenuTab(.repos)
+        render("menu-repos-with-tabs", MenuPanel())
+        model.showPreviewPulls(.empty, checked: checked)
+        model.showPreviewMenuTab(.pullRequests)
+        render("menu-pull-requests-empty", MenuPanel())
+        render("page-pull-requests-empty", PullRequestsPage(query: .constant("")).pagePreview(height: 640))
+        model.showPreviewPulls(board, checked: checked)
+        render("page-pull-requests", PullRequestsPage(query: .constant("")).pagePreview(height: 640))
+        render("settings-pull-requests", SettingsPage().pagePreview())
+        model.showPreviewMenuTab(.repos)
+        model.showPreviewPulls(.empty, checked: nil)
+    }
+
+    // The sample person is "you"; the rest are made up and generic.
+    private enum PullSample {
+        static let me = "you"
+
+        static var board: PullBoard {
+            PullBoard.make(snapshot, me: me, now: now)
+        }
+
+        private static let now = Date()
+
+        private static var snapshot: PullSnapshot {
+            var pulls = [String: PullMemory]()
+            for memory in memories { pulls[memory.pull.id] = memory }
+            return PullSnapshot(version: PullSnapshot.version, login: me, pulls: pulls, setAside: ["PR_16": SetAside(state: .checksFailed, head: "head")])
+        }
+
+        private static var memories: [PullMemory] {
+            var list = [
+                pull(68, "core-api", "Fix recurrence stop times", "dana", .reviewRequested, minutes: 1_500),
+                pull(67, "core-api", "Copy vehicle groups", "dana", .newCommits, minutes: 8, updated: 8),
+                pull(31, "api", "Remove the dummy route", me, .checksFailed, minutes: 120),
+                pull(38, "acme-web", "Keep emails out of log lines", me, .readyToMerge, minutes: 300)
+            ]
+            let waiting = ["Add retry to the export job", "Rename the settings helper", "Trim unused imports", "Cache the repo list", "Show the branch in the header",
+                           "Fix the empty state spacing", "Move shared types into one file", "Update the README setup steps", "Use one date formatter",
+                           "Handle a missing config file", "Bump the test timeout"]
+            for (index, title) in waiting.enumerated() {
+                list.append(pull(100 + index, ["web-app", "docs-site", "acme-web"][index % 3], title, index % 2 == 0 ? me : "sam", .waiting, minutes: Double(600 + index * 240)))
+            }
+            list.append(pull(201, "web-app", "Add a loading state to the table", "lee", .teamReview, minutes: 700))
+            list.append(pull(202, "api", "Return a clear error for bad input", "sam", .teamReview, minutes: 2_000))
+            list.append(pull(301, "docs-site", "Draft the install guide", me, .draft, minutes: 3_000))
+            list.append(pull(302, "web-app", "Try a smaller bundle", me, .draft, minutes: 5_000))
+            list.append(pull(16, "core-api", "Pin the build image version", me, .checksFailed, minutes: 4_000))
+            return list
+        }
+
+        private static func pull(_ number: Int, _ repo: String, _ title: String, _ author: String, _ state: PullState, minutes: Double, updated: Double? = nil) -> PullMemory {
+            let id = "PR_\(number)"
+            let watched = WatchedPull(
+                id: id, owner: "acme", repo: repo, number: number, title: title, url: URL(string: "https://github.com/acme/\(repo)/pull/\(number)")!,
+                author: author, isDraft: state == .draft, headSHA: "head", headAuthor: author, checks: state == .checksFailed ? .failure : .success,
+                mergeable: .mergeable, decision: nil, opinions: [:], reviews: [], requestedDirectly: state == .reviewRequested, requestedOthers: [],
+                askedOfYou: state == .teamReview, yourReviewCommit: nil, updatedAt: now.addingTimeInterval(-minutes * 60)
+            )
+            return PullMemory(
+                pull: watched, state: state, checks: watched.checks, mergeable: .mergeable, notified: [], head: "head", headSeen: now,
+                commitsNotified: true, seenReviews: [], updated: updated.map { now.addingTimeInterval(-$0 * 60) }, missingSince: nil
+            )
+        }
     }
 
     @MainActor
