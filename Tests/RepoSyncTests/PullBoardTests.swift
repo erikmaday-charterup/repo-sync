@@ -16,7 +16,7 @@ final class PullBoardTests: XCTestCase {
         for (pull, state) in entries {
             pulls[pull.id] = memory(pull, state: state, updated: updated, missingSince: missing.contains(pull.id) ? now : nil)
         }
-        return PullSnapshot(version: PullSnapshot.version, login: "you", pulls: pulls, setAside: setAside)
+        return PullSnapshot(version: PullSnapshot.version, login: "you", owners: ["acme"], pulls: pulls, setAside: setAside)
     }
 
     private func pull(_ id: String, number: Int = 1, updatedAt: TimeInterval = 0) -> WatchedPull {

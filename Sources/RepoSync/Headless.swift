@@ -964,7 +964,7 @@ enum Headless {
         private static var snapshot: PullSnapshot {
             var pulls = [String: PullMemory]()
             for memory in memories { pulls[memory.pull.id] = memory }
-            return PullSnapshot(version: PullSnapshot.version, login: me, pulls: pulls, setAside: ["PR_16": SetAside(state: .checksFailed, head: "head")])
+            return PullSnapshot(version: PullSnapshot.version, login: me, owners: ["acme"], pulls: pulls, setAside: ["PR_16": SetAside(state: .checksFailed, head: "head")])
         }
 
         private static var memories: [PullMemory] {

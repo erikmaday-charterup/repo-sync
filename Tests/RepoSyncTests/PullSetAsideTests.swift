@@ -6,7 +6,7 @@ final class PullSetAsideTests: XCTestCase {
     private func later(_ seconds: TimeInterval) -> Date { now.addingTimeInterval(seconds) }
 
     private func round(after previous: PullSnapshot?, read: [WatchedPull], outcomes: [PullOutcome] = [], at time: TimeInterval = 180) -> PullRoundResult {
-        PullChanges.round(previous: previous, read: read, outcomes: outcomes, me: "you", now: later(time))
+        PullChanges.round(previous: previous, read: read, outcomes: outcomes, me: "you", owners: ["acme"], now: later(time))
     }
 
     private let requested = PullSamples.pull(decision: .changesRequested)
@@ -107,7 +107,7 @@ final class PullSetAsideTests: XCTestCase {
     }
 
     func testABaselineClearsSetAside() {
-        let result = PullChanges.round(previous: asideSnapshot, read: [requested], outcomes: [], me: "other", now: now)
+        let result = PullChanges.round(previous: asideSnapshot, read: [requested], outcomes: [], me: "other", owners: ["acme"], now: now)
         XCTAssertEqual(result.snapshot.setAside, [:])
     }
 }

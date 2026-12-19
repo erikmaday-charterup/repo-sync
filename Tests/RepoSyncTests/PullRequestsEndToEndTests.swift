@@ -482,6 +482,65 @@ final class PullRequestsEndToEndTests: XCTestCase {
         XCTAssertFalse(log.contains("Keep emails out of log lines"))
     }
 
+    private func request(_ id: String, number: Int, owner: String = "acme-web", repo: String = "api") -> PullAnswer {
+        var pull = PullAnswer()
+        pull.id = id
+        pull.number = number
+        pull.owner = owner
+        pull.repo = repo
+        pull.author = "dana"
+        pull.decision = "REVIEW_REQUIRED"
+        pull.opinions = []
+        pull.requested = [SandboxGitHub.login]
+        return pull
+    }
+
+    func testNoChecksWhileSetupIsOpen() async throws {
+        try world.setPulls(PullAnswer.search(yours: [ready]))
+        let model = try await launched()
+        model.setOnboardingOpen(true)
+        await model.checkPullsNow()
+        model.pullsIfDue(now: Date())
+        await model.pullRound?.value
+        XCTAssertEqual(world.graphQLQueries.count, 0)
+        XCTAssertNil(savedSnapshot())
+    }
+
+    func testNoWatchedOwnersSkipsTheRoundAtTheNormalInterval() async throws {
+        world.save(RepoSources(orgs: [OrgFolder(owner: "acme-web", folderPath: world.path("Code"), enabled: false)], other: nil))
+        try world.setPulls(PullAnswer.search(yours: [ready]))
+        let model = try await launched()
+        XCTAssertEqual(model.watchedOwners, [])
+        let now = Date()
+        model.pullsIfDue(now: now)
+        await model.pullRound?.value
+        XCTAssertEqual(world.graphQLQueries.count, 0)
+        XCTAssertNil(savedSnapshot())
+        XCTAssertNil(model.pullSnapshot)
+        XCTAssertEqual(model.pullClock.next, now.addingTimeInterval(PullClock.interval))
+    }
+
+    func testANewlyEnabledOrgIsTakenInSilently() async throws {
+        _ = try await baseline([ready])
+        try world.makeOrigin("initech", "core-api")
+        world.save(RepoSources(orgs: [
+            OrgFolder(owner: "acme-web", folderPath: world.path("Code"), enabled: true),
+            OrgFolder(owner: "initech", folderPath: world.path("Initech"), enabled: true)
+        ], other: nil))
+        let model = try await launched()
+        XCTAssertEqual(model.watchedOwners, ["acme-web", "initech"])
+        let fromNewOrg = (1...4).map { request("PR_I\($0)", number: $0, owner: "initech", repo: "core-api") }
+        try world.setPulls(PullAnswer.search(yours: [ready], asked: fromNewOrg))
+        await model.checkPullsNow()
+        XCTAssertEqual(posted.notices, [])
+        XCTAssertEqual(posted.summaries, [])
+        XCTAssertEqual(model.pullBoard.groups[.needsYou]?.count, 4)
+
+        try world.setPulls(PullAnswer.search(yours: [ready], asked: fromNewOrg + [request("PR_A9", number: 9)]))
+        await model.checkPullsNow()
+        XCTAssertEqual(posted.titles, ["Review requested"], "A new request in an org already watched still notifies")
+    }
+
     func testPreviewModeNeverChecks() async throws {
         let model = AppModel(mode: .preview)
         model.pullsIfDue(now: Date())

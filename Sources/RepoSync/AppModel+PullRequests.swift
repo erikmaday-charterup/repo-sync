@@ -30,7 +30,7 @@ extension AppModel {
     }
 
     private var mayCheckPulls: Bool {
-        !isPreview && watchesPullRequests && githubLogin != nil && !isCheckingPulls
+        !isPreview && watchesPullRequests && isSetupFinished && githubLogin != nil && !isCheckingPulls
     }
 
     // A round that fails leaves the snapshot, the board and the file as they were, so nothing reads as every pull request gone.
@@ -39,22 +39,24 @@ extension AppModel {
             isCheckingPulls = false
             return
         }
-        guard let me = githubLogin, let client = await githubClient() else {
+        // With no owners every search result would be dropped, and saving that would make the next round read everything as new.
+        let owners = watchedOwners
+        guard let me = githubLogin, !owners.isEmpty, let client = await githubClient() else {
             pullClock = pullClock.checked(at: now)
             isCheckingPulls = false
             return
         }
         let result: PullRoundResult
         do {
-            let read = try await client.watchedPulls(me: me, owners: watchedOwners)
+            let read = try await client.watchedPulls(me: me, owners: owners)
             logPullCost(read.cost)
-            let first = PullChanges.round(previous: pullSnapshot, read: read.pulls, outcomes: [], me: me, now: now)
+            let first = PullChanges.round(previous: pullSnapshot, read: read.pulls, outcomes: [], me: me, owners: owners, now: now)
             if first.needsOutcomes.isEmpty {
                 result = first
             } else {
                 let outcomes = try await client.pullOutcomes(ids: first.needsOutcomes)
                 // Read after the lookup, so a set aside made meanwhile is kept; the pull requests themselves only change in a round.
-                result = PullChanges.round(previous: pullSnapshot, read: read.pulls, outcomes: outcomes, me: me, now: now)
+                result = PullChanges.round(previous: pullSnapshot, read: read.pulls, outcomes: outcomes, me: me, owners: owners, now: now)
             }
         } catch {
             failPullRound(error, now: now)

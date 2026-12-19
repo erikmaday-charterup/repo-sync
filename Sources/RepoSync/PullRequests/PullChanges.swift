@@ -19,12 +19,17 @@ enum PullChanges {
     }
 
     // Called with empty `outcomes` first; when `needsOutcomes` comes back non-empty, call again with the lookup's answers.
-    static func round(previous: PullSnapshot?, read: [WatchedPull], outcomes: [PullOutcome], me: String, now: Date) -> PullRoundResult {
+    static func round(
+        previous: PullSnapshot?, read: [WatchedPull], outcomes: [PullOutcome], me: String, owners: Set<String>, now: Date
+    ) -> PullRoundResult {
+        let watched = Set(owners.map { $0.lowercased() })
         guard let previous, continues(previous, me: me) else {
-            return PullRoundResult(snapshot: baseline(read: read, me: me, now: now), notices: [], needsOutcomes: [])
+            return PullRoundResult(snapshot: baseline(read: read, me: me, owners: watched, now: now), notices: [], needsOutcomes: [])
         }
         let readIDs = Set(read.map(\.id))
-        let seen = read.map { Self.step(from: previous.pulls[$0.id], to: $0, me: me, now: now) }
+        let seen = read.map { pull in
+            Self.step(from: previous.pulls[pull.id], to: pull, me: me, ownerIsNew: !previous.owners.contains(pull.owner.lowercased()), now: now)
+        }
         let unread = previous.pulls.filter { !readIDs.contains($0.key) }
         let droppedMine = unread.filter { $0.value.pull.isMine(me) }
         let missingTheirs = unread.values.filter { !$0.pull.isMine(me) }.map { Self.missing($0, now: now) }
@@ -39,7 +44,7 @@ enum PullChanges {
         let setAside = previous.setAside.filter { id, aside in
             !noticed.contains(id) && Self.staysAside(aside, memory: pulls[id])
         }
-        let snapshot = PullSnapshot(version: PullSnapshot.version, login: me, pulls: pulls, setAside: setAside)
+        let snapshot = PullSnapshot(version: PullSnapshot.version, login: me, owners: watched, pulls: pulls, setAside: setAside)
         return PullRoundResult(
             snapshot: snapshot,
             notices: steps.compactMap(\.notice).sorted { $0.pullID < $1.pullID },
@@ -51,10 +56,10 @@ enum PullChanges {
         previous.version == PullSnapshot.version && previous.login.caseInsensitiveCompare(me) == .orderedSame
     }
 
-    private static func baseline(read: [WatchedPull], me: String, now: Date) -> PullSnapshot {
+    private static func baseline(read: [WatchedPull], me: String, owners: Set<String>, now: Date) -> PullSnapshot {
         let pulls = read.map { Self.firstMemory(of: $0, state: PullStates.state(of: $0, me: me), now: now, updated: nil) }
         return PullSnapshot(
-            version: PullSnapshot.version, login: me,
+            version: PullSnapshot.version, login: me, owners: owners,
             pulls: Dictionary(pulls.map { ($0.pull.id, $0) }, uniquingKeysWith: { _, last in last }),
             setAside: [:]
         )
@@ -67,8 +72,8 @@ enum PullChanges {
         )
     }
 
-    private static func step(from memory: PullMemory?, to pull: WatchedPull, me: String, now: Date) -> Step {
-        guard let memory else { return firstSight(of: pull, me: me, now: now) }
+    private static func step(from memory: PullMemory?, to pull: WatchedPull, me: String, ownerIsNew: Bool, now: Date) -> Step {
+        guard let memory else { return firstSight(of: pull, me: me, silently: ownerIsNew, now: now) }
         let mine = pull.isMine(me)
         let headMoved = memory.head != pull.headSHA
         let checks = settledChecks(pull.checks, known: memory.checks, headMoved: headMoved)
@@ -130,8 +135,9 @@ enum PullChanges {
         return checksStarted || othersRequested || approvedWhileRunning || pull.title != old.title
     }
 
-    private static func firstSight(of pull: WatchedPull, me: String, now: Date) -> Step {
-        let kind = newRequest(mine: pull.isMine(me), requested: pull.requestedDirectly, wasRequested: false)
+    // An owner just turned on brings what was already open there, which is no news.
+    private static func firstSight(of pull: WatchedPull, me: String, silently: Bool, now: Date) -> Step {
+        let kind = silently ? nil : newRequest(mine: pull.isMine(me), requested: pull.requestedDirectly, wasRequested: false)
         let memory = firstMemory(of: pull, state: PullStates.state(of: pull, me: me), now: now, updated: kind == nil ? nil : now)
         return Step(memory: memory, notice: kind.map { PullNotice(kind: $0, pull: pull) })
     }

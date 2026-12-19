@@ -21,7 +21,7 @@ final class PullSnapshotStoreTests: XCTestCase {
             pull: pull, state: .waiting, checks: .success, mergeable: .mergeable, notified: [.waiting], head: "aaa",
             headSeen: Date(timeIntervalSince1970: 1_800_000_000), commitsNotified: true, seenReviews: ["r1"], updated: nil, missingSince: nil
         )
-        return PullSnapshot(version: version, login: "you", pulls: [pull.id: memory], setAside: ["PR_1": SetAside(state: .waiting, head: "aaa")])
+        return PullSnapshot(version: version, login: "you", owners: ["acme"], pulls: [pull.id: memory], setAside: ["PR_1": SetAside(state: .waiting, head: "aaa")])
     }
 
     func testRoundTrip() {

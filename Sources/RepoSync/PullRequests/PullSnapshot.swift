@@ -29,10 +29,12 @@ struct PullMemory: Codable, Equatable {
 }
 
 struct PullSnapshot: Codable, Equatable {
-    static let version = 1
+    static let version = 2
 
     var version: Int
     var login: String
+    // Lowercased; a pull request first seen from an owner not in here is taken in silently.
+    var owners: Set<String>
     var pulls: [String: PullMemory]
     var setAside: [String: SetAside]
 }

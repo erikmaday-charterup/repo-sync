@@ -6,7 +6,7 @@ final class PullChangesTests: XCTestCase {
     private func later(_ seconds: TimeInterval) -> Date { now.addingTimeInterval(seconds) }
 
     private func baseline(_ read: [WatchedPull]) -> PullSnapshot {
-        PullChanges.round(previous: nil, read: read, outcomes: [], me: "you", now: now).snapshot
+        PullChanges.round(previous: nil, read: read, outcomes: [], me: "you", owners: ["acme"], now: now).snapshot
     }
 
     private var waitingSnapshot: PullSnapshot { baseline([PullSamples.pull()]) }
@@ -15,7 +15,7 @@ final class PullChangesTests: XCTestCase {
     private func round(
         after previous: PullSnapshot?, read: [WatchedPull], outcomes: [PullOutcome] = [], at time: TimeInterval = 180
     ) -> PullRoundResult {
-        PullChanges.round(previous: previous, read: read, outcomes: outcomes, me: "you", now: later(time))
+        PullChanges.round(previous: previous, read: read, outcomes: outcomes, me: "you", owners: ["acme"], now: later(time))
     }
 
     private func theirs(
@@ -31,7 +31,7 @@ final class PullChangesTests: XCTestCase {
     // MARK: Baseline
 
     func testNoPreviousSnapshotIsSilent() {
-        let result = PullChanges.round(previous: nil, read: [PullSamples.pull(decision: .approved)], outcomes: [], me: "you", now: now)
+        let result = PullChanges.round(previous: nil, read: [PullSamples.pull(decision: .approved)], outcomes: [], me: "you", owners: ["acme"], now: now)
         XCTAssertEqual(result.notices, [])
         XCTAssertNil(result.snapshot.pulls["PR_1"]?.updated)
         XCTAssertEqual(result.snapshot.pulls["PR_1"]?.notified, [.readyToMerge])
@@ -39,7 +39,7 @@ final class PullChangesTests: XCTestCase {
 
     func testBaselineRecordsTheRoundAndOwesNoPushNotice() {
         let review = WatchedPull.Review(id: "R_1", author: "dana", isNewReview: true, requestsChanges: false)
-        let result = PullChanges.round(previous: nil, read: [PullSamples.pull(reviews: [review])], outcomes: [], me: "you", now: now)
+        let result = PullChanges.round(previous: nil, read: [PullSamples.pull(reviews: [review])], outcomes: [], me: "you", owners: ["acme"], now: now)
         let memory = result.snapshot.pulls["PR_1"]
         XCTAssertEqual(result.snapshot.version, PullSnapshot.version)
         XCTAssertEqual(result.snapshot.login, "you")
@@ -57,6 +57,30 @@ final class PullChangesTests: XCTestCase {
         XCTAssertEqual(result.snapshot.version, PullSnapshot.version)
         XCTAssertEqual(result.snapshot.pulls["PR_1"]?.notified, [.readyToMerge])
         XCTAssertNil(result.snapshot.pulls["PR_1"]?.updated)
+    }
+
+    func testBaselineRecordsTheWatchedOwnersLowercased() {
+        let result = PullChanges.round(previous: nil, read: [], outcomes: [], me: "you", owners: ["Acme", "initech"], now: now)
+        XCTAssertEqual(result.snapshot.owners, ["acme", "initech"])
+    }
+
+    func testRequestsFromANewlyWatchedOwnerAreTakenInSilently() {
+        let previous = baseline([])
+        let fromNewOwner = PullSamples.pull(
+            id: "PR_7", owner: "Initech", repo: "core-api", number: 7, author: "dana", headAuthor: "dana", requestedDirectly: true
+        )
+        let result = PullChanges.round(
+            previous: previous, read: [fromNewOwner, theirs(requestedDirectly: true)], outcomes: [], me: "you", owners: ["acme", "initech"], now: later(180)
+        )
+        XCTAssertEqual(result.notices.map(\.pullID), ["PR_2"], "A new request in an owner already watched still notifies")
+        XCTAssertEqual(result.snapshot.pulls["PR_7"]?.state, .reviewRequested)
+        XCTAssertNil(result.snapshot.pulls["PR_7"]?.updated)
+        XCTAssertEqual(result.snapshot.owners, ["acme", "initech"])
+
+        let next = PullChanges.round(
+            previous: result.snapshot, read: [fromNewOwner, theirs(requestedDirectly: true)], outcomes: [], me: "you", owners: ["acme", "initech"], now: later(360)
+        )
+        XCTAssertEqual(next.notices, [])
     }
 
     // MARK: Once per state per head
@@ -440,7 +464,7 @@ final class PullChangesTests: XCTestCase {
     func testLoginChangeIsSilentBaseline() {
         let previous = baseline([PullSamples.pull(), theirs()])
         let read = [PullSamples.pull(author: "other", decision: .approved), theirs(requestedDirectly: true)]
-        let result = PullChanges.round(previous: previous, read: read, outcomes: [], me: "other", now: later(180))
+        let result = PullChanges.round(previous: previous, read: read, outcomes: [], me: "other", owners: ["acme"], now: later(180))
         XCTAssertEqual(result.notices, [])
         XCTAssertEqual(result.snapshot.login, "other")
         XCTAssertNil(result.snapshot.pulls["PR_1"]?.updated)
