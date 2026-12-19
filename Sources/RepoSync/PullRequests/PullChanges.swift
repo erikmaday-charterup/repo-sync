@@ -100,7 +100,8 @@ enum PullChanges {
             ?? (commitsSettled ? commits : nil)
         // Any notice on the PR stands in for the commits one still owed, so a push never pings twice.
         let commitsOwed = headMoved ? othersPush && commits != nil : !memory.commitsNotified && !commitsSettled
-        let marked = kind != nil || othersPush || changedQuietly(from: memory.pull, to: pull, settledChecks: checks, headMoved: headMoved)
+        let marked = kind != nil || othersPush
+            || changedQuietly(from: memory.pull, to: pull, knownChecks: memory.checks, settledChecks: checks, headMoved: headMoved)
 
         let next = PullMemory(
             pull: pull, state: state, checks: checks, mergeable: mergeable, notified: alreadyNotified.union([state]),
@@ -130,9 +131,11 @@ enum PullChanges {
         return .commitsSinceYourReview
     }
 
-    // On a moved head the push rules decide, so checks starting after your own push stay quiet.
-    private static func changedQuietly(from old: WatchedPull, to pull: WatchedPull, settledChecks: WatchedPull.Checks, headMoved: Bool) -> Bool {
-        let checksStarted = !headMoved && pull.checks == .pending && old.checks != .pending
+    // The push rules decide on a moved head, which settles checks to pending, so checks starting after your own push stay quiet.
+    private static func changedQuietly(
+        from old: WatchedPull, to pull: WatchedPull, knownChecks: WatchedPull.Checks, settledChecks: WatchedPull.Checks, headMoved: Bool
+    ) -> Bool {
+        let checksStarted = !headMoved && pull.checks == .pending && old.checks != .pending && knownChecks != .pending
         let othersRequested = !Set(pull.requestedOthers).isSubset(of: old.requestedOthers)
         let approvedWhileRunning = pull.decision == .approved && old.decision != .approved && settledChecks == .pending
         return checksStarted || othersRequested || approvedWhileRunning || pull.title != old.title

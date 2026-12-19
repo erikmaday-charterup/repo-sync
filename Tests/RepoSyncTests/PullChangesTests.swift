@@ -680,6 +680,20 @@ final class PullChangesTests: XCTestCase {
         }
     }
 
+    func testChecksStartingAfterYourOwnPushAreNoMark() {
+        let pushed = round(after: readySnapshot, read: [PullSamples.pull(head: "bbb", checks: .none, decision: .approved)])
+        XCTAssertNil(pushed.snapshot.pulls["PR_1"]?.updated)
+        let started = round(after: pushed.snapshot, read: [PullSamples.pull(head: "bbb", checks: .pending, decision: .approved)], at: 360)
+        XCTAssertNil(started.snapshot.pulls["PR_1"]?.updated)
+    }
+
+    func testARerunOnTheSameHeadMarksOnce() {
+        let rerun = round(after: readySnapshot, read: [PullSamples.pull(checks: .pending, decision: .approved)])
+        XCTAssertEqual(rerun.snapshot.pulls["PR_1"]?.updated, later(180))
+        let stillRunning = round(after: rerun.snapshot, read: [PullSamples.pull(checks: .pending, decision: .approved)], at: 360)
+        XCTAssertEqual(stillRunning.snapshot.pulls["PR_1"]?.updated, later(180))
+    }
+
     func testRequestFromSomeoneElseDroppingIsNothing() {
         let start = baseline([PullSamples.pull(requestedOthers: ["lee", "sam"])])
         XCTAssertNil(round(after: start, read: [PullSamples.pull(requestedOthers: ["sam"])]).snapshot.pulls["PR_1"]?.updated)

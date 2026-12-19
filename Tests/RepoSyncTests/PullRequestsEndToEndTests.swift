@@ -467,6 +467,21 @@ final class PullRequestsEndToEndTests: XCTestCase {
         XCTAssertEqual(world.graphQLQueries.count, 2)
     }
 
+    func testNetworkReturnWaitsBeforeAnOverdueRound() async throws {
+        try world.setPulls(PullAnswer.search(yours: [ready]))
+        let model = try await launched()
+        let now = Date()
+        model.pullsIfDue(now: now)
+        await model.pullRound?.value
+        model.noteNetworkPath(up: true, at: now.addingTimeInterval(3600))
+        XCTAssertEqual(model.pullClock.next, now.addingTimeInterval(PullClock.interval), "A path that stayed up isn't a return")
+
+        let back = now.addingTimeInterval(3600)
+        model.noteNetworkPath(up: false, at: back)
+        model.noteNetworkPath(up: true, at: back)
+        XCTAssertEqual(model.pullClock.next, back.addingTimeInterval(SyncSchedule.wakeDelay))
+    }
+
     func testRateLimitWaitOutlastsAWake() async throws {
         let model = try await baseline([ready])
         world.setGitHubError(SandboxGitHub.rateLimitAnswer)
@@ -486,6 +501,26 @@ final class PullRequestsEndToEndTests: XCTestCase {
         XCTAssertEqual(world.graphQLQueries.count, 0)
         XCTAssertNil(savedSnapshot())
         XCTAssertEqual(model.pullBoard, .empty)
+    }
+
+    func testWatchingTurnedOffAndOnDuringARoundDropsItsResult() async throws {
+        let model = try await baseline([ready])
+        try world.setPulls(PullAnswer.search(yours: [changesRequested]))
+        world.holdGraphQL(SandboxGitHub.heldSearch)
+        model.pullsIfDue(now: try XCTUnwrap(model.pullClock.next))
+        await waitUntil("the search to reach GitHub") { self.world.graphQLQueries.count == 2 }
+        model.setWatchesPullRequests(false)
+        model.setWatchesPullRequests(true)
+        world.holdGraphQL(nil)
+        await model.pullRound?.value
+        XCTAssertEqual(posted.notices, [])
+        XCTAssertNil(model.pullSnapshot)
+        XCTAssertNil(savedSnapshot())
+        XCTAssertEqual(model.pullBoard, .empty)
+
+        await model.checkPullsNow()
+        XCTAssertEqual(posted.notices, [], "The next round is a silent baseline")
+        XCTAssertEqual(model.pullBoard.groups[.needsYou]?.map(\.id), ["PR_1"])
     }
 
     func testSetAsideDuringTheSearchIsKept() async throws {

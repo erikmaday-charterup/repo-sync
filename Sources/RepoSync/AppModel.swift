@@ -284,6 +284,8 @@ final class AppModel: ObservableObject {
     // The pull request round in flight, so a test can wait for it.
     var pullRound: Task<Void, Never>?
     var isCheckingPulls = false
+    // Bumped when watching is switched, so a round started before can't save or announce.
+    var pullGeneration = 0
     var pullClock = PullClock()
     var pullSnapshot: PullSnapshot?
     var pullCostLogged = false

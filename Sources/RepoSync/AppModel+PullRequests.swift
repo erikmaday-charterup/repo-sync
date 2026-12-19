@@ -35,6 +35,7 @@ extension AppModel {
 
     // A round that fails leaves the snapshot, the board and the file as they were, so nothing reads as every pull request gone.
     private func runPullRound(now: Date) async {
+        let generation = pullGeneration
         guard watchesPullRequests else {
             isCheckingPulls = false
             return
@@ -68,8 +69,8 @@ extension AppModel {
         }
         pullClock = pullClock.checked(at: now)
         isCheckingPulls = false
-        // Switched off or signed out while GitHub answered.
-        guard watchesPullRequests, githubLogin == asked else { return }
+        // Switched off (and maybe on again) or signed out while GitHub answered.
+        guard watchesPullRequests, pullGeneration == generation, githubLogin == asked else { return }
         if me != asked { githubLogin = me }
         pullSnapshot = result.snapshot
         pullStore.save(result.snapshot)
@@ -136,6 +137,7 @@ extension AppModel {
     // Turning it back on starts from nothing saved, so the first round is silent.
     func setWatchesPullRequests(_ on: Bool) {
         watchesPullRequests = on
+        pullGeneration += 1
         pullClock = PullClock()
         guard !on else { return }
         pullStore.delete()
