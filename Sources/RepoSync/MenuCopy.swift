@@ -88,6 +88,7 @@ enum BackToMainLabel {
 
 enum MenuListCopy {
     static let dismiss = "Dismiss"
+    static let syncNow = "Sync now"
     static let nothingSyncs = "Nothing is set to sync"
     static let turnOneOn = "Turn on an organization in Settings."
     static let nothingTicked = "\(nothingSyncs). \(turnOneOn)"

@@ -198,7 +198,7 @@ struct SyncButton: View {
             .buttonStyle(.pill)
             .keyboardShortcut("r", modifiers: .command)
             .help("Sync now (⌘R)")
-            .accessibilityLabel("Sync now")
+            .accessibilityLabel(MenuListCopy.syncNow)
         } else if model.canStopCloning {
             Button(StoppedCloningCopy.stop) { model.stopCloning() }
                 .buttonStyle(.pill)
@@ -883,7 +883,7 @@ struct SyncShortcut: View {
     let action: () -> Void
 
     var body: some View {
-        Button("Sync now", action: action)
+        Button(MenuListCopy.syncNow, action: action)
             .keyboardShortcut("r", modifiers: .command)
             .opacity(0)
             .frame(width: 0, height: 0)

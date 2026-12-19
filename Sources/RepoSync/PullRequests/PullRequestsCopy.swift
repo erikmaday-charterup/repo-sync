@@ -17,6 +17,16 @@ enum PullRequestsCopy {
     static let menuEmptyNote = "Review requests and pull requests ready to merge show up here."
     static let pageEmptyTitle = "Nothing open"
     static let pageEmptyNote = "Pull requests you open or are asked to review show up here."
+    static let filterHelp = "Filter pull requests"
+    static let repoColumn = "Repo"
+    static let numberColumn = "#"
+    static let titleColumn = "Title"
+    static let stateColumn = "State"
+    static let authorColumn = "Author"
+    static let activityColumn = "Activity"
+    static let updatedColumn = "Updated"
+    // Between a menu row's state and its Updated mark.
+    static let detailSeparator = "  "
 
     static let reposShortcut = MenuShortcut(key: "1")
     static let pullRequestsShortcut = MenuShortcut(key: "2")

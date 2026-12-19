@@ -68,7 +68,7 @@ private final class Posted {
     var summaries: [Int] = []
     var asks = 0
     var allows = true
-    // Runs while macOS is asked, as a person might switch accounts meanwhile.
+    // Runs while macOS is asked, as gh's login might change meanwhile.
     var whileAsking: () -> Void = {}
 
     var notifier: Notifier {
@@ -339,9 +339,9 @@ final class PullRequestsEndToEndTests: XCTestCase {
         XCTAssertEqual(world.pullOutcomeLookups, 0)
     }
 
-    func testAccountSwitchedWhileAskingToNotifyPostsNothing() async throws {
+    func testLoginChangedWhileAskingToNotifyPostsNothing() async throws {
         let model = try await baseline([ready])
-        posted.whileAsking = { model.githubLogin = "lee" }
+        posted.whileAsking = { model.githubRejectedLogin() }
         try world.setPulls(PullAnswer.search(yours: [changesRequested]))
         await model.checkPullsNow()
         XCTAssertEqual(posted.asks, 1)

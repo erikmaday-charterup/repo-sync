@@ -167,6 +167,12 @@ extension AppModel {
         menuTab = PullMenuTab.shown(tab, watching: watchesPullRequests)
     }
 
+    // The summary notification can arrive while the menu shows another pane.
+    func showPullRequestsFromSummary() {
+        pane = .main
+        showMenuTab(.pullRequests)
+    }
+
     var showsPullRequestsTab: Bool {
         PullMenuTab.shown(menuTab, watching: watchesPullRequests) == .pullRequests
     }

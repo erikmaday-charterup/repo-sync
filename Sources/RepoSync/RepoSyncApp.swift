@@ -42,7 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if model.mode.isLive, Bundle.main.bundleIdentifier != nil {
             UNUserNotificationCenter.current().delegate = NotificationClicks.shared
         }
-        NotificationClicks.showPullRequests = { [weak self] in self?.model.showMenuTab(.pullRequests) }
+        NotificationClicks.showPullRequests = { [weak self] in self?.model.showPullRequestsFromSummary() }
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.target = self

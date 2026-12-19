@@ -49,7 +49,7 @@ struct PullBoard: Equatable {
 
     private static func row(_ memory: PullMemory, now: Date) -> PullRow {
         let pull = memory.pull
-        let updated = memory.updated.flatMap { now.timeIntervalSince($0) < updatedFor ? $0 : nil }
+        let updated = memory.updated.flatMap { now.timeIntervalSince($0) < Self.updatedFor ? $0 : nil }
         return PullRow(
             id: pull.id, repo: pull.repo, number: pull.number, title: pull.title, url: pull.url, state: memory.state,
             author: pull.author, lastActivity: pull.updatedAt, updated: updated

@@ -9,7 +9,7 @@ enum PullRequestsPageRules {
         let needle = query.trimmingCharacters(in: .whitespaces)
         return Dictionary(uniqueKeysWithValues: PullGroup.allCases.map { group in
             let rows = board.groups[group] ?? []
-            return (group, needle.isEmpty ? rows : rows.filter { matches($0, needle: needle) })
+            return (group, needle.isEmpty ? rows : rows.filter { Self.matches($0, needle: needle) })
         })
     }
 
@@ -19,11 +19,11 @@ enum PullRequestsPageRules {
 
     // Closed by default, so only the opened ones are saved.
     static func names(of open: Set<PullGroup>) -> [String] {
-        groupOrder.filter { open.contains($0) && !openAtFirst.contains($0) }.map(name)
+        groupOrder.filter { open.contains($0) && !Self.openAtFirst.contains($0) }.map(Self.name)
     }
 
     static func opened(from names: [String]) -> Set<PullGroup> {
-        Set(groupOrder.filter { names.contains(name($0)) })
+        Set(groupOrder.filter { names.contains(Self.name($0)) })
     }
 
     static func scope(_ scope: RepoScope, watching: Bool) -> RepoScope {
@@ -74,7 +74,7 @@ struct PullRequestsPage: View {
         let empty = RepoTable.emptyMessage(scope: .pullRequests, query: query, shown: total)
 
         VStack(spacing: 0) {
-            PageHeader(title: PullRequestsCopy.tabTitle) { FilterField(query: $query, help: "Filter pull requests") }
+            PageHeader(title: PullRequestsCopy.tabTitle) { FilterField(query: $query, help: PullRequestsCopy.filterHelp) }
             if let empty {
                 EmptyPage(title: empty.title, note: empty.note)
             } else {
@@ -91,7 +91,7 @@ struct PullRequestsPage: View {
 
     private func table(_ rows: [PullGroup: [PullRow]]) -> some View {
         GeometryReader { geometry in
-            let widths = ListTableRules.widths(shares: Self.columns.map(\.share), in: geometry.size.width - Metric.menuInset * 2)
+            let widths = Self.widths(in: geometry.size.width - Metric.menuInset * 2)
             VStack(spacing: 0) {
                 heads(widths)
                 List(selection: $selection) {
@@ -127,6 +127,7 @@ struct PullRequestsPage: View {
     }
 
     private static let groupGap: CGFloat = 8
+    static let updatedRefresh: TimeInterval = 30
 
     private func firstGroup(_ rows: [PullGroup: [PullRow]]) -> PullGroup? {
         PullRequestsPageRules.groupOrder.first { !(rows[$0] ?? []).isEmpty }
@@ -157,15 +158,22 @@ struct PullRequestsPage: View {
 
     // MARK: Columns
 
+    // Title has no width of its own and takes what the others leave.
     static let columns: [PullColumn] = [
-        PullColumn(title: "Repo", share: 80),
-        PullColumn(title: "#", share: 44),
-        PullColumn(title: "Title", share: 150),
-        PullColumn(title: "State", share: 124),
-        PullColumn(title: "Author", share: 54),
-        PullColumn(title: "Activity", share: 70),
-        PullColumn(title: "Updated", share: 75)
+        PullColumn(title: PullRequestsCopy.repoColumn, width: 84),
+        PullColumn(title: PullRequestsCopy.numberColumn, width: 40),
+        PullColumn(title: PullRequestsCopy.titleColumn, width: nil),
+        PullColumn(title: PullRequestsCopy.stateColumn, width: 122),
+        PullColumn(title: PullRequestsCopy.authorColumn, width: 56),
+        PullColumn(title: PullRequestsCopy.activityColumn, width: 74),
+        PullColumn(title: PullRequestsCopy.updatedColumn, width: 108)
     ]
+
+    static func widths(in available: CGFloat) -> [CGFloat] {
+        let fixed = columns.compactMap(\.width).reduce(0, +)
+        let rest = max(available - fixed, 0).rounded(.down)
+        return columns.map { $0.width ?? rest }
+    }
 
     // The last column has nothing after it to keep apart from.
     static func gutter(_ index: Int) -> CGFloat {
@@ -187,7 +195,8 @@ struct PullRequestsPage: View {
 
 struct PullColumn {
     let title: String
-    let share: CGFloat
+    // nil for the one column that takes the rest.
+    let width: CGFloat?
     var isTrailing = false
 }
 
@@ -266,8 +275,10 @@ private struct PullPageRow: View {
             TextButton(title: group == .needsYou ? PullRequestsCopy.setAsideAction : PullRequestsCopy.bringBack) {
                 (group == .needsYou ? PullRowAction.setAside : PullRowAction.bringBack).perform(on: row, model: model)
             }
-        } else if row.updated != nil {
-            MarkedText(text: "Updated", mark: .attention, isQuiet: false)
+        } else if let updated = row.updated {
+            TimelineView(.periodic(from: .now, by: PullRequestsPage.updatedRefresh)) { context in
+                MarkedText(text: PullRequestsCopy.updated(updated, now: context.date), mark: .attention, isQuiet: false)
+            }
         }
     }
 

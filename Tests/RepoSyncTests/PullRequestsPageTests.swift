@@ -20,6 +20,19 @@ final class PullRequestsPageTests: XCTestCase {
         Set(rows.values.flatMap { $0 }.map(\.id))
     }
 
+    func testTitleTakesTheWidthTheOtherColumnsLeave() throws {
+        let columns = PullRequestsPage.columns
+        let title = try XCTUnwrap(columns.firstIndex { $0.title == PullRequestsCopy.titleColumn })
+        let widths = PullRequestsPage.widths(in: 900)
+        XCTAssertEqual(widths.count, columns.count)
+        XCTAssertEqual(widths.reduce(0, +), 900)
+        for (index, column) in columns.enumerated() where index != title {
+            XCTAssertEqual(widths[index], column.width)
+        }
+        XCTAssertGreaterThan(widths[title], 400)
+        XCTAssertEqual(PullRequestsPage.widths(in: 100)[title], 0, "Never a negative width")
+    }
+
     func testGroupOrder() {
         XCTAssertEqual(PullRequestsPageRules.groupOrder, [.needsYou, .readyToMerge, .waiting, .teamReview, .drafts, .setAside])
         XCTAssertEqual(Set(PullRequestsPageRules.groupOrder), Set(PullGroup.allCases))

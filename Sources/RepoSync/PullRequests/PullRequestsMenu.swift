@@ -194,7 +194,7 @@ private struct PullMenuRow: View {
         let state = group == .needsYou ? PullRequestsCopy.state(row.state) : nil
         let updated = row.updated.map { PullRequestsCopy.updated($0, now: now) }
         switch (state, updated) {
-        case let (state?, updated?): return Text(state) + Text("  \(updated)").foregroundColor(Palette.ink3)
+        case let (state?, updated?): return Text(state) + Text(PullRequestsCopy.detailSeparator + updated).foregroundColor(Palette.ink3)
         case let (state?, nil): return Text(state)
         case let (nil, updated?): return Text(updated).foregroundColor(Palette.ink3)
         case (nil, nil): return nil

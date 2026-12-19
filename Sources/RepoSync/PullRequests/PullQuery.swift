@@ -44,13 +44,14 @@ enum PullQuery {
     static let aliases: Set<String> = Set(searches.map(\.alias))
     private static let botTypename = "Bot"
     private static let changesRequestedReviewState = "CHANGES_REQUESTED"
+    private static let commentedReviewState = "COMMENTED"
     private static let rateLimitedType = "RATE_LIMITED"
 
     static func searchQuery(cursors: [String: String]) -> String {
         let wanted = cursors.isEmpty ? searches : searches.filter { cursors[$0.alias] != nil }
         let blocks = wanted.map { search in
-            let after = cursors[search.alias].map { ", after: \(quoted($0))" } ?? ""
-            return "  \(search.alias): search(query: \(quoted(search.text)), type: ISSUE, first: \(pageSize)\(after)) { ...SearchFields }"
+            let after = cursors[search.alias].map { ", after: \(Self.quoted($0))" } ?? ""
+            return "  \(search.alias): search(query: \(Self.quoted(search.text)), type: ISSUE, first: \(Self.pageSize)\(after)) { ...SearchFields }"
         }
         return """
         query($\(meVariable): String!) {
@@ -145,7 +146,7 @@ enum PullQuery {
     // Partial data next to errors (an org whose single sign-on isn't approved) is still used.
     private static func unwrap<Payload>(_ envelope: Envelope<Payload>) throws -> Payload {
         if let payload = envelope.data { return payload }
-        if envelope.errors?.contains(where: { $0.type == rateLimitedType }) == true { throw PullWatchError.rateLimited(retryAfter: nil) }
+        if envelope.errors?.contains(where: { $0.type == Self.rateLimitedType }) == true { throw PullWatchError.rateLimited(retryAfter: nil) }
         throw GitHubError.malformed
     }
 
@@ -297,7 +298,7 @@ enum PullQuery {
         private var reviewList: [WatchedPull.Review] {
             reviews.nodes.compactMap { $0 }.compactMap { node in
                 guard let login = node.author?.login else { return nil }
-                let commented = node.state == "COMMENTED"
+                let commented = node.state == PullQuery.commentedReviewState
                 let startsThread = node.comments.nodes.contains { $0?.replyTo == nil }
                 let hasBody = !node.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 return WatchedPull.Review(

@@ -35,6 +35,14 @@ final class PullMenuTabTests: XCTestCase {
         return model
     }
 
+    func testTheSummaryNoticeShowsTheTabOnTheMainPane() {
+        let model = makeModel()
+        model.pane = .restore(hash: "abc")
+        model.showPullRequestsFromSummary()
+        XCTAssertEqual(model.pane, .main)
+        XCTAssertEqual(model.menuTab, .pullRequests)
+    }
+
     private let needsYou = [PullSamples.row(id: "PR_1", repo: "core-api", number: 68), PullSamples.row(id: "PR_2", repo: "api", number: 31, state: .checksFailed)]
     private let ready = [PullSamples.row(id: "PR_3", state: .readyToMerge)]
 
