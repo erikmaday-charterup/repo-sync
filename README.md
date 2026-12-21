@@ -30,6 +30,7 @@ From then on it keeps the default branch current on a schedule. It never deletes
 - It never deletes a repo folder, and it never stashes unless you ask.
 - It never deletes a branch or a worktree folder unless you click. A branch with commits only on this Mac can go too, after it asks, and can be put back for 30 days. Nothing on GitHub is ever changed.
 - It never pushes or commits. Local work only shows what's there.
+- It never comments on, approves or merges a pull request. Pull requests only reads from GitHub.
 
 ## Organizations and folders
 
@@ -65,7 +66,7 @@ A hold stops scheduled syncs only. The Sync button, **Sync this repo**, and the 
 
 ## The window
 
-**All repos** in the menu opens the Repo Sync window. The sidebar has a page for each thing to look at: All repos, Not pulled, Off main, Worktrees, Local work, Clean up, History and Settings. All repos lists each repo with its branch, how its last sync went and its last commit. Click a column to sort by it.
+**All repos** in the menu opens the Repo Sync window. The sidebar has a page for each thing to look at: All repos, Not pulled, Off main, Worktrees, Local work, Clean up, Pull requests, History and Settings. All repos lists each repo with its branch, how its last sync went and its last commit. Click a column to sort by it.
 
 ## When a repo stops syncing
 
@@ -95,7 +96,7 @@ Drag a repo from the menu or the All repos window onto Terminal, an editor or a 
 
 ## Updates
 
-Repo Sync looks for a new version when it starts and then every hour. When one is waiting, the menu bar icon shows a small down arrow and you get one notification for that version. **Notify about new versions** in Settings turns the notification off, and **Check for updates** looks right away. Copies on 1.1.2 or older keep checking once a day until they update. After an update, a line above the footer says "Updated to 1.3.0" with a **What's new** link to that release. It stays until you open the link or close the line.
+Repo Sync looks for a new version when it starts and then every hour. When one is waiting, the menu bar icon shows a small down arrow and you get one notification for that version. **Notify about new versions** in Settings turns the notification off, and **Check for updates** looks right away. Copies on 1.1.2 or older keep checking once a day until they update. After an update, a line above the footer says "Updated to 1.4.0" with a **What's new** link to that release. It stays until you open the link or close the line.
 
 ## Back to main
 
@@ -168,6 +169,25 @@ Local work only reads. It runs no git command that writes, and it never pushes, 
 - Submodules and unpushed tags aren't looked at.
 - A branch that tracks a remote other than `origin` can't be shown as merged, so it stays listed until it's pushed or deleted.
 - While a rebase of a detached checkout is stopped partway, its "Detached" row counts both the original commits and the ones already replayed.
+
+## Pull requests
+
+The menu has two tabs, **Repos** and **Pull requests**, and always opens on Repos. The Pull requests tab counts what needs you and lists it in two groups:
+
+- **Needs you**: someone asked for your review, someone requested changes on yours, its checks failed, it has a merge conflict, or it has new commits since your review.
+- **Ready to merge**: yours, approved, with every check passed.
+
+The rest of what's open is one line that opens the **Pull requests** page in the window, which lists everything: waiting, your teams' reviews, drafts and set aside too. **Set aside** hides a pull request from Needs you until it changes again.
+
+Repo Sync checks GitHub every 3 minutes while your Mac is awake and online, with the same `gh` sign-in. It covers the organizations you sync and any account that owns a repo you've cloned. The menu bar icon never changes for pull requests.
+
+You get one notification when something changes, never a reminder:
+
+- Someone asks for your review, or asks again after you reviewed.
+- On yours: it's ready to merge, someone requests changes or leaves a review, checks fail, it has a merge conflict, or someone else merges or closes it.
+- New commits on one you reviewed, or someone else pushes to yours. These wait until the pushes have stopped for 10 minutes.
+
+More than 3 at once come as one notification. The first check after setup, after turning this on, after adding an organization or after switching GitHub accounts is silent, so you don't hear about what was already there. **Watch my pull requests** in Settings turns all of it off, tabs included, and **Notify me when they change** turns off only the notifications.
 
 ## Build from source
 
