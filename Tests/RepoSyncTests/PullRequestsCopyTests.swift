@@ -58,7 +58,7 @@ final class PullRequestsCopyTests: XCTestCase {
         XCTAssertEqual(PullRequestsCopy.teamReview, "Your teams' review")
         XCTAssertEqual(PullRequestsCopy.drafts, "Drafts")
         XCTAssertEqual(PullRequestsCopy.setAside, "Set aside")
-        XCTAssertEqual(PullRequestsCopy.showAll, "Show all")
+        XCTAssertEqual(PullRequestsCopy.showAll, "Show in window")
         XCTAssertEqual(PullRequestsCopy.setAsideAction, "Set aside")
         XCTAssertEqual(PullRequestsCopy.bringBack, "Bring back")
         XCTAssertEqual(PullRequestsCopy.openOnGitHub, "Open on GitHub")

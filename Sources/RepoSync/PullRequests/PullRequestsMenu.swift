@@ -164,15 +164,36 @@ private struct PullMenuRow: View {
     private var actions: [PullRowAction] { PullRowAction.actions(in: group) }
 
     var body: some View {
-        MenuRow(name: Text(row.title), detail: detail(now: Date())) { hovering in
-            if hovering {
-                HStack(spacing: 6) {
-                    GlyphButton(glyph: .open, help: PullRequestsCopy.openOnGitHub) { model.openPull(row) }
-                    if actions.contains(.setAside) { TextButton(title: PullRequestsCopy.setAsideAction) { model.setAside(row) } }
+        LitRow { lit in
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(row.title).text(.body, .medium).lineLimit(1).truncationMode(.tail)
+                    HStack(spacing: 0) {
+                        if let detail = detail(now: Date()) {
+                            detail.foregroundColor(Palette.ink2).fixedSize()
+                            Text(PullRequestsCopy.detailSeparator)
+                        }
+                        Text(row.repo).truncationMode(.middle)
+                        Text(PullRequestsCopy.number(row)).monospacedDigit().fixedSize()
+                    }
+                    .text(.small, .regular, Palette.ink3)
+                    .lineLimit(1)
                 }
-            } else {
-                Text(PullRequestsCopy.place(row)).text(.small, .regular, Palette.ink3).fixedSize()
+                .allowsHitTesting(false)
+                Spacer(minLength: 0)
+                if lit {
+                    HStack(spacing: 6) {
+                        GlyphButton(glyph: .open, help: PullRequestsCopy.openOnGitHub) { model.openPull(row) }
+                        if actions.contains(.setAside) { TextButton(title: PullRequestsCopy.setAsideAction) { model.setAside(row) } }
+                    }
+                }
             }
+            .padding(.horizontal, Metric.rowInset)
+            .padding(.vertical, 4)
+            .frame(minHeight: Metric.twoLineRow)
+            .rowFill(lit)
+            .contentShape(Rectangle())
+            .padding(.horizontal, Metric.rowInset)
         }
         .onTapGesture { model.openPull(row) }
         .contextMenu {

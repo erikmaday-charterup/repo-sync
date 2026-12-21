@@ -159,15 +159,14 @@ struct PullRequestsPage: View {
     // MARK: Columns
 
     // Title has no width of its own and takes what the others leave.
+    // State fits "Changes requested"; activity fits "Updated 12 min" with its mark.
     static let columns: [PullColumn] = [
-        PullColumn(title: PullRequestsCopy.repoColumn, width: 84),
-        PullColumn(title: PullRequestsCopy.numberColumn, width: 40),
         PullColumn(title: PullRequestsCopy.titleColumn, width: nil),
-        PullColumn(title: PullRequestsCopy.stateColumn, width: 122),
-        PullColumn(title: PullRequestsCopy.authorColumn, width: 56),
-        PullColumn(title: PullRequestsCopy.activityColumn, width: 74),
-        PullColumn(title: PullRequestsCopy.updatedColumn, width: 108)
+        PullColumn(title: PullRequestsCopy.stateColumn, width: 132),
+        PullColumn(title: PullRequestsCopy.activityColumn, width: 116, isTrailing: true)
     ]
+
+    static let rowHeight: CGFloat = 44
 
     static func widths(in available: CGFloat) -> [CGFloat] {
         let fixed = columns.compactMap(\.width).reduce(0, +)
@@ -247,16 +246,22 @@ private struct PullPageRow: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            cell(0) { Text(row.repo).text(.body, .medium).truncationMode(.middle) }
-            cell(1) { Text("#\(row.number)").text(.small, .regular, Palette.ink3).monospacedDigit() }
-            cell(2) { Text(row.title).text(.body).truncationMode(.tail).help(row.title) }
-            cell(3) { Text(PullRequestsCopy.state(row.state)).text(.small, .regular, Palette.ink2) }
-            cell(4) { Text(row.author).text(.small, .regular, Palette.ink2).truncationMode(.tail) }
-            cell(5) { AgoText(date: row.lastActivity) }
-            cell(6) { trailing }
+            cell(0) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(row.title).text(.body, .medium).truncationMode(.tail).help(row.title)
+                    HStack(spacing: 0) {
+                        Text(row.repo).truncationMode(.middle)
+                        Text(PullRequestsCopy.number(row)).monospacedDigit().fixedSize()
+                        Text(PullRequestsCopy.detailSeparator + PullRequestsCopy.byAuthor(row.author)).fixedSize()
+                    }
+                    .text(.small, .regular, Palette.ink3)
+                }
+            }
+            cell(1) { Text(PullRequestsCopy.state(row.state)).text(.small, .regular, Palette.ink2) }
+            cell(2) { trailing }
         }
         .padding(.horizontal, Metric.rowInset)
-        .frame(height: Metric.row)
+        .frame(height: PullRequestsPage.rowHeight)
         .background(RoundedRectangle(cornerRadius: Metric.rowRadius).fill(fill))
         .padding(.horizontal, Metric.rowInset)
         .contentShape(Rectangle())
@@ -279,6 +284,8 @@ private struct PullPageRow: View {
             TimelineView(.periodic(from: .now, by: PullRequestsPage.updatedRefresh)) { context in
                 MarkedText(text: PullRequestsCopy.updated(updated, now: context.date), mark: .attention, isQuiet: false)
             }
+        } else {
+            AgoText(date: row.lastActivity)
         }
     }
 

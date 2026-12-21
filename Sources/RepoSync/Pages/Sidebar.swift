@@ -53,7 +53,7 @@ enum SidebarCopy {
     }
 
     private static func pullRequests(count: Int) -> SidebarItem {
-        SidebarItem(scope: .pullRequests, title: PullRequestsCopy.tabTitle, glyph: .branch, count: count)
+        SidebarItem(scope: .pullRequests, title: PullRequestsCopy.tabTitle, glyph: .pullRequest, count: count)
     }
 
     static func groups(_ counts: ScopeCounts, defaultBranches: [String]) -> [[SidebarItem]] {

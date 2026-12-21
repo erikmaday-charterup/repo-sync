@@ -2,14 +2,14 @@ import SwiftUI
 
 // Repo Sync's own icons. Straight lines are 1 point wide and centred on half points, so each fills whole pixels on a 1x display too.
 enum Glyph: CaseIterable {
-    case repos, notPulled, branch, folder, localWork, branches, archived, history, settings
+    case repos, notPulled, branch, pullRequest, folder, localWork, branches, archived, history, settings
     case sync, search, terminal, editor, open, more, check, close, warning, trash, menuBar
     case up, down, right, back, upDown
 
     var box: CGFloat {
         switch self {
         case .up, .down, .right, .upDown: return 10
-        case .branch, .close, .back: return 12
+        case .branch, .pullRequest, .close, .back: return 12
         default: return 16
         }
     }
@@ -21,6 +21,7 @@ extension Glyph {
         case .repos: return join(box(2.5, 6.5, 13.5, 13.5), segments([[(3.5, 4.5), (12.5, 4.5)], [(5.5, 2.5), (10.5, 2.5)]]))
         case .notPulled: return join(circle(7.5, 7.5, 6), segments([[(7.5, 4.5), (7.5, 8)]]))
         case .branch: return branchLines
+        case .pullRequest: return pullRequestLines
         case .folder: return folderLines
         case .localWork: return join(box(2.5, 2.5, 12.5, 10.5), segments([[(0.5, 12.5), (14.5, 12.5)]]))
         case .branches: return segments([[(8.5, 4.5), (13.5, 4.5)], [(8.5, 10.5), (13.5, 10.5)]])
@@ -50,6 +51,7 @@ extension Glyph {
     var slanted: Path {
         switch self {
         case .branches: return segments([[(1.5, 4), (3, 5.5), (5.5, 2.5)], [(1.5, 10), (3, 11.5), (5.5, 8.5)]])
+        case .pullRequest: return segments([[(7.5, 1), (6, 2.5), (7.5, 4)]])
         case .search: return segments([[(9.5, 9.5), (13, 13)]])
         case .terminal: return segments([[(4, 5.5), (6, 7.5), (4, 9.5)]])
         case .editor: return segments([[(4.5, 4.5), (1.5, 7.5), (4.5, 10.5)], [(10.5, 4.5), (13.5, 7.5), (10.5, 10.5)], [(8.5, 3.5), (6.5, 11.5)]])
@@ -70,6 +72,7 @@ extension Glyph {
         case .notPulled: return Path(CGRect(x: 7, y: 10, width: 1, height: 1))
         case .more: return join(box(2, 7, 4, 9, 1), box(7, 7, 9, 9, 1), box(12, 7, 14, 9, 1))
         case .branch: return join(circle(3.5, 2.5, 1.5), circle(3.5, 9.5, 1.5), circle(8.5, 2.5, 1.5))
+        case .pullRequest: return join(circle(3.5, 2.5, 1.5), circle(3.5, 9.5, 1.5), circle(8.5, 9.5, 1.5))
         case .warning:
             return Path { path in
                 path.addLines([CGPoint(x: 7.5, y: 2), CGPoint(x: 14, y: 13), CGPoint(x: 1, y: 13)])
@@ -94,6 +97,17 @@ extension Glyph {
             path.addLine(to: CGPoint(x: 8.5, y: 4))
             path.addQuadCurve(to: CGPoint(x: 6, y: 6.5), control: CGPoint(x: 8.5, y: 6.5))
             path.addLine(to: CGPoint(x: 3.5, y: 6.5))
+        }
+    }
+
+    private var pullRequestLines: Path {
+        Path { path in
+            path.move(to: CGPoint(x: 3.5, y: 2.5))
+            path.addLine(to: CGPoint(x: 3.5, y: 9.5))
+            path.move(to: CGPoint(x: 8.5, y: 9.5))
+            path.addLine(to: CGPoint(x: 8.5, y: 4.5))
+            path.addQuadCurve(to: CGPoint(x: 6.5, y: 2.5), control: CGPoint(x: 8.5, y: 2.5))
+            path.addLine(to: CGPoint(x: 6, y: 2.5))
         }
     }
 

@@ -9,7 +9,7 @@ enum PullRequestsCopy {
     static let teamReview = "Your teams' review"
     static let drafts = "Drafts"
     static let setAside = "Set aside"
-    static let showAll = "Show all"
+    static let showAll = "Show in window"
     static let setAsideAction = "Set aside"
     static let bringBack = "Bring back"
     static let openOnGitHub = "Open on GitHub"
@@ -18,13 +18,9 @@ enum PullRequestsCopy {
     static let pageEmptyTitle = "Nothing open"
     static let pageEmptyNote = "Pull requests you open or are asked to review show up here."
     static let filterHelp = "Filter pull requests"
-    static let repoColumn = "Repo"
-    static let numberColumn = "#"
-    static let titleColumn = "Title"
+    static let titleColumn = "Pull request"
     static let stateColumn = "State"
-    static let authorColumn = "Author"
     static let activityColumn = "Activity"
-    static let updatedColumn = "Updated"
     // Between a menu row's state and its Updated mark.
     static let detailSeparator = "  "
 
@@ -80,6 +76,14 @@ enum PullRequestsCopy {
 
     static func place(_ row: PullRow) -> String {
         "\(row.repo) #\(row.number)"
+    }
+
+    static func number(_ row: PullRow) -> String {
+        " #\(row.number)"
+    }
+
+    static func byAuthor(_ author: String) -> String {
+        "by \(author)"
     }
 
     static func updated(_ date: Date, now: Date) -> String {

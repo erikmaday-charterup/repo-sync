@@ -947,6 +947,11 @@ enum Headless {
         model.showPreviewPulls(board, checked: checked)
         render("page-pull-requests", PullRequestsPage(query: .constant("")).pagePreview(height: 640))
         render("settings-pull-requests", SettingsPage().pagePreview())
+        model.showPreviewPulls(PullSample.longBoard, checked: checked)
+        model.showPreviewMenuTab(.pullRequests)
+        render("menu-pull-requests-long", MenuPanel())
+        render("page-pull-requests-long", PullRequestsPage(query: .constant("")).pagePreview(height: 640))
+        render("page-pull-requests-narrow", PullRequestsPage(query: .constant("")).pagePreview(width: Metric.narrowWindow.width - Sidebar.compactWidth, height: 640))
         model.showPreviewMenuTab(.repos)
         model.showPreviewPulls(.empty, checked: nil)
     }
@@ -957,6 +962,30 @@ enum Headless {
 
         static var board: PullBoard {
             PullBoard.make(snapshot, me: me, now: now)
+        }
+
+        static var longBoard: PullBoard {
+            var pulls = [String: PullMemory]()
+            for memory in longMemories { pulls[memory.pull.id] = memory }
+            return PullBoard.make(PullSnapshot(version: PullSnapshot.version, login: me, owners: ["acme"], pulls: pulls, setAside: [:]), me: me, now: now)
+        }
+
+        private static var longMemories: [PullMemory] {
+            [
+                pull(1412, "acme-web-analytics-pipelines", "feat(ABC-1234): Add saved payment methods to checkout and the account page", "dana", .reviewRequested, minutes: 90),
+                pull(1388, "acme-web-storefront", "fix(ABC-1198): Keep the selected vehicle when the quote is edited after pricing", "sam", .reviewRequested, minutes: 2_900),
+                pull(877, "core-api", "chore: Remove the legacy export endpoint and its route map entry", "lee", .reviewRequested, minutes: 9_000),
+                pull(1401, "acme-web-analytics-pipelines", "feat(ABC-1220): Show the discount on the bid list with its expiry", me, .changesRequested, minutes: 400),
+                pull(1395, "billing-service", "fix(ABC-1187): Retry declined cards once before marking the invoice failed", "dana", .newCommits, minutes: 30, updated: 12),
+                pull(642, "acme-web-storefront", "refactor: Move the checkout form state into its own store", me, .mergeConflict, minutes: 1_200),
+                pull(1377, "core-api", "feat(ABC-1175): Validate the promo code against the quote before booking", me, .checksFailed, minutes: 60),
+                pull(1366, "acme-web-analytics-pipelines", "fix(ABC-1160): Count only completed trips in the weekly report", me, .readyToMerge, minutes: 200),
+                pull(1359, "billing-service", "chore(ABC-1152): Upgrade the payments client to the current version", me, .readyToMerge, minutes: 1_600),
+                pull(530, "docs-site", "docs: Explain how notifications are chosen", me, .readyToMerge, minutes: 3_000),
+                pull(1340, "acme-web-storefront", "feat(ABC-1140): Let customers change the pickup time after booking", me, .waiting, minutes: 4_000),
+                pull(1333, "core-api", "fix: Handle a missing time zone on older trips", "sam", .reviewed, minutes: 5_000),
+                pull(1320, "acme-web-analytics-pipelines", "spike(ABC-1101): Try a smaller dashboard bundle", me, .draft, minutes: 8_000)
+            ]
         }
 
         private static let now = Date()
