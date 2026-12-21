@@ -32,13 +32,14 @@ extension AppModel {
         if !on { syncIfDue() }
     }
 
-    func noteNetworkPath(up: Bool, cost: NetworkCost = .normal) {
+    func noteNetworkPath(up: Bool, cost: NetworkCost = .normal, at now: Date = Date()) {
         let leftHold = up && cost == .normal && networkCost != .normal
+        if up, !networkPathUp { pullClock = pullClock.woke(at: now) }
         if networkPathUp != up { networkPathUp = up }
         noteGitHubReach()
         // With no network the last cost stands, so a hotspot that drops for a moment still holds.
         if up, networkCost != cost { networkCost = cost }
-        if up { networkBecameAvailable() }
+        if up { networkBecameAvailable(at: now) }
         if leftHold { checkSyncDue(after: SyncSchedule.networkSettleDelay) }
     }
 

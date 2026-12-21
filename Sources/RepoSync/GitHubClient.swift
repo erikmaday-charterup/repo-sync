@@ -99,7 +99,7 @@ enum SingleSignOn {
 enum RateLimit {
     static let remainingHeader = "X-RateLimit-Remaining"
     static let noneRemaining = "0"
-    private static let retryHeader = "Retry-After"
+    static let retryHeader = "Retry-After"
     private static let messageMarker = "rate limit"
 
     static func isMarked(_ response: HTTPURLResponse, body: Data) -> Bool {
@@ -239,6 +239,10 @@ struct GitHubClient {
 
     private func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let (data, response) = try await transport(request)
+        return try Self.checked(data, response)
+    }
+
+    private static func checked(_ data: Data, _ response: HTTPURLResponse) throws -> (Data, HTTPURLResponse) {
         switch response.statusCode {
         case 200..<300: return (data, response)
         case 401: throw GitHubError.unauthorized
@@ -269,6 +273,57 @@ struct GitHubClient {
             return URL(string: String(target.dropFirst().dropLast()))
         }
         return nil
+    }
+}
+
+extension GitHubClient {
+    private static let maxSearchPages = 10
+    private static let jsonContentType = "application/json"
+
+    func watchedPulls(me: String, owners: Set<String>) async throws -> PullRead {
+        var pulls: [WatchedPull] = []
+        var login = me
+        var cost: Int?
+        var searched = PullQuery.aliases
+        var cursors: [String: String] = [:]
+        for page in 0..<Self.maxSearchPages {
+            let body = try PullQuery.body(query: PullQuery.searchQuery(cursors: cursors), variables: [PullQuery.meVariable: me])
+            let read = try PullQuery.decode(try await graphQL(body), owners: owners)
+            if page == 0 { (login, cost) = (read.read.login, read.read.cost) }
+            let asked = page == 0 ? PullQuery.aliases : Set(cursors.keys)
+            searched.subtract(asked.subtracting(read.read.searched))
+            pulls = PullQuery.combine(pulls, read.read.pulls)
+            cursors = read.nextCursors
+            if cursors.isEmpty { break }
+        }
+        return PullRead(login: login, pulls: pulls, searched: searched, cost: cost)
+    }
+
+    func pullOutcomes(ids: [String]) async throws -> [PullOutcome] {
+        var outcomes: [PullOutcome] = []
+        var start = 0
+        while start < ids.count {
+            let batch = Array(ids[start..<min(start + PullQuery.outcomeBatchSize, ids.count)])
+            let body = try PullQuery.body(query: PullQuery.outcomesQuery, variables: [PullQuery.idsVariable: batch])
+            outcomes += try PullQuery.decodeOutcomes(try await graphQL(body))
+            start += batch.count
+        }
+        return outcomes
+    }
+
+    private func graphQL(_ body: Data) async throws -> Data {
+        guard let url = URL(string: PullQuery.endpoint) else { throw GitHubError.malformed }
+        var request = apiRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue(Self.jsonContentType, forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        let (data, response) = try await transport(request)
+        let limited = response.statusCode == 403 || response.statusCode == 429
+        if limited, response.value(forHTTPHeaderField: SingleSignOn.header) == nil, RateLimit.isMarked(response, body: data) {
+            let retry = response.value(forHTTPHeaderField: RateLimit.retryHeader).flatMap { TimeInterval($0) }
+            throw PullWatchError.rateLimited(retryAfter: retry)
+        }
+        return try Self.checked(data, response).0
     }
 }
 

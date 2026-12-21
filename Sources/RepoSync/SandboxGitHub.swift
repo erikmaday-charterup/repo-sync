@@ -28,18 +28,39 @@ enum SandboxGitHub {
     static let pullsRequestsFolderName = "repo-sync-pulls-requests"
     // In a bare repo: the pull requests the stand-in GitHub answers with, as GitHub's own array shape.
     static let pullsFileName = "repo-sync-pulls.json"
+    // In the sandbox folder: GitHub's GraphQL answers, in GitHub's own shape; a missing file answers with nothing found.
+    static let githubFolderName = "github"
+    static let pullsAnswerName = "pulls.json"
+    static let pullOutcomesAnswerName = "pull-outcomes.json"
+    // In the sandbox folder: one file per GraphQL request the stand-in GitHub received, holding its query.
+    static let graphQLRequestsFolderName = "repo-sync-graphql-requests"
+    // In the sandbox folder: GraphQL requests of the kind it names wait, once recorded, until it's removed.
+    static let graphQLHeldMarker = "repo-sync-graphql-held"
+    static let heldSearch = "search"
+    static let heldOutcomes = "outcomes"
+    private static let heldPoll: UInt64 = 10_000_000
     static let offlineDetail = "Could not resolve host: github.com"
     static let downDetail = "ssh: connect to host github.com port 22: Connection timed out"
     private static let serverErrorStatus = 500
     private static let forbiddenStatus = 403
     static let singleSignOnAnswer = "sso"
     static let rateLimitAnswer = "rate-limited"
+    private static let rateLimitSeparator: Character = " "
+    private static let tooManyRequestsStatus = 429
     private static let singleSignOnHeader = "required; url=https://github.com/orgs/acme-web/sso"
 
     private static let githubPrefix = "https://github.com/"
     private static let githubURLPrefixes = [githubPrefix, "git@github.com:", "ssh://git@github.com/"]
     private static let apiHost = "api.github.com"
     private static let repoLookupPrefix = "/repos/"
+    private static let graphQLPath = "/graphql"
+    private static let dataKey = "data"
+    private static let viewerKey = "viewer"
+    private static let loginKey = "login"
+    private static let nodesKey = "nodes"
+    private static let pageInfoKey = "pageInfo"
+    private static let hasNextPageKey = "hasNextPage"
+    private static let endCursorKey = "endCursor"
     private static let headQueryName = "head"
     private static let headSeparator: Character = ":"
     private static let bareSuffix = ".git"
@@ -90,12 +111,21 @@ enum SandboxGitHub {
         FileManager.default.fileExists(atPath: root.appendingPathComponent(marker).path)
     }
 
+    // A rate limit that says how many seconds to wait, answered as 429 with Retry-After.
+    static func rateLimitAnswer(retryAfter seconds: Int) -> String {
+        "\(rateLimitAnswer)\(rateLimitSeparator)\(seconds)"
+    }
+
     // The marker holds the status to answer with, "sso" for single sign-on or "rate-limited"; empty answers 500.
     private static func errorAnswer(root: URL) -> (status: Int, headers: [String: String])? {
         guard let data = FileManager.default.contents(atPath: root.appendingPathComponent(githubErrorMarker).path) else { return nil }
         let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         if text == singleSignOnAnswer { return (forbiddenStatus, [SingleSignOn.header: singleSignOnHeader]) }
         if text == rateLimitAnswer { return (forbiddenStatus, [RateLimit.remainingHeader: RateLimit.noneRemaining]) }
+        let parts = text.split(separator: rateLimitSeparator).map(String.init)
+        if parts.count == 2, parts[0] == rateLimitAnswer, let seconds = Int(parts[1]) {
+            return (tooManyRequestsStatus, [RateLimit.retryHeader: String(seconds)])
+        }
         return (Int(text) ?? serverErrorStatus, [:])
     }
 
@@ -115,6 +145,35 @@ enum SandboxGitHub {
         FileManager.default.createFile(atPath: folder.appendingPathComponent(UUID().uuidString).path, contents: Data(url.absoluteString.utf8))
     }
 
+    private static func noteGraphQLRequest(_ body: Data?, root: URL) {
+        let folder = root.appendingPathComponent(graphQLRequestsFolderName)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: folder.appendingPathComponent(UUID().uuidString).path, contents: Data((graphQLQuery(body) ?? "").utf8))
+    }
+
+    private static func isHeld(_ body: Data?, root: URL) -> Bool {
+        guard let data = FileManager.default.contents(atPath: root.appendingPathComponent(graphQLHeldMarker).path) else { return false }
+        let kind = graphQLQuery(body) == PullQuery.outcomesQuery ? heldOutcomes : heldSearch
+        return String(decoding: data, as: UTF8.self) == kind
+    }
+
+    static func graphQLQuery(_ body: Data?) -> String? {
+        let object = body.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        return object?[PullQuery.queryKey] as? String
+    }
+
+    private static func graphQLAnswer(_ body: Data?, root: URL) -> (status: Int, body: Data) {
+        let asksOutcomes = graphQLQuery(body) == PullQuery.outcomesQuery
+        let file = root.appendingPathComponent(githubFolderName).appendingPathComponent(asksOutcomes ? pullOutcomesAnswerName : pullsAnswerName)
+        if let data = FileManager.default.contents(atPath: file.path) { return (200, data) }
+        guard asksOutcomes else {
+            let nothing: [String: Any] = [pageInfoKey: [hasNextPageKey: false, endCursorKey: NSNull()], nodesKey: [Any]()]
+            let viewer: [String: Any] = [loginKey: login]
+            return json([dataKey: [viewerKey: viewer, PullQuery.yoursAlias: nothing, PullQuery.askedAlias: nothing, PullQuery.reviewedAlias: nothing]])
+        }
+        return json([dataKey: [nodesKey: [Any]()]])
+    }
+
     static func checkAccess(using repo: RepoRef, root: URL) async -> AccessState {
         if isOffline(root: root) { return .unreachable(detail: offlineDetail) }
         if has(githubDownMarker, root: root) { return .unreachable(detail: downDetail) }
@@ -126,6 +185,11 @@ enum SandboxGitHub {
             guard let url = request.url else { throw GitHubError.malformed }
             if isOffline(root: root) { throw URLError(.notConnectedToInternet) }
             if has(githubDownMarker, root: root) { throw URLError(.timedOut) }
+            let isGraphQL = url.host == apiHost && url.path == graphQLPath
+            if isGraphQL {
+                noteGraphQLRequest(request.httpBody, root: root)
+                while isHeld(request.httpBody, root: root) { try await Task.sleep(nanoseconds: heldPoll) }
+            }
             if isPullsLookup(url) {
                 notePullsRequest(url, root: root)
                 if has(pullsUnreachableMarker, root: root) { throw URLError(.timedOut) }
@@ -140,7 +204,7 @@ enum SandboxGitHub {
                let http = HTTPURLResponse(url: url, statusCode: serverErrorStatus, httpVersion: nil, headerFields: nil) {
                 return (Data("{}".utf8), http)
             }
-            let (status, body) = response(for: url, root: root)
+            let (status, body) = isGraphQL ? graphQLAnswer(request.httpBody, root: root) : response(for: url, root: root)
             guard let http = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil) else {
                 throw GitHubError.malformed
             }

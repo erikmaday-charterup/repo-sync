@@ -1,0 +1,475 @@
+{
+  "data": {
+    "viewer": {
+      "login": "you"
+    },
+    "rateLimit": {
+      "cost": 3
+    },
+    "yours": {
+      "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+      },
+      "nodes": [
+        {
+          "id": "PR_1",
+          "number": 38,
+          "title": "Change 38",
+          "url": "https://github.com/acme/acme-web/pull/38",
+          "isDraft": false,
+          "mergeable": "MERGEABLE",
+          "reviewDecision": "APPROVED",
+          "updatedAt": "2026-12-17T15:04:05Z",
+          "headRefOid": "aaa",
+          "repository": {
+            "name": "acme-web",
+            "owner": {
+              "login": "acme"
+            }
+          },
+          "author": {
+            "login": "you"
+          },
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "oid": "aaa",
+                  "statusCheckRollup": {
+                    "state": "SUCCESS"
+                  },
+                  "author": {
+                    "user": {
+                      "login": "you"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "latestOpinionatedReviews": {
+            "nodes": [
+              {
+                "state": "APPROVED",
+                "author": {
+                  "login": "dana"
+                }
+              }
+            ]
+          },
+          "reviews": {
+            "nodes": [
+              {
+                "id": "R1",
+                "state": "COMMENTED",
+                "body": "",
+                "author": {
+                  "login": "dana"
+                },
+                "comments": {
+                  "nodes": [
+                    {
+                      "replyTo": {
+                        "id": "c0"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "R2",
+                "state": "COMMENTED",
+                "body": "Looks good to me",
+                "author": {
+                  "login": "dana"
+                },
+                "comments": {
+                  "nodes": [
+                    {
+                      "replyTo": {
+                        "id": "c0"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "R3",
+                "state": "COMMENTED",
+                "body": "  ",
+                "author": {
+                  "login": "sam"
+                },
+                "comments": {
+                  "nodes": [
+                    {
+                      "replyTo": null
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "yourReviews": {
+            "nodes": []
+          },
+          "reviewRequests": {
+            "nodes": [
+              {
+                "requestedReviewer": {
+                  "login": "lee"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "PR_4",
+          "number": 41,
+          "title": "Change 41",
+          "url": "https://github.com/acme/acme-web/pull/41",
+          "isDraft": false,
+          "mergeable": "MERGEABLE",
+          "reviewDecision": null,
+          "updatedAt": "2026-12-17T15:04:05Z",
+          "headRefOid": "ddd",
+          "repository": {
+            "name": "acme-web",
+            "owner": {
+              "login": "acme"
+            }
+          },
+          "author": {
+            "login": "you"
+          },
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "oid": "ddd",
+                  "statusCheckRollup": null,
+                  "author": {
+                    "user": null
+                  }
+                }
+              }
+            ]
+          },
+          "latestOpinionatedReviews": {
+            "nodes": []
+          },
+          "reviews": {
+            "nodes": []
+          },
+          "yourReviews": {
+            "nodes": []
+          },
+          "reviewRequests": {
+            "nodes": []
+          }
+        },
+        {
+          "id": "PR_6",
+          "number": 3,
+          "title": "Change 3",
+          "url": "https://github.com/elsewhere/docs-site/pull/3",
+          "isDraft": false,
+          "mergeable": "MERGEABLE",
+          "reviewDecision": null,
+          "updatedAt": "2026-12-17T15:04:05Z",
+          "headRefOid": "fff",
+          "repository": {
+            "name": "docs-site",
+            "owner": {
+              "login": "elsewhere"
+            }
+          },
+          "author": {
+            "login": "you"
+          },
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "oid": "fff",
+                  "statusCheckRollup": {
+                    "state": "SUCCESS"
+                  },
+                  "author": {
+                    "user": {
+                      "login": "you"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "latestOpinionatedReviews": {
+            "nodes": []
+          },
+          "reviews": {
+            "nodes": []
+          },
+          "yourReviews": {
+            "nodes": []
+          },
+          "reviewRequests": {
+            "nodes": []
+          }
+        }
+      ]
+    },
+    "asked": {
+      "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+      },
+      "nodes": [
+        {
+          "id": "PR_2",
+          "number": 12,
+          "title": "Change 12",
+          "url": "https://github.com/acme/core-api/pull/12",
+          "isDraft": false,
+          "mergeable": "CONFLICTING",
+          "reviewDecision": "CHANGES_REQUESTED",
+          "updatedAt": "2026-12-17T15:04:05Z",
+          "headRefOid": "ccc",
+          "repository": {
+            "name": "core-api",
+            "owner": {
+              "login": "acme"
+            }
+          },
+          "author": {
+            "login": "dana"
+          },
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "oid": "ccc",
+                  "statusCheckRollup": {
+                    "state": "FAILURE"
+                  },
+                  "author": {
+                    "user": {
+                      "login": "dana"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "latestOpinionatedReviews": {
+            "nodes": [
+              {
+                "state": "CHANGES_REQUESTED",
+                "author": {
+                  "login": "sam"
+                }
+              }
+            ]
+          },
+          "reviews": {
+            "nodes": [
+              {
+                "id": "R4",
+                "state": "CHANGES_REQUESTED",
+                "body": "Please split this up",
+                "author": {
+                  "login": "sam"
+                },
+                "comments": {
+                  "nodes": []
+                }
+              }
+            ]
+          },
+          "yourReviews": {
+            "nodes": [
+              {
+                "commit": {
+                  "oid": "bbb"
+                }
+              }
+            ]
+          },
+          "reviewRequests": {
+            "nodes": [
+              {
+                "requestedReviewer": {
+                  "login": "You"
+                }
+              },
+              {
+                "requestedReviewer": {
+                  "slug": "backend"
+                }
+              },
+              {
+                "requestedReviewer": {
+                  "login": "lee"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "PR_3",
+          "number": 7,
+          "title": "Change 7",
+          "url": "https://github.com/acme/api/pull/7",
+          "isDraft": false,
+          "mergeable": "UNKNOWN",
+          "reviewDecision": "REVIEW_REQUIRED",
+          "updatedAt": "2026-12-17T15:04:05Z",
+          "headRefOid": "eee",
+          "repository": {
+            "name": "api",
+            "owner": {
+              "login": "acme"
+            }
+          },
+          "author": {
+            "login": "sam"
+          },
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "oid": "eee",
+                  "statusCheckRollup": {
+                    "state": "PENDING"
+                  },
+                  "author": {
+                    "user": {
+                      "login": "sam"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "latestOpinionatedReviews": {
+            "nodes": []
+          },
+          "reviews": {
+            "nodes": []
+          },
+          "yourReviews": {
+            "nodes": []
+          },
+          "reviewRequests": {
+            "nodes": [
+              {
+                "requestedReviewer": {
+                  "slug": "backend"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "reviewed": {
+      "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+      },
+      "nodes": [
+        {
+          "id": "PR_2",
+          "number": 12,
+          "title": "Change 12",
+          "url": "https://github.com/acme/core-api/pull/12",
+          "isDraft": false,
+          "mergeable": "CONFLICTING",
+          "reviewDecision": "CHANGES_REQUESTED",
+          "updatedAt": "2026-12-17T15:04:05Z",
+          "headRefOid": "ccc",
+          "repository": {
+            "name": "core-api",
+            "owner": {
+              "login": "acme"
+            }
+          },
+          "author": {
+            "login": "dana"
+          },
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "oid": "ccc",
+                  "statusCheckRollup": {
+                    "state": "FAILURE"
+                  },
+                  "author": {
+                    "user": {
+                      "login": "dana"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "latestOpinionatedReviews": {
+            "nodes": [
+              {
+                "state": "CHANGES_REQUESTED",
+                "author": {
+                  "login": "sam"
+                }
+              }
+            ]
+          },
+          "reviews": {
+            "nodes": [
+              {
+                "id": "R4",
+                "state": "CHANGES_REQUESTED",
+                "body": "Please split this up",
+                "author": {
+                  "login": "sam"
+                },
+                "comments": {
+                  "nodes": []
+                }
+              }
+            ]
+          },
+          "yourReviews": {
+            "nodes": [
+              {
+                "commit": {
+                  "oid": "bbb"
+                }
+              }
+            ]
+          },
+          "reviewRequests": {
+            "nodes": [
+              {
+                "requestedReviewer": {
+                  "login": "You"
+                }
+              },
+              {
+                "requestedReviewer": {
+                  "slug": "backend"
+                }
+              },
+              {
+                "requestedReviewer": {
+                  "login": "lee"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

@@ -84,6 +84,27 @@ final class MenuCursorTests: XCTestCase {
         }
         XCTAssertNil(MenuKey(keyCode: UInt16(kVK_Space), modifiers: []))
     }
+
+    func testCursorRowsFollowTheMenuOrder() {
+        let board = PullSamples.board(
+            needsYou: [PullSamples.row(id: "PR_1"), PullSamples.row(id: "PR_2")], readyToMerge: [PullSamples.row(id: "PR_3", state: .readyToMerge)], moreOpen: 15
+        )
+        XCTAssertEqual(MenuCursor.pullRows(board, expanded: []), [.pull(id: "PR_1"), .pull(id: "PR_2"), .pull(id: "PR_3"), .pullsShowAll])
+
+        let nothingElse = PullSamples.board(needsYou: [PullSamples.row(id: "PR_1")], readyToMerge: [PullSamples.row(id: "PR_3", state: .readyToMerge)])
+        XCTAssertEqual(MenuCursor.pullRows(nothingElse, expanded: []), [.pull(id: "PR_1"), .pull(id: "PR_3")])
+        XCTAssertEqual(MenuCursor.pullRows(PullSamples.board(moreOpen: 2), expanded: []), [.pullsShowAll])
+        XCTAssertEqual(MenuCursor.pullRows(.empty, expanded: []), [])
+    }
+
+    func testCursorRowsRespectTheCap() {
+        let ids = (1...SectionCap.rows + 2).map { "PR_\($0)" }
+        let board = PullSamples.board(needsYou: ids.map { PullSamples.row(id: $0) }, readyToMerge: [PullSamples.row(id: "PR_R", state: .readyToMerge)])
+        let needsYou = ids.map { MenuRowID.pull(id: $0) }
+
+        XCTAssertEqual(MenuCursor.pullRows(board, expanded: []), needsYou.prefix(SectionCap.rows) + [.pullGroupShowAll(.needsYou), .pull(id: "PR_R")])
+        XCTAssertEqual(MenuCursor.pullRows(board, expanded: [.needsYou]), needsYou + [.pull(id: "PR_R")])
+    }
 }
 
 // The keys against a real model and a panel that never comes on screen.

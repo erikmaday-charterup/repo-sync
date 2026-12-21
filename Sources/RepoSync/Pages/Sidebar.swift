@@ -25,6 +25,8 @@ struct ScopeCounts {
     let cleanUp: Int
     let localWork: Int
     let archived: Int
+    // Nil hides the item, with watching off.
+    let pullRequests: Int?
 }
 
 enum SidebarCopy {
@@ -50,6 +52,10 @@ enum SidebarCopy {
         TextSize.body.width(of: title, weight: .medium)
     }
 
+    private static func pullRequests(count: Int) -> SidebarItem {
+        SidebarItem(scope: .pullRequests, title: PullRequestsCopy.tabTitle, glyph: .pullRequest, count: count)
+    }
+
     static func groups(_ counts: ScopeCounts, defaultBranches: [String]) -> [[SidebarItem]] {
         let archived = SidebarItem(scope: .archived, title: GitHubChangeCopy.archivedScopeTitle, glyph: .archived, count: counts.archived)
         return [
@@ -62,7 +68,7 @@ enum SidebarCopy {
             [
                 SidebarItem(scope: .localWork, title: LocalWorkCopy.scopeTitle, glyph: .localWork, count: counts.localWork),
                 SidebarItem(scope: .cleanUp, title: CleanUpCopy.title, glyph: .branches, count: counts.cleanUp)
-            ] + (counts.archived > 0 ? [archived] : []),
+            ] + (counts.archived > 0 ? [archived] : []) + (counts.pullRequests.map { [pullRequests(count: $0)] } ?? []),
             [
                 SidebarItem(scope: .history, title: history, glyph: .history),
                 SidebarItem(scope: .settings, title: settings, glyph: .settings)

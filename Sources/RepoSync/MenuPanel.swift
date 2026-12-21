@@ -25,13 +25,14 @@ struct MenuPanel: View {
         .onChange(of: closings) { _ in
             highlight.clear()
             pointed.clear()
+            model.menuClosed()
         }
         .onChange(of: shownRows) { rows in if let rows { highlight.keep(in: rows) } }
     }
 
     // Nil while another pane is open, since its rows come back with the lists.
     private var shownRows: [MenuRowID]? {
-        model.showsMenuLists ? MenuCursor.rows(model.menuLists.cursor, expanded: highlight.expanded) : nil
+        model.showsMenuLists ? highlight.rows(on: model) : nil
     }
 }
 
@@ -61,7 +62,7 @@ private struct MeasuredHeightKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
-private extension View {
+extension View {
     func readingHeight(_ update: @escaping (CGFloat) -> Void) -> some View {
         background(GeometryReader { Color.clear.preference(key: MeasuredHeightKey.self, value: $0.size.height) })
             .onPreferenceChange(MeasuredHeightKey.self, perform: update)
@@ -84,11 +85,20 @@ private struct MainPane: View {
         if model.hasSources {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
-                    StatusHeader()
-                    ResultLine()
+                    if PullMenuTab.showsTabs(watching: model.watchesPullRequests) { MenuTabBar() }
+                    if model.showsPullRequestsTab {
+                        PullRequestsHeader().background(SyncShortcut { model.syncNow() })
+                    } else {
+                        StatusHeader()
+                        ResultLine()
+                    }
                 }
                 .readingHeight { headerHeight = $0 }
-                lists
+                if model.showsPullRequestsTab {
+                    scrolling { PullRequestsLists() }
+                } else {
+                    lists
+                }
                 VStack(spacing: 0) {
                     UpdateOffer()
                     Footer()
@@ -108,10 +118,14 @@ private struct MainPane: View {
             Tips()
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: model.offDefault.map(\.id))
+        scrolling { content }
+    }
+
+    @ViewBuilder private func scrolling<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         if let cap = PanelHeight.listCap(limit: heightLimit, fixed: headerHeight + footerHeight) {
-            CursorScroll { FittedScroll(maxHeight: cap) { content } }
+            CursorScroll { FittedScroll(maxHeight: cap) { content() } }
         } else {
-            content
+            content()
         }
     }
 }
@@ -184,7 +198,7 @@ struct SyncButton: View {
             .buttonStyle(.pill)
             .keyboardShortcut("r", modifiers: .command)
             .help("Sync now (⌘R)")
-            .accessibilityLabel("Sync now")
+            .accessibilityLabel(MenuListCopy.syncNow)
         } else if model.canStopCloning {
             Button(StoppedCloningCopy.stop) { model.stopCloning() }
                 .buttonStyle(.pill)
@@ -340,7 +354,7 @@ private extension View {
     }
 }
 
-private struct MenuList<Trailing: View, Rows: View>: View {
+struct MenuList<Trailing: View, Rows: View>: View {
     let title: String
     let count: Int
     var key: Color?
@@ -471,27 +485,36 @@ private struct RepoLists: View {
 
     @ViewBuilder private func showAll(_ section: MenuSection, count: Int) -> some View {
         if let title = SectionCap.showAll(count: count, expanded: expanded.contains(section)) {
-            Button { highlight.expand(section) } label: {
-                LitRow { lit in
-                    HStack(spacing: 5) {
-                        Text(title).text(.small, .medium, Palette.ink2)
-                        GlyphIcon(.down).foregroundStyle(Palette.ink3)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
-                    .padding(.horizontal, Metric.rowInset)
-                    .rowFill(lit)
-                    .padding(.horizontal, Metric.rowInset)
-                    .contentShape(Rectangle())
-                }
-            }
-            .buttonStyle(.plain)
-            .cursorRow(.showAll(section))
+            SectionShowAll(title: title) { highlight.expand(section) }.cursorRow(.showAll(section))
         }
     }
 }
 
+// The rest of a capped section, under its first rows.
+struct SectionShowAll: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            LitRow { lit in
+                HStack(spacing: 5) {
+                    Text(title).text(.small, .medium, Palette.ink2)
+                    GlyphIcon(.down).foregroundStyle(Palette.ink3)
+                }
+                .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+                .padding(.horizontal, Metric.rowInset)
+                .rowFill(lit)
+                .padding(.horizontal, Metric.rowInset)
+                .contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 // A name, what there is to know about it, and what can be done with it on the right.
-private struct MenuRow<Trailing: View>: View {
+struct MenuRow<Trailing: View>: View {
     let name: Text
     var detail: Text?
     // The folder the row drags as; nil when it doesn't stand for one repo.
@@ -522,7 +545,7 @@ private struct MenuRow<Trailing: View>: View {
     }
 }
 
-private extension View {
+extension View {
     func rowFill(_ lit: Bool) -> some View {
         background(RoundedRectangle(cornerRadius: Metric.rowRadius).fill(lit ? Palette.hover : .clear))
     }
@@ -852,6 +875,19 @@ private struct MoreMenu: View {
         .onHover { hovering = $0 }
         .help("More")
         .accessibilityLabel("More")
+    }
+}
+
+// The Pull requests tab has no sync header, so ⌘R sits on a button that never shows.
+struct SyncShortcut: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(MenuListCopy.syncNow, action: action)
+            .keyboardShortcut("r", modifiers: .command)
+            .opacity(0)
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
     }
 }
 

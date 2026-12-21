@@ -36,4 +36,22 @@ final class PreviewModeTests: XCTestCase {
         XCTAssertFalse(model.sources.folders.isEmpty)
         XCTAssertTrue(model.sources.folders.allSatisfy { RepoPaths.key($0).hasPrefix(previewFolder) })
     }
+
+    func testPreviewPullsFillTheBoardAndNeverCheckGitHub() async {
+        let model = AppModel(mode: .preview)
+        model.showPreviewSetup(SetupReport(gitVersion: "2.54", gitInstalled: true, ghInstalled: true, ghSignedIn: true), login: "you")
+        let board = PullSamples.board(needsYou: [PullSamples.row(id: "PR_1")], readyToMerge: [PullSamples.row(id: "PR_2", state: .readyToMerge)], moreOpen: 3)
+        let checked = Date()
+
+        model.showPreviewPulls(board, checked: checked)
+        model.showPreviewMenuTab(.pullRequests)
+        model.pullsIfDue(now: checked.addingTimeInterval(3600))
+        await model.checkPullsNow(now: checked.addingTimeInterval(3600))
+
+        XCTAssertEqual(model.pullBoard, board)
+        XCTAssertEqual(model.pullsChecked, checked)
+        XCTAssertEqual(model.menuTab, .pullRequests)
+        XCTAssertNil(model.pullRound, "Preview mode never starts a round, so it never asks for /graphql")
+        XCTAssertFalse(model.isCheckingPulls)
+    }
 }

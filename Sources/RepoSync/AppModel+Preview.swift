@@ -26,6 +26,15 @@ extension AppModel {
         countedRun = nil
     }
 
+    func showPreviewPulls(_ board: PullBoard, checked: Date?) {
+        pullBoard = board
+        pullsChecked = checked
+    }
+
+    func showPreviewMenuTab(_ tab: MenuTab) {
+        menuTab = tab
+    }
+
     func showPreviewMoving(_ paths: Set<String>) {
         movingPaths = paths
     }

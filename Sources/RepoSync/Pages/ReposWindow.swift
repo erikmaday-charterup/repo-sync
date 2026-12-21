@@ -36,6 +36,7 @@ struct ReposView: View {
         .windowSurface()
         .frame(minWidth: Metric.narrowWindow.width, minHeight: Metric.narrowWindow.height)
         .onChange(of: archivedCount) { count in if count == 0 && scope == .archived { scope = .all } }
+        .onChange(of: model.watchesPullRequests) { watching in scope = PullRequestsPageRules.scope(scope, watching: watching) }
         .onReceive(NotificationCenter.default.publisher(for: ReposWindow.scopeRequested)) { note in
             if let requested = note.object as? RepoScope { scope = requested }
             isClosed = false
@@ -67,6 +68,7 @@ struct ReposView: View {
         case .worktrees: WorktreesPage(query: $query)
         case .cleanUp: CleanUpPage(query: $query, session: $cleanUp)
         case .localWork: LocalWorkPage(query: $query)
+        case .pullRequests: PullRequestsPage(query: $query)
         case .history: HistoryPage()
         case .settings: SettingsPage()
         }
@@ -94,7 +96,8 @@ struct ReposView: View {
         let off = model.live.filter(\.isOffDefault)
         let counts = ScopeCounts(
             all: all.count, notPulled: all.filter { $0.statusRank > 0 }.count, offMain: off.count, worktrees: model.worktreeDetails.count,
-            cleanUp: model.readyToCleanUp, localWork: model.localWork.items.count, archived: RepoTable.archived(all).count
+            cleanUp: model.readyToCleanUp, localWork: model.localWork.items.count, archived: RepoTable.archived(all).count,
+            pullRequests: model.watchesPullRequests ? model.pullBoard.count : nil
         )
         return SidebarCopy.groups(counts, defaultBranches: (off.isEmpty ? model.live : off).map(\.defaultBranch))
     }

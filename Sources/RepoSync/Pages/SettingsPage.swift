@@ -37,6 +37,7 @@ struct SettingsPage: View {
                     GitHubSettings()
                     OrganizationSettings()
                     ScheduleSettings()
+                    PullSettings()
                     AppSettings()
                     ExcludedSettings()
                 }
@@ -496,6 +497,27 @@ private struct ScheduleSettings: View {
                 SettingsSwitch(title: SyncHoldCopy.hotspotSwitch, isOn: $model.waitsOnHotspots)
             } notes: {
                 SettingsNote(SyncHoldCopy.hotspotNote)
+            }
+        }
+    }
+}
+
+private struct PullSettings: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        SettingsGroup(title: PullSettingsCopy.title) {
+            SettingsRow(PullSettingsCopy.watch) {
+                SettingsSwitch(title: PullSettingsCopy.watch, isOn: Binding(get: { model.watchesPullRequests }, set: { model.setWatchesPullRequests($0) }))
+            } notes: {
+                SettingsNote(PullSettingsCopy.watchNote)
+            }
+            SettingsRow(PullSettingsCopy.notify) {
+                SettingsSwitch(title: PullSettingsCopy.notify, isOn: Binding(get: { model.notifiesPullRequests }, set: { model.setNotifiesPullRequests($0) }))
+                    .disabled(!model.watchesPullRequests)
+            } notes: {
+                SettingsNote(PullSettingsCopy.notifyNote)
+                if model.pullNotificationsRefused { SettingsNote(AppSettingsCopy.notifyRefused, mark: .attention) }
             }
         }
     }
